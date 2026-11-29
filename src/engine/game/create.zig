@@ -781,7 +781,8 @@ pub const Objects = struct {
     /// OpenReliant's: where the escort point's marker stands in the frame of the player's escort
     /// point, which a script sets with `world.set_escort_point`; null stands it on the object
     /// itself, as the game does. A mission's `SetEscortPoint` for the player's ship and a mission's
-    /// start clear it.
+    /// start clear it. Not sent to the other pilots in a network game, so they see the marker on the
+    /// object itself ([#1582](https://github.com/OpenReliant/openreliant/issues/1582)).
     escort_place: ?math.Place = null,
     /// `bombard_planet` (`0x005531A8`): the slot of the last Titan made, on which Planet Bombard's
     /// flashes burst (`environfx.bombard`); null until one is made.

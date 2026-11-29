@@ -1060,6 +1060,8 @@ world.set_escort_point(nil)
 - Without `offset` and `orientation`, the marker stands on the object, as `SetEscortPoint` puts it.
 - The marker shows only in the views from the cockpit, as in the game.
 - A mission's `SetEscortPoint` for the player's ship replaces it.
+- In a network game, the other pilots see the marker on the object itself
+  ([#1582](https://github.com/OpenReliant/openreliant/issues/1582)).
 
 ## Events
 
