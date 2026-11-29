@@ -947,7 +947,7 @@ fn applyFrame(pilot: *Graphical, flight: *FlightFrame, local: *game.create.Objec
         const all = flight.drawn.objects;
         const own = &all.slots[all.player];
         if (own.object.created and (pilot.cockpit_kind == null or !std.meta.eql(pilot.cockpit_kind.?, own.object.type))) {
-            const ship = game.main.cockpitShip(all, own.object.type);
+            const ship = game.main.fittedShip(all, all.player, own.object.type);
             try pit.load(archive, combat_assets.textures, ship, combat_assets.models);
             pilot.cockpit_kind = own.object.type;
         }

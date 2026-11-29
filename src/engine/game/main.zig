@@ -2375,18 +2375,30 @@ pub const kamov_ship: PlayerShip = .{
     .wing_icon = 0,
 };
 
-/// The ship the start fits the cockpit and the display for: the player's ship of `ship_type`
-/// (`playerShip`), but in mission 25's first part, the Kamov (`kamov_ship`).
-pub fn cockpitShip(all: *const create.Objects, ship_type: gameobj.Type) ?PlayerShip {
+/// The ship the start fits the cockpit, the devices and the display for, for the player's ship in
+/// slot `index`, of `ship_type`: the player's ship of `ship_type` (`playerShip`), with the blind
+/// fire and spectral shields its type's record gives the slot's object (`create.Slot.specials`).
+/// In mission 25's first part, it is the Kamov (`kamov_ship`), which carries neither.
+///
+/// **Improvement:** the original fits blind fire and spectral shields to the ships of
+/// `player_ships` that carry them. OpenReliant takes them from the type records, which mods can
+/// change (`records.ship_types`).
+pub fn fittedShip(all: *const create.Objects, index: u16, ship_type: gameobj.Type) ?PlayerShip {
     if (all.kamovPart()) return kamov_ship;
-    return playerShip(ship_type);
+    var ship = playerShip(ship_type) orelse return null;
+    const specials = all.slots[index].specials;
+    ship.blind_fire = specials.blind_fire;
+    ship.spectral_shields = specials.spectral_shields;
+    return ship;
 }
 
 /// The player's ship of `ship_type`, a twin as the ship it twins (`gameobj.GameType.untwinned`), or
 /// null for a type the start has none for. A type a mod adds is its base, or its template where it
 /// names no base, with the cockpit, blind fire and spectral shields its manifest gives
 /// (`additions.ShipExtra`); without a base it carries no device its manifest doesn't give. A type
-/// based on a ship the player can't fly is flown with a cockpit of its own (`ownShip`).
+/// based on a ship the player can't fly is flown with a cockpit of its own (`ownShip`). Its blind
+/// fire and spectral shields are those the type records start from (`create.typeRecords`): the
+/// ship the player flies has those of the records (`fittedShip`).
 pub fn playerShip(ship_type: gameobj.Type) ?PlayerShip {
     const base = ship_type.base();
     const mod = ship_type.added();
@@ -2540,7 +2552,7 @@ const camera_marker_at: math.Vector = .{ 0, 0, -8000 };
 /// 4. lets go of the types no object is of any more, and loads the model of each type the mission
 ///    places;
 /// 5. resets the frame's clock (`frame_reset`), loads the cockpit of the player's ship, or of the
-///    Kamov in mission 25's first part (`cockpitShip`), and readies the display for it as
+///    Kamov in mission 25's first part (`fittedShip`), and readies the display for it as
 ///    the start has it: its devices fitted (`fitDevices`), its missiles in the missile display, and
 ///    no missile lock;
 /// 6. **Fix:** starts the player's engine's sound where its ship has no launch to start it, so that
@@ -2658,7 +2670,7 @@ pub fn startMission(gpa: Allocator, start: Start, image: []u8, number: u16) !*Lo
 
     const player = &all.slots[all.player];
     const player_type = all.slotType(all.player, if (try loaded.bound.file.player()) |record| @fromBackingInt(record.kind) else player.object.type);
-    const ship = cockpitShip(all, player_type);
+    const ship = fittedShip(all, all.player, player_type);
     if (start.cockpit) |shown| try shown.load(start.types.resources, start.types.textures, ship, start.types.models);
     if (start.display) |display| fitDevices(&all.player_states[all.player].charges, display, ship, if (player.type) |loaded_type| loaded_type.model.header.flags.cloak else false);
     all.fitPlayerWeapons(all.player);
@@ -2752,25 +2764,37 @@ test fitDevices {
     try std.testing.expectEqual(null, playerShip(.of(.yamato)));
 }
 
-test cockpitShip {
+test fittedShip {
     var mission: gameobj.testing.Mission = undefined;
     try mission.init(std.testing.allocator);
     defer mission.deinit();
     const all = mission.objects;
-    all.mission_number = 25;
+    // The ship's specials come from its object, which takes them from its type's record, so a mod
+    // can fit blind fire to the Naginata and spectral shields to the Predator, or take them off.
+    all.slots[0].specials = .{ .blind_fire = true, .spectral_shields = false };
+    const naginata = fittedShip(all, 0, .of(.naginata)).?;
+    try std.testing.expect(naginata.blind_fire and !naginata.spectral_shields);
+    try std.testing.expectEqualStrings(playerShip(.of(.naginata)).?.cockpit, naginata.cockpit);
+    all.slots[0].specials = .{ .blind_fire = false, .spectral_shields = true };
+    const predator = fittedShip(all, 0, .of(.predator)).?;
+    try std.testing.expect(!predator.blind_fire and predator.spectral_shields);
+    try std.testing.expectEqual(null, fittedShip(all, 0, .of(.yamato)));
     // Mission 25's first part fits the Kamov's cockpit with the Phoenix's wire frame, and neither
-    // spectral shields nor blind fire.
-    try std.testing.expectEqualDeep(kamov_ship, cockpitShip(all, .of(.kamov)).?);
+    // spectral shields nor blind fire, whatever the records give.
+    all.mission_number = 25;
+    all.slots[0].specials = .{ .blind_fire = true, .spectral_shields = true };
+    try std.testing.expectEqualDeep(kamov_ship, fittedShip(all, 0, .of(.kamov)).?);
     var display: hud.State = .{ .blind_fire = false };
     var charges = ship_devices.full;
-    fitDevices(&charges, &display, cockpitShip(all, .of(.kamov)), false);
+    fitDevices(&charges, &display, fittedShip(all, 0, .of(.kamov)), false);
     try std.testing.expectEqual(playerShip(.of(.phoenix)).?.wire_frame, display.wire_frame.?);
     try std.testing.expect(!display.blind_fire_fitted);
     try std.testing.expectEqual(.absent, charges.get(.spectral_shields).setting);
     // Its second part fits the ship's own, and a Kamov there has none.
     all.mission25_second_part = true;
-    try std.testing.expectEqualDeep(playerShip(.of(.phoenix)).?, cockpitShip(all, .of(.phoenix)).?);
-    try std.testing.expectEqual(null, cockpitShip(all, .of(.kamov)));
+    all.slots[0].specials = .original(.phoenix);
+    try std.testing.expectEqualDeep(playerShip(.of(.phoenix)).?, fittedShip(all, 0, .of(.phoenix)).?);
+    try std.testing.expectEqual(null, fittedShip(all, 0, .of(.kamov)));
 }
 
 test "a mod's ship type has its own cockpit and devices" {

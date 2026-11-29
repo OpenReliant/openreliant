@@ -85,6 +85,34 @@ pub fn shipFiles(number: TypeIndex) models.ShipType {
     return if (number < models.ship_types.len) models.ship_types[number] else .{ .model = null, .schematic = null };
 }
 
+/// OpenReliant's own: the devices that the loadout lists as a ship's specials, blind fire and
+/// spectral shields, which the player's ship carries when its type's record gives them
+/// (`combat_stats.Static`).
+pub const Specials = struct {
+    blind_fire: bool = false,
+    spectral_shields: bool = false,
+
+    /// The specials the original fits to the player's ship of `ship_type` (`main.player_ships`),
+    /// a twin's as the ship it twins; none for a type the player doesn't fly. The type records
+    /// start from these.
+    pub fn original(ship_type: gameobj.GameType) Specials {
+        if (!ship_type.playerFlies()) return .{};
+        const ship = main.player_ships[ship_type.untwinned().number()];
+        return .{ .blind_fire = ship.blind_fire, .spectral_shields = ship.spectral_shields };
+    }
+};
+
+test "Specials.original" {
+    const predator: Specials = .original(.predator);
+    try std.testing.expect(predator.blind_fire and !predator.spectral_shields);
+    try std.testing.expectEqual(predator, Specials.original(.t_predator));
+    try std.testing.expectEqual(Specials{ .blind_fire = true, .spectral_shields = true }, Specials.original(.shroud));
+    try std.testing.expectEqual(Specials{ .spectral_shields = true }, Specials.original(.naginata));
+    for ([_]gameobj.GameType{ .grendel, .mirage, .wolverine, .reliant }) |ship_type| {
+        try std.testing.expectEqual(Specials{}, Specials.original(ship_type));
+    }
+}
+
 /// `ship_flight_stats` (`0x004F9E70`) and `ship_combat_stats` (`0x004FC670`): each ship type's
 /// flight model and combat stats, which `create_object` points each object of the type at.
 pub const Stats = struct {
@@ -98,11 +126,15 @@ pub const Stats = struct {
     /// where it cloaks whole. Each points into the type records it was loaded from
     /// (`loadTypes`), or at the game's list.
     cloaking_parts: [max_ship_types]?*const cloak.Parts,
+    /// OpenReliant's own: whether the player's ship of each type carries blind fire and spectral
+    /// shields, which each new object of the type starts with (`Slot.specials`).
+    specials: [max_ship_types]Specials,
 
     /// The tables as the executable holds them before `stats_load_ships` runs: every figure zero,
     /// and each record's own words, how the AI turns the type and what its combat record says it
-    /// is, with the landing the game offers on it (`ailand.Style.original`) and the parts that cloak
-    /// on it (`cloak.originalParts`).
+    /// is, with the landing the game offers on it (`ailand.Style.original`), the parts that cloak
+    /// on it (`cloak.originalParts`) and the specials the player's ship of the type carries
+    /// (`Specials.original`).
     pub const initial: Stats = built: {
         @setEvalBranchQuota(ship_type_count * 30);
         var tables: Stats = .{
@@ -110,6 +142,7 @@ pub const Stats = struct {
             .combat = @splat(std.mem.zeroes(ShipCombat)),
             .landing = @splat(null),
             .cloaking_parts = @splat(null),
+            .specials = @splat(.{}),
         };
         for (tables.flight[0..ship_type_count], 0..) |*flight, ship_type| flight.turns = flight_stats.turns(ship_type);
         for (tables.combat[0..ship_type_count], combat_stats.ship_types) |*record, static| record.take(static);
@@ -117,6 +150,7 @@ pub const Stats = struct {
             landing.* = ailand.Style.original(@fromBackingInt(ship_type));
             parts.* = cloak.originalParts(@fromBackingInt(ship_type));
         }
+        for (tables.specials[0..ship_type_count], 0..) |*specials, ship_type| specials.* = .original(@fromBackingInt(ship_type));
         break :built tables;
     };
 
@@ -157,17 +191,18 @@ pub const Stats = struct {
     }
 
     /// OpenReliant's: gives each type the words of its type record (`typeRecords`), which the mods'
-    /// scripts can change (`records.ship_types`), the landing the record offers, and the parts that
-    /// cloak on it, which the tables point to in `types`: the records outlive the tables' use of
-    /// them, and change only between missions.
+    /// scripts can change (`records.ship_types`), the landing the record offers, the parts that
+    /// cloak on it, which the tables point to in `types`, and the specials the player's ship of the
+    /// type carries. The records outlive the tables' use of them, and change only between missions.
     ///
     /// **Improvement:** the game keeps them fixed in its executable.
     pub fn loadTypes(tables: *Stats, types: []const combat_stats.Static) void {
         const count = @min(types.len, max_ship_types);
-        for (tables.combat[0..count], tables.landing[0..count], tables.cloaking_parts[0..count], types[0..count]) |*record, *landing, *parts, *static| {
+        for (tables.combat[0..count], tables.landing[0..count], tables.cloaking_parts[0..count], tables.specials[0..count], types[0..count]) |*record, *landing, *parts, *specials, *static| {
             record.take(static.*);
             landing.* = static.landing;
             parts.* = if (static.cloaking_parts) |*listed| listed else null;
+            specials.* = .{ .blind_fire = static.blind_fire, .spectral_shields = static.spectral_shields };
         }
     }
 
@@ -187,8 +222,10 @@ pub const Stats = struct {
 /// The type records that the mods' scripts can change (`records.ship_types`, `Stats.loadTypes`):
 /// the words the executable holds for each of the game's types (`combat_stats.Static`), then one
 /// for each type a mod adds, copied from its base's, with its own name where the mod gives one.
-/// Each holds the landing its type offers before scripts change it (`ailand.Style.of`), and the
-/// parts of its model that cloak (`cloak.partsOf`).
+/// Each holds the landing its type offers before scripts change it (`ailand.Style.of`), the parts
+/// of its model that cloak (`cloak.partsOf`), and whether the player's ship of the type carries
+/// blind fire and spectral shields (`main.playerShip`), so a mod's type has those its manifest
+/// gives.
 pub fn typeRecords(arena: Allocator) Allocator.Error![]combat_stats.Static {
     const made = try additions.ships.records(combat_stats.Static, arena, &combat_stats.ship_types, 0);
     for (made[additions.ships.first..], additions.ships.all()) |*record, added| {
@@ -198,6 +235,9 @@ pub fn typeRecords(arena: Allocator) Allocator.Error![]combat_stats.Static {
         const ship_type: gameobj.Type = @fromBackingInt(@as(u32, @intCast(number)));
         record.landing = ailand.Style.of(ship_type);
         record.cloaking_parts = cloak.partsOf(ship_type);
+        const ship = main.playerShip(ship_type);
+        record.blind_fire = if (ship) |flown| flown.blind_fire else false;
+        record.spectral_shields = if (ship) |flown| flown.spectral_shields else false;
     }
     return made;
 }
@@ -510,6 +550,9 @@ pub const Slot = struct {
     /// OpenReliant's own: the parts of its model that cloak, where it cloaks only some, as its
     /// type's record lists them (`Stats.cloaking_parts`); null where it cloaks whole.
     cloaking_parts: ?*const cloak.Parts = null,
+    /// OpenReliant's own: the specials it carries as the player's ship, as its type's record gives
+    /// them (`Stats.specials`); none for a stand-in.
+    specials: Specials = .{},
     /// Its type's model as loaded (`GameObject.model`), and the nodes of the model's parts, which
     /// hang from its root; null for a stand-in, or a type the game has no model for.
     type: ?*const Type = null,
@@ -981,7 +1024,7 @@ pub const Objects = struct {
             state.membership.joined.ship = ship;
             all.fitPlayerWeapons(ref.slot);
             const slot = &all.slots[ref.slot];
-            const spectral = if (main.playerShip(slot.object.type)) |kind| kind.spectral_shields else false;
+            const spectral = if (main.fittedShip(all, ref.slot, slot.object.type)) |kind| kind.spectral_shields else false;
             state.charges = ship_devices.fitted(spectral, cloak.canCloak(slot));
         }
         return .{ .participant = ref, .ship = ship };
@@ -1288,10 +1331,23 @@ test "Stats.loadTypes" {
     // And the Kafelnikof alone cloaks only some of its parts.
     try std.testing.expectEqual(7, tables.cloaking_parts[@backingInt(gameobj.GameType.kafelnikof)].?.len);
     try std.testing.expectEqual(null, tables.cloaking_parts[victorious]);
+    // The game's specials: the Predator and its twin carry blind fire, the Naginata spectral
+    // shields, and the Victorious neither.
+    const naginata = @backingInt(gameobj.GameType.naginata);
+    const predator = @backingInt(gameobj.GameType.predator);
+    try std.testing.expectEqual(Specials{ .blind_fire = true }, tables.specials[predator]);
+    try std.testing.expectEqual(Specials{ .blind_fire = true }, tables.specials[@backingInt(gameobj.GameType.t_predator)]);
+    try std.testing.expectEqual(Specials{ .spectral_shields = true }, tables.specials[naginata]);
+    try std.testing.expectEqual(Specials{}, tables.specials[victorious]);
     types[shuttle].class = .fighter;
     types[shuttle].side = .neutral;
     types[victorious].landing = .bay;
+    types[naginata].blind_fire = true;
+    types[predator].spectral_shields = true;
     tables.loadTypes(&types);
+    // The tables take both from the records, which here start with none.
+    try std.testing.expectEqual(Specials{ .blind_fire = true }, tables.specials[naginata]);
+    try std.testing.expectEqual(Specials{ .spectral_shields = true }, tables.specials[predator]);
     try std.testing.expectEqual(.fighter, tables.combat[shuttle].class);
     try std.testing.expectEqual(.neutral, tables.combat[shuttle].side);
     try std.testing.expectEqual(ailand.Style.bay, tables.landing[victorious].?);
@@ -1317,6 +1373,10 @@ test typeRecords {
         // Based on the Kafelnikof: in its model, and in a model of its own.
         .{ .name = "a:hideout", .mod = "a", .base = .kafelnikof, .extra = .{ .model = "Kafelnikof.SHP" } },
         .{ .name = "a:rock", .mod = "a", .base = .kafelnikof, .extra = .{ .model = "rock.shp" } },
+        // Based on the Naginata, with blind fire and without spectral shields; and on the Predator,
+        // without blind fire and with spectral shields.
+        .{ .name = "a:sight", .mod = "a", .base = .naginata, .extra = .{ .model = "JLF_Nagi.SHP", .blind_fire = true, .spectral_shields = false } },
+        .{ .name = "a:dim", .mod = "a", .base = .predator, .extra = .{ .model = "USLF_prd.SHP", .blind_fire = false, .spectral_shields = true } },
     };
     additions.ships.install(&list);
     defer additions.ships.reset();
@@ -1342,6 +1402,18 @@ test typeRecords {
     try std.testing.expectEqual(null, made[@backingInt(gameobj.GameType.predator)].cloaking_parts);
     try std.testing.expectEqual(kafelnikof.len, made[additions.ships.first + 4].cloaking_parts.?.len);
     try std.testing.expectEqual(null, made[additions.ships.first + 5].cloaking_parts);
+    // The game's ships carry the game's specials, and a mod's type its base's or those it gives.
+    const predator = made[@backingInt(gameobj.GameType.predator)];
+    const naginata = made[@backingInt(gameobj.GameType.naginata)];
+    const reliant = made[@backingInt(gameobj.GameType.reliant)];
+    try std.testing.expect(predator.blind_fire and !predator.spectral_shields);
+    try std.testing.expect(!naginata.blind_fire and naginata.spectral_shields);
+    try std.testing.expect(!reliant.blind_fire and !reliant.spectral_shields);
+    try std.testing.expect(pot.blind_fire and !pot.spectral_shields);
+    const sight = made[additions.ships.first + 6];
+    const dim = made[additions.ships.first + 7];
+    try std.testing.expect(sight.blind_fire and !sight.spectral_shields);
+    try std.testing.expect(!dim.blind_fire and dim.spectral_shields);
 }
 
 test "ShipCombat.nameString" {
@@ -1683,6 +1755,7 @@ pub fn createObject(all: *Objects, tables: *Stats, types: Types, wanted: ?u16, a
         object.radius = stand_in_radius;
         slot.landing = null;
         slot.cloaking_parts = null;
+        slot.specials = .{};
         hooks.tell(all, .object_added, .{ .object = .of(index) });
         return index;
     };
@@ -1693,6 +1766,7 @@ pub fn createObject(all: *Objects, tables: *Stats, types: Types, wanted: ?u16, a
     slot.flight = &tables.flight[stats_type];
     slot.landing = tables.landing[stats_type];
     slot.cloaking_parts = tables.cloaking_parts[stats_type];
+    slot.specials = tables.specials[stats_type];
     slot.motion = .forward;
     object.side = @fromBackingInt(@backingInt(combat.side));
 

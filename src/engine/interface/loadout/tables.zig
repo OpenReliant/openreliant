@@ -152,6 +152,19 @@ pub const Offer = struct {
     }
 };
 
+/// Gives each offer the blind fire and spectral shields that its type's record gives it
+/// (`create.Stats.specials`), which the specials line shows.
+///
+/// **Improvement:** the original's specials are fixed. OpenReliant lets mods change blind fire and
+/// spectral shields (`records.ship_types`).
+pub fn fitSpecials(offered: []Offer, stats: *const create.Stats) void {
+    for (offered) |*offer| {
+        const fitted = stats.specials[offer.ship_type];
+        offer.record.specials.blind_fire = fitted.blind_fire;
+        offer.record.specials.spectral_shields = fitted.spectral_shields;
+    }
+}
+
 /// The ship a saved game keeps for the loadout's chosen `ship_type` (`campaign_saved_ship`): a
 /// mod's ship type as its base, so that the save stays one the original reads.
 pub fn savedShip(ship_type: create.TypeIndex) u8 {
@@ -1209,4 +1222,23 @@ test installLoadouts {
     try std.testing.expectEqual(20, Missile.jack_hammer.limit());
     try std.testing.expectEqual(1, Missile.fuel_pod.limit());
     try std.testing.expectEqual(null, Missile.havoc.limit());
+}
+
+test fitSpecials {
+    const gpa = std.testing.allocator;
+    const stats = try gpa.create(create.Stats);
+    defer gpa.destroy(stats);
+    stats.* = .initial;
+    var buffer: [arc_slot_count]Offer = undefined;
+    const offered, _ = offers(0, ship_count, &buffer);
+    // The game's own specials, as the original lists them.
+    fitSpecials(offered, stats);
+    for (offered, ships) |offer, record| try std.testing.expectEqual(record.specials, offer.record.specials);
+    // Records that fit blind fire to the Naginata, and spectral shields to the Predator in place of
+    // its blind fire.
+    stats.specials[@backingInt(gameobj.GameType.naginata)].blind_fire = true;
+    stats.specials[@backingInt(gameobj.GameType.predator)] = .{ .spectral_shields = true };
+    fitSpecials(offered, stats);
+    try std.testing.expect(offered[1].record.specials.blind_fire and offered[1].record.specials.spectral_shields);
+    try std.testing.expect(!offered[0].record.specials.blind_fire and offered[0].record.specials.spectral_shields);
 }
