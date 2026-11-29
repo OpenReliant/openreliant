@@ -98,6 +98,9 @@ pub fn emit(w: *Io.Writer, types: []const Static) Io.Writer.Error!void {
         \\    /// keeps in its code for the ships the player flies. The records start from the game's
         \\    /// (`main.playerShip`).
         \\    blind_fire: bool = false,
+        \\    /// OpenReliant's own: whether the player's ship of the type carries spectral shields, which the
+        \\    /// game also keeps in its code. The records start from the game's (`main.playerShip`).
+        \\    spectral_shields: bool = false,
         \\}};
         \\
         \\/// Every ship type's, by its number.

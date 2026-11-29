@@ -884,6 +884,8 @@ test "the ship types' words the executable holds" {
         \\assert(#parts == 2 and parts[1] == "Turret 1" and parts[2] == "Turret 2")
         \\assert(records.ship_types.naginata.blind_fire == false)
         \\records.ship_types.naginata.blind_fire = true
+        \\assert(records.ship_types.predator.spectral_shields == false)
+        \\records.ship_types.predator.spectral_shields = true
     );
     try std.testing.expectEqual(.fighter, records.ship_types[@backingInt(game.gameobj.GameType.yakob_shuttle)].class);
     try std.testing.expectEqual(game.ailand.Style.bay, records.ship_types[@backingInt(game.gameobj.GameType.victorious)].landing.?);
@@ -894,6 +896,8 @@ test "the ship types' words the executable holds" {
     try bind.testing.expectSourceError(thread, "records.ship_types.stalag.cloaking_parts = { string.rep('x', 32) }", "cloaking_parts");
     try std.testing.expect(records.ship_types[@backingInt(game.gameobj.GameType.naginata)].blind_fire);
     try bind.testing.expectSourceError(thread, "records.ship_types.naginata.blind_fire = 'yes'", "blind_fire");
+    try std.testing.expect(records.ship_types[@backingInt(game.gameobj.GameType.predator)].spectral_shields);
+    try bind.testing.expectSourceError(thread, "records.ship_types.predator.spectral_shields = 'yes'", "spectral_shields");
 }
 
 test "the pilots' faces" {
@@ -999,7 +1003,7 @@ test "the field names scripts see don't change" {
         .{ stats.Missile, "name,speed,turn_rate,flight_time,damage,lock_time,decoy_chance,lock_range,component_damage,loadout_limit" },
         .{ stats.Pilot, "name,tier_a,tier_b,tier_c,skill" },
         .{ game.pilots.FaceRecord, "name,talking,laughing,squadron,dying" },
-        .{ game.create.combat_stats.Static, "targetable,name,class,side,display,landing,cloaking_parts,blind_fire" },
+        .{ game.create.combat_stats.Static, "targetable,name,class,side,display,landing,cloaking_parts,blind_fire,spectral_shields" },
     };
     inline for (expected) |pinned| {
         comptime var names: []const u8 = "";

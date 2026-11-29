@@ -597,6 +597,7 @@ declare extern type ShipTypeRecord with
     landing: Landing?
     cloaking_parts: { string }?
     blind_fire: boolean
+    spectral_shields: boolean
 end
 declare extern type Gun with
     name: string

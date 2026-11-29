@@ -53,7 +53,7 @@ pub const Cockpit = struct {
         }
     };
 
-    /// Loads the cockpit of `ship`, the ship the start fits it for (`main.cockpitShip`), none for a
+    /// Loads the cockpit of `ship`, the ship the start fits it for (`main.fittedShip`), none for a
     /// ship the player can't fly, in place of the one before, as each mission's start makes it
     /// afresh, built as `models` says. A cockpit the game lacks or can't read is left out.
     pub fn load(cockpit: *Cockpit, resources: *const bigfile.Hog, textures: *srtexture.Table, ship: ?main.PlayerShip, models: srofiles.Settings) Allocator.Error!void {

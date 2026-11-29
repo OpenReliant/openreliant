@@ -152,13 +152,17 @@ pub const Offer = struct {
     }
 };
 
-/// Gives each offer the blind fire that its type's record gives it (`create.Stats.blind_fire`),
-/// which the specials line shows.
+/// Gives each offer the blind fire and spectral shields that its type's record gives it
+/// (`create.Stats.specials`), which the specials line shows.
 ///
-/// **Improvement:** the original's specials are fixed. OpenReliant lets mods change blind fire
-/// (`records.ship_types`).
-pub fn fitBlindFire(offered: []Offer, stats: *const create.Stats) void {
-    for (offered) |*offer| offer.record.specials.blind_fire = stats.blind_fire[offer.ship_type];
+/// **Improvement:** the original's specials are fixed. OpenReliant lets mods change blind fire and
+/// spectral shields (`records.ship_types`).
+pub fn fitSpecials(offered: []Offer, stats: *const create.Stats) void {
+    for (offered) |*offer| {
+        const fitted = stats.specials[offer.ship_type];
+        offer.record.specials.blind_fire = fitted.blind_fire;
+        offer.record.specials.spectral_shields = fitted.spectral_shields;
+    }
 }
 
 /// The ship a saved game keeps for the loadout's chosen `ship_type` (`campaign_saved_ship`): a
@@ -1220,7 +1224,7 @@ test installLoadouts {
     try std.testing.expectEqual(null, Missile.havoc.limit());
 }
 
-test fitBlindFire {
+test fitSpecials {
     const gpa = std.testing.allocator;
     const stats = try gpa.create(create.Stats);
     defer gpa.destroy(stats);
@@ -1228,12 +1232,13 @@ test fitBlindFire {
     var buffer: [arc_slot_count]Offer = undefined;
     const offered, _ = offers(0, ship_count, &buffer);
     // The game's own specials, as the original lists them.
-    fitBlindFire(offered, stats);
+    fitSpecials(offered, stats);
     for (offered, ships) |offer, record| try std.testing.expectEqual(record.specials, offer.record.specials);
-    // A record that fits blind fire to the Naginata and takes it off the Predator.
-    stats.blind_fire[@backingInt(gameobj.GameType.naginata)] = true;
-    stats.blind_fire[@backingInt(gameobj.GameType.predator)] = false;
-    fitBlindFire(offered, stats);
+    // Records that fit blind fire to the Naginata, and spectral shields to the Predator in place of
+    // its blind fire.
+    stats.specials[@backingInt(gameobj.GameType.naginata)].blind_fire = true;
+    stats.specials[@backingInt(gameobj.GameType.predator)] = .{ .spectral_shields = true };
+    fitSpecials(offered, stats);
     try std.testing.expect(offered[1].record.specials.blind_fire and offered[1].record.specials.spectral_shields);
-    try std.testing.expect(!offered[0].record.specials.blind_fire);
+    try std.testing.expect(!offered[0].record.specials.blind_fire and offered[0].record.specials.spectral_shields);
 }
