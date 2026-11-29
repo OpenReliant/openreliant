@@ -80,11 +80,13 @@ fn setEscortPoint(call: Call, object: ?Object, offset: ?@Vector(3, f32), orienta
         all.escort_place = null;
         return true;
     };
-    player.escort_point = .of(on.slot());
-    all.escort_place = if (offset == null and orientation == null) null else .{
+    // The orientation is checked before anything changes, so that an error leaves the marker as it was.
+    const place: ?math.Place = if (offset == null and orientation == null) null else .{
         .position = offset orelse @splat(0),
-        .orientation = if (orientation) |turned| math.orthonormalize(turned.matrix()) else math.identity,
+        .orientation = if (orientation) |turned| turned.orthonormal(call) else math.identity,
     };
+    player.escort_point = .of(on.slot());
+    all.escort_place = place;
     return true;
 }
 

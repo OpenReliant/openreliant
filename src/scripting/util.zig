@@ -30,6 +30,16 @@ pub const Orientation = struct {
     pub fn matrix(orientation: Orientation) math.Matrix {
         return math.fromAxes(orientation.right, orientation.down, orientation.forward);
     }
+
+    /// Its matrix with the axes made unit length and at right angles (`math.orthonormalize`).
+    /// Raises an error when the forward and right axes are zero or parallel, since they don't make
+    /// an orientation then.
+    pub fn orthonormal(orientation: Orientation, call: Call) math.Matrix {
+        if (!(math.lengthSquared(math.cross(orientation.forward, orientation.right)) > 0)) {
+            call.raise("expected forward and right axes that aren't zero or parallel", .{});
+        }
+        return math.orthonormalize(orientation.matrix());
+    }
 };
 
 /// What `openreliant.util` holds.
