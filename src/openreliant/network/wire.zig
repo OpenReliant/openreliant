@@ -503,7 +503,7 @@ pub fn unpackFacing(packed_angles: Facing) math.Matrix {
 }
 
 pub fn packAngle(radians: f32) i16 {
-    return @intFromFloat(@round(radians * (32767.0 / std.math.pi)));
+    return roundWithin(i16, radians * (32767.0 / std.math.pi), -32767, 32767);
 }
 
 pub fn unpackAngle(angle: i16) f32 {
@@ -600,11 +600,11 @@ const ShipSpawn = packed struct(u16) {
 /// against 31.0 (`0x004dcae8`). The message scales the turn rates by 4.933803081512451
 /// (`0x004dcae4`) and the velocity by 127.0 over the flight model's top speed (`0x004dc6a0`);
 /// the snapshots carry those two exactly (`Ship.velocity`).
-const input_scale: f32 = 31.0;
+const input_scale = 31;
 
 /// A steering input, held to the message's six bits.
 pub fn quantizeInput(value: f32) i8 {
-    return @intFromFloat(std.math.clamp(@round(value * input_scale), -input_scale, input_scale));
+    return roundWithin(i8, value * input_scale, -input_scale, input_scale);
 }
 
 pub fn dequantizeInput(quantized: i8) f32 {
@@ -613,12 +613,33 @@ pub fn dequantizeInput(quantized: i8) f32 {
 
 /// The lateral input, which `player_controls` leaves at one of three states.
 pub fn quantizeLateral(value: f32) i8 {
-    return @intFromFloat(std.math.clamp(@round(value), -1, 1));
+    return roundWithin(i8, value, -1, 1);
 }
 
 /// A share the original holds from 0 to 1, as the engine power and the intact engines are.
 pub fn quantizeShare(value: f32) u8 {
-    return @intFromFloat(std.math.clamp(@round(value * 255), 0, 255));
+    return roundWithin(u8, value * 255, 0, 255);
+}
+
+/// `value` rounded to the nearest whole number from `low` to `high`, which must span 0. A value
+/// beyond the range gives the nearer end, and one that is not a number gives 0: converting either
+/// to an integer directly is illegal behaviour, so one bad float in the simulation would take
+/// the host down with every pilot on it.
+pub fn roundWithin(comptime Whole: type, value: f32, comptime low: Whole, comptime high: Whole) Whole {
+    comptime std.debug.assert(low <= 0 and high >= 0);
+    if (std.math.isNan(value)) return 0;
+    return @intFromFloat(std.math.clamp(@round(value), low, high));
+}
+
+test roundWithin {
+    try std.testing.expectEqual(3, roundWithin(u8, 2.6, 0, 255));
+    try std.testing.expectEqual(255, roundWithin(u8, 1e9, 0, 255));
+    try std.testing.expectEqual(0, roundWithin(u8, -std.math.inf(f32), 0, 255));
+    try std.testing.expectEqual(-31, roundWithin(i8, -40, -31, 31));
+    try std.testing.expectEqual(0, roundWithin(i8, std.math.nan(f32), -31, 31));
+    try std.testing.expectEqual(0, packAngle(std.math.nan(f32)));
+    try std.testing.expectEqual(32767, packAngle(std.math.inf(f32)));
+    try std.testing.expectEqual(0, quantizeShare(std.math.nan(f32)));
 }
 
 pub fn dequantizeShare(quantized: u8) f32 {

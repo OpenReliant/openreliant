@@ -1044,6 +1044,15 @@ pub fn missionOver(world: gameobj.World) bool {
     return now > viewing.switched + watched;
 }
 
+/// Whether a co-op mission is over because its crew is lost: every joined pilot's ship is out
+/// of action, and the last of them was lost more than `end_watched` ago.
+///
+/// In the original each machine ends its own mission (`mission_frame`, the views without a
+/// watched end): once the camera has left the pilot's own end, the mission is over as soon as
+/// every pilot slot is exploding, ejected or sent off. So the last pilot lost watches the end for
+/// `end_watched`, and a pilot who was already watching the others leaves the moment the last
+/// ship goes. In OpenReliant the host ends the mission for the whole crew at one time, and it
+/// waits the last pilot's `end_watched`, so the pilots who watch see that end play out too.
 fn crewLossComplete(all: *const create.Objects, now: u32) bool {
     var last_loss: ?u32 = null;
     for (all.player_states[0..all.playerSlotCount()]) |state| {

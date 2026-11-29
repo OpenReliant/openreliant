@@ -6,6 +6,7 @@ const display = game.hud.missile_display;
 const missile = game.missiles;
 const lock = game.main.lock;
 const Vector = engine.surrender.math.Vector;
+const wire = @import("wire.zig");
 
 pub const Order = struct {
     aim: Aim,
@@ -199,7 +200,7 @@ pub const Panels = struct {
             .conditions = .{ object.gun_condition, object.armor_speed_factor, object.shield_condition },
             .guns = object.gun_mode,
             .rounds = object.rounds,
-            .charge = if (full > 0) @intFromFloat(std.math.clamp(@round(object.gun_charge / full * 255), 0, 255)) else 255,
+            .charge = if (full > 0) wire.quantizeShare(object.gun_charge / full) else 255,
         };
     }
 
@@ -254,7 +255,7 @@ pub const Status = struct {
 
     /// A device's charge as its share of full, which the pilot's bars read.
     fn chargeShare(charge: game.ship_devices.Charge, device: game.ship_devices.Device) u8 {
-        return @intFromFloat(std.math.clamp(@round(charge.share(device) * 255), 0, 255));
+        return wire.quantizeShare(charge.share(device));
     }
     pub const capacity = @sizeOf(u16) + 4 + 3 + display.max_entries * (2 * @sizeOf(i16)) + 2 + 2 * @sizeOf(i32) + 3 * @sizeOf(f32) + Panels.size;
 

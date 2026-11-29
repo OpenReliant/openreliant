@@ -39,7 +39,7 @@ const paused_roster_interval = std.time.us_per_s;
 // pause_screen_multiplayer (0x0048E62D) shows a drop control past 100 game ticks of round-trip time.
 const slow_round_trip = 100 * std.time.ms_per_s / game.main.ticks_per_second;
 const packets_per_tick = 4;
-const scene_pages_per_tick = 3;
+const scene_pages_per_view = 3;
 const max_identity = 32;
 /// The most connections that may wait to be admitted at once. They wait apart from the pilots'
 /// slots, so a connection that never joins keeps no pilot out.
@@ -1060,7 +1060,9 @@ fn publishRoster(host: *Host) !void {
 /// the view of every second step, 25 a second as the original's steps came, so its upload stays
 /// what it was. Each client flies the steps between two views itself, from its own inputs and
 /// the others' last commands, by the same code (Rocket League GDC 2018). A paused, final or
-/// debrief view is always sent, and so is everything that goes by its own message.
+/// debrief view is always sent. The scenery, the ordnance pages and the scene pages go with the
+/// flight views, since a client shows them as of its last view (`FlightFrame.tick`). The combat
+/// effects and the pilots' commands go out every step.
 fn sendsFlightView(tick: u32) bool {
     return tick % steps_per_flight_view == 0;
 }
@@ -1314,9 +1316,10 @@ fn broadcastProjectiles(host: *Host) !void {
                         .position = record.slot.object.nextPosition(),
                         .angles = wire.packFacing(record.slot.object.root.next_orientation),
                         .flight = .{
-                            .burn = @intFromFloat(@round(std.math.clamp(record.slot.object.throttle, 0, 1) * std.math.maxInt(u6))),
+                            .burn = wire.roundWithin(u6, record.slot.object.throttle * std.math.maxInt(u6), 0, std.math.maxInt(u6)),
                             .jettisoned = record.order == .jettison,
-                            .launched = host.arena.mission.clock.frame_start -| record.started < @import("openreliant").engine.game.gameobj.ticks_per_step,
+                            // Launched since the last pages went out, a view ago.
+                            .launched = host.arena.mission.clock.frame_start -| record.started < game.gameobj.original_ticks_per_step,
                         },
                     } else null,
                     .decoy => if (host.arena.decoys) |*decoys| if (decoys.records[index]) |*record| .{
@@ -1686,11 +1689,15 @@ pub fn pump(host: *Host) !Pumped {
             for (campaign.lines[0..campaign.line_count]) |line| host.sendPlaying(.{ .campaign_line = line }, null);
             campaign.line_count = 0;
         }
-        try host.broadcastScenery();
         try host.broadcastCombat();
         try host.broadcastCommands();
-        if (view.hasOrdnance()) try host.broadcastProjectiles();
-        if (view.mission != null) try host.broadcastScene();
+        // A client shows the scenery, the ordnance and the scene as of its last view, so these
+        // go out with the views.
+        if (sendsFlightView(host.tick)) {
+            try host.broadcastScenery();
+            if (view.hasOrdnance()) try host.broadcastProjectiles();
+            if (view.mission != null) try host.broadcastScene();
+        }
     }
     return .running;
 }
@@ -1746,7 +1753,7 @@ fn broadcastScene(host: *Host) !void {
         }
         previous.* = active or retry_clear;
         sent += 1;
-        if (sent == scene_pages_per_tick) break;
+        if (sent == scene_pages_per_view) break;
     }
 }
 
