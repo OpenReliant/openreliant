@@ -114,7 +114,8 @@ counted in steps could not go below, would add its 20 ms to every input.
 The host steps 50 times a second ([The step](loop.md#the-step)) and takes an input for every
 step. It sends the flight view of every second step, 25 a second (`server.sendsFlightView`), so
 its upload is what it was with the original's step. Each client flies the step between two views
-itself. An input repeats the six steps before it, and the host keeps 64 timed inputs for a pilot:
+itself. The scenery, the ordnance pages and the scene pages go out with the views, since a client
+shows them as of its last view. The combat effects and the pilots' commands go out every step. An input repeats the six steps before it, and the host keeps 64 timed inputs for a pilot:
 the 120 ms and 1.28 seconds that three and 32 of the original's steps covered.
 
 A game a player hosts steps from its drawn frames. Each frame takes every step that is due
@@ -257,6 +258,14 @@ Co-op taunts, missile warnings, kill remarks and friendly-fire warnings follow t
 pilot's binding. The host keeps each warning's state and runs the `radio_say` hook. The receiving
 radio applies the checks and deadlines for each type of line. See [Radio remarks](radio.md#remarks)
 and [Friendly fire](orders.md#friendly-fire).
+
+A co-op mission whose crew is lost ends 600 ticks after the last pilot's loss, for every pilot
+at once (`main.crewLossComplete`). In the original each machine ends its own mission: the last
+pilot lost watches the end for 600 ticks (`0x0049267E`), and a pilot already watching the others
+leaves as soon as every pilot slot is exploding, ejected or sent off (`mission_frame`).
+
+Every float the host rounds into a wire integer goes through `wire.roundWithin`, which gives 0
+for a value that is not a number and the nearer end for one out of range.
 
 In co-op the host records each pilot's mission ending. A friendly-fire recall waits for the
 bound ship's priority order to finish. Replacing the ship or leaving the session cancels a
