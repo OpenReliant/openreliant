@@ -779,7 +779,7 @@ pub const Objects = struct {
     /// player's bay; null until a mission's start makes it.
     camera_marker: ?u16 = null,
     /// OpenReliant's: where the escort point's marker stands in the frame of the player's escort
-    /// point, which a script sets with `world.set_escort_marker`; null stands it on the object
+    /// point, which a script sets with `world.set_escort_point`; null stands it on the object
     /// itself, as the game does. A mission's `SetEscortPoint` for the player's ship and a mission's
     /// start clear it.
     escort_place: ?math.Place = null,

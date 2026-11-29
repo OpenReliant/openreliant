@@ -132,7 +132,7 @@ pub const Marker = struct {
     /// in the four views from the cockpit.
     ///
     /// **Improvement:** a script can stand the marker at a place in the escort point's frame
-    /// (`create.Objects.escort_place`, `world.set_escort_marker`), such as an approach point off a
+    /// (`create.Objects.escort_place`, `world.set_escort_point`), such as an approach point off a
     /// carrier, and the marker then follows the object as it moves and turns.
     pub fn frame(marker: *Marker, gpa: Allocator, scene: *srcore.Scene, all: *const Objects, camera_at: Vector, view: camera.View, ticks: i32) Allocator.Error!void {
         const point = all.slots[all.player].object.escort_point.index() orelse return;

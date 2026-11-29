@@ -1482,10 +1482,10 @@ test "a script puts the escort marker at a place off a ship, and takes it away" 
                 \\        on_mission_start = function()
                 \\            local sabre = world.objects()[2]
                 \\            local back = { right = vector.create(-1, 0, 0), down = vector.create(0, 1, 0), forward = vector.create(0, 0, -2) }
-                \\            assert(world.set_escort_marker(sabre, vector.create(0, -500, 3000), back))
+                \\            assert(world.set_escort_point(sabre, vector.create(0, -500, 3000), back))
                 \\        end,
                 \\        on_update = function()
-                \\            assert(world.set_escort_marker(nil))
+                \\            assert(world.set_escort_point(nil))
                 \\        end,
                 \\    },
                 \\}
