@@ -819,8 +819,9 @@ is left out, and the log says so.
 
 ## Translations
 
-A mod can translate the game's text with plain text files, without a script. The manifest names
-them in its `[Text]` section:
+A mod can translate the game's text with plain text files, without a script
+([Translating the game](translating.md) walks a translator through it). The manifest names them
+in its `[Text]` section:
 
 ```ini
 [Text]

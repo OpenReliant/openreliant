@@ -97,7 +97,11 @@ pub const Files = struct {
                 strings[id - 1] = encoded.text;
                 replaced += 1;
             }
-            log.info("{s}: {s} gives {d} of the game's {t}", .{ file.mod.name, file.name, replaced, kind });
+            log.info("{s}: {s} gives {d} of {s}", .{ file.mod.name, file.name, replaced, switch (kind) {
+                .strings => "the game's strings",
+                .itac => "the ITAC's strings",
+                .subtitles => "the speech lines",
+            } });
         }
     }
 
