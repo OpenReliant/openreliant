@@ -785,6 +785,9 @@ pub fn drive(client: *Client, io: Io, controls: Controls, leave_after: ?u32) !vo
             .chat_line => |line| std.debug.print("chat {t} {d} {s}\n", .{ line.scope, line.sender, line.text.slice() }),
             .lobby => {
                 if (client.roster.briefing) try client.finishBriefing(null);
+                // The pilot is ready at once in a co-op lobby, as it finishes the briefing at once.
+                if (!client.roster.briefing and client.roster.mission != null and !client.roster.ready.isSet(client.joined.?.slot))
+                    client.setLobbyReady(true);
                 if (client.roster.lobby != null and client.roster.teams) std.debug.print("arena setup {d}\n", .{client.roster.arena_floor});
             },
             .tag_bomb_notice => |notice| std.debug.print("notice {s} {d} {d}\n", .{ @tagName(notice.event.kind), notice.event.pilot.slot, notice.event.other.slot }),
