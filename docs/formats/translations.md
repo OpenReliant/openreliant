@@ -20,6 +20,9 @@ modules hold them as UTF-16, so OpenReliant picks the page from the letters they
 lacks gives 1250, and anything else 1252. In the Slovak translation those letters are `č`, `ľ`,
 `ĺ`, `ň`, `ŕ` and `Ť`.
 
+A mod's text files can raise the page: text with Polish letters on an English game gives 1250
+([Text files](textfile.md#in-a-mod)).
+
 The game's bitmap fonts have only page 1252's letters, and neither translation changes them. With
 outline fonts the letters come from the built-in fonts ([Fonts](fnt.md#outline-fonts)). The
 bitmap fonts draw a byte as the letter page 1252 has there, as the original does: `è` for `č`.
