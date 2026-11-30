@@ -418,7 +418,7 @@ your pilots can reach. Allow incoming UDP on `Port` and use the same port if you
 | `LanDiscovery` | `1` | Show the server in the LAN lists of players on the local network, which find servers with a `Port` from 27020 to 27027. The server answers the lists on its `Port`. Listen on `0.0.0.0` or `::` for this: a server bound to a single address may not receive the lists' broadcast queries. Only players on the same machine see a server that listens on `127.0.0.1`. Set to `0` to stay out of LAN lists |
 | `CheckUpdates` | `1` | Check for a newer OpenReliant release at startup and every six hours. Set to `0` to disable |
 | `Players` | `8` for arenas, `2` for co-op | How many pilots can join. Choose 2 to 8 for an arena or 2 to 4 for co-op |
-| `MinPlayers` | `2` for arenas, `Players` for co-op | How many admitted pilots are needed to begin the countdown. Choose at least 2 and at most `Players` |
+| `MinPlayers` | `2` for arenas, `Players` for co-op | How many admitted pilots are needed to begin the countdown. In co-op, they must all have clicked Ready too. Choose at least 2 and at most `Players` |
 | `StartDelaySeconds` | `30` for stock deathmatch, `0` otherwise | Time to wait once enough pilots have joined. Each new admission restarts the countdown, even when the lobby fills. Dropping below the minimum clears it |
 | `RoundSeconds` | Unset | Optional duration of a round in seconds. Leave it unset for the arena's own ending rules |
 | `RoundTicks` | Unset | Set a positive limit in simulation steps for scripted tests. The host steps 50 times a second, so 50 is a second. Set either this or `RoundSeconds` |

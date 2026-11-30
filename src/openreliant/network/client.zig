@@ -237,7 +237,7 @@ pub fn sendChat(client: *Client, request: wire.ChatRequest) void {
 
 pub fn setLobbyReady(client: *Client, ready: bool) void {
     const pilot = client.joined orelse return;
-    if (pilot.slot == 0 or client.leaving or client.latest != null or client.roster.mission == null or client.roster.briefing) return;
+    if ((pilot.slot == 0 and !client.roster.dedicated) or client.leaving or client.latest != null or client.roster.mission == null or client.roster.briefing) return;
     net.send(client.conn, .{ .lobby_ready = ready }) catch return;
 }
 

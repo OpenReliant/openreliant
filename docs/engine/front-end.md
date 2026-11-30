@@ -94,8 +94,10 @@ The host can select **Start Game** once at least two pilots are present and all 
 The co-op host can select a guest in the roster and remove them from the lobby.
 Joining a deathmatch in progress takes the pilot straight to flight. **Back** or Escape
 leaves the lobby for the browser. **Main Menu** leaves the lobby for the main menu.
-The dedicated server uses the same simulation and admission checks and starts on its existing
-two-pilot threshold.
+The dedicated server uses the same simulation and admission checks. It has no host, so in its
+co-op lobby every pilot clicks **Ready**, the first to join too. Its countdown
+(`StartDelaySeconds`) starts once at least `MinPlayers` pilots are present and all of them are
+ready, and stops when one of them clicks again ([Configuration](../guide/configuration.md)).
 
 **Improvement:** the host's lobby has a **HOST SETUP** button where the port is shown
 otherwise, which opens a dialog in the style of the game type's (`lobby.drawSetup`). Its two

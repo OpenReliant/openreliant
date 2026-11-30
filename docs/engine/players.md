@@ -193,7 +193,8 @@ admitted pilots, such as how many one origin may fly, are part of
 
 **Improvement:** the host relays lobby and flight chat for admitted pilots. Requests carry text
 and a destination. The host takes the sender's callsign from the admission, reserves SYSTEM,
-and uses the pilot's slot as a fallback if the callsign is blank or already in use. A direct
+and uses the pilot's slot as a fallback if the callsign is blank or already in use. A dedicated
+host relays lobby chat while it waits for pilots, before its first round or mission. A direct
 message goes to the sender and the selected admission. If that pilot leaves, a later occupant
 of the slot cannot receive the message.
 

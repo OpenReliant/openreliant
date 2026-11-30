@@ -291,7 +291,7 @@ fn sendPlaying(host: *const Host, message: wire.Message, except: ?u8) void {
 const ChatRoute = union(enum) { broadcast, private: net.Connection };
 
 fn chatRoute(host: *Host, slot: u8, peer: *Peer, to: @FieldType(wire.ChatRequest, "to"), time: i64) ?ChatRoute {
-    const in_lobby = host.start == .lobby or host.debrief != null;
+    const in_lobby = host.start == .lobby or host.waitingRoom() or host.debrief != null;
     if ((to == .lobby) != in_lobby or (!in_lobby and host.tick == 0)) return null;
     if (!peer.chat_budget.take(time, ChatBudget.pilot)) return null;
     const route: ChatRoute = switch (to) {
@@ -417,8 +417,18 @@ fn localInLobby(host: *const Host) bool {
 pub fn canLaunch(host: *const Host) bool {
     if (host.campaign_briefing or !host.localInLobby()) return false;
     if (host.start.lobby.mission == null) return true;
-    if (host.playingCount() < pilots_to_start) return false;
-    for (host.peers[1..]) |entry| {
+    return host.playingCount() >= pilots_to_start and host.crewReady(1);
+}
+
+/// Whether a dedicated host is still waiting for pilots, before its first round or mission.
+/// Its pilots are in the lobby, though `start` stays `automatic`.
+fn waitingRoom(host: *const Host) bool {
+    return host.start == .automatic and host.tick == 0 and !host.campaign_briefing and host.debrief == null;
+}
+
+/// Whether every admitted pilot from slot `first` on has clicked Ready.
+fn crewReady(host: *const Host, first: usize) bool {
+    for (host.peers[first..]) |entry| {
         const peer = entry orelse continue;
         if (peer.state == .playing and !peer.lobby_ready) return false;
     }
@@ -426,7 +436,9 @@ pub fn canLaunch(host: *const Host) bool {
 }
 
 fn markLobbyReady(host: *Host, slot: u8, peer: *Peer, ready: bool) void {
-    if (host.start != .lobby or host.start.lobby.mission == null or host.campaign_briefing or slot == 0) return;
+    const hosted = host.start == .lobby and host.start.lobby.mission != null and slot != 0;
+    const dedicated = host.waitingRoom() and host.campaign_start != null;
+    if (!hosted and !dedicated) return;
     if (peer.lobby_ready == ready) return;
     peer.lobby_ready = ready;
     host.roster_dirty = true;
@@ -1045,7 +1057,9 @@ fn publishRoster(host: *Host) !void {
         const pilot = participant orelse continue;
         if (peer.state != .playing) continue;
         listed.* = .{ .generation = pilot.participant.generation, .name = peer.call_sign orelse .{}, .team = pilot.team };
-        if (roster.mission != null and !roster.briefing and (slot == 0 or peer.lobby_ready)) roster.ready.set(slot);
+        // A player host's own pilot in slot zero is always ready. On a dedicated host, slot zero
+        // is a guest like the others.
+        if (roster.mission != null and !roster.briefing and ((slot == 0 and host.lan_only) or peer.lobby_ready)) roster.ready.set(slot);
     }
     var buffer: [wire.capacity]u8 = undefined;
     const bytes = try (wire.Message{ .roster = roster }).encode(&buffer);
@@ -1598,6 +1612,11 @@ pub fn pump(host: *Host) !Pumped {
             return .running;
         },
         .automatic => if (host.tick == 0) {
+            // A co-op mission waits for every pilot to be ready before its countdown starts.
+            if (host.campaign_start != null and !host.crewReady(0)) {
+                host.launch_wait.reset();
+                return .running;
+            }
             if (!host.launch_wait.ready(host.playingCount(), time)) return .running;
             if (host.campaign_start) |pending| {
                 host.beginBriefing(pending.number, pending.directory);
@@ -1844,6 +1863,26 @@ test "only an admitted local pilot can launch a player-hosted match" {
     host.peers[0].?.state = .playing;
     host.launch();
     try std.testing.expect(host.start == .launched);
+}
+
+test "a dedicated host's waiting room takes lobby chat and readiness from every slot" {
+    var host: Host = .{ .io = std.testing.io, .arena = undefined, .campaign_start = .{ .number = 1, .directory = .cwd() } };
+    host.peers[0] = .{ .conn = 1, .expires = timeout, .state = .playing, .call_sign = wire.lobbyName("Rook") };
+    host.peers[1] = .{ .conn = 2, .expires = timeout, .state = .playing, .call_sign = wire.lobbyName("Falcon") };
+    const first = &host.peers[0].?;
+    try std.testing.expect(host.chatRoute(0, first, .lobby, 0).? == .broadcast);
+    try std.testing.expectEqual(null, host.chatRoute(0, first, .flight, 0));
+    // Slot zero is a guest on a dedicated host, so its Ready counts.
+    host.markLobbyReady(0, first, true);
+    try std.testing.expect(first.lobby_ready);
+    try std.testing.expect(!host.crewReady(0));
+    host.markLobbyReady(1, &host.peers[1].?, true);
+    try std.testing.expect(host.crewReady(0));
+    // Once the briefing opens, the lobby is over.
+    host.campaign_briefing = true;
+    host.markLobbyReady(0, first, false);
+    try std.testing.expect(first.lobby_ready);
+    try std.testing.expectEqual(null, host.chatRoute(0, first, .lobby, 3 * std.time.us_per_s));
 }
 
 test "chat display names cannot take a name already on the host roster" {
