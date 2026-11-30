@@ -285,7 +285,9 @@ In a multiplayer mission it also skips a pair of a pilot's ship, in slots 0 to 7
 the comms relay, whichever of the two is scanning (`0x00492269`, `0x00492296`). `create_object`
 marks those two types at `GameObject + 0x624` (`0x00467854`, `0x004678A1`): the pilots fly into
 them, so neither steers round the other. The collision sweep skips the same pairs
-([The game loop](loop.md)), so a pilot flies through them.
+([The game loop](loop.md)), so a pilot flies through them. As it marks them, `create_object` also sets their
+invulnerability to 4 (`GameObject + 0xB95`, `0x00467862`, `0x004678AF`), so no shot, missile or
+blast harms a beacon or the relay.
 
 `ai_collision_course` first asks that the two be within reach of each other over the steps, at
 their cruise speeds, with both radii and the margin. Against a target without components, the
