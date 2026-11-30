@@ -7,8 +7,7 @@ OpenReliant's own: the game keeps its text in two modules of strings, `LANGUAGE.
 
 `sltool text export <game dir> <dir>` writes three of them from an installed game
 ([`sltool/text.zig`](../../src/tools/sltool/text.zig)), and a mod gives them back translated
-([Translations](../guide/modding.md#translations)). The display doesn't show the text of speech
-lines yet ([#1587](https://github.com/OpenReliant/openreliant/issues/1587)).
+([Translations](../guide/modding.md#translations)).
 
 ## The format
 
@@ -71,5 +70,10 @@ The page the strings are in is the one the module's own text needs
 module's strings are converted to that page from their UTF-16 (`Language.loadIn`), and so is
 each file's text. A letter the page lacks becomes a question mark, and the log says how many a
 text lost.
+
+The `Subtitles` files become one table of the lines' text by name (`Files.subtitles`,
+`text_files.subtitles`), in the game's page, which the radio reads as a line starts
+([The subtitle](../engine/hud.md#the-subtitle)). In a text, `|` parts the pieces that show one
+after the other.
 
 **Improvement:** the original takes its text from the two modules alone.

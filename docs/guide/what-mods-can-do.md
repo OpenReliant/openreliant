@@ -46,6 +46,7 @@ the mods screen ([The mods screen](modding.md#the-mods-screen)).
 | Build models from OBJ or glTF files, and export the game's models as glTF | [Models](modding.md#models) | [`teapot`](../../examples/mods/teapot), [`bananas`](../../examples/mods/bananas) |
 | Change the stats of every ship, gun, missile and pilot, and the game's text | [The records](scripting.md#the-records) | [`balance`](../../examples/mods/balance), [`trent`](../../examples/mods/trent) |
 | Translate the game's text with plain text files, without a script | [Translations](modding.md#translations) | |
+| Show subtitles for what is said on the radio, from a plain text file | [Subtitles](modding.md#subtitles) | |
 
 ## Missions and game modes
 
