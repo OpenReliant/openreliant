@@ -1800,15 +1800,12 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             }
             display.drawing = .{};
         }
-        if (changed_world or network_frame != null) {
-            const mission_nebula = if (network_frame != null) network_pilot.flight.?.environment.requested else environment.requested;
-            const changed_nebula = sky.nebula != mission_nebula;
-            if (changed_nebula) sky.select(&textures, mission_nebula, &space.lights) catch |err| {
+        // A network flight asks for its own nebula and backdrop through its cues, as the game
+        // frames do (`FlightFrame.askSky`). Back from one, the sky shows the game's nebula again.
+        if (changed_world and network_frame == null and sky.nebula != environment.requested) {
+            sky.select(&textures, environment.requested, &space.lights) catch |err| {
                 std.log.warn("could not select the mission's nebula: {s}", .{@errorName(err)});
             };
-            if (network_frame) |flight| {
-                if (changed_world or changed_nebula) space.place(sky, flight.objects, flight.objects.count);
-            }
         }
         display.multiplayer = network_frame != null;
         display.standings_first = if (display.multiplayer) network_pilot.standings_first else null;
@@ -1907,6 +1904,8 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             game_thread.unlock();
         }
         _ = frame_arena.reset(.retain_capacity);
+        // What a flight's frame is drawn with, single player's and a network game's alike (`drawShot`).
+        const stage = .{ .context = &context, .cockpit = &cockpit, .backing = backing, .display = &display, .target = gpu.interface(), .size = size, .gpa = arena, .frame = frame_arena.allocator(), .scene = &scene, .driver = driver.interface() };
         if (flow.in_front_end) {
             // The screen a transition's movie or a mission's end has just led to entered before
             // its first frame is drawn, as each of the game's screens enters before its loop.
@@ -1919,7 +1918,6 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 viewing.seen_from = place;
                 // The cockpit hangs from the camera as it does in a mission's frame, placed
                 // where the camera frame put it, and the ship sat in is not drawn.
-                if (cockpit.shown) |*pit| if (online.camera.cockpit_place) |placed| game.main.cockpit.place(&pit.model, place, placed);
                 // Drawing takes up what the flight asked of it, as it does of the game frames.
                 // The flight's missiles keep their own trails (`projectiles`).
                 online.cues.takeUp(.{ .objects = flight.objects, .atmospheres = &atmospheres, .escort_marker = escort_marker, .sky = sky, .space = space, .textures = &textures, .cockpit = if (cockpit.shown) |*pit| &pit.model else null });
@@ -1928,17 +1926,9 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                     const music = if (network_pilot.client) |*client| client.music.take() else &.{};
                     online.playAudio(place, music, clock.game_ticks, network_voices_paused);
                 }
-                context.camera = .{ .position = place.position, .orientation = place.orientation };
                 const projection_camera: camera.Camera = .{ .bars = if (online.director) |director| director.bars else 0 };
-                context.projection = projection_camera.projection(viewing.view, size[0], size[1], field_of_view);
-                display.device = gpu.interface();
-                display.screen = size;
-                display.sight = .{ .place = place, .projection = context.projection };
-                display.cockpit_mode = viewing.cockpit_mode;
                 const projectiles = if (online.projectiles) |*visuals| visuals else null;
-                // The radar's backing stands on the radar, hidden with it and under the pause menu.
-                backing.place(context.projection, place, display.ui_scale.of(size), display.placements.get(.radar));
-                try game.main.drawFrame(arena, frame_arena.allocator(), &scene, &context, .of(flight, .{
+                try drawShot(stage, .{ .drawn = flight, .place = place, .cockpit_place = online.camera.cockpit_place, .projection = projection_camera.projection(viewing.view, size[0], size[1], field_of_view), .own = .{
                     .space = space,
                     .sky = sky,
                     .camera = place.position,
@@ -1964,7 +1954,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                     .countermeasures = if (projectiles) |visuals| &visuals.decoys else null,
                     .lock_rings = lock_rings,
                     .pickup_rings = &pickup_rings,
-                }), driver.interface());
+                } });
                 online.camera.cut = false;
             } else {
                 scene.clear();
@@ -1975,41 +1965,38 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             // The game takes where this frame is drawn from as input, for the effects that depend
             // on the camera, as it next runs (`camera.Viewing.seen_from`, `Handed`).
             handed.seen_from = view.place;
-            context.camera = .{ .position = view.place.position, .orientation = view.place.orientation };
-            context.projection = view.projection(drawn.player.viewing.view, size[0], size[1], field_of_view);
-            // The cockpit's model hangs from the camera, and the radar's backing stands on the radar.
-            if (cockpit.shown) |*shown| if (view.cockpit_place) |placed| game.main.cockpit.place(&shown.model, view.place, placed);
-            backing.place(context.projection, view.place, display.ui_scale.of(size), display.placements.get(.radar));
-            display.device = gpu.interface();
-            display.screen = size;
-            display.sight = .{ .place = view.place, .projection = context.projection };
-            display.cockpit_mode = drawn.player.viewing.cockpit_mode;
-            try game.main.drawFrame(arena, frame_arena.allocator(), &scene, &context, .of(&drawn, .{
-                .space = space,
-                .sky = sky,
-                .camera = view.place.position,
-                .random = &drawn_random,
-                .cut = view.cut,
-                .overlay = display.overlay(),
-                .cockpit = if (cockpit.shown) |*shown| &shown.model else null,
-                // The paused frame hides the radar's backing, whose radar the menu stands in place of,
-                // as does a mod's display that stands in for the radar.
-                .backing = if (drawn.clock.paused or display.placements.get(.radar).hidden) null else backing,
-                .kills_shown = devices.active(.display_kills, false),
-                .ahead = game.objects.pastTick(&drawn.clock, smooth_motion),
-                .pickup_rings = if (drawn_world.damage_rules == .arena) &pickup_rings else null,
-                .trails = &trails,
-                .lock_rings = lock_rings,
-                .chase = chase_objects,
-                .display = &display.drawing,
-                .shields = &shields,
-                .rays_drawing = &rays_drawing,
-                .tractors_drawing = &tractors_drawing,
-                .rippers_drawing = &rippers_drawing,
-                .atmospheres = &atmospheres,
-                .escort_marker = escort_marker,
-                .interference = &display.drawing.interference,
-            }), driver.interface());
+            try drawShot(stage, .{
+                .drawn = &drawn,
+                .place = view.place,
+                .cockpit_place = view.cockpit_place,
+                .projection = view.projection(drawn.player.viewing.view, size[0], size[1], field_of_view),
+                .own = .{
+                    .space = space,
+                    .sky = sky,
+                    .camera = view.place.position,
+                    .random = &drawn_random,
+                    .cut = view.cut,
+                    .overlay = display.overlay(),
+                    .cockpit = if (cockpit.shown) |*shown| &shown.model else null,
+                    // The paused frame hides the radar's backing, whose radar the menu stands in place of,
+                    // as does a mod's display that stands in for the radar.
+                    .backing = if (drawn.clock.paused or display.placements.get(.radar).hidden) null else backing,
+                    .kills_shown = devices.active(.display_kills, false),
+                    .ahead = game.objects.pastTick(&drawn.clock, smooth_motion),
+                    .pickup_rings = if (drawn_world.damage_rules == .arena) &pickup_rings else null,
+                    .trails = &trails,
+                    .lock_rings = lock_rings,
+                    .chase = chase_objects,
+                    .display = &display.drawing,
+                    .shields = &shields,
+                    .rays_drawing = &rays_drawing,
+                    .tractors_drawing = &tractors_drawing,
+                    .rippers_drawing = &rippers_drawing,
+                    .atmospheres = &atmospheres,
+                    .escort_marker = escort_marker,
+                    .interference = &display.drawing.interference,
+                },
+            });
             // `mission_frame` ends with the 0 key, which saves the frame just drawn.
             if (!drawn.clock.paused and game.main.screenshotAsked(&devices.keyboard)) presenter.saveScreenshot(gpa, &screenshots);
             view.cut = false;
@@ -2069,6 +2056,35 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         }
         if (pacing.rate(window)) |rate| pacer.wait(rate);
     }
+}
+
+/// One drawn frame of a flight, single player's or a network game's: the copy it draws, where it
+/// is seen from, where the camera's frame put the cockpit, how it is projected, and what the
+/// caller adds to the copy (`game.main.Frame.Own`).
+const Shot = struct {
+    drawn: *game.main.Drawn,
+    place: camera.Place,
+    cockpit_place: ?camera.Cockpit.Placed,
+    projection: srapi.Projection,
+    own: game.main.Frame.Own,
+};
+
+/// Draws a flight's frame on `stage`, what the main loop draws with. The camera and the
+/// projection are the shot's, the cockpit's model hangs from the camera and the radar's backing
+/// stands on the radar, the display is told where it is seen from, and the frame draws the copy
+/// (`game.main.drawFrame`). Single player's loop and a network flight both draw through here.
+fn drawShot(stage: anytype, shot: Shot) !void {
+    const context = stage.context;
+    const display = stage.display;
+    context.camera = .{ .position = shot.place.position, .orientation = shot.place.orientation };
+    context.projection = shot.projection;
+    if (stage.cockpit.shown) |*shown| if (shot.cockpit_place) |placed| game.main.cockpit.place(&shown.model, shot.place, placed);
+    stage.backing.place(context.projection, shot.place, display.ui_scale.of(stage.size), display.placements.get(.radar));
+    display.device = stage.target;
+    display.screen = stage.size;
+    display.sight = .{ .place = shot.place, .projection = context.projection };
+    display.cockpit_mode = shot.drawn.player.viewing.cockpit_mode;
+    try game.main.drawFrame(stage.gpa, stage.frame, stage.scene, context, .of(shot.drawn, shot.own), stage.driver);
 }
 
 /// The ship type `--ship` names: by its number, one the game has a model for or a mod adds; or

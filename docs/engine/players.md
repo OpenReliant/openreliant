@@ -80,6 +80,12 @@ controller's motors. The view follows the pilot's ship or the pilot a spectator 
 pilot's end, the frame is seen from there (`Drawing.taken`). The frame's sound is
 `hog_snd.Hearing.frame` for both.
 
+The main loop draws either kind of flight through one function (`drawShot` in
+`openreliant/main.zig`): the camera and the projection, the cockpit hung from the camera, the
+radar's backing, where the display is seen from, then the frame. A network flight asks drawing for
+its nebula and its backdrop through its cues, on its first frame and when the host's mission asks
+for another nebula (`FlightFrame.askSky`), as single player's game frames ask.
+
 ## Flight commands and targets
 
 **Improvement:** `input.sampleFlight` resolves local bindings, axis inversion, view-dependent
