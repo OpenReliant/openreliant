@@ -134,6 +134,8 @@ shows: ?*const game.gameobj.World = null,
 cues: game.main.cues.Cues,
 /// The Dark Reign's own pictures, in its arena.
 extras: ?game.create.extra.Images = null,
+/// The nebula the flight last asked drawing for (`askSky`); none before its first frame.
+sky_asked: ?u32 = null,
 engine_ship: ?game.gameobj.ObjectRef = null,
 lock_tone: game.main.lock.Tone = .{},
 projectiles: ?Projectiles = null,
@@ -800,6 +802,18 @@ const world_left_out = [_]game.gameobj.World.Field{
     .effects_random,
 };
 
+/// Asks drawing for the flight's nebula, and to place the backdrop for its ships, on its first
+/// frame and whenever the host's mission asks for another nebula. Single player's game frames ask
+/// the same way (`environfx.Environment.update`, `executor`'s `UpdateEnvironmentFXState`), and
+/// drawing takes both up as its next frame begins (`main.cues.Cues.takeUp`).
+fn askSky(frame: *FlightFrame) void {
+    const asked = frame.environment.requested;
+    if (frame.sky_asked) |last| if (last == asked) return;
+    frame.sky_asked = asked;
+    frame.cues.add(.{ .nebula_asked = asked });
+    frame.cues.add(.{ .backdrop_placed = frame.drawn.objects.count });
+}
+
 /// Lets the force feedback play on the pilot's controller, and starts or stops the afterburner's
 /// effect with the pilot's ship, as its orders do in single player (`objectOrders`). The frame's
 /// pushes and the motors are single player's own steps (`main.presentation.effects`,
@@ -947,6 +961,7 @@ fn presentDarkReign(frame: *FlightFrame, scene: game.gameobj.World, view: wire.D
 pub fn present(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: wire.Admission, local: *game.create.Objects, types: game.create.Types, now: i64) !void {
     if (frame.tick == null or snapshot.tick != frame.tick.?)
         try frame.apply(snapshot, admission, local, types);
+    frame.askSky();
     const clock = &frame.drawn.clock;
     if (!frame.running) {
         // The clock starts at the host's, so the snapshots and the host's shots share its ticks.
@@ -2127,4 +2142,24 @@ test "a client follows a damaged ship's smoke from the armour and shields the ho
     const all = frame.drawn.objects;
     try std.testing.expectEqual(.burning, all.slots[0].object.smoke_level);
     try std.testing.expectEqual(.none, all.slots[1].object.smoke_level);
+}
+
+test "a flight asks drawing for its nebula and backdrop once, and again for another nebula" {
+    const gpa = std.testing.allocator;
+    var random: engine.random.Random = .{};
+    const local = try game.create.Objects.create(gpa, &random);
+    defer local.destroy();
+    const tables = game.create.testing.tables();
+    const frame = try create(gpa, local, &tables);
+    defer frame.destroy();
+    // A new flight starts drawing as a mission's start does.
+    try std.testing.expect(frame.cues.list.items[0] == .mission_started);
+    frame.askSky();
+    frame.askSky();
+    try std.testing.expectEqual(3, frame.cues.list.items.len);
+    try std.testing.expectEqual(frame.environment.requested, frame.cues.list.items[1].nebula_asked);
+    try std.testing.expectEqual(frame.drawn.objects.count, frame.cues.list.items[2].backdrop_placed);
+    frame.environment.requested += 1;
+    frame.askSky();
+    try std.testing.expectEqual(5, frame.cues.list.items.len);
 }
