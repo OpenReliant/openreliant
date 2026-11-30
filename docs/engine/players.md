@@ -80,11 +80,21 @@ controller's motors. The view follows the pilot's ship or the pilot a spectator 
 pilot's end, the frame is seen from there (`Drawing.taken`). The frame's sound is
 `hog_snd.Hearing.frame` for both.
 
-The main loop draws either kind of flight through one function (`drawShot` in
-`openreliant/main.zig`): the camera and the projection, the cockpit hung from the camera, the
-radar's backing, where the display is seen from, then the frame. A network flight asks drawing for
-its nebula and its backdrop through its cues, on its first frame and when the host's mission asks
-for another nebula (`FlightFrame.askSky`), as single player's game frames ask.
+The main loop shows either kind of flight through one interface, `Flight` in
+`openreliant/flight.zig`, with a single-player kind and a network kind. Each frame the loop makes
+the same calls on whichever is flying: `takeUp` (drawing takes up what the flight's game frames
+asked of it), `view` (the camera, the sound and the controller's motors), `seenFrom` (where the
+frame is seen from goes back to the game) and `shot` (what the frame draws with). Single player's
+flight keeps its state in `Flight.Single`: the copy drawing takes of the game, its camera, its
+cues, its trails and the display's state.
+
+`Stage` in `openreliant/stage.zig` is what any flight is drawn with: the scene, the display, the
+cockpit's model, the sky, the atmospheres and the rest that drawing keeps and no flight owns.
+`Stage.draw` sets up the camera and the projection, hangs the cockpit from the camera, stands the
+radar's backing on the radar and draws the frame. The display's own driver is
+`openreliant/display.zig`. A network flight asks drawing for its nebula and its backdrop through
+its cues, on its first frame and when the host's mission asks for another nebula
+(`FlightFrame.askSky`), as single player's game frames ask.
 
 ## Flight commands and targets
 

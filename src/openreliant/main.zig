@@ -59,6 +59,9 @@ const RoomsEnd = @import("rooms.zig").End;
 pub const test_keys = @import("test_keys.zig");
 pub const updates = @import("updates.zig");
 pub const ScriptConsole = @import("console.zig").Driver;
+const Display = @import("display.zig").Display;
+const Stage = @import("stage.zig").Stage;
+const Flight = @import("flight.zig").Flight;
 pub const ScriptFrames = @import("script_frames.zig").ScriptFrames;
 pub const GameScripts = @import("game_scripts.zig").GameScripts;
 const version = @import("version");
@@ -733,7 +736,11 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     // The camera. The game keeps the options' cockpit setting with the view, which starts in the
     // cockpit mode the setting picks, as a mission's start does. Until a frame is drawn, the game
     // sees from where the camera starts.
-    var view: camera.Camera = .{};
+    // Single player's flight, as drawing keeps it (`Flight.Single`), each part made below where
+    // the game sets it up.
+    const single = try arena.create(Flight.Single);
+    single.camera = .{};
+    const view = &single.camera;
     player.viewing.cockpit_setting = options.cockpit orelse device_settings.view;
     player.viewing.cockpit_mode = player.viewing.cockpit_setting.mode();
     player.viewing.seen_from = view.place;
@@ -774,12 +781,14 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     defer shockwaves.deinit(gpa);
     var pickup_rings: game.deathmatch.pickup_rings.Rings = .{ .textures = &textures };
     defer pickup_rings.deinit();
-    var trails: game.missiles.trail.Trails = .init(gpa, try .load(&textures));
+    single.trails = .init(gpa, try .load(&textures));
+    const trails = &single.trails;
     defer trails.deinit();
     // The rays, the tractors and the Rippers' beams, and what drawing keeps of each.
     var rays: game.erayfx.Rays = try .init(gpa, &textures);
     defer rays.deinit();
-    var rays_drawing: game.erayfx.Drawing = .{ .gpa = gpa };
+    single.rays_drawing = .{ .gpa = gpa };
+    const rays_drawing = &single.rays_drawing;
     defer rays_drawing.deinit();
     var tractors: game.tractor.Tractors = try .init(gpa, &textures);
     defer tractors.deinit();
@@ -788,7 +797,8 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     defer tractors_drawing.deinit();
     var rippers: game.airipper.Rippers = try .init(gpa, &textures);
     defer rippers.deinit();
-    var rippers_drawing: game.airipper.Drawing = .{ .gpa = gpa };
+    single.rippers_drawing = .{ .gpa = gpa };
+    const rippers_drawing = &single.rippers_drawing;
     defer rippers_drawing.deinit();
     var jump_effects: game.jump.effect.Effects = undefined;
     try jump_effects.init(gpa, &textures);
@@ -830,17 +840,21 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     var force_feedback: engine.input.force.Forces = .{ .library = &forces_library, .settings = options.forces };
     // The copy of the game each drawn frame draws: the objects, placed for smooth motion, and the
     // game's records drawing reads.
-    var drawn: game.main.Drawn = try .init(gpa);
+    single.drawn = try .init(gpa);
+    const drawn = &single.drawn;
     defer drawn.deinit();
     // What drawing hands the game, which the game takes up before it next runs.
-    var handed: game.main.Handed = .{ .camera = &view };
+    single.handed = .{ .camera = view };
+    const handed = &single.handed;
     // The display's state that the game keeps (`hud.cpp`'s globals), which drawing reads a copy of.
-    var game_display: game.hud.State = .{};
+    single.display = .{};
+    const game_display = &single.display;
     // What the game frames ask of drawing, which each drawn frame takes up.
-    var cues: game.main.cues.Cues = .{ .gpa = gpa };
+    single.cues = .{ .gpa = gpa };
+    const cues = &single.cues;
     defer cues.deinit();
     // What the objects run in.
-    var world: game.gameobj.World = .from(.{ .forces = &force_feedback, .objects = objects, .player = player, .clock = clock, .shake = &kept.shake, .random = rand, .effects_random = &effects_random, .difficulty = options.difficulty orelse .medium, .hangar_beacons = options.hangar_beacons, .touchdown = options.touchdown, .arrival_sound = options.arrival_sound, .light_maps = details.light_maps, .sounds = &sound_commands, .explosions = &explosions, .particles = &particles, .smoke = &smoke, .gun_particles = &gun_particles, .shockwaves = &shockwaves, .cues = &cues, .countermeasures = &countermeasures, .sparks = &sparks, .capital_shields = &capital_shields, .rays = &rays, .tractors = &tractors, .rippers = &rippers, .jump_effects = &jump_effects, .extras = &extra_images, .flash = &flash, .spawn = game.gameobj.World.Spawn{ .tables = tables, .types = types.types() }, .environment = &environment, .radio = &radio, .gates = &gates, .ion_cannons = &ion_cannons }, &.{
+    var world: game.gameobj.World = .from(.{ .forces = &force_feedback, .objects = objects, .player = player, .clock = clock, .shake = &kept.shake, .random = rand, .effects_random = &effects_random, .difficulty = options.difficulty orelse .medium, .hangar_beacons = options.hangar_beacons, .touchdown = options.touchdown, .arrival_sound = options.arrival_sound, .light_maps = details.light_maps, .sounds = &sound_commands, .explosions = &explosions, .particles = &particles, .smoke = &smoke, .gun_particles = &gun_particles, .shockwaves = &shockwaves, .cues = cues, .countermeasures = &countermeasures, .sparks = &sparks, .capital_shields = &capital_shields, .rays = &rays, .tractors = &tractors, .rippers = &rippers, .jump_effects = &jump_effects, .extras = &extra_images, .flash = &flash, .spawn = game.gameobj.World.Spawn{ .tables = tables, .types = types.types() }, .environment = &environment, .radio = &radio, .gates = &gates, .ion_cannons = &ion_cannons }, &.{
         // A single-player game keeps the campaign's rules and simulates everything itself.
         .damage_rules,     .presentation_only, .arena_options,    .spin_outs,
         // What a host sends its pilots, which nobody listens for here.
@@ -865,9 +879,9 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         .device = undefined,
         .screen = .{ 0, 0 },
         .ui_scale = options.ui_scale,
-        .drawn = &drawn,
-        .handed = &handed,
-        .view = &view,
+        .drawn = drawn,
+        .handed = handed,
+        .view = view,
         .film = .init(gpa),
         .random = &drawn_random,
         .strings = &strings,
@@ -883,7 +897,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     defer display.resources.deinit(gpa);
     defer display.film.deinit();
     own.ui_scale = &display.ui_scale;
-    world.display = &game_display;
+    world.display = game_display;
     // A switch of view picks the subtarget's parts out in red or puts them back, and is refused
     // while the player's ship rides the worm between gates (`camera_set_view`).
     view.subtarget = .{ .shown = &game_display.subtarget, .all = objects };
@@ -960,14 +974,14 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         .tables = tables,
         .types = &types,
         .cockpit = &cockpit,
-        .display = &game_display,
+        .display = game_display,
         .loading = &loading,
         .objects = objects,
         .player = player,
         .pilot = &front.pilot,
         .pilot_profile = &pilot_profile,
         .presentation = presentation,
-        .handed = &handed,
+        .handed = handed,
         .radio = &radio,
         .hearing = hearing,
         .sounds = &sound_commands,
@@ -1099,6 +1113,30 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     };
     var game_running: ?Io.Future(void) = if (options.screenshot == null) io.concurrent(game.main.game_thread.GameThread.run, .{&game_thread}) catch null else null;
     defer if (game_running) |*running| game_thread.stop(running);
+    // What either kind of flight is drawn with (`Stage`).
+    const stage: Stage = .{
+        .gpa = arena,
+        .frame = &frame_arena,
+        .scene = &scene,
+        .context = &context,
+        .gpu = gpu,
+        .driver = &driver,
+        .display = &display,
+        .devices = &devices,
+        .cockpit = &cockpit,
+        .backing = backing,
+        .textures = &textures,
+        .space = space,
+        .sky = sky,
+        .random = &drawn_random,
+        .atmospheres = &atmospheres,
+        .escort_marker = escort_marker,
+        .shields = &shields,
+        .lock_rings = lock_rings,
+        .chase = chase_objects,
+        .tractors_drawing = &tractors_drawing,
+        .pickup_rings = &pickup_rings,
+    };
     while (true) {
         // From here until drawing begins, the main thread holds the game's records and the game
         // frames wait. They run on afterwards only if this pass lets them (`GameThread.free`). What
@@ -1745,7 +1783,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                         .under_way => if (options.skip_launch) {
                             display.device = srd3d.device.unseen;
                             display.screen = size;
-                            display.drawing.takeUp(&game_display);
+                            display.drawing.takeUp(game_display);
                             _ = try drawn.take(world, .of(clock, smooth_motion, options.riders));
                             game_display.subtarget.hold();
                             try display.drawDisplay();
@@ -1820,8 +1858,8 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 .paging_art = if (shown == .match) front_art.pagingArt() else null,
             };
         } else null;
-        display.drawn = network_frame orelse &drawn;
-        display.drawing.takeUp(if (network_frame) |flight| &flight.display else &game_display);
+        display.drawn = network_frame orelse drawn;
+        display.drawing.takeUp(if (network_frame) |flight| &flight.display else game_display);
         // The frame draws a copy of the game: of the objects, which with smooth motion has what
         // moves as far on as the clock has run past the tick, where the camera follows it, and of
         // the records drawing reads. Until drawing is done with the frame, the subtarget keeps the
@@ -1830,24 +1868,21 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         if (game_thread.free) clock.pastTickAt(platform.window.nanoseconds(), platform.window.tick_nanoseconds);
         const drawn_objects: ?*game.create.Objects = if (flow.in_front_end) null else try drawn.take(world, .of(clock, smooth_motion, options.riders));
         const drawn_world = if (drawn_objects != null) drawn.world(world) else world;
-        if (drawn_objects) |copy| {
-            game_display.subtarget.hold();
-            // Drawing takes up what the game frames asked of it since the last drawn frame.
-            cues.takeUp(.{ .objects = copy, .trails = &trails, .atmospheres = &atmospheres, .escort_marker = escort_marker, .flashes = environment.flashes, .sky = sky, .space = space, .textures = &textures, .cockpit = if (cockpit.shown) |*shown| &shown.model else null });
+        // The flight this frame shows, if any: a network game's, or single player's.
+        const flying: ?Flight = if (network_frame) |flight|
+            .{ .network = .{ .pilot = &network_pilot, .drawn = flight, .sound = sound, .clock = clock, .ticks = platform.window.ticks(), .voices_paused = network_voices_paused } }
+        else if (drawn_objects != null)
+            .{ .single = .{ .flight = single, .flashes = environment.flashes, .smooth_motion = smooth_motion, .arena = world.damage_rules == .arena, .world = drawn_world, .viewed = viewed != null, .hearing = hearing } }
+        else
+            null;
+        if (drawn_objects != null) game_display.subtarget.hold();
+        if (flying) |flight| {
+            // Drawing takes up what the flight's game frames asked of it since the last drawn
+            // frame, then the flight's view runs: the camera, the sound and the motors.
+            flight.takeUp(&stage);
+            flight.view(&stage);
         }
-        if (viewed) |launch_step| {
-            game.main.viewFrame(.{
-                .world = drawn_world,
-                .devices = &devices,
-                .camera = &view,
-                .cockpit = if (cockpit.shown) |*shown| shown else null,
-                .random = &drawn_random,
-                .smooth_motion = smooth_motion,
-                .trails = &trails,
-                .hearing = hearing,
-            });
-            if (launch_step != .under_way) watch.frame(drawn_world, &view);
-        }
+        if (viewed) |launch_step| if (launch_step != .under_way) watch.frame(drawn_world, view);
 
         // The player and menu scripts' frame, before anything is drawn, with what each of their
         // layers is drawn on.
@@ -1861,7 +1896,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 const layer: scripting.drawing.Which = if (pause_menu.isOpen() or display.network_pause != null) .ui else .hud;
                 if (script_font) |*file| frames.show(&host, layer, &file.font, display.ui_scale.of(size), &display.resources.art, display.resources.scripts_ball);
                 if (network_frame == null) {
-                    host.camera = .{ .camera = &view, .viewing = &drawn.player.viewing, .bounds = .of(drawn_world), .now = drawn.clock.viewTime(), .player = drawn.objects.player };
+                    host.camera = .{ .camera = view, .viewing = &drawn.player.viewing, .bounds = .of(drawn_world), .now = drawn.clock.viewTime(), .player = drawn.objects.player };
                     host.scene = hearing.scene(drawn_world);
                 }
                 const flight = display.drawn;
@@ -1904,102 +1939,24 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             game_thread.unlock();
         }
         _ = frame_arena.reset(.retain_capacity);
-        // What a flight's frame is drawn with, single player's and a network game's alike (`drawShot`).
-        const stage = .{ .context = &context, .cockpit = &cockpit, .backing = backing, .display = &display, .target = gpu.interface(), .size = size, .gpa = arena, .frame = frame_arena.allocator(), .scene = &scene, .driver = driver.interface() };
         if (flow.in_front_end) {
             // The screen a transition's movie or a mission's end has just led to entered before
             // its first frame is drawn, as each of the game's screens enters before its loop.
             front.enterShown(front_context);
-            var shown: FrontEndDisplay = .{ .front = &front, .resources = &front_resources.?, .target = gpu.interface(), .window = size, .strings = &strings, .settings = .{ .devices = &devices, .sound = sound, .video = video_settings }, .presentation = presentation, .console = if (console) |*up| up else null };
-            if (network_frame) |flight| {
-                const viewing = &flight.player.viewing;
-                const online = network_pilot.flight.?;
-                const place = network_pilot.cameraPlace(flight, if (cockpit.shown) |*pit| pit else null, &devices);
-                viewing.seen_from = place;
-                // The cockpit hangs from the camera as it does in a mission's frame, placed
-                // where the camera frame put it, and the ship sat in is not drawn.
-                // Drawing takes up what the flight asked of it, as it does of the game frames.
-                // The flight's missiles keep their own trails (`projectiles`).
-                online.cues.takeUp(.{ .objects = flight.objects, .atmospheres = &atmospheres, .escort_marker = escort_marker, .sky = sky, .space = space, .textures = &textures, .cockpit = if (cockpit.shown) |*pit| &pit.model else null });
-                if (online.audio != null) {
-                    sound.runTimer(clock, platform.window.ticks());
-                    const music = if (network_pilot.client) |*client| client.music.take() else &.{};
-                    online.playAudio(place, music, clock.game_ticks, network_voices_paused);
-                }
-                const projection_camera: camera.Camera = .{ .bars = if (online.director) |director| director.bars else 0 };
-                const projectiles = if (online.projectiles) |*visuals| visuals else null;
-                try drawShot(stage, .{ .drawn = flight, .place = place, .cockpit_place = online.camera.cockpit_place, .projection = projection_camera.projection(viewing.view, size[0], size[1], field_of_view), .own = .{
-                    .space = space,
-                    .sky = sky,
-                    .camera = place.position,
-                    .random = &drawn_random,
-                    .cut = online.camera.cut,
-                    .backing = if (display.network_pause != null or display.placements.get(.radar).hidden) null else backing,
-                    .kills_shown = devices.active(.display_kills, false),
-                    .ahead = game.objects.pastTick(&flight.clock, true),
-                    .atmospheres = &atmospheres,
-                    .escort_marker = escort_marker,
-                    .interference = &display.drawing.interference,
-                    .environment = &online.environment,
-                    .cockpit = if (cockpit.shown) |*pit| &pit.model else null,
-                    .chase = chase_objects,
-                    .display = &display.drawing,
-                    .overlay = display.overlay(),
-                    .rays_drawing = &online.rays_drawing,
-                    .tractors_drawing = &tractors_drawing,
-                    .respawns = &online.respawns,
-                    .wall = if (online.wall_mesh) |*mesh| .{ .flashes = &online.wall, .mesh = mesh } else null,
-                    .shields = &shields,
-                    .trails = if (projectiles) |visuals| &visuals.trails else null,
-                    .countermeasures = if (projectiles) |visuals| &visuals.decoys else null,
-                    .lock_rings = lock_rings,
-                    .pickup_rings = &pickup_rings,
-                } });
-                online.camera.cut = false;
-            } else {
-                scene.clear();
-                try srcore.render(frame_arena.allocator(), &context, &scene, driver.interface(), shown.overlay());
-            }
-        } else {
-            std.debug.assert(drawn_objects.? == drawn.objects);
+        } else std.debug.assert(drawn_objects.? == drawn.objects);
+        if (flying) |flight| {
             // The game takes where this frame is drawn from as input, for the effects that depend
-            // on the camera, as it next runs (`camera.Viewing.seen_from`, `Handed`).
-            handed.seen_from = view.place;
-            try drawShot(stage, .{
-                .drawn = &drawn,
-                .place = view.place,
-                .cockpit_place = view.cockpit_place,
-                .projection = view.projection(drawn.player.viewing.view, size[0], size[1], field_of_view),
-                .own = .{
-                    .space = space,
-                    .sky = sky,
-                    .camera = view.place.position,
-                    .random = &drawn_random,
-                    .cut = view.cut,
-                    .overlay = display.overlay(),
-                    .cockpit = if (cockpit.shown) |*shown| &shown.model else null,
-                    // The paused frame hides the radar's backing, whose radar the menu stands in place of,
-                    // as does a mod's display that stands in for the radar.
-                    .backing = if (drawn.clock.paused or display.placements.get(.radar).hidden) null else backing,
-                    .kills_shown = devices.active(.display_kills, false),
-                    .ahead = game.objects.pastTick(&drawn.clock, smooth_motion),
-                    .pickup_rings = if (drawn_world.damage_rules == .arena) &pickup_rings else null,
-                    .trails = &trails,
-                    .lock_rings = lock_rings,
-                    .chase = chase_objects,
-                    .display = &display.drawing,
-                    .shields = &shields,
-                    .rays_drawing = &rays_drawing,
-                    .tractors_drawing = &tractors_drawing,
-                    .rippers_drawing = &rippers_drawing,
-                    .atmospheres = &atmospheres,
-                    .escort_marker = escort_marker,
-                    .interference = &display.drawing.interference,
-                },
-            });
+            // on the camera, as it next runs (`camera.Viewing.seen_from`).
+            flight.seenFrom();
+            try stage.draw(size, flight.shot(size, field_of_view));
+        } else {
+            var shown: FrontEndDisplay = .{ .front = &front, .resources = &front_resources.?, .target = gpu.interface(), .window = size, .strings = &strings, .settings = .{ .devices = &devices, .sound = sound, .video = video_settings }, .presentation = presentation, .console = if (console) |*up| up else null };
+            scene.clear();
+            try srcore.render(frame_arena.allocator(), &context, &scene, driver.interface(), shown.overlay());
+        }
+        if (!flow.in_front_end) {
             // `mission_frame` ends with the 0 key, which saves the frame just drawn.
             if (!drawn.clock.paused and game.main.screenshotAsked(&devices.keyboard)) presenter.saveScreenshot(gpa, &screenshots);
-            view.cut = false;
             // What the menu's choice ends the pause in, as `mission_paused_frame` acts on it: the
             // mission starts again for RESTART, and for CONTINUE once it is over, and LEAVE MISSION
             // leaves it, for the front end where the mission came from it.
@@ -2056,35 +2013,6 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         }
         if (pacing.rate(window)) |rate| pacer.wait(rate);
     }
-}
-
-/// One drawn frame of a flight, single player's or a network game's: the copy it draws, where it
-/// is seen from, where the camera's frame put the cockpit, how it is projected, and what the
-/// caller adds to the copy (`game.main.Frame.Own`).
-const Shot = struct {
-    drawn: *game.main.Drawn,
-    place: camera.Place,
-    cockpit_place: ?camera.Cockpit.Placed,
-    projection: srapi.Projection,
-    own: game.main.Frame.Own,
-};
-
-/// Draws a flight's frame on `stage`, what the main loop draws with. The camera and the
-/// projection are the shot's, the cockpit's model hangs from the camera and the radar's backing
-/// stands on the radar, the display is told where it is seen from, and the frame draws the copy
-/// (`game.main.drawFrame`). Single player's loop and a network flight both draw through here.
-fn drawShot(stage: anytype, shot: Shot) !void {
-    const context = stage.context;
-    const display = stage.display;
-    context.camera = .{ .position = shot.place.position, .orientation = shot.place.orientation };
-    context.projection = shot.projection;
-    if (stage.cockpit.shown) |*shown| if (shot.cockpit_place) |placed| game.main.cockpit.place(&shown.model, shot.place, placed);
-    stage.backing.place(context.projection, shot.place, display.ui_scale.of(stage.size), display.placements.get(.radar));
-    display.device = stage.target;
-    display.screen = stage.size;
-    display.sight = .{ .place = shot.place, .projection = context.projection };
-    display.cockpit_mode = shot.drawn.player.viewing.cockpit_mode;
-    try game.main.drawFrame(stage.gpa, stage.frame, stage.scene, context, .of(shot.drawn, shot.own), stage.driver);
 }
 
 /// The ship type `--ship` names: by its number, one the game has a model for or a mod adds; or
@@ -3047,178 +2975,6 @@ fn missionFile(io: Io, arena: Allocator, directory: Io.Dir, resources: *const ga
     std.debug.print("openreliant: the game has no mission {d}: {s} isn't in a mod, the missions folder or {s}\n", .{ number, engine.files.leaf(path), game.bigfile.resource_name });
     return error.MissingMission;
 }
-
-/// What draws the head-up display over the finished scene: `hud_draw`, given the mission's game.
-/// `srcore.render` reaches it where Surrender reaches `hud_draw`, through the overlay it is handed.
-const Display = struct {
-    resources: game.hud.Resources,
-    /// The allocator its resources were loaded in. The display, the pause menu and the scripts
-    /// make the images of its shapes and glyphs in it.
-    gpa: Allocator,
-    /// What it draws into, filled in each frame before the scene is drawn.
-    device: srd3d.device.Device,
-    screen: [2]u32,
-    /// How large the display and the pause menu are drawn, which the settings screen changes.
-    ui_scale: game.hud.UiScale,
-    /// What the cockpit view shows, which leaves the reticle out of the chase view.
-    cockpit_mode: camera.CockpitMode = .cockpit,
-    /// Where the line starts that places the marker for a target out of sight.
-    edge_line: game.hud.EdgeLine,
-    /// The drawn frame's copy of the game, which the display draws: the objects, whose player's
-    /// ship it shows, the display's state, the player's record, the clock, the radio, whose window
-    /// shows the speaker's face, and the mission's variables, which have what is ready for JUMP
-    /// DRIVE (`game.main.Drawn`).
-    drawn: *game.main.Drawn,
-    multiplayer: bool = false,
-    standings_first: ?usize = null,
-    chat_line: ?[]const u8 = null,
-    network_pause: ?struct {
-        view: game.hudoptions.multiplayer.View,
-        state: *const game.hudoptions.multiplayer.State,
-        fonts: game.interface.canvas.Fonts,
-        paging_art: ?*game.hud.Art,
-    } = null,
-    /// What drawing hands the game (`game.main.Handed`), here what the player aimed at as the
-    /// display was drawn.
-    handed: *game.main.Handed,
-    /// The camera, whose shake shakes the power ball too.
-    view: *const camera.Camera,
-    /// The speaker's face film as drawing decodes it, following the radio's.
-    film: game.hudmovie.Picture,
-    /// The game's random numbers (`Random`), which the camera and the display both draw from.
-    random: *engine.random.Random,
-    /// What drawing keeps of the display from one frame to the next.
-    drawing: game.hud.Drawing = .{},
-    /// The scene as it was last drawn, which the target is drawn over and the object under the
-    /// reticle is found in; null until the first frame.
-    sight: ?game.hud.Sight = null,
-    /// What the display shows ready for JUMP DRIVE while no mission is loaded: nothing.
-    idle: game.hud.Readiness = .{},
-    /// The game's strings, which the views without the instruments are named by.
-    strings: *const game.language.Language,
-    /// The pause menu, which stands in the display's place while the game is paused, the devices
-    /// its pointer reads, and the settings its screens change.
-    pause_menu: *game.hudoptions.PauseMenu,
-    devices: *engine.input.Devices,
-    settings: game.hudoptions.Settings,
-    /// The player and menu scripts, which draw over the display and the pause menu.
-    presentation: ?*scripting.Presentation = null,
-    /// Where the mods' displays put the instruments this frame, and which they stand in for, as
-    /// the scripts' frame leaves them (`hud.Frame.placements`).
-    placements: std.EnumArray(game.hud.Instrument, game.hud.Placement) = .initFill(.{}),
-    /// Where they put the instruments' parts (`hud.Frame.parts`).
-    parts: std.EnumArray(game.hud.parts.Part, game.hud.parts.Placement) = .initFill(.{}),
-    /// The scripting console, which stands in the pause menu's place while it's up.
-    console: ?*ScriptConsole = null,
-
-    fn overlay(display: *Display) srcore.Overlay {
-        return .{ .context = display, .draw = draw };
-    }
-
-    fn draw(context: *anyopaque) Allocator.Error!void {
-        const display: *Display = @ptrCast(@alignCast(context));
-        return display.drawOverlay();
-    }
-
-    /// What Surrender's overlay slot (`sr + 0x88`) holds: the pause menu while paused
-    /// (`pause_menu_draw`), and the display otherwise (`hud_draw`), each with what the player and
-    /// menu scripts draw over it.
-    fn drawOverlay(display: *Display) !void {
-        if (display.console) |console| if (console.isUp()) return console.draw(display.device, display.screen, display.strings, .mission);
-        if (display.network_pause) |menu| {
-            const canvas: game.interface.canvas.Canvas = .{
-                .gpa = display.gpa,
-                .target = display.device,
-                .window = display.screen,
-                .share = display.ui_scale.share(),
-                .fonts = menu.fonts,
-                .strings = display.strings,
-                .version = version.string,
-            };
-            const art = game.hudoptions.multiplayer.Art{
-                .menu = &display.resources.art,
-                .flight_font = &display.resources.font,
-                .scoreboard = if (menu.view == .match) try display.resources.standingsArt(display.gpa) else null,
-                .scoreboard_font = if (display.resources.standings_font) |*font| font else &display.resources.font,
-                .paging = menu.paging_art,
-            };
-            try menu.state.draw(menu.view, canvas, art);
-            if (display.presentation) |scripts| try scripts.draw(.ui, display.device, null);
-            return menu.state.drawPointer(canvas, art);
-        }
-        if (display.pause_menu.isOpen()) {
-            const frame = display.pauseFrame();
-            try display.pause_menu.draw(frame);
-            if (display.presentation) |scripts| try scripts.draw(.ui, display.device, null);
-            return display.pause_menu.drawPointer(frame);
-        }
-        try display.drawDisplay();
-        if (display.presentation) |scripts| {
-            try scripts.draw(.hud, display.device, display.sight);
-            if (scripts.runtime.registries.selected_screen != null) try scripts.draw(.ui, display.device, null);
-        }
-    }
-
-    /// What the pause menu draws with this frame.
-    fn pauseFrame(display: *Display) game.hudoptions.Frame {
-        return .{
-            .target = display.device,
-            .screen = display.screen,
-            .ui_scale = display.ui_scale,
-            .art = &display.resources.art,
-            .font = &display.resources.font,
-            .strings = display.strings,
-            .devices = display.devices,
-            .settings = display.settings,
-            .version = version.string,
-            .timer = platform.window.ticks(),
-        };
-    }
-
-    /// Draws the display from the drawn frame's copy of the game, then hands the game what the
-    /// player aimed at as it was drawn, which the game frames take as input with the keys
-    /// (`game.hud.State.aim`, `game.main.Handed`).
-    fn drawDisplay(display: *Display) !void {
-        const drawn = display.drawn;
-        try game.hud.draw(&drawn.display, &display.drawing, &display.resources, .{
-            .gpa = display.gpa,
-            .device = display.device,
-            .screen = display.screen,
-            .ui_scale = display.ui_scale,
-            .sight = display.sight,
-            .all = drawn.objects,
-            .tag_bomb = drawn.tag_bomb,
-            .shadow = drawn.shadow,
-            .vampire_roles = drawn.vampire_roles,
-            .relay_carrier = drawn.relay_carrier,
-            .beacon_snapshot = if (drawn.beacon_snapshot) |*snapshot| snapshot else null,
-            .player = &drawn.player,
-            .clock = &drawn.clock,
-            .last_view = drawn.player.viewing.last,
-            .mode = display.cockpit_mode,
-            .strings = display.strings,
-            .hit_shake = if (display.multiplayer) 0 else display.view.shake_left,
-            .multiplayer = display.multiplayer,
-            .standings_first = display.standings_first,
-            .chat_line = display.chat_line,
-            .sound = display.settings.sound,
-            .radio = if (drawn.radio) |*on_air| on_air else null,
-            .film = &display.film,
-            .random = display.random,
-            .ready = if (drawn.variables) |*variables| &variables.ready else &display.idle,
-            .edge_line = display.edge_line,
-            .variables = if (drawn.variables) |*variables| variables else null,
-            .placements = display.placements,
-            .parts = display.parts,
-            .devices = display.devices,
-        });
-        if (display.multiplayer) {
-            display.drawn.display.aim = display.drawing.aim;
-        } else {
-            display.handed.aim = display.drawing.aim;
-        }
-    }
-};
 
 test {
     _ = NetworkPilot;
