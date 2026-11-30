@@ -750,7 +750,7 @@ fn presentMines(frame: *FlightFrame, mines: *const [powerups.mine_count]?wire.Mi
 }
 
 pub fn world(frame: *FlightFrame) game.gameobj.World {
-    return .{
+    return .from(.{
         .objects = frame.drawn.objects,
         .player = &frame.drawn.player,
         .random = &frame.random,
@@ -770,8 +770,24 @@ pub fn world(frame: *FlightFrame) game.gameobj.World {
         .rays = if (frame.drawn.effects.rays) |*rays| rays else null,
         .ion_cannons = if (frame.drawn.effects.ion_cannons) |*cannons| cannons else null,
         .display = &frame.drawn.display,
-        .gun_effects = .{ .context = frame, .send = noteOwnShot },
-    };
+        .gun_effects = game.guns.FlightEffect.Sink{ .context = frame, .send = noteOwnShot },
+    }, &.{
+        // A client decides nothing, so the rules stay at their defaults.
+        .difficulty,       .damage_rules,     .arena_options,
+        // The mission and its script are the host's.
+        .mission,          .events,           .variables,
+        .spawn,            .music_output,     .hit_feedback,
+        .arena_wrecks,     .tag_bomb_notices, .shadow_notices,
+        .vampires_notices, .beacon_notices,   .uber_kills,
+        // Not in a client's world. The client's own code shows some of them, and the rest
+        // don't show online yet (#1623).
+        .effects_random,   .gun_particles,    .cues,
+        .countermeasures,  .capital_shields,  .tractors,
+        .rippers,          .jump_effects,     .gates,
+        .extras,           .environment,      .light_maps,
+        .hangar_beacons,   .launch_steam,     .touchdown,
+        .arrival_sound,
+    });
 }
 
 /// Plays the force feedback on the pilot's controller for this frame, with the calls single

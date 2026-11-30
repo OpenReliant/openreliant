@@ -42,6 +42,14 @@ The original remains the comparison for gameplay rules and timing. Host authorit
 the host to simulate each ship from its pilot's commands. See
 [#954](https://github.com/OpenReliant/openreliant/issues/954).
 
+## The worlds
+
+Single player's loop and a network flight each build the `World` their code runs against, with
+`World.from`. It checks at compile time that the builder either sets each field or lists it as
+left out, so a field added to the world fails the build until both decide what to do with it. The
+host builds its world from its mission container
+([#1626](https://github.com/OpenReliant/openreliant/issues/1626)).
+
 ## Flight commands and targets
 
 **Improvement:** `input.sampleFlight` resolves local bindings, axis inversion, view-dependent

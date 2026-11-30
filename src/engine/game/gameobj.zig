@@ -2168,6 +2168,36 @@ test progressSince {
 /// speed reads the view (`object_cruise_speed`), and the player's speed raises the shake
 /// (`object_move`).
 pub const World = struct {
+    /// A field of the world, by name.
+    pub const Field = std.meta.FieldEnum(World);
+
+    /// Builds a world from `given`, the fields its builder sets, and checks at compile time that
+    /// the builder accounts for every field: each one is either in `given` or in `left_out`, the
+    /// fields the builder leaves at their defaults on purpose or sets later. A field added to the
+    /// world then fails the build until every builder decides what to do with it.
+    ///
+    /// OpenReliant's: single player's loop and a network flight each build a world, and a field
+    /// one of them forgot was silently null there, such as the client's `forces`
+    /// ([#1621](https://github.com/OpenReliant/openreliant/issues/1621)).
+    pub fn from(given: anytype, comptime left_out: []const Field) World {
+        const Given = @TypeOf(given);
+        comptime {
+            @setEvalBranchQuota(100_000);
+            for (std.meta.fieldNames(World)) |name| {
+                var left = false;
+                for (left_out) |field| left = left or std.mem.eql(u8, @tagName(field), name);
+                if (@hasField(Given, name) and left) @compileError("the world's " ++ name ++ " is both set and left out");
+                if (!@hasField(Given, name) and !left) @compileError("the world's " ++ name ++ " is neither set nor left out");
+            }
+            for (std.meta.fieldNames(Given)) |name| {
+                if (!@hasField(World, name)) @compileError("the world has no " ++ name);
+            }
+        }
+        var world: World = .{ .objects = given.objects, .player = given.player, .clock = given.clock, .shake = given.shake, .random = given.random };
+        inline for (comptime std.meta.fieldNames(Given)) |name| @field(world, name) = @field(given, name);
+        return world;
+    }
+
     objects: *create.Objects,
     player: *input.Player,
     /// The mission's clocks, whose `frame_start` the game's code reads as a global.
