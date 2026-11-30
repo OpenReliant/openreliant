@@ -50,6 +50,13 @@ left out, so a field added to the world fails the build until both decide what t
 host builds its world from its mission container
 ([#1626](https://github.com/OpenReliant/openreliant/issues/1626)).
 
+Both loops draw a frame from the same inputs, which `main.Frame.of` builds from a `Drawn`: the
+objects, the player's view and lock, the clock's ticks and every effect under its name
+(`Drawn.Effects`). A caller adds what only it has (`Frame.Own`). A network flight's world gets its
+effects the same way (`Drawn.Effects.show`). A network flight doesn't pass the radar's backing,
+the atmospheres, the escort's marker, the display's interference or the move past the tick yet
+([#1622](https://github.com/OpenReliant/openreliant/issues/1622)).
+
 ## Flight commands and targets
 
 **Improvement:** `input.sampleFlight` resolves local bindings, axis inversion, view-dependent

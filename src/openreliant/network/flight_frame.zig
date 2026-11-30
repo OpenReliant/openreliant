@@ -235,8 +235,6 @@ pub fn stepEnding(frame: *FlightFrame, types: game.create.Types, now: u64, pause
     const drawn = &frame.drawn;
     var scene = frame.world();
     scene.spawn = .{ .tables = &frame.tables, .types = types };
-    scene.tractors = if (drawn.effects.tractors) |*effects| effects else null;
-    scene.jump_effects = if (drawn.effects.jump_effects) |*effects| effects else null;
     scene.variables = &drawn.variables.?;
     clock.advanceTo(now);
     _ = game.main.gameFrames(clock, &ending.controls, null, scene, .in_turn, null);
@@ -750,7 +748,7 @@ fn presentMines(frame: *FlightFrame, mines: *const [powerups.mine_count]?wire.Mi
 }
 
 pub fn world(frame: *FlightFrame) game.gameobj.World {
-    return .from(.{
+    var scene: game.gameobj.World = .from(.{
         .objects = frame.drawn.objects,
         .player = &frame.drawn.player,
         .random = &frame.random,
@@ -761,34 +759,28 @@ pub fn world(frame: *FlightFrame) game.gameobj.World {
         .shake = &frame.drawn.shake,
         .sounds = if (frame.audio) |audio| audio.commands else null,
         .radio = if (frame.drawn.radio) |*radio| radio else null,
-        .explosions = if (frame.drawn.effects.explosions) |*effects| effects else null,
-        .particles = if (frame.drawn.effects.particles) |*particles| particles else null,
-        .smoke = if (frame.drawn.effects.smoke) |*smoke| smoke else null,
-        .shockwaves = if (frame.drawn.effects.shockwaves) |*rings| rings else null,
-        .flash = if (frame.drawn.effects.flash) |*flash| flash else null,
-        .sparks = if (frame.drawn.effects.sparks) |*sparks| sparks else null,
-        .rays = if (frame.drawn.effects.rays) |*rays| rays else null,
-        .ion_cannons = if (frame.drawn.effects.ion_cannons) |*cannons| cannons else null,
         .display = &frame.drawn.display,
         .gun_effects = game.guns.FlightEffect.Sink{ .context = frame, .send = noteOwnShot },
-    }, &.{
-        // A client decides nothing, so the rules stay at their defaults.
-        .difficulty,       .damage_rules,     .arena_options,
-        // The mission and its script are the host's.
-        .mission,          .events,           .variables,
-        .spawn,            .music_output,     .hit_feedback,
-        .arena_wrecks,     .tag_bomb_notices, .shadow_notices,
-        .vampires_notices, .beacon_notices,   .uber_kills,
-        // Not in a client's world. The client's own code shows some of them, and the rest
-        // don't show online yet (#1623).
-        .effects_random,   .gun_particles,    .cues,
-        .countermeasures,  .capital_shields,  .tractors,
-        .rippers,          .jump_effects,     .gates,
-        .extras,           .environment,      .light_maps,
-        .hangar_beacons,   .launch_steam,     .touchdown,
-        .arrival_sound,
-    });
+    }, &(world_left_out ++ game.main.Drawn.Effects.world_fields));
+    // Every effect the flight has, under its name, as a drawn frame of single player's sees them.
+    frame.drawn.effects.show(&scene);
+    return scene;
 }
+
+/// What a network flight's world leaves out, besides the effects (`world`).
+const world_left_out = [_]game.gameobj.World.Field{
+    // A client decides nothing, so the rules stay at their defaults.
+    .difficulty,       .damage_rules,     .arena_options,
+    // The mission and its script are the host's.
+    .mission,          .events,           .variables,
+    .spawn,            .music_output,     .hit_feedback,
+    .arena_wrecks,     .tag_bomb_notices, .shadow_notices,
+    .vampires_notices, .beacon_notices,   .uber_kills,
+    // Not in a client's world yet (#1623).
+    .effects_random,   .cues,             .extras,
+    .light_maps,       .hangar_beacons,   .launch_steam,
+    .touchdown,        .arrival_sound,
+};
 
 /// Plays the force feedback on the pilot's controller for this frame, with the calls single
 /// player's frames make: the afterburner's effect follows the pilot's ship (`objectOrders`), the

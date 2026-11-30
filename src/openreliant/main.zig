@@ -1929,49 +1929,35 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 display.sight = .{ .place = place, .projection = context.projection };
                 display.cockpit_mode = viewing.cockpit_mode;
                 const projectiles = if (online.projectiles) |*visuals| visuals else null;
-                try game.main.drawFrame(arena, frame_arena.allocator(), &scene, &context, .{
-                    .objects = flight.objects,
-                    .portals = &flight.portals,
-                    .shown = .of(&flight.player),
+                // What a network flight doesn't draw yet is left at `Frame.Own`'s defaults: the
+                // radar's backing, the atmospheres, the escort's marker, the display's
+                // interference and the move past the tick (#1622).
+                try game.main.drawFrame(arena, frame_arena.allocator(), &scene, &context, .of(flight, .{
                     .space = space,
                     .sky = sky,
+                    .camera = place.position,
+                    .random = &drawn_random,
                     .environment = &online.environment,
-                    .view = viewing.view,
-                    .last_view = viewing.last,
-                    .cockpit_mode = viewing.cockpit_mode,
                     .cockpit = if (cockpit.shown) |*pit| &pit.model else null,
-                    .seat = if (flight.objects.slots[flight.objects.player].object.flags.hidden) flight.objects.player else null,
                     .chase = chase_objects,
                     .display = &display.drawing,
                     .overlay = display.overlay(),
-                    .sparks = if (flight.effects.sparks) |*effects| effects else null,
-                    .explosions = if (flight.effects.explosions) |*effects| effects else null,
-                    .particles = if (flight.effects.particles) |*pool| pool else null,
-                    .smoke = if (flight.effects.smoke) |*pools| pools else null,
-                    .rays = if (flight.effects.rays) |*effects| effects else null,
                     .rays_drawing = &online.rays_drawing,
-                    .ion_cannons = if (flight.effects.ion_cannons) |*effects| effects else null,
-                    .tractors = if (flight.effects.tractors) |*effects| effects else null,
                     .tractors_drawing = &tractors_drawing,
-                    .jump_effects = if (flight.effects.jump_effects) |*effects| effects else null,
-                    .shockwaves = if (flight.effects.shockwaves) |*rings| rings else null,
-                    .flash = if (flight.effects.flash) |*screen_flash| screen_flash else null,
                     .respawns = &online.respawns,
                     .wall = if (online.wall_mesh) |*mesh| .{ .flashes = &online.wall, .mesh = mesh } else null,
                     .shields = &shields,
                     .trails = if (projectiles) |visuals| &visuals.trails else null,
                     .countermeasures = if (projectiles) |visuals| &visuals.decoys else null,
-                    .lock = &flight.objects.player_states[flight.objects.player].weapons.lock,
                     .lock_rings = lock_rings,
                     .pickup_rings = &pickup_rings,
-                    .attachments = .{ .camera = place.position, .frame_start = flight.clock.frame_start, .random = &drawn_random },
-                }, driver.interface());
+                }), driver.interface());
             } else {
                 scene.clear();
                 try srcore.render(frame_arena.allocator(), &context, &scene, driver.interface(), shown.overlay());
             }
         } else {
-            const copy = drawn_objects.?;
+            std.debug.assert(drawn_objects.? == drawn.objects);
             // The game takes where this frame is drawn from as input, for the effects that depend
             // on the camera, as it next runs (`camera.Viewing.seen_from`, `Handed`).
             handed.seen_from = view.place;
@@ -1984,19 +1970,11 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             display.screen = size;
             display.sight = .{ .place = view.place, .projection = context.projection };
             display.cockpit_mode = drawn.player.viewing.cockpit_mode;
-            try game.main.drawFrame(arena, frame_arena.allocator(), &scene, &context, .{
-                .objects = copy,
-                .portals = &drawn.portals,
-                .seat = if (copy.slots[copy.player].object.flags.hidden) copy.player else null,
-                .shown = .of(&drawn.player),
+            try game.main.drawFrame(arena, frame_arena.allocator(), &scene, &context, .of(&drawn, .{
                 .space = space,
                 .sky = sky,
-                .environment = drawn_world.environment,
-                .gates = drawn_world.gates,
-                .view = drawn.player.viewing.view,
-                .cockpit_mode = drawn.player.viewing.cockpit_mode,
-                .jumping_in = drawn.player.jumping_in,
-                .last_view = drawn.player.viewing.last,
+                .camera = view.place.position,
+                .random = &drawn_random,
                 .cut = view.cut,
                 .overlay = display.overlay(),
                 .cockpit = if (cockpit.shown) |*shown| &shown.model else null,
@@ -2004,42 +1982,20 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 // as does a mod's display that stands in for the radar.
                 .backing = if (drawn.clock.paused or display.placements.get(.radar).hidden) null else backing,
                 .kills_shown = devices.active(.display_kills, false),
-                .particles = drawn_world.particles,
-                .smoke = drawn_world.smoke,
-                .gun_particles = drawn_world.gun_particles,
-                .sparks = drawn_world.sparks,
                 .ahead = game.objects.pastTick(&drawn.clock, smooth_motion),
-                .explosions = drawn_world.explosions,
-                .shockwaves = drawn_world.shockwaves,
                 .pickup_rings = if (drawn_world.damage_rules == .arena) &pickup_rings else null,
                 .trails = &trails,
-                .countermeasures = drawn_world.countermeasures,
-                .lock = &drawn.objects.player_states[drawn.objects.player].weapons.lock,
                 .lock_rings = lock_rings,
                 .chase = chase_objects,
                 .display = &display.drawing,
                 .shields = &shields,
-                .capital_shields = drawn_world.capital_shields,
-                .rays = drawn_world.rays,
                 .rays_drawing = &rays_drawing,
-                .ion_cannons = drawn_world.ion_cannons,
-                .tractors = drawn_world.tractors,
                 .tractors_drawing = &tractors_drawing,
-                .rippers = drawn_world.rippers,
                 .rippers_drawing = &rippers_drawing,
-                .jump_effects = drawn_world.jump_effects,
                 .atmospheres = &atmospheres,
                 .escort_marker = escort_marker,
-                .flash = drawn_world.flash,
                 .interference = &display.drawing.interference,
-                .ticks = @intCast(drawn.clock.drawnTicks()),
-                .paused = drawn.clock.paused,
-                .attachments = .{
-                    .camera = view.place.position,
-                    .frame_start = drawn.clock.frame_start,
-                    .random = &drawn_random,
-                },
-            }, driver.interface());
+            }), driver.interface());
             // `mission_frame` ends with the 0 key, which saves the frame just drawn.
             if (!drawn.clock.paused and game.main.screenshotAsked(&devices.keyboard)) presenter.saveScreenshot(gpa, &screenshots);
             view.cut = false;
