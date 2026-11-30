@@ -449,7 +449,7 @@ pub const Settings = struct {
     }
 
     /// The joystick read, as the controls screen's loop reads it (`0x0042BB17`); the questions up
-    /// and the button taken take the pass. Then Escape, which asks first where a binding has
+    /// take the pass. Then Escape, which asks first where a binding has
     /// changed; the audio's knobs, the keys and the wheel that scroll the lists, and the video's
     /// knob; then the item under the pointer, chosen as the pointer's button goes down, and lit
     /// while it is up; then the waiting row's keys and buttons.

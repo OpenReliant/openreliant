@@ -46,6 +46,27 @@ pub const JoystickState = extern struct {
         assert(@sizeOf(JoystickState) == 0x50);
     }
 
+    /// The numbers of the first `count` buttons that are down, for a log line: `2, 8`, or `none`.
+    pub const ButtonsDown = struct {
+        state: *const JoystickState,
+        count: u8,
+
+        pub fn format(down: ButtonsDown, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+            var any = false;
+            for (down.state.buttons[0..down.count], 0..) |button, number| {
+                if (button == 0) continue;
+                try writer.print("{s}{d}", .{ if (any) ", " else "", number });
+                any = true;
+            }
+            if (!any) try writer.writeAll("none");
+        }
+    };
+
+    /// The first `count` buttons that are down, to print with `{f}`.
+    pub fn buttonsDown(state: *const JoystickState, count: u8) ButtonsDown {
+        return .{ .state = state, .count = count };
+    }
+
     /// Where hat `n` points, in hundredths of a degree clockwise from forward, or null while it is
     /// centred.
     pub fn hat(state: JoystickState, n: usize) ?u32 {
@@ -189,6 +210,9 @@ pub const Joystick = struct {
     /// then, as `joystick_object_found` does, sets the range of each axis the game uses, marks it
     /// in `axes`, and sets the dead zone to `zone`. Not yet ported: turning off the centering
     /// spring of a force feedback joystick.
+    ///
+    /// OpenReliant's: the log then names the device, with its counts and the buttons down as it
+    /// opened, which shows a button or a switch that stays down.
     pub fn open(joystick: *Joystick, device: JoystickDevice, zone: u16) void {
         const found = device.capabilities();
         joystick.* = .{
@@ -208,6 +232,9 @@ pub const Joystick = struct {
                 inline else => |known| @field(joystick.axes, @tagName(known)) = true,
             }
         }
+        var first = idle;
+        device.poll(&first) catch return;
+        log.info("{s} is the {s}: {d} buttons, {d} hats; buttons down as it opened: {f}", .{ found.name, @tagName(found.kind), joystick.buttons, joystick.hats, first.buttonsDown(joystick.buttons) });
     }
 
     /// Removes the device, for example when it has been disconnected; the joystick then reads as
@@ -365,6 +392,17 @@ pub const ButtonName = struct {
         try writer.print("{s} {d}", .{ name.strings.string(joy_string) orelse "", name.button });
     }
 };
+
+test "JoystickState.buttonsDown" {
+    var buffer: [16]u8 = undefined;
+    var state = std.mem.zeroes(JoystickState);
+    try std.testing.expectEqualStrings("none", try std.mem.print(&buffer, "{f}", .{state.buttonsDown(12)}));
+    state.buttons[2] = JoystickState.pressed;
+    state.buttons[8] = JoystickState.pressed;
+    // A button past the device's count isn't listed.
+    state.buttons[12] = JoystickState.pressed;
+    try std.testing.expectEqualStrings("2, 8", try std.mem.print(&buffer, "{f}", .{state.buttonsDown(12)}));
+}
 
 test ButtonName {
     var buffer: [16]u8 = undefined;
