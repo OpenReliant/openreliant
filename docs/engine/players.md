@@ -53,9 +53,15 @@ host builds its world from its mission container
 Both loops draw a frame from the same inputs, which `main.Frame.of` builds from a `Drawn`: the
 objects, the player's view and lock, the clock's ticks and every effect under its name
 (`Drawn.Effects`). A caller adds what only it has (`Frame.Own`). A network flight's world gets its
-effects the same way (`Drawn.Effects.show`). A network flight doesn't pass the radar's backing,
-the atmospheres, the escort's marker, the display's interference or the move past the tick yet
-([#1622](https://github.com/OpenReliant/openreliant/issues/1622)).
+effects the same way (`Drawn.Effects.show`), and takes single player's settings for how the game
+shows things (`World.showAs`).
+
+An object is set up the same way whoever makes it, a mission's script on the host or a scene page
+on a client (`create.madeInWorld`): a planet is lit by the planets' light alone and gets its
+atmosphere, a wreck burns, a gate opens its tunnel and the Dark Reign gets its hat. The flight
+asks drawing for the atmospheres through cues of its own, as the game frames do (`main.cues`).
+**Fix:** before, a client made these objects without setting them up, so a planet online was lit
+as a ship is and had no atmosphere.
 
 ## Flight commands and targets
 

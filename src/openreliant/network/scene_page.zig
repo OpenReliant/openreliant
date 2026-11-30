@@ -116,20 +116,26 @@ pub const Replica = struct {
             const slot: u16 = @intCast(index);
             const current = &replica.reuses[slot];
             if (current.* != null and (entry == null or current.* != entry.?.reuse)) {
+                game.create.leavesWorld(world, slot);
                 game.create.resetSlot(.of(world), slot);
                 current.* = null;
             }
             const seen = entry orelse continue;
+            var made = false;
             if (current.* == null) {
                 _ = try game.create.createObject(all, spawn.tables, spawn.types, slot, seen.kind, 0, seen.position, world.random);
                 all.count = @max(all.count, slot + 1);
                 current.* = seen.reuse;
+                made = true;
             }
             const shown = &all.slots[slot];
             game.objects.setPlace(&shown.object, &shown.drawn, .{ .position = seen.position, .orientation = wire.unpackFacing(seen.angles) });
             shown.object.flags.targetable = seen.flags.targetable;
             shown.object.flags.exploding = seen.flags.exploding;
             if (shown.model) |*model| model.place(shown.drawn.position, shown.drawn.orientation);
+            // A planet, a gate or a wreck is set up where it stands, as a mission's script sets
+            // it up on the host.
+            if (made) game.create.madeInWorld(world, slot);
         }
         applied.* = page.tick;
     }
@@ -171,4 +177,37 @@ test "scene pages preserve a reused slot's new identity" {
     try replica.apply(world, &next);
     try std.testing.expectEqual(null, replica.reuses[slot]);
     try std.testing.expect(!display.slot(slot).object.created);
+}
+
+test "a planet a scene page makes is set up as a mission's script sets it up" {
+    var mission: game.gameobj.testing.Mission = undefined;
+    try mission.init(std.testing.allocator);
+    defer mission.deinit();
+    mission.objects.players = 1;
+    mission.objects.count = width;
+    const slot = try mission.add(.of(.jupiter_hi), .{ 100, 200, 300 });
+    const page = capture(mission.objects, 1, 1);
+
+    var display: game.gameobj.testing.Mission = undefined;
+    try display.init(std.testing.allocator);
+    defer display.deinit();
+    var cues: game.main.cues.Cues = .{ .gpa = std.testing.allocator };
+    defer cues.deinit();
+    var world = display.world();
+    world.spawn = display.spawn(game.create.testing.no_models);
+    world.cues = &cues;
+    var replica: Replica = .{};
+    try replica.apply(world, &page);
+    // It stands still and collides with nothing (`create.planetMade`), and drawing hears of it
+    // for its atmosphere.
+    try std.testing.expect(display.slot(slot).object.flags.frozen);
+    try std.testing.expect(display.slot(slot).object.flags.no_collisions);
+    try std.testing.expectEqual(slot, cues.list.items[0].planet_made.slot);
+    // Applied again, the page makes nothing, so drawing hears nothing more.
+    try replica.apply(world, &page);
+    try std.testing.expectEqual(1, cues.list.items.len);
+    // Drawing hears when it goes.
+    const empty: Page = .{ .tick = 2, .number = page.number };
+    try replica.apply(world, &empty);
+    try std.testing.expectEqual(slot, cues.list.items[1].planet_gone);
 }

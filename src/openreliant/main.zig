@@ -1772,6 +1772,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 .particles = particles.settings,
                 .smoke = .{ .distant = options.distant, .variety = options.smoke },
                 .forces = &force_feedback,
+                .shows = &world,
                 .cockpit = &cockpit,
                 .archive = &resources,
                 .models = types.models,
@@ -1916,6 +1917,9 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 // The cockpit hangs from the camera as it does in a mission's frame, placed
                 // where the camera frame put it, and the ship sat in is not drawn.
                 if (cockpit.shown) |*pit| if (online.camera.cockpit_place) |placed| game.main.cockpit.place(&pit.model, place, placed);
+                // Drawing takes up what the flight asked of it, as it does of the game frames.
+                // The flight's missiles keep their own trails (`projectiles`).
+                online.cues.takeUp(.{ .objects = flight.objects, .atmospheres = &atmospheres, .escort_marker = escort_marker, .sky = sky, .space = space, .textures = &textures, .cockpit = if (cockpit.shown) |*pit| &pit.model else null });
                 if (online.audio != null) {
                     sound.runTimer(&clock, platform.window.ticks());
                     const music = if (network_pilot.client) |*client| client.music.take() else &.{};
@@ -1929,14 +1933,20 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 display.sight = .{ .place = place, .projection = context.projection };
                 display.cockpit_mode = viewing.cockpit_mode;
                 const projectiles = if (online.projectiles) |*visuals| visuals else null;
-                // What a network flight doesn't draw yet is left at `Frame.Own`'s defaults: the
-                // radar's backing, the atmospheres, the escort's marker, the display's
-                // interference and the move past the tick (#1622).
+                // The radar's backing stands on the radar, hidden with it and under the pause menu.
+                backing.place(context.projection, place, display.ui_scale.of(size), display.placements.get(.radar));
                 try game.main.drawFrame(arena, frame_arena.allocator(), &scene, &context, .of(flight, .{
                     .space = space,
                     .sky = sky,
                     .camera = place.position,
                     .random = &drawn_random,
+                    .cut = online.camera.cut,
+                    .backing = if (display.network_pause != null or display.placements.get(.radar).hidden) null else backing,
+                    .kills_shown = devices.active(.display_kills, false),
+                    .ahead = game.objects.pastTick(&flight.clock, true),
+                    .atmospheres = &atmospheres,
+                    .escort_marker = escort_marker,
+                    .interference = &display.drawing.interference,
                     .environment = &online.environment,
                     .cockpit = if (cockpit.shown) |*pit| &pit.model else null,
                     .chase = chase_objects,
@@ -1952,6 +1962,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                     .lock_rings = lock_rings,
                     .pickup_rings = &pickup_rings,
                 }), driver.interface());
+                online.camera.cut = false;
             } else {
                 scene.clear();
                 try srcore.render(frame_arena.allocator(), &context, &scene, driver.interface(), shown.overlay());

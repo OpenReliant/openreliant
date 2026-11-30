@@ -127,6 +127,13 @@ audio: ?Audio = null,
 /// The controller's force feedback (`CombatAssets.forces`), which the pilot's own guns and
 /// afterburner start (`rumble`).
 forces: ?*engine.input.force.Forces = null,
+/// Single player's world, for its settings (`CombatAssets.shows`).
+shows: ?*const game.gameobj.World = null,
+/// What the flight asks of drawing, as the game frames ask it in single player: a planet made or
+/// gone, for its atmosphere (`main.cues`).
+cues: game.main.cues.Cues,
+/// The Dark Reign's own pictures, in its arena.
+extras: ?game.create.extra.Images = null,
 engine_ship: ?game.gameobj.ObjectRef = null,
 lock_tone: game.main.lock.Tone = .{},
 projectiles: ?Projectiles = null,
@@ -312,7 +319,10 @@ pub fn create(gpa: std.mem.Allocator, local: *const game.create.Objects, tables:
         .rays_drawing = .{ .gpa = gpa },
         .tables = tables.*,
         .random = random,
+        .cues = .{ .gpa = gpa },
     };
+    // Drawing starts the flight as it starts a mission: without the last one's atmospheres.
+    frame.cues.add(.mission_started);
     return frame;
 }
 
@@ -334,6 +344,9 @@ pub const CombatAssets = struct {
     /// The force feedback the pilot's controller plays, as in single player; null where it plays
     /// none.
     forces: ?*engine.input.force.Forces = null,
+    /// Single player's world, whose settings for how the game shows things the flight takes
+    /// (`World.showAs`).
+    shows: ?*const game.gameobj.World = null,
 };
 
 pub const Audio = struct {
@@ -383,21 +396,24 @@ fn setEngineShip(frame: *FlightFrame, scene: game.gameobj.World, ship: ?game.gam
 pub fn enableCombat(frame: *FlightFrame, assets: CombatAssets, types: game.create.Types) !void {
     const gpa = frame.drawn.gpa;
     frame.forces = assets.forces;
+    frame.shows = assets.shows;
     frame.drawn.effects.explosions = try .init(gpa, assets.images);
     frame.drawn.effects.explosions.?.settings = assets.explosions;
     var kept: game.create.TypeSet = .empty;
     frame.drawn.effects.explosions.?.debris = .load(types, &kept);
     frame.drawn.effects.particles = try .load(gpa, assets.textures, .standard, assets.particles);
     frame.drawn.effects.smoke = try .load(gpa, assets.textures, assets.smoke);
+    // The guns' particles and the capital ships' shields, as single player keeps them.
+    frame.drawn.effects.gun_particles = try .load(gpa, assets.textures, .{ .distant = assets.smoke.distant });
+    frame.drawn.effects.capital_shields = .{};
     frame.drawn.effects.sparks = try .create(gpa, assets.textures);
     frame.drawn.effects.shockwaves = try .create(gpa, assets.textures, .round);
     frame.drawn.effects.flash = .{};
     if (frame.dark_reign != null) {
         frame.drawn.effects.rays = try .init(gpa, assets.textures);
         frame.drawn.effects.ion_cannons = try .init(gpa, assets.textures);
-        const images: game.create.extra.Images = try .load(assets.textures);
-        var scene = frame.world();
-        scene.extras = &images;
+        frame.extras = try .load(assets.textures);
+        const scene = frame.world();
         if (frame.dark_reign.?.tower.resolve(scene.objects)) |tower| game.create.extra.hatMade(scene, tower);
     }
     try frame.respawns.load(gpa, assets.textures);
@@ -416,12 +432,14 @@ pub fn destroy(frame: *FlightFrame) void {
     if (frame.drawn.effects.explosions) |*effects| effects.deinit();
     if (frame.drawn.effects.particles) |*particles| particles.deinit();
     if (frame.drawn.effects.smoke) |*smoke| smoke.deinit();
+    if (frame.drawn.effects.gun_particles) |*pools| pools.deinit();
     if (frame.drawn.effects.sparks) |*sparks| sparks.deinit();
     if (frame.drawn.effects.shockwaves) |*rings| rings.deinit(gpa);
     if (frame.drawn.effects.ion_cannons) |*cannons| cannons.deinit();
     if (frame.drawn.effects.tractors) |*tractors| tractors.deinit();
     if (frame.drawn.effects.jump_effects) |*effects| effects.deinit();
     frame.rays_drawing.deinit();
+    frame.cues.deinit();
     if (frame.drawn.effects.rays) |*rays| rays.deinit();
     frame.respawns.deinit(gpa);
     if (frame.wall_mesh) |*mesh| mesh.deinit(gpa);
@@ -760,10 +778,14 @@ pub fn world(frame: *FlightFrame) game.gameobj.World {
         .sounds = if (frame.audio) |audio| audio.commands else null,
         .radio = if (frame.drawn.radio) |*radio| radio else null,
         .display = &frame.drawn.display,
+        .cues = &frame.cues,
+        .extras = if (frame.extras) |*images| images else null,
         .gun_effects = game.guns.FlightEffect.Sink{ .context = frame, .send = noteOwnShot },
-    }, &(world_left_out ++ game.main.Drawn.Effects.world_fields));
+    }, &(world_left_out ++ game.main.Drawn.Effects.world_fields ++ game.gameobj.World.shows));
     // Every effect the flight has, under its name, as a drawn frame of single player's sees them.
     frame.drawn.effects.show(&scene);
+    // How the game shows things is as single player's settings have it.
+    if (frame.shows) |settings| scene.showAs(settings);
     return scene;
 }
 
@@ -776,10 +798,8 @@ const world_left_out = [_]game.gameobj.World.Field{
     .spawn,            .music_output,     .hit_feedback,
     .arena_wrecks,     .tag_bomb_notices, .shadow_notices,
     .vampires_notices, .beacon_notices,   .uber_kills,
-    // Not in a client's world yet (#1623).
-    .effects_random,   .cues,             .extras,
-    .light_maps,       .hangar_beacons,   .launch_steam,
-    .touchdown,        .arrival_sound,
+    // A client's effects draw from its one random: nothing here has to repeat.
+    .effects_random,
 };
 
 /// Plays the force feedback on the pilot's controller for this frame, with the calls single
@@ -991,6 +1011,8 @@ pub fn present(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: w
     // The damaged ships' smoke, which follows the armour and shields the host sends
     // (`mission_frame`'s pass, `smoke.frame`).
     if (scene.smoke) |pools| pools.frame(clock);
+    if (scene.gun_particles) |pools| pools.frame(clock);
+    if (scene.capital_shields) |capital| capital.frame(all, clock.frame_start);
     game.main.smoke.frame(scene);
     if (scene.shockwaves) |rings| rings.frame(scene);
     for (all.slots[0..wire.slots]) |*slot| {

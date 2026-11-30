@@ -1561,6 +1561,26 @@ fn standStill(object: *GameObject) void {
 /// The track the Saladin's parts loop (`0x004F9D60`).
 const saladin_spin = "middle spin";
 
+/// What an object needs once it is made where the world can see it, whoever made it: a mission's
+/// script on the game's side (`executor.createShip`) or a host's scene page on a network client's
+/// (`scene_page.Replica.apply`). Drawing hears of a planet for its atmosphere, and the planet, the
+/// gate, the wreck or the Dark Reign's hat is set up as `create_object` sets it up (`planetMade`,
+/// `gateMade`, `wreckMade`, `extra.hatMade`).
+pub fn madeInWorld(world: gameobj.World, index: u16) void {
+    const all = world.objects;
+    if (world.cues) |cues| cues.add(.{ .planet_made = .of(all, index) });
+    planetMade(all, index);
+    gateMade(world, index);
+    wreckMade(world, index);
+    extra.hatMade(world, index);
+}
+
+/// Drawing hears that the object in slot `index` leaves the world, before it does, so that a
+/// planet's atmosphere goes with it (`atmosphere.Atmospheres.release`).
+pub fn leavesWorld(world: gameobj.World, index: u16) void {
+    if (world.cues) |cues| cues.add(.{ .planet_gone = index });
+}
+
 /// The part of `create_object` for a wreck, once it is made where the world can see it: its part
 /// burns for good, its rays flickering, with its burn lights and smoke (`explode.burnPart`).
 /// OpenReliant does it once the object is made, whether a mission places it

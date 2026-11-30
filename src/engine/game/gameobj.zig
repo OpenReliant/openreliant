@@ -2198,6 +2198,15 @@ pub const World = struct {
         return world;
     }
 
+    /// The settings for how the game lights its models and shows a launch, a landing and a jump.
+    /// A network flight takes them from single player's world (`showAs`), so both show the same.
+    pub const shows = [_]Field{ .light_maps, .hangar_beacons, .launch_steam, .touchdown, .arrival_sound };
+
+    /// Takes `other`'s settings for how the game shows things (`shows`).
+    pub fn showAs(world: *World, other: *const World) void {
+        inline for (shows) |field| @field(world, @tagName(field)) = @field(other, @tagName(field));
+    }
+
     objects: *create.Objects,
     player: *input.Player,
     /// The mission's clocks, whose `frame_start` the game's code reads as a global.
