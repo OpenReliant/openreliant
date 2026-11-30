@@ -359,12 +359,10 @@ pub fn moveTo(slot: *create.Slot, position: Vector) void {
 }
 
 /// Turns the object of `slot` to `orientation` at once, its axes made unit length and at right
-/// angles first (`math.orthonormalize`). Raises an error for axes that don't make an orientation.
+/// angles first. Raises an error for axes that don't make an orientation
+/// (`util.Orientation.orthonormal`).
 pub fn turnTo(call: Call, slot: *create.Slot, orientation: util.Orientation) void {
-    if (!(math.lengthSquared(math.cross(orientation.forward, orientation.right)) > 0)) {
-        call.raise("expected forward and right axes that aren't zero or parallel", .{});
-    }
-    engine.game.objects.setOrientation(&slot.object, &slot.drawn, math.orthonormalize(orientation.matrix()));
+    engine.game.objects.setOrientation(&slot.object, &slot.drawn, orientation.orthonormal(call));
 }
 
 /// `value`, a quadrant's figure in each, where each lies from 0 to `most`. Raises an error naming
