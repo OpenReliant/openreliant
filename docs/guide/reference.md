@@ -265,8 +265,9 @@ Drawing over the flight display, while it's shown: text, lines and rectangles, i
 | `objectives` | [HudObjectives](#hudobjectives), or nil | The objectives window: the mission's objectives it can show, and the one it shows, whether or not the window is open; nil outside a mission. |
 | `comms` | list of string | The items of the radio's menu the comms window lists, in order, as the number keys pick them, whether or not the window is open; none outside a mission. |
 | `messages` | list of string | The message lines the display shows, oldest first; none outside a mission. |
-| `subtitle` | string, or nil | The line `DisplaySubTitle` shows near the foot of the screen in the director's view, whichever view it's in; nil for none, and outside a mission. |
+| `subtitle` | string, or nil | The line `DisplaySubTitle` shows near the foot of the screen in the director's view, whichever view it's in; nil for none, and outside a mission. What is said on the radio is `radio_subtitle`. |
 | `speaker_name` | string, or nil | The name the radio's window writes over the speaker's face, while their line plays; nil while a line waits for the window, between lines, and outside a mission. |
+| `radio_subtitle` | string, or nil | What the display writes for the line playing on the radio, where a mod gives its text (`Subtitles=`): the piece that shows now, without the speaker's name, which `speaker_name` gives; nil where no line plays, or none has a text, and outside a mission. A display that hides the part `subtitle_text` can draw it its own way. |
 | `key_prompt` | [Action](#action), or nil | The action whose key `WaitForKey`'s prompt asks the player to press; nil while nothing waits, and outside a mission. |
 | `jump_prompt` | [HudJumpPrompt](#hudjumpprompt), or nil | The prompt that flashes in the view ahead for what the mission has ready: the warp's or the jump's; nil for none, and outside a mission. |
 | `open_windows` | list of [HudInstrument](#hudinstrument) | The game's windows that are open, opening or closing (`window_state`); none outside a mission. |
@@ -645,8 +646,9 @@ turret, and a turret's own scripts on their turret.
 | `objectives` | [HudObjectives](#hudobjectives), or nil | The objectives window: the mission's objectives it can show, and the one it shows, whether or not the window is open; nil outside a mission. |
 | `comms` | list of string | The items of the radio's menu the comms window lists, in order, as the number keys pick them, whether or not the window is open; none outside a mission. |
 | `messages` | list of string | The message lines the display shows, oldest first; none outside a mission. |
-| `subtitle` | string, or nil | The line `DisplaySubTitle` shows near the foot of the screen in the director's view, whichever view it's in; nil for none, and outside a mission. |
+| `subtitle` | string, or nil | The line `DisplaySubTitle` shows near the foot of the screen in the director's view, whichever view it's in; nil for none, and outside a mission. What is said on the radio is `radio_subtitle`. |
 | `speaker_name` | string, or nil | The name the radio's window writes over the speaker's face, while their line plays; nil while a line waits for the window, between lines, and outside a mission. |
+| `radio_subtitle` | string, or nil | What the display writes for the line playing on the radio, where a mod gives its text (`Subtitles=`): the piece that shows now, without the speaker's name, which `speaker_name` gives; nil where no line plays, or none has a text, and outside a mission. A display that hides the part `subtitle_text` can draw it its own way. |
 | `key_prompt` | [Action](#action), or nil | The action whose key `WaitForKey`'s prompt asks the player to press; nil while nothing waits, and outside a mission. |
 | `jump_prompt` | [HudJumpPrompt](#hudjumpprompt), or nil | The prompt that flashes in the view ahead for what the mission has ready: the warp's or the jump's; nil for none, and outside a mission. |
 | `open_windows` | list of [HudInstrument](#hudinstrument) | The game's windows that are open, opening or closing (`window_state`); none outside a mission. |

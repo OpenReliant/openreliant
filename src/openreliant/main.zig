@@ -1860,6 +1860,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                     .multiplayer = display.multiplayer,
                     .speaker = if (flight.radio) |*on_air| on_air.speakingShip(&flight.display.windows, flight.objects) else null,
                     .speaker_name = if (flight.radio) |*on_air| on_air.shownName() else null,
+                    .radio_subtitle = if (flight.radio) |*on_air| if (on_air.subtitle(flight.clock.frame_start)) |said| said.text else null else null,
                 };
             }
             if (shown.runtime.registries.selected_screen != null and host.views.get(.ui) == null) host.views.set(.ui, host.views.get(.hud));
