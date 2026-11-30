@@ -107,7 +107,8 @@ A game in the Central European page, 1250, such as the
 [Slovak translation](translations.md#the-code-page), keeps Newtown. The few letters Newtown lacks,
 such as `č` and `ň`, come from Play Bold (`BuiltIn.spare`), at the size that makes its capitals
 as tall as Newtown's, with Newtown's weight, and no wider than the ink of the bitmap glyph at
-that byte.
+that byte. That width leaves a gap beside some letters, such as Polish `Ś`
+([#1590](https://github.com/OpenReliant/openreliant/issues/1590)).
 
 The HUD draws a glyph from the outline font only when it uses the colours of the font's letters
 and digits, and keeps the bitmap for the others, which are symbols with colours of their own. The
