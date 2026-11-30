@@ -1230,13 +1230,24 @@ fn keepClock(frame: *FlightFrame, snapshot: *const wire.Snapshot) void {
     if (frame.margin == null or stale) frame.owed_us = (target_lead - kept) * @as(f32, @floatFromInt(tick_us));
 }
 
+/// How many steps of its flight, and how many units besides, a ship may stand from the host's
+/// place and still be brought there gradually.
+const reach_steps = 3;
+const reach_slack = 25;
+
 /// Measures how far a ship the simulation carries on stood from the host's place at the same
 /// moment, the step at the snapshot's tick. The host flies the pilot's own inputs at the ticks
 /// the client flew them, so on its own ship the difference is only what neither predicted. The
 /// difference is taken in over the next steps (`ease`), so what no one could predict, a
-/// collision or a hit, bends the course rather than moving the ship. Another pilot's ship beyond
-/// three steps of its flight from the host's place is placed where that place has reached by
-/// now.
+/// collision or a hit, bends the course rather than moving the ship. A ship without echoed
+/// commands (a rock, or a pilot before the first echo) beyond `reach_steps` of its flight from
+/// the host's place is placed where that place has reached by now.
+///
+/// Another pilot's ship is flown on from the host's place at every snapshot (`resimulate`). It
+/// was once flown on only when the simulation still held the step of the snapshot's tick, which
+/// a fresh flight forgets: with the clock ten steps ahead of the host, as on a 120 ms link, the
+/// ship was corrected once every ten steps, drifted past the reach meanwhile and was then
+/// placed outright, which showed as a ship that stutters and jumps.
 fn correct(frame: *FlightFrame, index: u16, ship: wire.Ship, own: bool, snapshot: *const wire.Snapshot) void {
     // The pilot's own ship takes the host's state from `reconcile`.
     if (own) return;
@@ -1245,19 +1256,24 @@ fn correct(frame: *FlightFrame, index: u16, ship: wire.Ship, own: bool, snapshot
     const track = &frame.tracks[index];
     const orientation = ship.orientationMatrix();
     const velocity: Vector = ship.velocity;
+    // With the host's echoed commands the ship is flown on from the host's place at every
+    // snapshot, however far ahead of the host the client's clock runs (Rocket League GDC 2018).
+    // The drawn ship holds its place while the difference fades (Fiedler, "Networked Physics").
+    // Only a difference no flight explains, such as a ship put back at a spawn point, moves the
+    // drawn ship at once.
+    if (slot.object.created and frame.commands.held(index, snapshot.clock) != null) {
+        frame.resimulate(index, ship, snapshot);
+        const ahead: f32 = @floatFromInt(@divTrunc(frame.drawn.clock.mission_ticks -% snapshot.clock, game.gameobj.ticks_per_step));
+        const reach = math.length(velocity) * (ahead + reach_steps) + reach_slack;
+        if (math.length(frame.offsets[index].position) > reach) frame.offsets[index] = .{};
+        return;
+    }
     const found = track.byTick(snapshot.clock);
     if (found) |entry| {
         const travel = math.length(entry.velocity);
-        const reach = travel * 3 + 25;
+        const reach = travel * reach_steps + reach_slack;
         const apart = ship.position - entry.position;
         if (math.dot(apart, apart) <= reach * reach) {
-            // With the host's echoed commands the ship is flown back from the host's place
-            // rather than eased toward it (Rocket League GDC 2018); the drawn ship holds its
-            // place while the difference fades (Fiedler, "Networked Physics").
-            if (frame.commands.held(index, snapshot.clock) != null) {
-                frame.resimulate(index, ship, snapshot);
-                return;
-            }
             frame.easing[index] = .{
                 .position = apart,
                 .angles = math.angles(math.product(math.transpose(entry.orientation), orientation)),
@@ -2195,4 +2211,92 @@ test "a flight asks drawing for its nebula and backdrop once, and again for anot
     frame.environment.requested += 1;
     frame.askSky();
     try std.testing.expectEqual(5, frame.cues.list.items.len);
+}
+
+test "another pilot's ship never jumps, however far the client's clock runs ahead of the host" {
+    const gpa = std.testing.allocator;
+    const math = engine.surrender.math;
+    const tables = game.create.testing.tables();
+    const no_models = game.create.testing.no_models;
+    const admission: wire.Admission = .{ .slot = 0, .generation = 1 };
+    const step = game.gameobj.ticks_per_step;
+    // The client's lead over the host's snapshots in ticks: a LAN, a 120 ms link, a 250 ms link.
+    for ([_]i32{ 4, 20, 30 }) |lead| {
+        var random: engine.random.Random = .{};
+        const local = try game.create.Objects.create(gpa, &random);
+        defer local.destroy();
+        const frame = try create(gpa, local, &tables);
+        defer frame.destroy();
+        // A second flight stands in for the host: it flies the other pilot's ship by a script,
+        // through the code every ship flies with.
+        var host_random: engine.random.Random = .{};
+        const host_local = try game.create.Objects.create(gpa, &host_random);
+        defer host_local.destroy();
+        const host = try create(gpa, host_local, &tables);
+        defer host.destroy();
+        var snapshot: wire.Snapshot = .{ .tick = 1, .ships = @splat(null) };
+        snapshot.ships[0] = .{ .generation = 1, .position = @splat(0) };
+        snapshot.ships[1] = .{ .generation = 2, .position = .{ 0, 0, 500 } };
+        var now: i64 = 0;
+        try host.present(&snapshot, admission, host_local, no_models, now);
+        try frame.present(&snapshot, admission, local, no_models, now);
+        const host_scene = host.world();
+        const flown = &host.drawn.objects.slots[1].object;
+        const remote = &frame.drawn.objects.slots[1];
+        const Sent = struct { ship: wire.Ship, command: engine.input.flight.Command };
+        var history: [400]Sent = undefined;
+        var host_steps: i32 = 0;
+        var delivered: i32 = 0;
+        var previous = remote.drawn.position;
+        var worst_move: f32 = 0;
+        var fastest: f32 = 0;
+        for (0..360) |shown| {
+            now += tick_us * 5 / 3;
+            // The host's margin report holds the clock at its lead, as a real link's does.
+            frame.margin = target_margin;
+            frame.margin_tick = frame.drawn.clock.mission_ticks;
+            frame.owed_us = 0;
+            const client_tick = frame.drawn.clock.mission_ticks;
+            // The pilot weaves, changes throttle and lights the afterburner now and then.
+            while (host_steps * step <= client_tick) : (host_steps += 1) {
+                const phase = @divTrunc(host_steps * step, 60);
+                const command: engine.input.flight.Command = .{
+                    .steering = .{ .axes = .{ if (@mod(phase, 3) == 0) 0.5 else -0.3, if (@mod(phase, 2) == 0) 0.8 else -0.8, 0 } },
+                    .throttle = .{ .axis = if (@mod(phase, 4) < 2) 1.0 else 0.3 },
+                    .afterburner = @mod(phase, 5) == 1,
+                };
+                engine.input.stepShip(host_scene, 1, command, step);
+                var ship: wire.Ship = .{
+                    .generation = 2,
+                    .position = flown.root.next_position.vector(),
+                    .velocity = flown.velocity.vector(),
+                    .speed = flown.speed,
+                    .rates = .{ flown.pitch_rate, flown.yaw_rate, flown.roll_rate },
+                };
+                ship.face(flown.root.next_orientation);
+                history[@intCast(host_steps)] = .{ .ship = ship, .command = command };
+                fastest = @max(fastest, math.length(flown.velocity.vector()));
+            }
+            // The echo of every step and the snapshot of every second one arrive `lead` late.
+            while (delivered * step <= client_tick - lead and delivered < host_steps) : (delivered += 1) {
+                const sent = history[@intCast(delivered)];
+                const tick = (delivered + 1) * step;
+                var commands: wire.Commands = .{ .tick = tick, .carried = 0b0010 };
+                commands.held[1] = sent.command;
+                frame.noteCommands(commands);
+                if (@mod(delivered, 2) == 1) {
+                    snapshot.tick += 1;
+                    snapshot.clock = tick;
+                    snapshot.ships[1] = sent.ship;
+                }
+            }
+            try frame.present(&snapshot, admission, local, no_models, now);
+            if (shown > 60) worst_move = @max(worst_move, math.length(remote.drawn.position - previous));
+            previous = remote.drawn.position;
+        }
+        // A frame at sixty a second shows under a step of the ship's fastest flight. A ship placed
+        // outright crosses many steps in one frame.
+        try std.testing.expect(fastest > 100);
+        try std.testing.expect(worst_move < fastest);
+    }
 }

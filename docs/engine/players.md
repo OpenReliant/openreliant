@@ -180,6 +180,14 @@ A client reads its messages once a frame. It reads past the ones that leave the 
 do, the host's state of its own ship and the echo of the pilots' commands (`Client.Event.taken`),
 up to sixteen a frame, since the host sends 75 of those a second.
 
+A client's clock runs ahead of the host's views by its round trip and its margin: about three
+steps on a LAN, about ten on a 120 ms link. At every view the client puts each other pilot's ship
+at the host's place and flies it on to its own clock by the commands the host echoed
+(`FlightFrame.resimulate`). The drawn ship holds its place and the difference fades over a tenth
+of a second, so a ship never jumps, however far ahead the clock runs. Only a difference beyond
+the ship's flight over that lead and three steps more, such as a ship back at a spawn point,
+moves the drawn ship at once.
+
 A view is one datagram (`wire.capacity`). A dying ship's spin-out adds nine bytes to its ship, so
 a full arena with most of its pilots dying at once can be more than a datagram holds. Such a view
 goes without the pilot's private readings, the weapons and the power-up held
