@@ -107,8 +107,14 @@ A game in the Central European page, 1250, such as the
 [Slovak translation](translations.md#the-code-page), keeps Newtown. The few letters Newtown lacks,
 such as `č` and `ň`, come from Play Bold (`BuiltIn.spare`), at the size that makes its capitals
 as tall as Newtown's, with Newtown's weight, and no wider than the ink of the bitmap glyph at
-that byte. That width leaves a gap beside some letters, such as Polish `Ś`
-([#1590](https://github.com/OpenReliant/openreliant/issues/1590)).
+that byte.
+
+No bitmap font was drawn for the Central European page, so the glyph at a byte can be another
+letter than the page has there: `œ` where the page has `ś`. A letter then takes its place and its
+width from the glyph of its plain letter, `s` (`language.Page.standIns`, `Font.stand_ins`), and
+the outline font draws the real letter there. A byte where both pages have the same letter, such
+as `š`, keeps its own glyph. With the bitmap fonts drawn themselves (`--bitmap-fonts`), each byte
+keeps its own glyph, as in the original.
 
 The HUD draws a glyph from the outline font only when it uses the colours of the font's letters
 and digits, and keeps the bitmap for the others, which are symbols with colours of their own. The

@@ -79,6 +79,13 @@ pub const Font = struct {
     /// shipped fonts run from those using its first seventeen entries as levels of coverage to
     /// those reaching past two hundred for glyphs of their own colours.
     palette: ?*const [palette_size]u8,
+    /// For each character code, the code whose glyph it is drawn with; null where each has its
+    /// own. OpenReliant sets it for a game whose text is in another code page than the font was
+    /// drawn for (`language.Page.standIns`).
+    stand_ins: ?*const [stand_in_codes]u8 = null,
+
+    /// The codes a table of stand-ins covers: a byte's.
+    pub const stand_in_codes = std.math.maxInt(u8) + 1;
 
     pub fn parse(bytes: []const u8) Error!Font {
         const header = try layout.view(Header, bytes);
@@ -113,8 +120,9 @@ pub const Font = struct {
 
     /// The glyph for character code `code`, or null when the font has none.
     pub fn glyph(font: Font, code: usize) ?Glyph {
-        if (code >= font.offsets.len) return null;
-        const offset = font.offsets[code];
+        const drawn = if (font.stand_ins) |codes| (if (code < codes.len) codes[code] else code) else code;
+        if (drawn >= font.offsets.len) return null;
+        const offset = font.offsets[drawn];
         if (offset == 0) return null;
         const width = (layout.view(u32, font.bytes[offset..]) catch return null).*;
         return .{
@@ -149,6 +157,17 @@ test Font {
     try std.testing.expectEqualSlices(u8, &.{ 0, 16, 8, 0 }, one.pixels);
     try std.testing.expectEqual(@as(?Glyph, null), font.glyph(2));
     try std.testing.expect(font.palette == null);
+
+    // With stand-ins, code 0 is drawn with code 1's glyph, and code 1 with code 0's, which is none.
+    var swapped = font;
+    var codes: [Font.stand_in_codes]u8 = undefined;
+    for (&codes, 0..) |*code, index| code.* = @intCast(index);
+    codes[0] = 1;
+    codes[1] = 0;
+    swapped.stand_ins = &codes;
+    try std.testing.expectEqual(@as(u32, 2), swapped.glyph(0).?.width);
+    try std.testing.expectEqual(@as(?Glyph, null), swapped.glyph(1));
+    try std.testing.expectEqual(@as(?Glyph, null), swapped.glyph(300));
 
     const coloured = try Font.parse(comptime testFont(true));
     try std.testing.expect(coloured.palette != null);

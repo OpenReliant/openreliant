@@ -120,6 +120,53 @@ pub const Page = enum {
         };
     }
 
+    /// For each byte of the page, the byte whose glyph in the game's bitmap fonts stands for its
+    /// letter; null for a page the fonts were drawn for.
+    ///
+    /// The game's fonts hold the Western page's letters, and the Russian release's hold the
+    /// Cyrillic page's. No font holds the Central European page's, so a byte whose letter there
+    /// differs from the Western one's, such as `ś` where the fonts have `œ`, takes the glyph of
+    /// its plain letter, `s`. The outline font then draws the real letter in that glyph's place
+    /// and width ([Outline fonts](../../../docs/formats/fnt.md#outline-fonts)).
+    pub fn standIns(in: Page) ?*const [256]u8 {
+        return switch (in) {
+            .western, .cyrillic => null,
+            .central_european => &central_stand_ins,
+        };
+    }
+
+    const central_stand_ins: [256]u8 = table: {
+        @setEvalBranchQuota(20000);
+        var table: [256]u8 = undefined;
+        for (&table, 0..) |*shown, byte| {
+            const letter = Page.central_european.toUnicode(byte);
+            shown.* = if (letter != Page.western.toUnicode(byte)) plainLetter(letter) orelse byte else byte;
+        }
+        break :table table;
+    };
+
+    /// The plain Latin letter under an accented one of Latin Extended-A, for the letters the
+    /// Central European page holds; null for any other character.
+    fn plainLetter(letter: u21) ?u8 {
+        for (accented) |pair| if (pair[0] == letter) return pair[1];
+        return null;
+    }
+
+    const accented = [_]struct { u21, u8 }{
+        .{ 0x0102, 'A' }, .{ 0x0103, 'a' }, .{ 0x0104, 'A' }, .{ 0x0105, 'a' },
+        .{ 0x0106, 'C' }, .{ 0x0107, 'c' }, .{ 0x010C, 'C' }, .{ 0x010D, 'c' },
+        .{ 0x010E, 'D' }, .{ 0x010F, 'd' }, .{ 0x0110, 'D' }, .{ 0x0111, 'd' },
+        .{ 0x0118, 'E' }, .{ 0x0119, 'e' }, .{ 0x011A, 'E' }, .{ 0x011B, 'e' },
+        .{ 0x0139, 'L' }, .{ 0x013A, 'l' }, .{ 0x013D, 'L' }, .{ 0x013E, 'l' },
+        .{ 0x0141, 'L' }, .{ 0x0142, 'l' }, .{ 0x0143, 'N' }, .{ 0x0144, 'n' },
+        .{ 0x0147, 'N' }, .{ 0x0148, 'n' }, .{ 0x0150, 'O' }, .{ 0x0151, 'o' },
+        .{ 0x0154, 'R' }, .{ 0x0155, 'r' }, .{ 0x0158, 'R' }, .{ 0x0159, 'r' },
+        .{ 0x015A, 'S' }, .{ 0x015B, 's' }, .{ 0x015E, 'S' }, .{ 0x015F, 's' },
+        .{ 0x0162, 'T' }, .{ 0x0163, 't' }, .{ 0x0164, 'T' }, .{ 0x0165, 't' },
+        .{ 0x016E, 'U' }, .{ 0x016F, 'u' }, .{ 0x0170, 'U' }, .{ 0x0171, 'u' },
+        .{ 0x0179, 'Z' }, .{ 0x017A, 'z' }, .{ 0x017B, 'Z' }, .{ 0x017C, 'z' },
+    };
+
     /// Whether the page holds the character `point`.
     pub fn holds(in: Page, point: u21) bool {
         const unit = std.math.cast(u16, point) orelse return false;
@@ -177,6 +224,11 @@ pub const Page = enum {
 /// The page the game's text is in (`Page`), which the driver sets from the strings it loaded, as
 /// Windows gives a program the system's. Every conversion below goes by it.
 pub var page: Page = .western;
+
+/// The glyphs the bitmap fonts' letters are drawn with where the fonts weren't drawn for the
+/// game's page (`Page.standIns`), which the driver sets with `page` unless the bitmap fonts are
+/// drawn themselves (`--bitmap-fonts`): those draw each byte's own glyph, as the original does.
+pub var glyph_stand_ins: ?*const [256]u8 = null;
 
 /// The units the head-up display writes after a target's speed and range, which the game keeps in
 /// its executable rather than among its strings (`0x00502523`, `0x0050252C`): `kps` and `k`.
@@ -490,6 +542,17 @@ test Page {
     try std.testing.expectEqual(.central_european, Page.western.with(.central_european));
     try std.testing.expectEqual(.cyrillic, Page.cyrillic.with(.central_european));
     try std.testing.expectEqual(.western, Page.western.with(.western));
+    // A Central European letter the fonts lack stands on its plain letter's glyph. A letter both
+    // pages hold at the byte keeps its own, and so does a sign.
+    const stand_ins = Page.central_european.standIns().?;
+    try std.testing.expectEqual('S', stand_ins[0x8C]);
+    try std.testing.expectEqual('l', stand_ins[0xB3]);
+    try std.testing.expectEqual('c', stand_ins[0xE8]);
+    try std.testing.expectEqual(0x8A, stand_ins[0x8A]);
+    try std.testing.expectEqual(0xF3, stand_ins[0xF3]);
+    try std.testing.expectEqual('A', stand_ins['A']);
+    try std.testing.expectEqual(null, Page.western.standIns());
+    try std.testing.expectEqual(null, Page.cyrillic.standIns());
     try std.testing.expect(Page.central_european.holds(0x0142));
     try std.testing.expect(!Page.western.holds(0x0142));
     try std.testing.expect(Page.western.holds('?'));

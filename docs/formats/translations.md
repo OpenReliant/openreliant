@@ -24,8 +24,9 @@ A mod's text files can raise the page: text with Polish letters on an English ga
 ([Text files](textfile.md#in-a-mod)).
 
 The game's bitmap fonts have only page 1252's letters, and neither translation changes them. With
-outline fonts the letters come from the built-in fonts ([Fonts](fnt.md#outline-fonts)). The
-bitmap fonts draw a byte as the letter page 1252 has there, as the original does: `è` for `č`.
+outline fonts the letters come from the built-in fonts, each in the room of its plain letter's
+bitmap glyph ([Fonts](fnt.md#outline-fonts)). The bitmap fonts draw a byte as the letter page
+1252 has there, as the original does: `è` for `č`.
 
 ## The Slovak patcher
 
