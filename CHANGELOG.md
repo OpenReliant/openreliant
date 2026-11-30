@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.1.0-rc.5](https://github.com/OpenReliant/openreliant/compare/v1.1.0-rc.4...v1.1.0-rc.5) (2026-11-30)
+
+
+### Features
+
+* a mod translates the game's text with plain text files ([#1591](https://github.com/OpenReliant/openreliant/issues/1591)) ([deac6ab](https://github.com/OpenReliant/openreliant/commit/deac6abac42283049ffbff7ee8878b087df34612)), closes [#1586](https://github.com/OpenReliant/openreliant/issues/1586) [#1590](https://github.com/OpenReliant/openreliant/issues/1590)
+* a mod's display reads the radio's subtitle ([#1595](https://github.com/OpenReliant/openreliant/issues/1595)) ([80512cb](https://github.com/OpenReliant/openreliant/commit/80512cba887ff2290d6aa7697a0219224beb3ea0)), closes [#1594](https://github.com/OpenReliant/openreliant/issues/1594)
+* radio lines show subtitles from a mod's text ([#1592](https://github.com/OpenReliant/openreliant/issues/1592)) ([4633a37](https://github.com/OpenReliant/openreliant/commit/4633a37adf66c7e1bf6d9dbb6da8df5849a32326)), closes [#1587](https://github.com/OpenReliant/openreliant/issues/1587)
+* sltool exports the game's text and the names of its speech lines ([#1588](https://github.com/OpenReliant/openreliant/issues/1588)) ([eab79f6](https://github.com/OpenReliant/openreliant/commit/eab79f6c323cef4267e73bd9cd03c000098a6e06)), closes [#1585](https://github.com/OpenReliant/openreliant/issues/1585)
+
+
+### Documentation
+
+* a how-to for translators, without programming ([#1597](https://github.com/OpenReliant/openreliant/issues/1597)) ([14c6a68](https://github.com/OpenReliant/openreliant/commit/14c6a686fc52e47bb82f72d8e937516ea1a7f6f7)), closes [#1596](https://github.com/OpenReliant/openreliant/issues/1596)
+
 ## [1.1.0-rc.4](https://github.com/OpenReliant/openreliant/compare/v1.1.0-rc.3...v1.1.0-rc.4) (2026-11-30)
 
 
