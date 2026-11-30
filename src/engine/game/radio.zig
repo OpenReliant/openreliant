@@ -29,6 +29,7 @@ const pilots = @import("pilots.zig");
 const players = @import("players.zig");
 const recordings = @import("recordings.zig");
 const additions = @import("additions.zig");
+const text_files = @import("language/text_files.zig");
 const hooks = @import("../hooks.zig");
 const Windows = @import("hud/windows.zig").Windows;
 const input = @import("../input.zig");
@@ -1233,6 +1234,10 @@ pub const Radio = struct {
     side: gameobj.Side(u16) = .friendly,
     /// The frame's tick the line playing ends at (`speaking`), heard or not; null where none plays.
     until: ?i32 = null,
+    /// Added by OpenReliant: the name of the speech file read last (`load`), and what the mods say
+    /// is said in the line playing (`subtitle`), where they give its text.
+    loaded: LineName = @splat(0),
+    spoken: ?Spoken = null,
     /// Whether the radio holds its window, window 0, open: from the moment it says a line until the
     /// line's film has stopped (`hold`, `release`).
     held: bool = false,
@@ -1251,6 +1256,34 @@ pub const Radio = struct {
         context: *anyopaque,
         send: *const fn (*anyopaque, i32, RoutedLine) void,
     };
+
+    /// The text of the line playing, the string that names who says it, where the radio's window
+    /// names anyone for it, and the frame's ticks it plays from and for.
+    pub const Spoken = struct {
+        text: []const u8,
+        name: ?u16,
+        from: i32,
+        ticks: i32,
+    };
+
+    /// What the display writes for a line: a piece of its text, and the string of its speaker's
+    /// name.
+    pub const Said = struct {
+        text: []const u8,
+        name: ?u16,
+    };
+
+    /// What the display writes for the line playing at the frame's tick `now`: the piece of its
+    /// text that falls there (`text_files.Subtitles.part`); null where no line plays, or no mod
+    /// gives its text.
+    ///
+    /// **Improvement:** the original shows no text for what is said.
+    pub fn subtitle(radio: *const Radio, now: i32) ?Said {
+        if (!radio.speaking(now)) return null;
+        const spoken = radio.spoken orelse return null;
+        const shown = text_files.Subtitles.part(spoken.text, now -% spoken.from, spoken.ticks);
+        return if (shown.len > 0) .{ .text = shown, .name = spoken.name } else null;
+    }
 
     /// Opens the radio, with its lines from `speech_archive` and its films from
     /// `hudmovie.archive_path` in `dir` (without either if it can't be opened), and with `mods`
@@ -1304,6 +1337,7 @@ pub const Radio = struct {
     /// the window are left as they are, and the next mission's start clears them (`reset`).
     pub fn stopSpeech(radio: *Radio, sounds: ?*hog_snd.commands.Commands) void {
         radio.until = null;
+        radio.spoken = null;
         if (sounds) |asked| asked.add(.speech_ended);
     }
 
@@ -1507,7 +1541,7 @@ pub const Radio = struct {
         radio.stopSpeech(ctx.sounds);
         const bytes = radio.readSpeech(speech) orelse return;
         defer radio.gpa.free(bytes);
-        radio.play(ctx, bytes);
+        radio.play(ctx, bytes, speech, null);
     }
 
     /// The string of the name the window writes over the speaker's face (`hud.radio.frame`): the
@@ -1556,6 +1590,7 @@ pub const Radio = struct {
     fn load(radio: *Radio, speech: []const u8) void {
         radio.dropLine();
         radio.line = radio.readSpeech(speech) orelse &.{};
+        radio.loaded = keptName(speech);
     }
 
     fn dropLine(radio: *Radio) void {
@@ -1567,7 +1602,7 @@ pub const Radio = struct {
     fn startLine(radio: *Radio, ctx: Context) void {
         if (radio.line.len == 0) return;
         defer radio.dropLine();
-        radio.play(ctx, radio.line);
+        radio.play(ctx, radio.line, std.mem.sliceTo(&radio.loaded, 0), radio.name);
     }
 
     /// Reads the speech file that `speech` names, from a mod or the archive (`readLine`).
@@ -1582,12 +1617,16 @@ pub const Radio = struct {
     ///
     /// The main thread unscrambles the file in place as it parses it to play it, so the game frame
     /// only reads its length (`cbox.Line.ticksIn`) and hands it over as the archive holds it.
-    fn play(radio: *Radio, ctx: Context, bytes: []const u8) void {
+    ///
+    /// `speech` names the file, by which the mods' text for the line is found (`subtitle`), and
+    /// `name` is the string of the speaker's name, where the window shows one for the line.
+    fn play(radio: *Radio, ctx: Context, bytes: []const u8, speech: []const u8, name: ?u16) void {
         const ticks = cbox.Line.ticksIn(bytes) orelse {
             log.warn("a line of the radio's is not a speech file or a recording", .{});
             return;
         };
         radio.until = ctx.frame_start +% @as(i32, @intCast(ticks));
+        radio.spoken = if (text_files.subtitles.of(speech)) |text| .{ .text = text, .name = name, .from = ctx.frame_start, .ticks = @intCast(ticks) } else null;
         if (ctx.sounds) |asked| asked.speak(bytes, radio.style);
     }
 };
@@ -2612,6 +2651,47 @@ test "a kill, a loss, an ejection, a taunt and a launch have their words" {
     clock.game_ticks += kill_wait + 1;
     killRemark(world, enemy);
     try std.testing.expectEqual(0, radio.count);
+}
+
+test "the display gets the mods' text of the line playing, with its speaker's name" {
+    const gpa = std.testing.allocator;
+    var archives: testing.Archives = undefined;
+    try archives.init(gpa, std.testing.io, &.{ "PLCK_001", "PLCK_002" }, &.{.{ .name = "static.fm8", .frames = 2, .colour = 0x40 }});
+    defer archives.deinit();
+    var mission: gameobj.testing.Mission = undefined;
+    try mission.init(gpa);
+    defer mission.deinit();
+    const ship = try mission.add(.of(.predator), @splat(0));
+    var radio = archives.radio(gpa, std.testing.io);
+    defer radio.deinit();
+    var windows: Windows = .{};
+    const ctx: Context = .{ .all = mission.objects, .windows = &windows, .sounds = null, .frame_start = 100 };
+
+    defer text_files.subtitles = .none;
+    var lines: std.StringHashMapUnmanaged([]const u8) = .empty;
+    defer lines.deinit(gpa);
+    try lines.put(gpa, "plck_001", "Now. | Break right.");
+    text_files.subtitles = .{ .lines = lines };
+
+    // Nothing is shown before the line starts with its film, nor once it is over.
+    radio.say(ctx, .{ .film = hudmovie.static_film, .speech = "plck_001.ut", .name = 42, .object = ship }, .now);
+    try std.testing.expectEqual(null, radio.subtitle(100));
+    radio.waitForWindow(ctx, speech_delay);
+    const until = radio.until.?;
+    const first = radio.subtitle(100).?;
+    try std.testing.expectEqualStrings("Now.", first.text);
+    try std.testing.expectEqual(42, first.name);
+    try std.testing.expectEqualStrings("Break right.", radio.subtitle(until - 1).?.text);
+    try std.testing.expectEqual(null, radio.subtitle(until));
+
+    // A line no mod gives a text for shows nothing, and neither does one stopped.
+    radio.say(ctx, .{ .film = hudmovie.static_film, .speech = "plck_002.ut", .name = 42, .object = ship }, .now);
+    try std.testing.expectEqual(null, radio.subtitle(100));
+    // `PlaySpeech`'s line has no window, so it names no one.
+    radio.playSpeech(ctx, "PLCK_001.ut");
+    try std.testing.expectEqual(null, radio.subtitle(100).?.name);
+    radio.stopSpeech(null);
+    try std.testing.expectEqual(null, radio.subtitle(100));
 }
 
 test "active and queued radio lines keep their speaker when its slot is reused" {

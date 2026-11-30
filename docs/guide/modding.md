@@ -832,7 +832,7 @@ Itac=itac.txt
 |---|---|
 | `Strings` | The game's strings: the menus, the display, the names of ships and weapons |
 | `Itac` | The ITAC's strings: the briefings, the news and the ship database |
-| `Subtitles` | What is said in the speech lines. The game doesn't show it yet ([#1587](https://github.com/OpenReliant/openreliant/issues/1587)) |
+| `Subtitles` | What is said in the speech lines, which the display shows as subtitles ([Subtitles](#subtitles)) |
 
 - **Start from an export.** `sltool text export <game folder> <folder>` writes the three files
   from your game, with every string in them. Change the text after each `=`, and keep the number
@@ -864,6 +864,33 @@ Itac=itac.txt
 The log says how many strings each file gives, and names each line it can't use.
 
 **Improvement:** the original takes its text from `LANGUAGE.DLL` and `ITACLANG.DLL` alone.
+
+### Subtitles
+
+The game shows no text for what is said on the radio. A mod can give it, in the language of the
+voices or in another: `Subtitles=` in the `[Text]` section names a text file with a line of
+speech's name, `=`, and what is said in it.
+
+```text
+MS1_VIP_001 = Stay on my wing.
+MS1_MOO_001 = All fighters, launch when ready. | Good hunting.
+```
+
+- **Names.** A line's name is its speech file's, without `.ut`, in any case.
+  `sltool text export` lists them all, by the mission whose script says them.
+- **While the line plays**, the display shows the speaker's name and the text, above the
+  instruments. A line without a text shows nothing.
+- **Long lines.** The text wraps to two lines. Split a longer one with `|`: the pieces show one
+  after the other, each for a share of the line's length that matches its length, so you write
+  no timings.
+- **A mission's own subtitle**, which its script shows in the director's view, takes the place of
+  a radio line's text there.
+- **Turning them off.** Subtitles show while the mod is on. A mod's display can move, scale or
+  hide them, as the part `subtitle_text`
+  ([The instruments' parts](scripting.md#the-instruments-parts)).
+- **What has none yet.** Briefings, Enriquez's scenes and the movies show no text.
+
+**Improvement:** the original shows no text for a radio line.
 
 ## New ships, guns, missiles and pilots
 

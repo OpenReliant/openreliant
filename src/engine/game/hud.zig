@@ -3044,7 +3044,9 @@ pub fn draw(state: *const State, drawing: *Drawing, resources: *Resources, frame
     }
     if (frame.sound) |sound| drawing.warnOfLock(sound, lock_lit, live.missile_homing != 0);
     try drawViewName(placing.pen(pen, .view_name), frame.last_view);
-    try state.subtitle.draw(placing.pen(pen, .subtitle), frame.last_view);
+    // What is said on the radio, where a mod gives its text, and who says it.
+    const said = if (frame.radio) |heard| heard.subtitle(frame.clock.frame_start) else null;
+    try state.subtitle.draw(placing.pen(pen, .subtitle), frame.last_view, said, ahead);
     try state.messages.draw(placing.pen(pen, .messages), &resources.target_fonts.new);
     if (ahead) try state.drawInstruments(drawing, pen, &placing, frame, lead, speaker);
     if (frame.multiplayer) {
@@ -3369,12 +3371,66 @@ pub const Subtitle = struct {
     /// Draws it where `hud_draw` does, after the view's name (`0x004853D1`), where last frame's
     /// view is the director's. A string past the strings draws nothing; the game stops with a fatal
     /// error for one.
-    pub fn draw(subtitle: Subtitle, pen: Pen, last_view: camera.View) Allocator.Error!void {
-        if (last_view != .director) return;
-        const text = pen.strings.string(subtitle.string orelse return) orelse return;
-        _ = try pen.partText(.subtitle_text, .{ pen.middle()[0], pen.fromFoot(up) }, text, .centre);
+    ///
+    /// **Improvement:** where the script shows none, the line is what is said on the radio, which
+    /// the mods' text files give (`said`, `radio.Radio.subtitle`), with the speaker's name before
+    /// it, the one the radio's window shows, in every view. It is wrapped to `said_lines` lines of
+    /// `said_width`. The last stands at the script's line's place, or above the instruments
+    /// where the view draws them (`instruments`, `said_up`). The original shows no text for a
+    /// radio line.
+    pub fn draw(subtitle: Subtitle, pen: Pen, last_view: camera.View, said: ?radio_module.Radio.Said, instruments: bool) Allocator.Error!void {
+        if (last_view == .director) if (subtitle.string) |string| {
+            const text = pen.strings.string(string) orelse return;
+            _ = try pen.partText(.subtitle_text, .{ pen.middle()[0], pen.fromFoot(up) }, text, .centre);
+            return;
+        };
+        var buffer: [said_room]u8 = undefined;
+        const heard = said orelse return;
+        const text = saidLine(&buffer, heard.text, if (heard.name) |name| pen.strings.string(name) else null);
+        var counted: WrappedText = .init(&pen.font.widths, text, said_width, said_lines);
+        var count: i32 = 0;
+        while (counted.next()) |_| count += 1;
+        var lines: WrappedText = .init(&pen.font.widths, text, said_width, said_lines);
+        const foot: i32 = if (instruments) said_up else up;
+        var row: i32 = 1;
+        while (lines.next()) |line| : (row += 1) {
+            const above = (count - row) * (@as(i32, @intCast(pen.font.font.height())) + said_gap);
+            _ = try pen.partText(.subtitle_text, .{ pen.middle()[0], pen.fromFoot(foot + above) }, line, .centre);
+        }
+    }
+
+    /// How wide a line of what is said is at most, in the display's own pixels, of the 640 the
+    /// display is across; how many lines it takes at most; and the pixels between two lines.
+    const said_width = 440;
+    /// How far up from the foot of the screen its last line stands in a view with the
+    /// instruments, which fill the foot: between the sight and the clock.
+    const said_up = 178;
+    const said_lines = 2;
+    const said_gap = 2;
+    /// The room for a speaker's name and what they say.
+    const said_room = wrapped_line_room;
+
+    /// What the display writes for `said`: `speaker`, a colon and the text, or the text alone for
+    /// a line with no name; as much of it as `buffer` holds.
+    fn saidLine(buffer: []u8, said: []const u8, speaker: ?[]const u8) []const u8 {
+        const name = std.mem.trim(u8, speaker orelse "", " ");
+        if (name.len == 0) return said;
+        var writer: std.Io.Writer = .fixed(buffer);
+        writer.print("{s}: {s}", .{ name, said }) catch {};
+        return writer.buffered();
     }
 };
+
+test "Subtitle.saidLine" {
+    var buffer: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("Viper: Break right.", Subtitle.saidLine(&buffer, "Break right.", "Viper"));
+    // A line that names no one, or with a blank for a name, is the text alone.
+    try std.testing.expectEqualStrings("Break right.", Subtitle.saidLine(&buffer, "Break right.", null));
+    try std.testing.expectEqualStrings("Break right.", Subtitle.saidLine(&buffer, "Break right.", " "));
+    // What doesn't fit the room is cut.
+    var small: [10]u8 = undefined;
+    try std.testing.expectEqualStrings("Viper: Bre", Subtitle.saidLine(&small, "Break right.", "Viper"));
+}
 
 test Subtitle {
     var subtitle: Subtitle = .{};

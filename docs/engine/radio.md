@@ -414,3 +414,8 @@ a recording that isn't a WAV file, as it decodes the crew's lines.
 
 Without a speech sample, as with `--no-sound`, a line still lasts as long as it would play, so its
 face shows and a mission's script that waits for it waits as long ([Speech](sound.md#speech)).
+
+**Improvement:** the radio keeps what the mods' text files say is said in the line playing
+(`Radio.spoken`), found by the line's name as the game looks its file up, and the display writes
+it ([The subtitle](hud.md#the-subtitle)). Every radio finds the text in one table
+(`text_files.subtitles`), so a pilot of a multiplayer game sees it too.

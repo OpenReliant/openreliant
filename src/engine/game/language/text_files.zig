@@ -8,6 +8,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const textfile = @import("../../../formats/textfile.zig");
+const bigfile = @import("../bigfile.zig");
 const mods = @import("../bigfile/mods.zig");
 const language = @import("../language.zig");
 
@@ -99,6 +100,88 @@ pub const Files = struct {
             log.info("{s}: {s} gives {d} of the game's {t}", .{ file.mod.name, file.name, replaced, kind });
         }
     }
+
+    /// The text of the speech lines the files give (`mods.Text.subtitles`), in the page `in`, made
+    /// in `arena`. A later mod's line replaces an earlier mod's. A line that isn't an entry is
+    /// passed over, and so is a text with a letter the page lacks, as `apply` does both.
+    pub fn subtitles(files: Files, arena: Allocator, in: language.Page) Allocator.Error!Subtitles {
+        var made: Subtitles = .none;
+        for (files.list) |file| {
+            if (file.kind != .subtitles) continue;
+            var given: usize = 0;
+            var entries: textfile.Entries = .of(file.bytes);
+            while (true) {
+                const entry = entries.next() catch {
+                    log.warn("{s}: {s}:{d}: expected a line's name, =, and a text", .{ file.mod.name, file.name, entries.line });
+                    continue;
+                } orelse break;
+                const encoded = encode(in, try entry.textAlloc(arena));
+                if (encoded.lost > 0) log.warn("{s}: {s}:{d}: the {t} code page lacks {d} of the text's letters, which show as ?", .{ file.mod.name, file.name, entry.line, in, encoded.lost });
+                try made.lines.put(arena, try std.ascii.allocLowerString(arena, entry.key), encoded.text);
+                given += 1;
+            }
+            log.info("{s}: {s} gives the text of {d} speech lines", .{ file.mod.name, file.name, given });
+        }
+        return made;
+    }
+};
+
+/// What the mods' text files say is said in the speech lines (`mods.Text.subtitles`), which the
+/// display shows while a line plays (`radio.Radio.subtitle`). The driver sets it as the game
+/// starts, like the game's page (`language.page`), so that every radio finds it.
+///
+/// **Improvement:** the original shows no text for what is said.
+pub var subtitles: Subtitles = .none;
+
+/// The text of the speech lines, by a line's name.
+pub const Subtitles = struct {
+    /// Each line's text in the game's page, by the name of its member of the speech archive in
+    /// lower case.
+    lines: std.StringHashMapUnmanaged([]const u8) = .empty,
+
+    pub const none: Subtitles = .{};
+
+    /// What parts a line's text into the pieces shown one after the other (`part`).
+    pub const part_separator = '|';
+
+    /// The text of the line whose speech file a script or the game names `speech`, such as
+    /// `ms_dice22_001.ut`, looked up as the game looks the file up (`bigfile.memberName`); null
+    /// where no mod gives one.
+    pub fn of(held: Subtitles, speech: []const u8) ?[]const u8 {
+        if (held.lines.count() == 0) return null;
+        var member: [bigfile.member_name_room]u8 = undefined;
+        var lowered: [bigfile.member_name_room]u8 = undefined;
+        return held.lines.get(std.ascii.lowerString(&lowered, bigfile.memberName(&member, speech)));
+    }
+
+    /// The piece of `text` shown `elapsed` ticks into a line of `length` ticks, without the blanks
+    /// at its ends; empty for a text of blanks. A text without `part_separator` is one piece. Each piece of one with it shows for a share of the line
+    /// equal to its share of the letters, so that a longer sentence stays longer.
+    pub fn part(text: []const u8, elapsed: i32, length: i32) []const u8 {
+        var letters: usize = 0;
+        var pieces = std.mem.splitScalar(u8, text, part_separator);
+        while (pieces.next()) |piece| letters += trimmed(piece).len;
+        if (letters == 0) return "";
+
+        // A line of no length shows its first piece.
+        const whole: i32 = @max(length, 1);
+        const reached = @as(u64, @intCast(std.math.clamp(elapsed, 0, whole))) * letters / @as(u64, @intCast(whole));
+        var shown: usize = 0;
+        var last: []const u8 = "";
+        pieces.reset();
+        while (pieces.next()) |piece| {
+            const words = trimmed(piece);
+            if (words.len == 0) continue;
+            last = words;
+            shown += words.len;
+            if (reached < shown) return words;
+        }
+        return last;
+    }
+
+    fn trimmed(piece: []const u8) []const u8 {
+        return std.mem.trim(u8, piece, " \t");
+    }
 };
 
 const Encoded = struct {
@@ -186,4 +269,53 @@ test Files {
     var itac = [_][]const u8{"ITAC"};
     try files.apply(arena, .itac, .central_european, &itac);
     try std.testing.expectEqualStrings(" ", itac[0]);
+}
+
+test Subtitles {
+    const io = std.testing.io;
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "mods/a-english");
+    try tmp.dir.writeFile(io, .{ .sub_path = "mods/a-english/mod.ini", .data = "[Text]\nSubtitles=subtitles.txt\n" });
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "mods/a-english/subtitles.txt",
+        .data = "MS_DICE22_001 = Stay close.\nms_moo_002 = Launch when ready.\nms_open_003 =\n",
+    });
+    try tmp.dir.createDirPath(io, "mods/b-polski");
+    try tmp.dir.writeFile(io, .{ .sub_path = "mods/b-polski/mod.ini", .data = "[Text]\nSubtitles=napisy.txt\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "mods/b-polski/napisy.txt", .data = "ms_dice22_001 = Trzymaj si\u{119}.\n" });
+
+    var loaded: mods.Mods = try .open(arena, io, tmp.dir, null);
+    defer loaded.close(arena);
+    const files: Files = try .read(arena, loaded.list);
+    const held = try files.subtitles(arena, files.page());
+
+    // A line is found as the game names its file, whatever the case, and a later mod's text wins.
+    try std.testing.expectEqualStrings("Trzymaj si\xEA.", held.of("ms_dice22_001.ut").?);
+    try std.testing.expectEqualStrings("Launch when ready.", held.of("ms_speech\\MS_MOO_002.ut").?);
+    // A line left open, and one no mod names, have no text.
+    try std.testing.expectEqual(null, held.of("ms_open_003.ut"));
+    try std.testing.expectEqual(null, held.of("ms_other_001.ut"));
+    try std.testing.expectEqual(null, Subtitles.none.of("ms_dice22_001.ut"));
+}
+
+test "Subtitles.part" {
+    // One piece shows for the whole line.
+    try std.testing.expectEqualStrings("Stay close.", Subtitles.part("Stay close.", 0, 100));
+    try std.testing.expectEqualStrings("Stay close.", Subtitles.part(" Stay close. ", 99, 100));
+    // Two pieces of 4 and 12 letters share the line as 1 to 3.
+    const text = "Now. | Break right.";
+    try std.testing.expectEqualStrings("Now.", Subtitles.part(text, 0, 160));
+    try std.testing.expectEqualStrings("Now.", Subtitles.part(text, 39, 160));
+    try std.testing.expectEqualStrings("Break right.", Subtitles.part(text, 40, 160));
+    try std.testing.expectEqualStrings("Break right.", Subtitles.part(text, 160, 160));
+    // A time outside the line, a line of no length, and empty pieces.
+    try std.testing.expectEqualStrings("Now.", Subtitles.part(text, -5, 160));
+    try std.testing.expectEqualStrings("Break right.", Subtitles.part(text, 500, 160));
+    try std.testing.expectEqualStrings("Now.", Subtitles.part(text, 0, 0));
+    try std.testing.expectEqualStrings("Go.", Subtitles.part("| Go. |", 0, 10));
+    try std.testing.expectEqualStrings("", Subtitles.part(" | ", 0, 10));
 }

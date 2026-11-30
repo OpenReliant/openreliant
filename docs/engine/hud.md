@@ -1147,6 +1147,21 @@ centred `0x3C` above the foot of the screen, after the view's name (`0x004853D1`
 frame's view is the director's, `0xD`. String `0x90`, a blank, stands for none, which `hud_init`
 sets (`0x00483AB6`). No shipped mission sets one.
 
+**Improvement:** where the script shows none, the display writes what is said on the radio, in
+every view, while a line plays and a mod gives its text
+([Subtitles](../guide/modding.md#subtitles), `radio.Radio.subtitle`). The original shows no text
+for a radio line.
+
+- The line is the speaker's name as the radio's window shows it, a colon and the text. A line
+  without a window, as `PlaySpeech`'s, is the text alone.
+- It is wrapped to two lines of 440 of the display's pixels, centred, in the display's font. The
+  last line stands at the script's subtitle's place, or 178 pixels above the foot of the screen in a
+  view that draws the instruments, between the sight and the clock.
+- A text in pieces shows one piece at a time, each for a share of the line's length equal to its
+  share of the letters (`text_files.Subtitles.part`).
+- It is the part `subtitle_text`, as the script's subtitle is, so a mod's display can move, scale
+  or hide it.
+
 ## The objectives
 
 Each mission has ten objectives (`mission_objectives`, `0x00504120`, four bytes each): a state and

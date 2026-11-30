@@ -395,6 +395,8 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     const language_strings = try readStrings(io, arena, directory, &mods, game.language.file_name, texts, .strings);
     // The game's text is in the page its strings are in, as Windows gives a program the system's.
     game.language.page = language_strings.page;
+    // What the mods' text files say is said in the speech lines, which the display shows.
+    game.language.text_files.subtitles = try texts.subtitles(arena, language_strings.page);
     // With the outline fonts, a letter the bitmap fonts weren't drawn with takes the room of its
     // plain letter. The bitmap fonts drawn themselves keep each byte's own glyph.
     game.language.glyph_stand_ins = if (options.outline_fonts) language_strings.page.standIns() else null;
