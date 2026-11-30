@@ -2102,6 +2102,22 @@ pub fn objectsUpdate(world: gameobj.World) void {
     if (!world.presentation_only) sweep.run(world);
 }
 
+/// The slots a multiplayer mission keeps for its pilots' ships, which `objects_update` and
+/// `avoidance_scan` count whatever the session's own number of pilots (`0x00469179`,
+/// `0x00492273`).
+pub const pilot_slots = 8;
+
+/// Whether the objects in slots `first` and `second` pass through each other because one is a
+/// pilot's ship, in the first `pilot_slots` slots, and the other an object the pilots fly into, a
+/// beacon or the comms relay (`GameObject.pilots_fly_into`). This holds in a multiplayer mission
+/// only. Both the collision sweep (`Sweep`) and the avoidance scan pass over such a pair.
+pub fn fliesInto(world: gameobj.World, first: u16, second: u16) bool {
+    if (world.damage_rules != .arena) return false;
+    const all = world.objects;
+    return (first < pilot_slots and all.slots[second].object.pilots_fly_into != 0) or
+        (second < pilot_slots and all.slots[first].object.pilots_fly_into != 0);
+}
+
 /// The sweep for the pairs of objects that meet, which `objects_update` runs once every object has
 /// moved. It holds what the game keeps in globals: an extent along X for each object that collides
 /// (`0x0054D110`), the order they sort in (`0x0054E3D4`) and how many there are (`0x0054EA14`).
@@ -2157,7 +2173,7 @@ pub const Sweep = struct {
                     // Past the first entry that cannot reach back this far, neither can any after
                     // it.
                     if (far.far < back) break;
-                    if (!meets(all, near.index, far.index)) continue;
+                    if (!meets(world, near.index, far.index)) continue;
                     if (!collision.collide(world, near.index, far.index, @intCast(pass))) continue;
                     moved = true;
                     // Both have been moved, so their extents are worked out again for the pass
@@ -2172,7 +2188,11 @@ pub const Sweep = struct {
 
     /// Whether the two objects are near enough to collide and not a pair that passes through: each
     /// object names up to two slots it goes through, which a launch and the Ripper set.
-    fn meets(all: *const Objects, first: u16, second: u16) bool {
+    /// Whether two objects meet: their spheres overlap, neither passes through the other, and
+    /// they aren't a pilot's ship and an object the pilots fly into (`fliesInto`, `0x0046916F`, `0x00469183`).
+    fn meets(world: gameobj.World, first: u16, second: u16) bool {
+        const all = world.objects;
+        if (fliesInto(world, first, second)) return false;
         const near = &all.slots[first].object;
         const far = &all.slots[second].object;
         for (near.passes_through) |through| if (through.index() == second) return false;
@@ -3242,6 +3262,28 @@ test objectsUpdate {
     try std.testing.expectEqual(10 * gameobj.step_share, all.slots[0].object.root.next_position.z);
     try std.testing.expectEqual(0, all.slots[1].object.root.next_position.z);
     try std.testing.expectEqual(0, all.slots[2].object.root.next_position.z);
+}
+
+test "in an arena a pilot's ship flies through a beacon" {
+    var mission: gameobj.testing.Mission = undefined;
+    try mission.init(std.testing.allocator);
+    defer mission.deinit();
+    const all = mission.objects;
+    const ship = try mission.add(.of(.predator), .{ -200, 0, 0 });
+    const beacon = try mission.add(.of(.predator), .{ 200, 0, 0 });
+    for ([_]u16{ ship, beacon }) |index| {
+        all.slots[index].object.radius = 1000;
+        all.slots[index].motion = null;
+    }
+    all.slots[beacon].object.pilots_fly_into = 1;
+    var arena = mission.world();
+    arena.damage_rules = .{ .arena = null };
+    objectsUpdate(arena);
+    try std.testing.expectEqual(-200, all.slots[ship].object.root.position.x);
+    try std.testing.expectEqual(200, all.slots[beacon].object.root.position.x);
+    // Outside an arena the two meet.
+    objectsUpdate(mission.world());
+    try std.testing.expectApproxEqAbs(-1100, all.slots[ship].object.root.position.x, 0.01);
 }
 
 test "the sweep pushes apart the objects that meet" {

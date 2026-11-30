@@ -284,7 +284,8 @@ pass-through slot:
 In a multiplayer mission it also skips a pair of a pilot's ship, in slots 0 to 7, and a beacon or
 the comms relay, whichever of the two is scanning (`0x00492269`, `0x00492296`). `create_object`
 marks those two types at `GameObject + 0x624` (`0x00467854`, `0x004678A1`): the pilots fly into
-them, so neither steers round the other.
+them, so neither steers round the other. The collision sweep skips the same pairs
+([The game loop](loop.md)), so a pilot flies through them.
 
 `ai_collision_course` first asks that the two be within reach of each other over the steps, at
 their cruise speeds, with both radii and the margin. Against a target without components, the
