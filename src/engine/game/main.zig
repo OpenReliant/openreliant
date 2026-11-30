@@ -385,6 +385,83 @@ pub const Clock = struct {
 
 /// What `mission_frame` draws a frame of.
 pub const Frame = struct {
+    /// An arena's wall, where a ship is at it: its flashes and the mesh they light.
+    pub const Wall = struct {
+        flashes: *const @import("deathmatch.zig").Boundary.Flashes,
+        mesh: *const srapiext.Mesh,
+    };
+
+    /// What a caller gives a frame besides the copy it draws (`of`): what drawing keeps from one
+    /// frame to the next, and what only the caller knows. Each goes to the field of its name.
+    /// `environment` and `countermeasures` stand in for the copy's own where the caller has
+    /// them: a network flight keeps both outside its copy's effects.
+    pub const Own = struct {
+        space: *backdrop.Backdrop,
+        sky: *nebula.Sky,
+        /// Where the frame is drawn from, and what the attachments draw at random with.
+        camera: math.Vector,
+        random: ?*Random = null,
+        overlay: ?srcore.Overlay = null,
+        cockpit: ?*objects.Model = null,
+        backing: ?*RadarBacking = null,
+        kills_shown: bool = false,
+        cut: bool = false,
+        ahead: f32 = 0,
+        pickup_rings: ?*deathmatch.pickup_rings.Rings = null,
+        trails: ?*missiles.trail.Trails = null,
+        lock_rings: ?*lock.Rings = null,
+        chase: ?*hud.chase.Chase = null,
+        display: ?*const hud.Drawing = null,
+        shields: ?*shield.Shields = null,
+        rays_drawing: ?*erayfx.Drawing = null,
+        tractors_drawing: ?*tractor.Drawing = null,
+        rippers_drawing: ?*airipper.Drawing = null,
+        atmospheres: ?*create.atmosphere.Atmospheres = null,
+        escort_marker: ?*create.escort.Marker = null,
+        interference: ?*hud.Interference.Shown = null,
+        respawns: ?*const @import("deathmatch.zig").respawn.View = null,
+        wall: ?Wall = null,
+        environment: ?*const environfx.Environment = null,
+        countermeasures: ?*cloak.Countermeasures = null,
+    };
+
+    /// The frame that draws `drawn`, a copy of the game as single player's frames or a network
+    /// flight's left it, with what the caller adds (`Own`). The copy gives the objects, the
+    /// player's view and lock, the clock's ticks and every effect under its name
+    /// (`Drawn.Effects`), so both loops draw a frame from the same inputs
+    /// ([#1622](https://github.com/OpenReliant/openreliant/issues/1622)).
+    pub fn of(drawn: *Drawn, own: Own) Frame {
+        const all = drawn.objects;
+        const viewing = &drawn.player.viewing;
+        var frame: Frame = .{
+            .objects = all,
+            .portals = &drawn.portals,
+            .seat = if (all.slots[all.player].object.flags.hidden) all.player else null,
+            .shown = .of(&drawn.player),
+            .space = own.space,
+            .sky = own.sky,
+            .view = viewing.view,
+            .cockpit_mode = viewing.cockpit_mode,
+            .last_view = viewing.last,
+            .jumping_in = drawn.player.jumping_in,
+            .lock = &all.player_states[all.player].weapons.lock,
+            .ticks = @intCast(drawn.clock.drawnTicks()),
+            .paused = drawn.clock.paused,
+            .attachments = .{ .camera = own.camera, .frame_start = drawn.clock.frame_start, .random = own.random },
+        };
+        inline for (Drawn.Effects.names) |name| {
+            @field(frame, name) = if (@field(drawn.effects, name)) |*copied| copied else null;
+        }
+        inline for (comptime std.meta.fieldNames(Own)) |name| {
+            if (comptime !@hasField(Frame, name)) continue;
+            // An effect the caller keeps stands in for the copy's; without one, the copy's stays.
+            if (comptime @hasField(Drawn.Effects, name)) {
+                if (@field(own, name)) |kept| @field(frame, name) = kept;
+            } else @field(frame, name) = @field(own, name);
+        }
+        return frame;
+    }
+
     /// The live objects, each drawn by its model's nodes.
     objects: *create.Objects,
     /// Drawing's portals, which stand in for the game's that cut the objects (`Drawn.portals`).
@@ -476,10 +553,7 @@ pub const Frame = struct {
     /// The screen's flash, which goes into the overlay's layer.
     flash: ?*const flash.Flash = null,
     respawns: ?*const @import("deathmatch.zig").respawn.View = null,
-    wall: ?struct {
-        flashes: *const @import("deathmatch.zig").Boundary.Flashes,
-        mesh: *const srapiext.Mesh,
-    } = null,
+    wall: ?Wall = null,
     /// The display's interference as drawing keeps it, which the flash shows red in the view ahead
     /// and then fades.
     interference: ?*hud.Interference.Shown = null,
@@ -1353,7 +1427,7 @@ pub const Drawn = struct {
         gates: ?wgate.Gates = null,
         environment: ?environfx.Environment = null,
 
-        const names = @typeInfo(Effects).@"struct".field_names;
+        pub const names = @typeInfo(Effects).@"struct".field_names;
 
         /// Copies each of `game`'s effects into `arena`.
         fn take(effects: *Effects, game: gameobj.World, arena: Allocator) Allocator.Error!void {
@@ -1362,8 +1436,16 @@ pub const Drawn = struct {
             }
         }
 
+        /// The world's fields the effects fill (`show`), for a builder that leaves them to it
+        /// (`gameobj.World.from`).
+        pub const world_fields: [names.len]gameobj.World.Field = fields: {
+            var fields: [names.len]gameobj.World.Field = undefined;
+            for (names, &fields) |name, *field| field.* = @field(gameobj.World.Field, name);
+            break :fields fields;
+        };
+
         /// Points each effect of `shown`, the world as the drawn frame sees it, at its copy.
-        fn show(effects: *Effects, shown: *gameobj.World) void {
+        pub fn show(effects: *Effects, shown: *gameobj.World) void {
             inline for (names) |name| {
                 @field(shown, name) = if (@field(effects, name)) |*copied| copied else null;
             }
