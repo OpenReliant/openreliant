@@ -1553,8 +1553,12 @@ fn typeMade(slot: *Slot, ship_type: gameobj.Type) void {
         .asteroid_with_hole_1, .asteroid_with_hole_2, .asteroid_with_hole_3, .asteroid_with_hole_4 => standStill(object),
         .victorious, .kurgan, .washington => object.flags.shield_generator = true,
         .rogue_base => wgate.secondPasses(slot, false),
-        // The pilots fly into these, so they don't steer round them (`0x00467854`, `0x004678A1`).
-        .dm_beacon, .comms_relay => object.pilots_fly_into = 1,
+        // The pilots fly into these, so they don't steer round them (`0x00467854`, `0x004678A1`),
+        // and nothing harms them (`0x00467862`, `0x004678AF`).
+        .dm_beacon, .comms_relay => {
+            object.pilots_fly_into = 1;
+            object.invulnerable = ._unknown_4;
+        },
         .saladin => if (slot.model) |*model| model.playNamedTree(saladin_spin, 0, .loop, 1),
         .darkreign => if (slot.model) |*model| if (model.partNamed(extra.dark_low_body)) |body| {
             object.mass += gameobj.nodeMass(body.model, body.index);
@@ -3563,4 +3567,25 @@ test "Tag Bomb's map shows every part on the root of an object listing component
     all.mission_number = @import("dmscenarios.zig").Scenario.tag_bomb.mission();
     index = try createObject(all, &tables, model.types(), null, .of(.predator), 0, @splat(0), &random);
     try std.testing.expect(!all.slots[index].model.?.parts[0].hidden);
+}
+
+test "nothing harms a beacon or the comms relay" {
+    const gpa = std.testing.allocator;
+    var mission: gameobj.testing.Mission = undefined;
+    try mission.init(gpa);
+    defer mission.deinit();
+    var model: testing.Model = undefined;
+    try model.init(gpa);
+    defer model.deinit(gpa);
+    _ = try mission.add(.of(.predator), @splat(0));
+    for ([_]gameobj.GameType{ .dm_beacon, .comms_relay }) |kind| {
+        const index = try mission.addWith(model.types(), .of(kind), .{ 0, 0, 1000 });
+        const object = &mission.slot(index).object;
+        // `create_object` marks both as it makes them (`typeMade`).
+        try std.testing.expectEqual(1, object.pilots_fly_into);
+        const armour = object.armor;
+        for (0..50) |_| collision.damage(mission.world(), index, .fore, 500, 1, 0, .missile);
+        try std.testing.expect(!object.gone());
+        try std.testing.expectEqual(armour, object.armor);
+    }
 }
