@@ -150,7 +150,7 @@ game frames. The explosions' sounds' pitch comes from the sound's own numbers
 
 ## Collisions
 
-After moving objects, `objects_update` gathers colliding candidates: slot index, collision radius (`0x59C`) times `visibility` (`0x12C`), and bounding sphere reach along X. It sorts the list by that reach (farthest first) and checks each object against subsequent ones whose spheres reach back to it. Pairs where either object lists the other in `passes_through` (`0x618`) or whose spheres do not overlap are skipped; remaining pairs route to `objects_collide` (`0x00466170`). Up to 10 collision passes run; on the tenth, the game displays "collision" on screen.
+After moving objects, `objects_update` gathers colliding candidates: slot index, collision radius (`0x59C`) times `visibility` (`0x12C`), and bounding sphere reach along X. It sorts the list by that reach (farthest first) and checks each object against subsequent ones whose spheres reach back to it. Pairs where either object lists the other in `passes_through` (`0x618`) or whose spheres do not overlap are skipped. In a multiplayer mission, so is a pilot's ship in slots 0 to 7 paired with a beacon or the comms relay, which the pilots fly through to pick up (`GameObject + 0x624`, `0x00469179` and `0x0046918D`); remaining pairs route to `objects_collide` (`0x00466170`). Up to 10 collision passes run; on the tenth, the game displays "collision" on screen.
 
 `objects_collide` checks the two objects' classes (`ShipCombat.class`, `+0x28`) and component lists:
 
