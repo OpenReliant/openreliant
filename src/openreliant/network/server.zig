@@ -458,6 +458,16 @@ pub fn beginBriefing(host: *Host, number: u16, directory: Io.Dir) void {
     if (host.campaign_record == null) host.campaign_record = game.gameflow.Campaign.begin();
     host.campaign_briefing = true;
     host.roster_dirty = true;
+    host.allowLoading(host.now());
+}
+
+/// Gives every pilot time to load the briefing, which a client loads before it reads the network
+/// again. Without it, a pilot who joined more than `loading_timeout` ago times out on a slow load.
+fn allowLoading(host: *Host, time: i64) void {
+    for (&host.peers) |*entry| if (entry.*) |*peer| {
+        peer.expires = time + timeout;
+        peer.loading_until = time + loading_timeout;
+    };
 }
 
 /// The co-op lobby's New and Load actions (0x0043D555 and 0x0043D586).
@@ -1522,8 +1532,8 @@ fn enterCampaignStage(host: *Host, staging: *Arena, time: i64, number: u16, seco
         if (!second_part) peer.attempt_rescues = peer.rescues;
         peer.briefed = second_part;
         peer.weapons = null;
-        peer.expires = time + timeout;
     };
+    host.allowLoading(time);
 }
 
 fn beginMovie(host: *Host, time: i64) void {
@@ -2093,4 +2103,14 @@ test "a pilot's timed inputs steer the steps reaching their ticks, early ones wa
     // A redundant copy of a step already flown is not queued again.
     timed.push(.{ .tick = 16, .command = .{ .afterburner = true }, .fire_for = null });
     try std.testing.expectEqual(null, timed.take(24));
+}
+
+test "a pilot who joined long ago has time to load the briefing" {
+    var host: Host = .{ .io = std.testing.io, .arena = undefined };
+    host.peers[0] = .{ .conn = 1, .state = .playing, .expires = timeout, .loading_until = loading_timeout };
+    const late = 2 * loading_timeout;
+    try std.testing.expect(host.peers[0].?.expired(late + timeout / 2));
+    host.allowLoading(late);
+    try std.testing.expect(!host.peers[0].?.expired(late + timeout + 1));
+    try std.testing.expect(host.peers[0].?.expired(late + loading_timeout));
 }
