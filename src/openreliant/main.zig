@@ -837,7 +837,17 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     var cues: game.main.cues.Cues = .{ .gpa = gpa };
     defer cues.deinit();
     // What the objects run in.
-    var world: game.gameobj.World = .{ .forces = &force_feedback, .objects = objects, .player = &player, .clock = &clock, .shake = &hit_shake, .random = &rand, .effects_random = &effects_random, .difficulty = options.difficulty orelse .medium, .hangar_beacons = options.hangar_beacons, .touchdown = options.touchdown, .arrival_sound = options.arrival_sound, .light_maps = details.light_maps, .sounds = &sound_commands, .explosions = &explosions, .particles = &particles, .smoke = &smoke, .gun_particles = &gun_particles, .shockwaves = &shockwaves, .cues = &cues, .countermeasures = &countermeasures, .sparks = &sparks, .capital_shields = &capital_shields, .rays = &rays, .tractors = &tractors, .rippers = &rippers, .jump_effects = &jump_effects, .extras = &extra_images, .flash = &flash, .spawn = .{ .tables = tables, .types = types.types() }, .environment = &environment, .radio = &radio, .gates = &gates, .ion_cannons = &ion_cannons };
+    var world: game.gameobj.World = .from(.{ .forces = &force_feedback, .objects = objects, .player = &player, .clock = &clock, .shake = &hit_shake, .random = &rand, .effects_random = &effects_random, .difficulty = options.difficulty orelse .medium, .hangar_beacons = options.hangar_beacons, .touchdown = options.touchdown, .arrival_sound = options.arrival_sound, .light_maps = details.light_maps, .sounds = &sound_commands, .explosions = &explosions, .particles = &particles, .smoke = &smoke, .gun_particles = &gun_particles, .shockwaves = &shockwaves, .cues = &cues, .countermeasures = &countermeasures, .sparks = &sparks, .capital_shields = &capital_shields, .rays = &rays, .tractors = &tractors, .rippers = &rippers, .jump_effects = &jump_effects, .extras = &extra_images, .flash = &flash, .spawn = game.gameobj.World.Spawn{ .tables = tables, .types = types.types() }, .environment = &environment, .radio = &radio, .gates = &gates, .ion_cannons = &ion_cannons }, &.{
+        // A single-player game keeps the campaign's rules and simulates everything itself.
+        .damage_rules,     .presentation_only, .arena_options,    .spin_outs,
+        // What a host sends its pilots, which nobody listens for here.
+        .music_output,     .hit_feedback,      .gun_effects,      .arena_wrecks,
+        .tag_bomb_notices, .shadow_notices,    .vampires_notices, .beacon_notices,
+        .uber_kills,
+        // Set below, once they exist.
+              .launch_steam,      .display,          .mission,
+        .events,           .variables,
+    });
 
     world.launch_steam = options.launch_steam;
 
