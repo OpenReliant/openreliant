@@ -121,6 +121,8 @@ eject_view: ?struct { started: i32, offset: engine.surrender.math.Vector } = nul
 ending_scene: ?EndingScene = null,
 effect_tick: ?i32 = null,
 blast_started: ?i32 = null,
+/// Whether the flight, not the pilot, chose the view at the last snapshot (`apply`).
+view_taken: bool = false,
 audio: ?Audio = null,
 /// The controller's force feedback (`CombatAssets.forces`), which the pilot's own guns and
 /// afterburner start (`rumble`).
@@ -561,6 +563,7 @@ pub fn presentGuide(frame: *FlightFrame, guide: wire.MissionView.Guide) void {
     }
     frame.drawn.player.showing = .landing;
     frame.drawn.player.viewing.view = view;
+    frame.view_taken = true;
     frame.drawn.player.viewing.last = view;
     for (all.slots[0..all.count], 0..) |*slot, index| {
         slot.object.flags.hidden = index != all.player and index != at;
@@ -1499,7 +1502,10 @@ pub fn apply(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: wir
     frame.spectate(admission.slot);
     const viewing = &frame.drawn.player.viewing;
     viewing.last = viewing.view;
-    viewing.view = if (frame.director != null)
+    // What the flight shows takes the view: the director's shot, the respawn, the pilot's end, the
+    // spectator's view or the ejection. Otherwise the view is the pilot's own choice, such as a
+    // side view or the chase view, and stays. Once a taken view ends, the cockpit's comes back.
+    const taken: ?game.camera.View = if (frame.director != null)
         .director
     else if (frame.respawns.running(admission.slot, frame.drawn.clock.mission_ticks))
         game.camera.deathmatch_respawn_view
@@ -1510,7 +1516,9 @@ pub fn apply(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: wir
     else if (frame.eject_view != null)
         .eject
     else
-        .cockpit;
+        null;
+    if (taken) |view| viewing.view = view else if (frame.view_taken) viewing.view = .cockpit;
+    frame.view_taken = taken != null;
     // The ship the camera sits in is not drawn, as `camera_set_view` sets its flag for the views
     // from the cockpit (`camera.Viewing.inside`). Its pod, and the ship in the chase mode, are.
     const own_ship = &all.slots[admission.slot].object;
@@ -1588,6 +1596,12 @@ test "the flight view follows host admissions and objective carriers" {
     try std.testing.expect(all.slots[all.player].object.flags.hidden);
     try std.testing.expect(!all.slots[0].object.flags.hidden);
     try std.testing.expectEqual(1, frame.drawn.beacon_snapshot.?.countAt(all, all.player));
+    // A view the pilot chose stays through the host's snapshots.
+    frame.drawn.player.viewing.view = .cockpit_left;
+    snapshot.tick = 3;
+    try frame.apply(&snapshot, admission, local, no_models);
+    try std.testing.expectEqual(.cockpit_left, frame.drawn.player.viewing.view);
+    frame.drawn.player.viewing.view = .cockpit;
     const slot = &all.slots[all.player];
     const gauges = game.hud.Cluster.Gauges.of(slot).?;
     try std.testing.expectEqual(12, gauges.speed);
