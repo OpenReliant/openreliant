@@ -530,7 +530,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
             const display = &flight.drawn.display;
             const multiplayer_ordnance = client.latest.?.hasOrdnance();
             const cooperative = client.latest.?.mission != null;
-            flight.rumble(&devices.joystick, devices.settings.force_feedback);
+            flight.feedback(&devices.joystick, devices.settings.force_feedback);
             var cockpit: game.players.CockpitCommand = .{};
             var asked: game.ship_devices.Requests = .empty;
             // MATCH SPEED is read ahead of the targeting keys, as the simulation's pass reads
@@ -1113,16 +1113,31 @@ fn presentNotices(pilot: *Graphical, flight: *FlightFrame, strings: game.languag
     pilot.notice_count = 0;
 }
 
-pub fn cameraPlace(pilot: *Graphical, drawn: *const game.main.Drawn, seat: ?*game.main.cockpit.Cockpit.Shown) game.camera.Place {
-    if (pilot.sharedPaused() or pilot.session_lost != null) {
-        if (pilot.last_camera) |place| return place;
-    }
-    const place = pilot.flightCamera(drawn, seat);
-    pilot.last_camera = place;
-    return place;
+/// Where the frame is seen from: single player's view frame (`main.viewFrame`), which runs the
+/// camera, and turns the controller's motors. While the flight has the camera, or the session is
+/// paused or lost, the frame is seen from there instead (`taken`).
+pub fn cameraPlace(pilot: *Graphical, drawn: *const game.main.Drawn, seat: ?*game.main.cockpit.Cockpit.Shown, devices: *engine.input.Devices) game.camera.Place {
+    const flight = pilot.flight.?;
+    const held = if (pilot.sharedPaused() or pilot.session_lost != null) pilot.last_camera else null;
+    game.main.viewFrame(.{
+        .world = flight.world(),
+        .devices = devices,
+        .camera = &flight.camera,
+        .cockpit = seat,
+        .random = &flight.random,
+        .smooth_motion = true,
+        // The view follows the pilot's ship, or while spectating, the watched pilot's.
+        .watching = (if (flight.spectating) flight.watched else null) orelse drawn.objects.player,
+        .taken = held orelse pilot.taken(drawn),
+    });
+    pilot.last_camera = flight.camera.place;
+    return flight.camera.place;
 }
 
-fn flightCamera(pilot: *Graphical, drawn: *const game.main.Drawn, seat: ?*game.main.cockpit.Cockpit.Shown) game.camera.Place {
+/// Where the flight shows the frame from while it has the camera: the mission's end, a landing,
+/// a director's shot, a respawn, the pilot's end or an ejection. Null while the view is the
+/// pilot's own.
+fn taken(pilot: *Graphical, drawn: *const game.main.Drawn) ?game.camera.Place {
     const slot = &drawn.objects.slots[drawn.objects.player];
     const flight = pilot.flight.?;
     if (flight.ending_scene) |ending| return ending.camera.place;
@@ -1140,25 +1155,7 @@ fn flightCamera(pilot: *Graphical, drawn: *const game.main.Drawn, seat: ?*game.m
         const since: f32 = @floatFromInt(drawn.clock.frame_start -| eject.started);
         return game.camera.ejected(eject.offset, slot.drawn.position, since);
     }
-    const subject = game.camera.Subject.of(slot);
-    // While spectating, the spectator view follows the watched pilot's ship.
-    const watched = if (flight.spectating) if (flight.watched) |index| game.camera.Subject.of(&drawn.objects.slots[index]) else subject else subject;
-    flight.camera.frame(.{
-        .object = watched,
-        // The flight's world, through which the director's shots place the camera while the
-        // mission's intro runs (`camera.frame`'s director case).
-        .game = flight.world(),
-        .player = subject,
-        .ticks = drawn.clock.drawnTicks(),
-        .now = drawn.clock.viewTime(),
-        .random = &flight.random,
-        .viewing = &drawn.player.viewing,
-        .shake = drawn.shake,
-        // The cockpit rides the camera as it does in a mission's frame, so its modes place
-        // the camera at the eye and give the pit its place (`camera.frame`).
-        .cockpit = if (seat) |shown| shown.inputFor(slot, drawn.player.viewing.view) else null,
-    });
-    return flight.camera.place;
+    return null;
 }
 
 test "co-op chat announces changes from the same admission and bounds repeated notices" {

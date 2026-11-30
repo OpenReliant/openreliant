@@ -1912,7 +1912,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             if (network_frame) |flight| {
                 const viewing = &flight.player.viewing;
                 const online = network_pilot.flight.?;
-                const place = network_pilot.cameraPlace(flight, if (cockpit.shown) |*pit| pit else null);
+                const place = network_pilot.cameraPlace(flight, if (cockpit.shown) |*pit| pit else null, &devices);
                 viewing.seen_from = place;
                 // The cockpit hangs from the camera as it does in a mission's frame, placed
                 // where the camera frame put it, and the ship sat in is not drawn.

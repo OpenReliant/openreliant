@@ -63,6 +63,17 @@ asks drawing for the atmospheres through cues of its own, as the game frames do 
 **Fix:** before, a client made these objects without setting them up, so a planet online was lit
 as a ship is and had no atmosphere.
 
+A network flight shows a frame's effects with `mission_frame`'s own steps (`main.presentation`):
+the radar and the flash, the sparks and particles, the rays, gates and capital shields, then the
+explosions, countermeasures and shockwaves. `missionFrame` runs each between the game's steps, in
+the original's order; a client, whose host does the game's steps, runs them one after another.
+
+A network flight's view goes through `main.viewFrame` too, which runs the camera and turns the
+controller's motors. The view follows the pilot's ship or the pilot a spectator watches
+(`Drawing.watching`), and while the flight has the camera, for a director's shot, a respawn or the
+pilot's end, the frame is seen from there (`Drawing.taken`). The frame's sound is
+`hog_snd.Hearing.frame` for both.
+
 ## Flight commands and targets
 
 **Improvement:** `input.sampleFlight` resolves local bindings, axis inversion, view-dependent
