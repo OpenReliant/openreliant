@@ -14,7 +14,7 @@ How the payload reads the player's keyboard, joystick and mouse, and turns them 
 
 - the keyboard, shared with other programs and read only while the game is in the foreground;
 - the mouse, held exclusively while the game is in the foreground;
-- a joystick. `input_init` first enumerates the attached joysticks that have force feedback, and `joystick_found` (`0x004BD190`) opens each it is handed. With none, `input_init` enumerates any attached joystick and clears `force_feedback` (`0x50E1A4`); otherwise, while that flag is set, `load_force_effects` (`0x004BD800`) loads the effects from `forces\*.frc` ([Force feedback](#force-feedback)).
+- a joystick. `input_init` first enumerates the attached joysticks that have force feedback, and `joystick_found` (`0x004BD190`) opens each it is handed. With none, `input_init` enumerates any attached joystick and clears `force_feedback` (`0x50E1A4`); otherwise, while that flag is set, `load_force_effects` (`0x004BD800`) loads the effects from `forces\*.frc` ([Force feedback](#force-feedback)). As a joystick opens, OpenReliant's log names it, says whether it is a joystick or a gamepad, and gives its button and hat counts and the buttons down at that moment, which shows a button or a switch that stays down.
 
 For the joystick, `joystick_object_found` (`0x004BD050`) sets the range of each axis the game uses and records that the device has it in `joystick_axes` (`0x5DDC4C`), a `JoystickAxes` with a flag for each axis in the order of `DIJOYSTATE`:
 
