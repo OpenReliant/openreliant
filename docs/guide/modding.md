@@ -888,7 +888,8 @@ MS1_MOO_001 = All fighters, launch when ready. | Good hunting.
 - **Turning them off.** Subtitles show while the mod is on. A mod's display can move, scale or
   hide them, as the part `subtitle_text`
   ([The instruments' parts](scripting.md#the-instruments-parts)).
-- **What has none yet.** Briefings, Enriquez's scenes and the movies show no text.
+- **What has none yet.** Briefings, Enriquez's scenes and the movies show no text
+  ([#1593](https://github.com/OpenReliant/openreliant/issues/1593)).
 
 **Improvement:** the original shows no text for a radio line.
 
