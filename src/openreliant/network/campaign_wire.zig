@@ -395,3 +395,130 @@ pub fn readMissionNumber(r: *std.Io.Reader) !u16 {
     const number = try r.takeInt(u16, .little);
     return if (campaignNumber(number)) number else error.InvalidMission;
 }
+
+/// What happens to a pilot's ship that the pilot alone sees, hears or feels, as the host worked it
+/// out (`collision.HitFeedback`): the display's interference, a blow's shake and push, an armour
+/// quadrant's flash, Betty's warning, the hull's sounds, a line said to the pilot and a
+/// shockwave's shake. The host sends it to that pilot's connection only.
+pub const Feedback = struct {
+    /// The host's game tick it happened on.
+    tick: i32,
+    /// The pilot's ship it is for, by the host's count of the slot's reuses, so that what was for
+    /// a ship since replaced is passed over.
+    ship: u32,
+    effect: HitFeedback,
+
+    const HitFeedback = engine.game.collision.HitFeedback;
+    const Tag = std.meta.Tag(HitFeedback);
+
+    pub fn write(feedback: *const Feedback, w: *std.Io.Writer) !void {
+        try w.writeInt(i32, feedback.tick, .little);
+        try w.writeInt(u32, feedback.ship, .little);
+        try w.writeByte(@backingInt(std.meta.activeTag(feedback.effect)));
+        switch (feedback.effect) {
+            .interference, .armour_warning, .own_hull_impact => {},
+            .impact => |hit| {
+                try w.writeByte(@backingInt(hit.struck));
+                try w.writeInt(i32, @backingInt(hit.kind), .little);
+                try w.writeInt(u32, @bitCast(hit.value), .little);
+                try w.writeByte(@intFromBool(hit.shielded));
+            },
+            .armour_hit => |struck| try w.writeByte(@backingInt(struck)),
+            .hull_impact => |at| for (@as([3]f32, at)) |axis| try w.writeInt(u32, @bitCast(axis), .little),
+            .radio_line => |*line| try (CampaignLine{ .tick = feedback.tick, .line = line.* }).write(w),
+            .kill_remarks => |*remarks| {
+                try w.writeByte(@intFromBool(remarks.idle_only));
+                try w.writeByte(@backingInt(remarks.channels));
+                var count: u8 = 0;
+                for (remarks.lines) |held| count += @intFromBool(held != null);
+                try w.writeByte(count);
+                for (remarks.lines) |held| if (held) |line| try (CampaignLine{ .tick = feedback.tick, .line = line }).write(w);
+            },
+            .shockwave => |strength| try w.writeInt(u32, @bitCast(strength), .little),
+        }
+    }
+
+    pub fn read(r: *std.Io.Reader) !Feedback {
+        const tick = try r.takeInt(i32, .little);
+        const ship = try r.takeInt(u32, .little);
+        const tag = std.enums.fromInt(Tag, try r.takeByte()) orelse return error.InvalidFeedback;
+        if (tick < 0) return error.InvalidFeedback;
+        const effect: HitFeedback = switch (tag) {
+            .interference => .interference,
+            .armour_warning => .armour_warning,
+            .own_hull_impact => .own_hull_impact,
+            .impact => .{ .impact = .{
+                .struck = try quadrant(r),
+                .kind = std.enums.fromInt(engine.game.collision.Kind, try r.takeInt(i32, .little)) orelse return error.InvalidFeedback,
+                .value = try finite(r),
+                .shielded = try flag(r),
+            } },
+            .armour_hit => .{ .armour_hit = try quadrant(r) },
+            .hull_impact => .{ .hull_impact = .{ try finite(r), try finite(r), try finite(r) } },
+            .radio_line => .{ .radio_line = (try CampaignLine.read(r)).line },
+            .kill_remarks => remarks: {
+                var remarks: radio.KillRemarks = .{
+                    .idle_only = try flag(r),
+                    .channels = std.enums.fromInt(radio.KillChannels, try r.takeByte()) orelse return error.InvalidFeedback,
+                };
+                const count = try r.takeByte();
+                if (count > remarks.lines.len) return error.InvalidFeedback;
+                for (remarks.lines[0..count]) |*held| held.* = (try CampaignLine.read(r)).line;
+                break :remarks .{ .kill_remarks = remarks };
+            },
+            .shockwave => .{ .shockwave = try finite(r) },
+        };
+        return .{ .tick = tick, .ship = ship, .effect = effect };
+    }
+
+    fn quadrant(r: *std.Io.Reader) !engine.game.collision.Quadrant {
+        return std.enums.fromInt(engine.game.collision.Quadrant, try r.takeByte()) orelse error.InvalidFeedback;
+    }
+
+    fn flag(r: *std.Io.Reader) !bool {
+        return switch (try r.takeByte()) {
+            0 => false,
+            1 => true,
+            else => error.InvalidFeedback,
+        };
+    }
+
+    fn finite(r: *std.Io.Reader) !f32 {
+        const value: f32 = @bitCast(try r.takeInt(u32, .little));
+        return if (std.math.isFinite(value)) value else error.InvalidFeedback;
+    }
+};
+
+test "feedback for a pilot keeps every effect across the wire" {
+    const HitFeedback = engine.game.collision.HitFeedback;
+    var line: radio.RoutedLine = .{ .speech = @splat(0), .film = @splat(0), .name = 7, .flags = @bitCast(@as(u32, 1)), .speaker = .{ .other = radio.nobody }, .expiry = 50, .mode = .if_idle };
+    @memcpy(line.speech[0..11], "plck_001.ut");
+    var remarks: radio.KillRemarks = .{ .idle_only = true, .channels = .any };
+    remarks.lines[0] = line;
+    const effects = [_]HitFeedback{
+        .interference,
+        .{ .impact = .{ .struck = .aft, .kind = .missile, .value = 12.5, .shielded = true } },
+        .{ .armour_hit = .left },
+        .armour_warning,
+        .own_hull_impact,
+        .{ .hull_impact = .{ 1, -2, 3 } },
+        .{ .radio_line = line },
+        .{ .kill_remarks = remarks },
+        .{ .shockwave = 0.75 },
+    };
+    for (effects) |effect| {
+        var buffer: [512]u8 = undefined;
+        var w = std.Io.Writer.fixed(&buffer);
+        const sent: Feedback = .{ .tick = 40, .ship = 3, .effect = effect };
+        try sent.write(&w);
+        var r = std.Io.Reader.fixed(w.buffered());
+        try std.testing.expectEqualDeep(sent, try Feedback.read(&r));
+        try std.testing.expectEqual(0, r.bufferedLen());
+    }
+    // A value that is not a number is refused.
+    var buffer: [64]u8 = undefined;
+    var w = std.Io.Writer.fixed(&buffer);
+    try (Feedback{ .tick = 1, .ship = 1, .effect = .{ .shockwave = std.math.nan(f32) } }).write(&w);
+    var r = std.Io.Reader.fixed(w.buffered());
+    try std.testing.expectError(error.InvalidFeedback, Feedback.read(&r));
+}

@@ -313,13 +313,18 @@ The local game applies the same effects at their existing points in the damage r
 host's feedback sink only receives presentation events. Damage calculations and mission
 notifications still run on the simulation side.
 
-A joined pilot's controller rumbles for the pilot's own guns and afterburner, through the same
-force feedback single player plays. The hits the pilot's ship takes don't
-reach the controller yet ([#1619](https://github.com/OpenReliant/openreliant/issues/1619)).
+A network game's host keeps each step's effects for each pilot (`Arena.feedback`) and sends them
+to that pilot's connection alone, as `hit_feedback` messages (`wire.Feedback`): the tick, the
+ship they are for and the effect. The client shows each by the code single player shows it by
+(`HitFeedback.Addressed.present`), unless the host has replaced the ship since. So a joined pilot
+gets the camera's shake, the controller's pushes and effects, the display's interference, the
+armour quadrant's flash, Betty's warning, the hull's sounds and the lines said to that pilot: the
+missile warnings, the kill remarks and the friendly-fire warnings. The controller also rumbles
+for the pilot's own guns and afterburner, through the same force feedback.
 
 Hull impacts use the same recipient checks. The host keeps the struck pilot's sound cooldown and
 sends the positional impact to other bound ships within the sound's range. The recipient places
-the sound using their camera. Network delivery is tracked in [#954](https://github.com/OpenReliant/openreliant/issues/954).
+the sound using their camera.
 
 Co-op taunts, missile warnings, kill remarks and friendly-fire warnings follow the affected
 pilot's binding. The host keeps each warning's state and runs the `radio_say` hook. The receiving

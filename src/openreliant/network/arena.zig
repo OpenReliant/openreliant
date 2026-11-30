@@ -99,6 +99,10 @@ loaded: ?*game.mission.Loaded = null,
 rocks: stock.RockSlots = .{},
 notices: [notice_capacity]Notice = undefined,
 notice_count: usize = 0,
+/// What happened to each pilot's ship this step that the pilot alone sees, hears or feels, in
+/// the order it happened (`collision.HitFeedback`). The host sends each to its pilot.
+feedback: [feedback_capacity]game.collision.HitFeedback.Addressed = undefined,
+feedback_count: usize = 0,
 /// Whether this round has logged that an objective is gone (`missingObjective`).
 objective_missing: bool = false,
 wrecks: [wire.slots]?wire.Wreck = @splat(null),
@@ -134,6 +138,8 @@ fn init(arena: *Arena, gpa: std.mem.Allocator, mode: Mode, options: game.deathma
     arena.loaded = null;
     arena.rocks = .{};
     arena.notice_count = 0;
+    arena.feedback_count = 0;
+    arena.objective_missing = false;
     arena.wrecks = @splat(null);
     arena.combat_count = 0;
     arena.decoys = null;
@@ -346,6 +352,7 @@ fn world(arena: *Arena) game.gameobj.World {
         .shockwaves = if (arena.waves) |*waves| waves else null,
         .ion_cannons = if (arena.cannons) |*cannons| cannons else null,
         .spawn = if (arena.assets) |assets| game.gameobj.World.Spawn{ .tables = &mission.tables, .types = assets.library.types() } else null,
+        .hit_feedback = game.collision.HitFeedback.Sink{ .context = arena, .enqueue = noteFeedback },
     }, &world_set_below ++ world_left_out);
     if (arena.campaign) |campaign| {
         scene.difficulty = campaign.difficulty;
@@ -381,8 +388,19 @@ const world_set_below = [_]game.gameobj.World.Field{
 
 /// What the host's world leaves out: it draws nothing and plays nothing.
 const world_left_out = [_]game.gameobj.World.Field{
-    .presentation_only, .spin_outs, .hangar_beacons, .launch_steam, .arrival_sound, .light_maps, .effects_random, .sounds, .particles, .hit_feedback, .capital_shields, .rays, .tractors, .rippers, .jump_effects, .extras, .flash, .forces, .sparks, .smoke, .gun_particles,
+    .presentation_only, .spin_outs, .hangar_beacons, .launch_steam, .arrival_sound, .light_maps, .effects_random, .sounds, .particles, .capital_shields, .rays, .tractors, .rippers, .jump_effects, .extras, .flash, .forces, .sparks, .smoke, .gun_particles,
 };
+
+/// How many pilots' effects a step keeps. A step past it drops the rest, which are shakes and
+/// sounds, never the game's state.
+const feedback_capacity = 64;
+
+fn noteFeedback(context: *anyopaque, notice: game.collision.HitFeedback.Addressed) void {
+    const arena: *Arena = @ptrCast(@alignCast(context));
+    if (arena.feedback_count == arena.feedback.len) return;
+    arena.feedback[arena.feedback_count] = notice;
+    arena.feedback_count += 1;
+}
 
 fn noteMusic(context: *anyopaque, command: game.hog_snd.commands.Music) void {
     const arena: *Arena = @ptrCast(@alignCast(context));
@@ -919,4 +937,17 @@ test "a beacon that is gone is left out of the view, and the round goes on" {
     const view = try arena.snapshot(1);
     try std.testing.expect(view.objectives == .none);
     try std.testing.expect(arena.objective_missing);
+}
+
+test "what happens to a pilot's ship is kept for that pilot alone" {
+    var arena: Arena = undefined;
+    try arena.init(std.testing.allocator, .@"six-beacons", .{}, std.testing.io, .cwd());
+    defer arena.deinit();
+    _ = try arena.join(0, .predator);
+    _ = try arena.join(1, .shroud);
+    const scene = arena.world();
+    const struck = scene.objects.playerBinding(1).?;
+    game.collision.damage(scene, 1, .fore, 3, 1, 0, .missile);
+    try std.testing.expect(arena.feedback_count > 0);
+    for (arena.feedback[0..arena.feedback_count]) |notice| try std.testing.expectEqual(struck, notice.recipient);
 }

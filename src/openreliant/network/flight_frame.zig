@@ -450,23 +450,62 @@ pub fn destroy(frame: *FlightFrame) void {
 
 pub fn presentRadio(frame: *FlightFrame, lines: []const wire.CampaignLine) void {
     const scene = frame.world();
-    const radio, const context = game.radio.onAir(scene) orelse return;
-    const tick = frame.tick orelse return;
+    if (!frame.stepRadio(scene)) return;
+    for (lines) |entry| frame.localLine(entry.line).present(scene, entry.tick);
+}
+
+/// Steps the radio once for the host's tick, before the tick's lines are said. Whether the radio
+/// is on the air.
+fn stepRadio(frame: *FlightFrame, scene: game.gameobj.World) bool {
+    const radio, const context = game.radio.onAir(scene) orelse return false;
+    const tick = frame.tick orelse return false;
     if (frame.radio_tick != tick) {
         radio.step(context, scene.clock.frameTicks(), scene.clock.game_ticks);
         frame.radio_tick = tick;
     }
-    for (lines) |entry| {
-        var line = entry.line;
-        if (line.speaker == .ship) {
-            if (frame.seenObject(line.speaker.ship.object)) |slot| {
-                line.speaker.ship.object = .of(scene.objects, slot);
-            } else {
-                line.speaker = .{ .other = game.radio.nobody };
-            }
+    return true;
+}
+
+/// A line the host sent, with its speaker as this flight knows the ship, or nobody for a ship
+/// the flight hasn't seen.
+fn localLine(frame: *const FlightFrame, sent: game.radio.RoutedLine) game.radio.RoutedLine {
+    var line = sent;
+    if (line.speaker == .ship) {
+        if (frame.seenObject(line.speaker.ship.object)) |slot| {
+            line.speaker.ship.object = .of(frame.drawn.objects, slot);
+        } else {
+            line.speaker = .{ .other = game.radio.nobody };
         }
-        line.present(scene, entry.tick);
     }
+    return line;
+}
+
+/// Shows what the host said happened to the pilot's own ship, by the code that shows it in
+/// single player (`collision.HitFeedback.Addressed.present`): the display's interference, a
+/// blow's shake and its push on the controller, an armour quadrant's flash, Betty's warning, the
+/// hull's sounds, a line said to the pilot and a shockwave's shake. What was for a ship the host
+/// has since replaced is passed over.
+pub fn presentFeedback(frame: *FlightFrame, sent: *const wire.Feedback) void {
+    const scene = frame.world();
+    const all = scene.objects;
+    if (frame.host_ship_reuse[all.player] != sent.ship) return;
+    const viewer = all.playerBinding(all.player) orelse return;
+    var effect = sent.effect;
+    switch (effect) {
+        .radio_line => |*line| {
+            if (!frame.stepRadio(scene)) return;
+            line.* = frame.localLine(line.*);
+        },
+        .kill_remarks => |*remarks| {
+            if (!frame.stepRadio(scene)) return;
+            for (&remarks.lines) |*held| if (held.*) |line| {
+                held.* = frame.localLine(line);
+            };
+        },
+        else => {},
+    }
+    const notice: game.collision.HitFeedback.Addressed = .{ .recipient = viewer, .tick = sent.tick, .effect = effect };
+    _ = notice.present(scene);
 }
 
 pub fn presentProjectiles(frame: *FlightFrame, pages: *const [wire.ordnance.Page.pages]?wire.ordnance.Page) !void {
@@ -817,10 +856,8 @@ fn askSky(frame: *FlightFrame) void {
 /// Lets the force feedback play on the pilot's controller, and starts or stops the afterburner's
 /// effect with the pilot's ship, as its orders do in single player (`objectOrders`). The frame's
 /// pushes and the motors are single player's own steps (`main.presentation.effects`,
-/// `main.viewFrame`), and the pilot's own shots start theirs as they leave (`guns.shoot`).
-///
-/// Not sent yet: the hits the pilot's ship takes, which the host works out
-/// ([#1619](https://github.com/OpenReliant/openreliant/issues/1619)).
+/// `main.viewFrame`), and the pilot's own shots start theirs as they leave (`guns.shoot`). The
+/// hits the pilot's ship takes come from the host (`presentFeedback`).
 pub fn feedback(frame: *FlightFrame, joystick: *const engine.input.Joystick, setting: bool) void {
     const forces = frame.forces orelse return;
     const all = frame.drawn.objects;
