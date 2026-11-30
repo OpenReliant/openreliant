@@ -354,6 +354,7 @@ Connect**.
 In Nuclear Threat, use your usual **Fire Lasers** control. The host advances the guns, applies
 hits and updates each pilot's shields, armour and kill count. When a carrier is destroyed, their
 beacons drop at the wreck. The pilot respawns in the fighter they chose and keeps their score.
+Nuclear Threat also has random power-up rings.
 
 Choose **Asteroid Field** for free-for-all combat on the original asteroid map. A LAN host can
 choose it under **Change Game Mode**. Hold **Display Kills** in the stock arenas to see pilots ranked

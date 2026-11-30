@@ -32,13 +32,6 @@ pub const Scenario = enum(u8) {
         return scenario.record().strings.teams;
     }
 
-    pub fn hasPowerUps(scenario: Scenario) bool {
-        return switch (scenario.record().rules) {
-            .deathmatch, .six_beacons => false,
-            .asteroid_field, .dark_reign, .tag_bomb, .hunt_the_shadow, .vampires => true,
-        };
-    }
-
     pub fn record(scenario: Scenario) *const Record {
         return original.getPtrConst(scenario);
     }

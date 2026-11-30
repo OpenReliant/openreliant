@@ -169,7 +169,7 @@ fn init(arena: *Arena, gpa: std.mem.Allocator, mode: Mode, options: game.deathma
             if (scenario == .dark_reign) arena.cannons = try .init(gpa, &assets.images);
             arena.loaded = try assets.files.load(gpa, scenario, arena.world());
             if (std.meta.activeTag(arena.mission.objects.arena_scenario) != std.meta.activeTag(scenario.record().rules)) return error.ArenaScriptDidNotStart;
-            if (scenario.hasPowerUps()) arena.rocks = try .collect(arena.mission.objects);
+            arena.rocks = try .collect(arena.mission.objects);
         },
     }
 }
@@ -658,7 +658,7 @@ pub fn snapshot(arena: *Arena, tick: u32) !wire.Snapshot {
             } else null,
         };
     }
-    if (all.arena_scenario.powerUps()) |round| view.pickups = round.pickups.visible(all);
+    if (all.arena_powerups) |*round| view.pickups = round.pickups.visible(all);
     for (arena.pilots, &view.ships, 0..) |entry, *ship, at| {
         const pilot = entry orelse continue;
         const index: u16 = @intCast(at);
@@ -774,7 +774,7 @@ pub fn snapshot(arena: *Arena, tick: u32) !wire.Snapshot {
 pub fn scenery(arena: *const Arena, tick: u32) ?wire.Scenery {
     const all = arena.mission.objects;
     const scenario = arena.mode.scenario() orelse return null;
-    const round = all.arena_scenario.powerUps() orelse return null;
+    const round = &(all.arena_powerups orelse return null);
     var view: wire.Scenery = .{ .tick = tick, .scenario = scenario, .rocks = arena.rocks.capture(all) };
     for (&view.mines, 0..) |*entry, offset| {
         const index = round.mine_start + @as(u16, @intCast(offset));

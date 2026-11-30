@@ -2287,14 +2287,10 @@ fn launchSelected(world: gameobj.World, index: u16, weapons: *players.Weapons, s
     const slot = &all.slots[index];
     const ship = &slot.object;
     if (ship.flags.missiles_disabled or ship.flags.jumping) return;
-    const powerups = if (world.damage_rules == .arena)
-        all.arena_scenario.powerUps()
-    else
-        null;
-    if (powerups) |round| {
+    if (all.arena_powerups) |*round| {
         if (!round.launch(world, index)) return;
     }
-    defer if (powerups) |round| round.release(all, index);
+    defer if (all.arena_powerups) |*round| round.release(all, index);
     if (ship.type.base() == .kamov) return launchCarried(world, index, source);
     const display = if (source.presents(all, index)) world.display else null;
     if (source == .local_devices and display == null) return;
@@ -2315,7 +2311,7 @@ fn launchSelected(world: gameobj.World, index: u16, weapons: *players.Weapons, s
         }
         return;
     }
-    if (ship.flags.cloaked and powerups == null) return source.setCloakFor(world, index, false);
+    if (ship.flags.cloaked and all.arena_powerups == null) return source.setCloakFor(world, index, false);
     if (display) |shown| {
         if (shown.windows.open(.missiles, false)) shown.windows.status.getPtr(.missiles).held = true;
         if (armed.count == 0) betty.sayIn(world, .missiles_gone);

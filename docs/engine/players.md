@@ -425,6 +425,11 @@ rocks their slow and medium spins, then calls `ResetToSpawnPositions`. The scena
 provides no special scoring or round-end callback. OpenReliant uses the common arena score
 and spawn rules, with a host snapshot of the rocks' orientation and visibility.
 
+Every scenario has the random power-ups its map places, Nuclear Threat's among the beacons too:
+`pickup_frame` (`0x004B24A0`) hands one out whatever the scenario, and `mp_can_take_powerup`
+(`0x004B2DC0`) refuses only the Shadow and the vampires. OpenReliant keeps one round of them for
+the arena (`Objects.arena_powerups`), beside the scenario's own state.
+
 The pickup pass checks contact in pilot and object order and requires at least two pilots.
 `mp_arena_prepare_pickups` (0x004B1760) builds cumulative odds from the ten weighted records
 in `mp_powerup_rules` (0x0050C508). Each pilot holds one effect. Fuel, repair and
@@ -432,6 +437,13 @@ countermeasures take effect on contact, then show for two seconds. The cloak, te
 invulnerability and the three control and shield penalties also take effect on contact.
 Mines and Screamers wait for Launch Missile. The pickup reappears when the effect expires,
 the pilot uses it, or the ship is destroyed or leaves.
+
+The repair (`powerup_repair_ship`, `0x004B1E80`) fills each quadrant of the shields to six times
+the type's `shield_power`, sets each quadrant of the armour to six times its `armor_class` less 1
+(`0x004DC404`), works the armour's conditions out again and lets the ship's smoke go, its level
+back to none. The fuel (`powerup_refuel_afterburner`, `0x004B20B0`) adds a quarter of a full tank
+(`0x004DC3D4`), up to full. The countermeasures add three, and the shield penalty empties all
+four shields.
 
 The host applies those rules to its simulated ships. The client gets the map's pickup mask,
 the active mine slots and its own power-up. Mine ownership follows the admission and ship

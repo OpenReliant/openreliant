@@ -48,15 +48,14 @@ pub fn resetToSpawnPositions(world: gameobj.World) !void {
         switch (std.meta.activeTag(scenario.record().rules)) {
             .deathmatch => {},
             .six_beacons => try six_beacons.Round.start(world, .free_for_all),
-            .asteroid_field => all.arena_scenario = .{ .asteroid_field = try powerups.Round.start(all) },
-            .dark_reign => all.arena_scenario = .{ .dark_reign = .{
-                .relay = try dark_reign.Round.start(all),
-                .powerups = try powerups.Round.start(all),
-            } },
+            .asteroid_field => all.arena_scenario = .asteroid_field,
+            .dark_reign => all.arena_scenario = .{ .dark_reign = .{ .relay = try dark_reign.Round.start(all) } },
             inline .tag_bomb, .hunt_the_shadow, .vampires => |rules| {
-                all.arena_scenario = @unionInit(Scenario, @tagName(rules), .{ .powerups = try powerups.Round.start(all) });
+                all.arena_scenario = @unionInit(Scenario, @tagName(rules), .{});
             },
         }
+        // Every scenario has the random power-ups its map places, Nuclear Threat included.
+        all.arena_powerups = try powerups.Round.start(all);
         all.arena_boundary = .{ .bounds = switch (all.arena_scenario) {
             .six_beacons => |*round| round.bounds,
             else => .of(all),
@@ -93,6 +92,45 @@ test "arena startup preserves authored guns only when AI turrets are on" {
         try resetToSpawnPositions(world);
         try std.testing.expect(!mission.slot(live).object.flags.guns_disabled);
     }
+}
+
+test "Nuclear Threat hands out its map's random power-ups beside the beacons" {
+    var stage: @import("explode.zig").testing.Stage = undefined;
+    try stage.initShowing(null);
+    defer stage.deinit();
+    const mission = &stage.mission;
+    const all = mission.objects;
+    all.mission_number = @import("dmscenarios.zig").Scenario.nuclear_threat.record().mission;
+    all.players = 2;
+    const ship = try mission.add(.of(.predator), @splat(0));
+    const other = try mission.add(.of(.predator), .{ 0, 0, -30000 });
+    for ([_]u16{ ship, other }) |index| mission.slot(index).object.radius = 10;
+    const gate = try mission.add(.of(.dm_beacon_gate), .{ -50000, 0, 0 });
+    mission.slot(gate).object.radius = 100;
+    for (0..six_beacons.required) |i| {
+        const x: f32 = @floatFromInt(5000 + i * 1000);
+        const marker = try mission.add(.of(.beacon_marker), .{ x, 0, 0 });
+        mission.slot(marker).object.radius = 0;
+        const beacon = try mission.add(.of(.dm_beacon), .{ 20000, 0, 0 });
+        mission.slot(beacon).object.radius = 20;
+    }
+    const pickup = try mission.add(.of(.powerup_random), @splat(0));
+    mission.slot(pickup).object.radius = 100;
+    var world = stage.world();
+    world.damage_rules = .{ .arena = null };
+    try resetToSpawnPositions(world);
+    try std.testing.expect(all.arena_scenario == .six_beacons);
+    const round = &all.arena_powerups.?;
+    try std.testing.expectEqual(1, round.pickups.visible(all));
+
+    // A pilot flies into the pickup with a second pilot in the arena: it is taken, as in every
+    // other scenario.
+    const pilot = all.joinParticipant(ship).?;
+    _ = all.bindParticipant(pilot, .of(all, ship)).?;
+    _ = all.bindParticipant(all.joinParticipant(other).?, .of(all, other)).?;
+    all.arena_scenario.frame(world);
+    try std.testing.expectEqual(0, round.pickups.visible(all));
+    try std.testing.expectEqual(0, all.arena_scenario.six_beacons.carried(pilot));
 }
 
 /// The first arena_frame (0x004AEB50) fits a sphere around the arena scenery and spawn markers.
@@ -139,23 +177,15 @@ pub const Boundary = @import("deathmatch/boundary.zig");
 /// Rules selected by the host after loading an arena. Ordinary deathmatch has no objectives.
 pub const Scenario = union(std.meta.Tag(@import("dmscenarios.zig").Rules)) {
     deathmatch,
-    asteroid_field: powerups.Round,
+    asteroid_field,
     six_beacons: six_beacons.Round,
-    dark_reign: struct { relay: dark_reign.Round, powerups: powerups.Round },
-    tag_bomb: struct { bomb: tag_bomb.Round = .{}, powerups: powerups.Round },
-    hunt_the_shadow: struct { shadow: hunt_the_shadow.Round = .{}, powerups: powerups.Round },
-    vampires: struct { infection: vampires.Round = .{}, powerups: powerups.Round },
-
-    pub fn powerUps(scenario: *Scenario) ?*powerups.Round {
-        return switch (scenario.*) {
-            .asteroid_field => |*round| round,
-            inline .dark_reign, .tag_bomb, .hunt_the_shadow, .vampires => |*round| &round.powerups,
-            else => null,
-        };
-    }
+    dark_reign: struct { relay: dark_reign.Round },
+    tag_bomb: struct { bomb: tag_bomb.Round = .{} },
+    hunt_the_shadow: struct { shadow: hunt_the_shadow.Round = .{} },
+    vampires: struct { infection: vampires.Round = .{} },
 
     pub fn frame(scenario: *Scenario, world: gameobj.World) void {
-        if (scenario.powerUps()) |round| round.frame(world);
+        if (world.objects.arena_powerups) |*round| round.frame(world);
         switch (scenario.*) {
             .deathmatch, .asteroid_field, .hunt_the_shadow, .vampires => {},
             .dark_reign => |*round| round.relay.frame(world),
@@ -165,7 +195,7 @@ pub const Scenario = union(std.meta.Tag(@import("dmscenarios.zig").Rules)) {
     }
 
     pub fn releaseShip(scenario: *Scenario, all: *Objects, index: u16) void {
-        if (scenario.powerUps()) |round| round.release(all, index);
+        if (all.arena_powerups) |*round| round.release(all, index);
         switch (scenario.*) {
             .deathmatch, .asteroid_field, .tag_bomb, .hunt_the_shadow, .vampires => {},
             .dark_reign => |*round| round.relay.drop(all, index),
@@ -182,7 +212,7 @@ pub const Scenario = union(std.meta.Tag(@import("dmscenarios.zig").Rules)) {
             .vampires => |*round| round.infection.leave(world, pilot),
             else => return scenario.releaseShip(all, pilot.slot),
         }
-        if (scenario.powerUps()) |round| round.release(all, pilot.slot);
+        if (all.arena_powerups) |*round| round.release(all, pilot.slot);
     }
 };
 

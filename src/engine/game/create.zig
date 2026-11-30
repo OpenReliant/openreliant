@@ -839,6 +839,9 @@ pub const Objects = struct {
     /// belong to participants, independently of which player this machine displays (`player`).
     player_states: [gameobj.max_objects]players.State = @splat(.{}),
     arena_scenario: @import("deathmatch.zig").Scenario = .deathmatch,
+    /// The arena's random power-ups and mines. Every stock scenario has them: `pickup_frame`
+    /// (`0x004B24A0`) hands out a power-up whatever the scenario's own rules are.
+    arena_powerups: ?@import("deathmatch.zig").powerups.Round = null,
     arena_boundary: ?@import("deathmatch.zig").Boundary = null,
     arena_scores: @import("deathmatch.zig").ArenaScores = .free_for_all,
     /// Advances on each admission and survives mission resets within the same session.
@@ -983,6 +986,7 @@ pub const Objects = struct {
         all.types = @splat(.{});
         all.count = 0;
         all.arena_scenario = .deathmatch;
+        all.arena_powerups = null;
         all.arena_boundary = null;
         for (&all.player_states) |*state| state.resetMission();
         all.camera_marker = null;

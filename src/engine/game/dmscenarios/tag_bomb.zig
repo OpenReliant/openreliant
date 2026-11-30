@@ -184,7 +184,8 @@ test "Tag Bomb arms on first respawn and each pilot resumes their own fuse" {
     _ = all.bindParticipant(a, .of(all, first)).?;
     const b = all.joinParticipant(second).?;
     _ = all.bindParticipant(b, .of(all, second)).?;
-    all.arena_scenario = .{ .tag_bomb = .{ .powerups = try .start(all) } };
+    all.arena_powerups = try .start(all);
+    all.arena_scenario = .{ .tag_bomb = .{} };
     const round = &all.arena_scenario.tag_bomb.bomb;
     var world = mission.world();
     world.damage_rules = .{ .arena = null };
