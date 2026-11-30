@@ -138,8 +138,16 @@ const TextureMemory = struct {
     }
 };
 
+// DEV (dev/online-capture, never on main): OPENRELIANT_DEV_JOIN=<address> joins that server from
+// a `--screenshot` run, clicks Ready, skips the briefing, and saves the screenshot after
+// OPENRELIANT_DEV_JOIN_SECONDS (default 8) of flight.
+var dev_join: ?[]const u8 = null;
+var dev_join_seconds: i64 = 8;
+
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
+    dev_join = init.environ_map.get("OPENRELIANT_DEV_JOIN");
+    if (init.environ_map.get("OPENRELIANT_DEV_JOIN_SECONDS")) |text| dev_join_seconds = std.fmt.parseInt(i64, text, 10) catch 8;
     const args = try init.minimal.args.toSlice(arena);
     if (args.len > 1 and std.mem.eql(u8, args[1], "install")) return install.main(init.io, arena, args[2..]);
     if (args.len > 1 and std.mem.eql(u8, args[1], "joysticks")) return joysticks.main(init.io, arena, args[2..]);
@@ -1054,6 +1062,8 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         for (0..settling_frames) |_| view.frame(.{ .object = subject, .player = subject, .ticks = 1, .viewing = &player.viewing, .shake = hit_shake });
         frames_left = options.screenshot_ticks;
     }
+    var dev_joined = false;
+    var dev_flying_since: ?i64 = null;
 
     var scene: srcore.Scene = .{};
     defer scene.deinit(arena);
@@ -1355,7 +1365,10 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 }
                 continue;
             };
-            if (network_enabled) if (network_pilot.upcomingBriefing()) |number| {
+            if (network_enabled and dev_join != null) if (network_pilot.upcomingBriefing()) |_| {
+                network_pilot.finishBriefing(null) catch {};
+            };
+            if (network_enabled and dev_join == null) if (network_pilot.upcomingBriefing()) |number| {
                 if (front.screen == .saved_games) {
                     front.saved_games.cancel(front_context.coop_saves.?);
                     front.screen = .connection;
@@ -2046,6 +2059,20 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         }
         // What the menu's screens saved goes to the file.
         settings_file.save(io, directory);
+        if (network_enabled) if (dev_join) |address| {
+            const now = Io.Clock.awake.now(io).toMicroseconds();
+            if (!dev_joined) {
+                dev_joined = true;
+                front.screen = .connection;
+                network_pilot.start(io, address, &front.connection, &front.pilot.call_sign);
+            }
+            if (network_pilot.client) |*client| {
+                if (client.joined != null and client.roster.mission != null and !client.roster.briefing) client.setLobbyReady(true);
+            }
+            if (network_pilot.flying() and dev_flying_since == null) dev_flying_since = now;
+            // The countdown starts once the flight has run its seconds.
+            frames_left = if (dev_flying_since) |since| (if (now - since >= dev_join_seconds * std.time.us_per_s) @as(usize, 1) else null) else null;
+        };
         if (frames_left) |*left| {
             left.* -= 1;
             if (left.* == 0) {
