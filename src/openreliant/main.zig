@@ -623,7 +623,12 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     defer loading.close();
     try loading.show(game.xtrabits.loading.startup_first);
     try loading.show(game.xtrabits.loading.startup_step);
-    var rand: engine.random.Random = .{};
+    // What the game keeps that its world points at, as a network game's host keeps it
+    // (`gameobj.Session`): the random numbers, the stats, the objects, the player's record, the
+    // shake from hits and the clock, each filled in below where the game sets it up.
+    const kept = try arena.create(game.gameobj.Session);
+    kept.* = .{ .random = .{}, .objects = undefined, .tables = .initial, .player = .{}, .shake = 0, .clock = .{} };
+    const rand = &kept.random;
     // The random numbers of what is only drawn: the camera's shake, the display's flicker, the
     // lights and the missiles' trails. Apart from the game's, so that how often the screen is drawn,
     // and whether it is, leaves the game's numbers as they are.
@@ -632,7 +637,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     // apart from the game's for the same reason, and apart from drawing's, so that drawing can run
     // beside the game frames.
     var effects_random: engine.random.Random = .{};
-    const space = try game.backdrop.Backdrop.create(arena, &textures, try game.matmanager.readPixels(arena, resources, game.backdrop.star_map_name, .original), &rand, context.projection.near, options.sun);
+    const space = try game.backdrop.Backdrop.create(arena, &textures, try game.matmanager.readPixels(arena, resources, game.backdrop.star_map_name, .original), rand, context.projection.near, options.sun);
     // The sun's textures that the backdrop drew again go up to the GPU with the next loading frame,
     // not in the frame that first shows the sun: the texture table doesn't hold them, so a
     // mission's loading doesn't send them up (`Play.start`).
@@ -655,8 +660,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     const global_palette = game.hud.globalPalette(shapes);
     // The ship types' stats, loaded from the records with the objects' below, their models, loaded
     // as the objects need them, and the cockpit a mission's start loads for the player's ship.
-    const tables = try arena.create(game.create.Stats);
-    tables.* = .initial;
+    const tables = &kept.tables;
     tables.addTypes();
     var cockpit: game.main.cockpit.Cockpit = .init(gpa);
     defer cockpit.deinit();
@@ -683,7 +687,8 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     // The objects, every slot standing in until a mission's start makes them, with every gun's,
     // missile's and pilot's figures, loaded from the records with the ship types'; the loadout's
     // ship, where one is chosen.
-    const objects = try game.create.Objects.create(gpa, &rand);
+    kept.objects = try .create(gpa, rand);
+    const objects = kept.objects;
     defer objects.destroy();
     objects.retired = &retired;
     objects.gun_stats.addTypes();
@@ -695,9 +700,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     objects.bullets.looks = try game.guns.Looks.create(arena, &textures);
     objects.bullets.shot_lights = options.shot_lights;
     own.shot_lights = &objects.bullets.shot_lights;
-    var player: engine.input.Player = .{};
-    // The camera's shake from hits, which the game keeps (`gameobj.World.shake`).
-    var hit_shake: f32 = 0;
+    const player = &kept.player;
     // The joystick or gamepad the game uses, opened as `input_init` opens a joystick, and again
     // whenever a controller is connected or disconnected.
     try platform.joystick.init(.game);
@@ -737,12 +740,12 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     // The game's video settings, which the settings screen's video changes.
     const video_settings: game.interface.settings.Video = .{ .viewing = &player.viewing, .surrender = &context, .gamma = gpu.interface().setsGamma(), .transitions = &movies.transitions };
     // The mission's clocks, which `mission_run` zeroes before it loops.
-    var clock: game.main.Clock = .{};
+    const clock = &kept.clock;
     // Lines of speech that nobody hears, as with `--no-sound`, are timed by the game's clock.
-    sound.clock = &clock;
+    sound.clock = clock;
     clock.start(platform.window.ticks());
-    movies.timer = .{ .clock = &clock, .sound = sound };
-    const hearing: game.hog_snd.Hearing = .{ .sound = sound, .camera = &view.place, .clock = &clock };
+    movies.timer = .{ .clock = clock, .sound = sound };
+    const hearing: game.hog_snd.Hearing = .{ .sound = sound, .camera = &view.place, .clock = clock };
     // What the game frames ask of the sound, which plays it after them, heard from where the
     // camera stands.
     var sound_commands: game.hog_snd.commands.Commands = .{ .gpa = gpa };
@@ -814,8 +817,8 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     var shields: game.shield.Shields = try .create(gpa, &textures, explosions.settings.detail, options.shields);
     defer shields.deinit(gpa);
     var capital_shields: game.shield.Capital = .{};
-    environment.ice_field = try .create(arena, &textures, explosions.settings.detail, options.ice_field, &rand);
-    environment.flashes = try .create(arena, &textures, options.bombard, &rand, 0);
+    environment.ice_field = try .create(arena, &textures, explosions.settings.detail, options.ice_field, rand);
+    environment.flashes = try .create(arena, &textures, options.bombard, rand, 0);
     var gates: game.wgate.Gates = try .init(gpa, &textures, explosions.settings.detail, options.gates);
     defer gates.deinit();
     gates.retired = &retired;
@@ -837,7 +840,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     var cues: game.main.cues.Cues = .{ .gpa = gpa };
     defer cues.deinit();
     // What the objects run in.
-    var world: game.gameobj.World = .from(.{ .forces = &force_feedback, .objects = objects, .player = &player, .clock = &clock, .shake = &hit_shake, .random = &rand, .effects_random = &effects_random, .difficulty = options.difficulty orelse .medium, .hangar_beacons = options.hangar_beacons, .touchdown = options.touchdown, .arrival_sound = options.arrival_sound, .light_maps = details.light_maps, .sounds = &sound_commands, .explosions = &explosions, .particles = &particles, .smoke = &smoke, .gun_particles = &gun_particles, .shockwaves = &shockwaves, .cues = &cues, .countermeasures = &countermeasures, .sparks = &sparks, .capital_shields = &capital_shields, .rays = &rays, .tractors = &tractors, .rippers = &rippers, .jump_effects = &jump_effects, .extras = &extra_images, .flash = &flash, .spawn = game.gameobj.World.Spawn{ .tables = tables, .types = types.types() }, .environment = &environment, .radio = &radio, .gates = &gates, .ion_cannons = &ion_cannons }, &.{
+    var world: game.gameobj.World = .from(.{ .forces = &force_feedback, .objects = objects, .player = player, .clock = clock, .shake = &kept.shake, .random = rand, .effects_random = &effects_random, .difficulty = options.difficulty orelse .medium, .hangar_beacons = options.hangar_beacons, .touchdown = options.touchdown, .arrival_sound = options.arrival_sound, .light_maps = details.light_maps, .sounds = &sound_commands, .explosions = &explosions, .particles = &particles, .smoke = &smoke, .gun_particles = &gun_particles, .shockwaves = &shockwaves, .cues = &cues, .countermeasures = &countermeasures, .sparks = &sparks, .capital_shields = &capital_shields, .rays = &rays, .tractors = &tractors, .rippers = &rippers, .jump_effects = &jump_effects, .extras = &extra_images, .flash = &flash, .spawn = game.gameobj.World.Spawn{ .tables = tables, .types = types.types() }, .environment = &environment, .radio = &radio, .gates = &gates, .ion_cannons = &ion_cannons }, &.{
         // A single-player game keeps the campaign's rules and simulates everything itself.
         .damage_rules,     .presentation_only, .arena_options,    .spin_outs,
         // What a host sends its pilots, which nobody listens for here.
@@ -953,14 +956,14 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         .number = options.mission orelse mission0.number,
         .file_number = options.mission orelse mission0.number,
         .file = if (options.mission) |number| try missionFile(io, arena, directory, &resources, number, false) else "",
-        .clock = &clock,
+        .clock = clock,
         .tables = tables,
         .types = &types,
         .cockpit = &cockpit,
         .display = &game_display,
         .loading = &loading,
         .objects = objects,
-        .player = &player,
+        .player = player,
         .pilot = &front.pilot,
         .pilot_profile = &pilot_profile,
         .presentation = presentation,
@@ -999,7 +1002,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         .gpa = gpa,
         .folder = .{ .io = io, .dir = directory, .extra = game_scripts.extra() },
         .scripts = &game_scripts,
-        .player = &player,
+        .player = player,
         .tier = &objects.campaign_tier,
         .pilot = &front.pilot,
         .saved = &saved_loadout,
@@ -1051,7 +1054,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     var frames_left: ?usize = null;
     if (options.screenshot != null) {
         const subject = camera.Subject.of(&objects.slots[objects.player]);
-        for (0..settling_frames) |_| view.frame(.{ .object = subject, .player = subject, .ticks = 1, .viewing = &player.viewing, .shake = hit_shake });
+        for (0..settling_frames) |_| view.frame(.{ .object = subject, .player = subject, .ticks = 1, .viewing = &player.viewing, .shake = kept.shake });
         frames_left = options.screenshot_ticks;
     }
 
@@ -1066,7 +1069,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     // What `game_pause` pauses the game with, and resumes it.
     const pausing: game.main.Pausing = .{
         .gpa = gpa,
-        .clock = &clock,
+        .clock = clock,
         .sound = sound,
         .menu = &pause_menu,
         .archive = resources,
@@ -1087,7 +1090,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         .io = io,
         .now = platform.window.nanoseconds,
         .tick = platform.window.tick_nanoseconds,
-        .clock = &clock,
+        .clock = clock,
         .devices = &game_devices,
         .reading = &reading,
         .world = &world,
@@ -1214,7 +1217,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 rooms = .{
                     .movies = &movies,
                     .sound = sound,
-                    .clock = &clock,
+                    .clock = clock,
                     .resources = &resources,
                     .front = &front_resources.?,
                     .outlines = &outlines,
@@ -1235,7 +1238,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                     .tier = &objects.campaign_tier,
                     .pilot = &front.pilot,
                     .pilot_profile = &pilot_profile,
-                    .player = &player,
+                    .player = player,
                     .campaign_flown = &flow.campaign,
                     .wingmen = &objects.wingmen,
                     .itac_strings = &itac_strings,
@@ -1292,7 +1295,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 var service: NetworkPilot.Briefing = .{ .pilot = &network_pilot, .io = io };
                 movies.service = .{ .context = &service, .tick = NetworkPilot.Briefing.service };
                 defer movies.service = null;
-                if (try movies.fostersLastStand(mission, &clock, sound, &online_sounds.line)) {
+                if (try movies.fostersLastStand(mission, clock, sound, &online_sounds.line)) {
                     client.finishMovie(tick) catch {
                         service.failed = true;
                     };
@@ -1371,7 +1374,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                     if (choice == .fly and !service.failed) {
                         // WinMain (0x004A8B10) plays the carrier's rotating hangar clip after loadout.
                         if (network_pilot.client.?.campaign_floor == 0) coop_hangar = .{};
-                        waitBeforeLaunch(&clock, sound);
+                        waitBeforeLaunch(clock, sound);
                         if (!try movies.launch(&coop_hangar, number)) break :briefed null;
                         sound.closeMusic();
                     }
@@ -1613,7 +1616,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             // the mission's loading, and the landing after it.
             play.winmain_flight = flight.byWinMain();
             if (play.winmain_flight and launch.hangar) {
-                waitBeforeLaunch(&clock, sound);
+                waitBeforeLaunch(clock, sound);
                 if (!try movies.launch(&hangar, flight.mission)) return;
             }
             sound.closeMusic();
@@ -1671,7 +1674,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 // frames every object between its last two places, as far into the step as the tick
                 // is. They run on a thread of their own, which this one waits for.
                 const frames_from = clock.frame_start;
-                const played = game.main.runGameFrames(io, &clock, &game_devices, &reading, world, options.riders, play.loaded);
+                const played = game.main.runGameFrames(io, clock, &game_devices, &reading, world, options.riders, play.loaded);
                 if (clock.frame_start != frames_from) devices.takePresses(&game_devices);
                 break :stepped played;
             };
@@ -1731,7 +1734,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                     // Foster's last stand, once the script has asked for it, which the game plays
                     // as its targeting keys end: here, after the game frames that read them.
                     if (game_display.fosters_last_stand) {
-                        if (!try movies.fostersLastStand(play.number, &clock, sound, &sound_commands.line)) return;
+                        if (!try movies.fostersLastStand(play.number, clock, sound, &sound_commands.line)) return;
                         game_display.fosters_last_stand = false;
                     }
                     const launch_step = player_launch.step(slot, clock.mission_ticks);
@@ -1743,7 +1746,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                             display.device = srd3d.device.unseen;
                             display.screen = size;
                             display.drawing.takeUp(&game_display);
-                            _ = try drawn.take(world, .of(&clock, smooth_motion, options.riders));
+                            _ = try drawn.take(world, .of(clock, smooth_motion, options.riders));
                             game_display.subtarget.hold();
                             try display.drawDisplay();
                             continue;
@@ -1828,7 +1831,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         // copies of its parts that the copy may show. Where the game frames run on the game
         // thread, the clock has run on past their last tick as the copy is taken.
         if (game_thread.free) clock.pastTickAt(platform.window.nanoseconds(), platform.window.tick_nanoseconds);
-        const drawn_objects: ?*game.create.Objects = if (flow.in_front_end) null else try drawn.take(world, .of(&clock, smooth_motion, options.riders));
+        const drawn_objects: ?*game.create.Objects = if (flow.in_front_end) null else try drawn.take(world, .of(clock, smooth_motion, options.riders));
         const drawn_world = if (drawn_objects != null) drawn.world(world) else world;
         if (drawn_objects) |copy| {
             game_display.subtarget.hold();
@@ -1921,7 +1924,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 // The flight's missiles keep their own trails (`projectiles`).
                 online.cues.takeUp(.{ .objects = flight.objects, .atmospheres = &atmospheres, .escort_marker = escort_marker, .sky = sky, .space = space, .textures = &textures, .cockpit = if (cockpit.shown) |*pit| &pit.model else null });
                 if (online.audio != null) {
-                    sound.runTimer(&clock, platform.window.ticks());
+                    sound.runTimer(clock, platform.window.ticks());
                     const music = if (network_pilot.client) |*client| client.music.take() else &.{};
                     online.playAudio(place, music, clock.game_ticks, network_voices_paused);
                 }
