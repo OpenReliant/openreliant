@@ -565,6 +565,7 @@ pub fn Package(comptime which: Which) type {
         pub const messages = if (which == .hud) instruments.messages else {};
         pub const subtitle = if (which == .hud) instruments.subtitle else {};
         pub const speaker_name = if (which == .hud) instruments.speaker_name else {};
+        pub const radio_subtitle = if (which == .hud) instruments.radio_subtitle else {};
         pub const key_prompt = if (which == .hud) instruments.key_prompt else {};
         pub const jump_prompt = if (which == .hud) instruments.jump_prompt else {};
         pub const open_windows = if (which == .hud) instruments.open_windows else {};

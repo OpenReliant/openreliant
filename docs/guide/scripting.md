@@ -1969,7 +1969,8 @@ hud.register_display("radar", {
     radio's menu.
   - The text the display writes: `hud.messages`, the message lines, oldest first; `hud.subtitle`,
     the line `DisplaySubTitle` shows; `hud.speaker_name`, the name the radio's window writes over
-    the speaker's face while their line plays; `hud.key_prompt`, the action `WaitForKey` waits for;
+    the speaker's face while their line plays; `hud.radio_subtitle`, the subtitle of that line,
+    where a mod gives its text; `hud.key_prompt`, the action `WaitForKey` waits for;
     and `hud.jump_prompt`, `jump` or `warp` while the prompt for what the mission has ready
     flashes.
 
@@ -2020,7 +2021,7 @@ hud.register_display("comms", {
 | `caption_text`, `caption_cursor` | The date the launch types out, and the cursor after it while it types |
 | `key_prompt_press`, `key_prompt_action`, `key_prompt_key`, `key_prompt_modifier`, `key_prompt_plus` | `WaitForKey`'s prompt: PRESS, the action's name, the key's name on its cap or the joystick's button, and the modifier's name on its cap with the plus after it |
 | `view_name_text` | The view's name at the top of the screen |
-| `subtitle_text` | The line `DisplaySubTitle` shows |
+| `subtitle_text` | The line `DisplaySubTitle` shows, and the subtitle of the radio's line where a mod gives its text ([Subtitles](modding.md#subtitles)) |
 | `messages_text` | The message lines, including received multiplayer chat |
 | `chat_input_text`, `chat_input_caret` | The draft and caret shown while a pilot types in flight |
 | `fuel_figure`, `kills_figure`, `countermeasures_figure` | The readouts' figures |

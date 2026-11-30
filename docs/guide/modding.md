@@ -885,9 +885,24 @@ MS1_MOO_001 = All fighters, launch when ready. | Good hunting.
   no timings.
 - **A mission's own subtitle**, which its script shows in the director's view, takes the place of
   a radio line's text there.
-- **Turning them off.** Subtitles show while the mod is on. A mod's display can move, scale or
-  hide them, as the part `subtitle_text`
-  ([The instruments' parts](scripting.md#the-instruments-parts)).
+- **Turning them off.** Subtitles show while the mod is on.
+- **Another look.** A mod's display can move, scale or hide them, as the part `subtitle_text`
+  ([The instruments' parts](scripting.md#the-instruments-parts)). To draw them its own way, it
+  hides the part and draws `hud.radio_subtitle`, the text showing now, with `hud.speaker_name`:
+
+  ```lua
+  local hud = require("openreliant.hud")
+
+  hud.register_display("subtitles", {
+      parts = { subtitle_text = { hidden = true } },
+      frame = function(seconds)
+          local said = hud.radio_subtitle
+          if said then
+              hud.text(vector.create(hud.width / 2, 40, 0), `{hud.speaker_name or ""} {said}`, { align = "center" })
+          end
+      end,
+  })
+  ```
 - **What has none yet.** Briefings, Enriquez's scenes and the movies show no text
   ([#1593](https://github.com/OpenReliant/openreliant/issues/1593)).
 

@@ -714,7 +714,7 @@ pub const messages = api.Field(Messages, "The message lines the display shows, o
     }
 });
 
-pub const subtitle = api.Field(?Text, "The line `DisplaySubTitle` shows near the foot of the screen in the director's view, whichever view it's in; nil for none, and outside a mission.", struct {
+pub const subtitle = api.Field(?Text, "The line `DisplaySubTitle` shows near the foot of the screen in the director's view, whichever view it's in; nil for none, and outside a mission. What is said on the radio is `radio_subtitle`.", struct {
     pub fn get(call: Call) ?Text {
         const flight, _ = flightOf(call) orelse return null;
         return stringOf(flight.strings, flight.hud.subtitle.string orelse return null);
@@ -725,6 +725,13 @@ pub const speaker_name = api.Field(?Text, "The name the radio's window writes ov
     pub fn get(call: Call) ?Text {
         const flight, _ = flightOf(call) orelse return null;
         return stringOf(flight.strings, flight.speaker_name orelse return null);
+    }
+});
+
+pub const radio_subtitle = api.Field(?Text, "What the display writes for the line playing on the radio, where a mod gives its text (`Subtitles=`): the piece that shows now, without the speaker's name, which `speaker_name` gives; nil where no line plays, or none has a text, and outside a mission. A display that hides the part `subtitle_text` can draw it its own way.", struct {
+    pub fn get(call: Call) ?Text {
+        const flight, _ = flightOf(call) orelse return null;
+        return textOf(flight.radio_subtitle orelse return null);
     }
 });
 

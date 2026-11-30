@@ -126,6 +126,10 @@ pub const Host = struct {
         /// The string of the speaker's name the radio's window writes (`radio.Radio.shownName`);
         /// none while it writes none.
         speaker_name: ?u16 = null,
+        /// What the display writes for the radio's line playing, in the game's page: the piece of
+        /// the mods' text for it that shows now (`radio.Radio.subtitle`); none where no line plays,
+        /// or no mod gives its text.
+        radio_subtitle: ?[]const u8 = null,
     };
 
     pub const Camera = struct {
@@ -707,6 +711,7 @@ test "a display stands in for the game's instruments and reads what they show" {
                 \\        missiles.left, #missiles.ring, table.concat(hud.open_windows, ","), tostring(guns.all), target.component,
                 \\        hud.bounds("radar").right, tostring(hud.bounds("clock"))))
                 \\    hud.text(vector.zero, string.format("|%d %s %s", hud.part_bounds("radio_speaker").right, hud.speaker_name, tostring(hud.part_bounds("radio_face"))))
+                \\    hud.text(vector.zero, string.format("|%s", tostring(hud.radio_subtitle)))
                 \\end}}
             },
         },
@@ -731,14 +736,14 @@ test "a display stands in for the game's instruments and reads what they show" {
     var viewing: engine.game.camera.Viewing = .{};
     var strings_table: [2][]const u8 = .{ "", "Moose" };
     const strings: engine.game.language.Language = .{ .strings = &strings_table };
-    var host: Host = .{ .seconds = 0.04, .devices = &fixture.devices, .window = .{ 640, 480 }, .camera = .{ .camera = &view, .viewing = &viewing, .now = 1, .player = 0 }, .flight = .{ .hud = &state, .drawing = &hud_drawing, .player = &player, .strings = &strings, .speaker_name = 2 } };
+    var host: Host = .{ .seconds = 0.04, .devices = &fixture.devices, .window = .{ 640, 480 }, .camera = .{ .camera = &view, .viewing = &viewing, .now = 1, .player = 0 }, .flight = .{ .hud = &state, .drawing = &hud_drawing, .player = &player, .strings = &strings, .speaker_name = 2, .radio_subtitle = "Break right." } };
     host.views.set(.hud, .{ .font = &fixture.font, .gpa = gpa, .screen = .{ 640, 480 }, .scale = 1 });
     fixture.shown.frame(host);
     // The scripts read the replaced instruments in the game's order, as the display has them.
     const placed = fixture.shown.instrumentPlacements();
     try std.testing.expect(placed.get(.radar).hidden and placed.get(.gunnery).hidden and !placed.get(.clock).hidden);
     try std.testing.expectEqual(hud.Placement{ .offset = .{ 10, -5 }, .scale = 1.5 }, placed.get(.clock));
-    try std.testing.expectEqualStrings("true radar,gunnery 1 false 7 raptor 4 2 gunnery true 3 30 nil|50 Moose nil", fixture.shown.layers.get(.hud).text.items);
+    try std.testing.expectEqualStrings("true radar,gunnery 1 false 7 raptor 4 2 gunnery true 3 30 nil|50 Moose nil|Break right.", fixture.shown.layers.get(.hud).text.items);
     // The parts it places: the speaker's name moved, aligned right and given other words, and the
     // face drawn larger, but hidden.
     const parts = fixture.shown.partPlacements();

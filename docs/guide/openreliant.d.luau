@@ -881,10 +881,12 @@ export type Hud = {
     comms: { string },
     --- The message lines the display shows, oldest first; none outside a mission.
     messages: { string },
-    --- The line `DisplaySubTitle` shows near the foot of the screen in the director's view, whichever view it's in; nil for none, and outside a mission.
+    --- The line `DisplaySubTitle` shows near the foot of the screen in the director's view, whichever view it's in; nil for none, and outside a mission. What is said on the radio is `radio_subtitle`.
     subtitle: string?,
     --- The name the radio's window writes over the speaker's face, while their line plays; nil while a line waits for the window, between lines, and outside a mission.
     speaker_name: string?,
+    --- What the display writes for the line playing on the radio, where a mod gives its text (`Subtitles=`): the piece that shows now, without the speaker's name, which `speaker_name` gives; nil where no line plays, or none has a text, and outside a mission. A display that hides the part `subtitle_text` can draw it its own way.
+    radio_subtitle: string?,
     --- The action whose key `WaitForKey`'s prompt asks the player to press; nil while nothing waits, and outside a mission.
     key_prompt: Action?,
     --- The prompt that flashes in the view ahead for what the mission has ready: the warp's or the jump's; nil for none, and outside a mission.
@@ -1176,6 +1178,7 @@ export type Interfaces = {
         messages: { string },
         subtitle: string?,
         speaker_name: string?,
+        radio_subtitle: string?,
         key_prompt: Action?,
         jump_prompt: HudJumpPrompt?,
         open_windows: { HudInstrument },
