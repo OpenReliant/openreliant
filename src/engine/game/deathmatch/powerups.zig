@@ -105,6 +105,9 @@ pub const Pickups = struct {
     }
 };
 
+/// How far short of full the repair power-up leaves each quadrant of the armour (`0x004DC404`).
+const repair_armour_short: f32 = 1;
+
 pub const mine_count = 20;
 const mine_spacing: f32 = -1.05; // 0x004DCA60
 
@@ -181,10 +184,14 @@ pub const Round = struct {
                 const full = combat.fullFuel();
                 ship.afterburner_fuel = @min(full, ship.afterburner_fuel +| @divTrunc(full, 4));
             },
+            // `powerup_repair_ship` (`0x004B1E80`): the shields full, the armour one short of full
+            // (`repair_armour_short`), and the ship's smoke gone with its damage.
             .repair => if (slot.combat) |combat| {
-                ship.shields = .all(combat.fullShields() - 1);
-                ship.armor = .all(combat.fullArmor());
+                ship.shields = .all(combat.fullShields());
+                ship.armor = .all(combat.fullArmor() - repair_armour_short);
                 main.armorConditions(ship, combat);
+                slot.smoke = null;
+                ship.smoke_level = .none;
             },
             .countermeasures => ship.countermeasures +|= 3,
             .no_shield_recharge => ship.shields = .all(0),
@@ -309,4 +316,27 @@ test "one pickup belongs to the first pilot and returns after its effect expires
     try std.testing.expectEqual(.none, mission.slot(0).object.power_up);
     try std.testing.expectEqual(before + 3, mission.slot(0).object.countermeasures);
     try std.testing.expectEqual(1, round.pickups.visible(all));
+}
+
+test "the repair power-up fills the shields, leaves the armour one short and clears the smoke" {
+    var mission: gameobj.testing.Mission = undefined;
+    try mission.init(std.testing.allocator);
+    defer mission.deinit();
+    const all = mission.objects;
+    all.players = 1;
+    const index = try mission.add(.of(.predator), @splat(0));
+    const pilot = all.joinParticipant(index).?;
+    _ = all.bindParticipant(pilot, .of(all, index)).?;
+    const pickup = try mission.add(.of(.powerup_random), @splat(0));
+    var round: Round = try .start(all);
+    const slot = mission.slot(index);
+    const combat = slot.combat.?;
+    slot.object.shields = .all(1);
+    slot.object.armor = .all(2);
+    slot.object.smoke_level = .burning;
+    try round.take(mission.world(), index, .of(all, pickup), rule(.repair).?);
+    try std.testing.expectEqual(combat.fullShields(), slot.object.shields.fore);
+    try std.testing.expectEqual(combat.fullArmor() - 1, slot.object.armor.fore);
+    try std.testing.expectEqual(.none, slot.object.smoke_level);
+    try std.testing.expectEqual(null, slot.smoke);
 }

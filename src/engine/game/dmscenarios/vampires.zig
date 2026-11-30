@@ -161,7 +161,8 @@ test "the first casualty and vampire kills infect, and the last human alone earn
     const viper = try mission.add(.of(.predator), .{ 0, 0, 1500 });
     const rook = try mission.add(.of(.predator), .{ 0, 0, -1500 });
     all.players = 3;
-    all.arena_scenario = .{ .vampires = .{ .powerups = try .start(all) } };
+    all.arena_powerups = try .start(all);
+    all.arena_scenario = .{ .vampires = .{} };
     const round = &all.arena_scenario.vampires.infection;
     var world = mission.world();
     world.damage_rules = .{ .arena = null };
@@ -212,7 +213,8 @@ test "departures use the original roster count and a recycled slot joins as huma
         const pilot = all.joinParticipant(index).?;
         _ = all.bindParticipant(pilot, .of(all, index)).?;
     }
-    all.arena_scenario = .{ .vampires = .{ .powerups = try .start(all) } };
+    all.arena_powerups = try .start(all);
+    all.arena_scenario = .{ .vampires = .{} };
     const round = &all.arena_scenario.vampires.infection;
     var world = mission.world();
     world.damage_rules = .{ .arena = null };

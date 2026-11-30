@@ -523,11 +523,9 @@ pub fn loadArena(frame: *FlightFrame, files: stock.Files, scenario: wire.Scenari
         .spawn = .{ .tables = &frame.tables, .types = types },
         .environment = &frame.environment,
     });
-    if (scenario.hasPowerUps()) {
-        frame.rocks = try .collect(drawn.objects);
-        frame.pickups = try .collect(drawn.objects);
-        frame.mine_start = try powerups.reserveMines(drawn.objects);
-    }
+    frame.rocks = try .collect(drawn.objects);
+    frame.pickups = try .collect(drawn.objects);
+    frame.mine_start = try powerups.reserveMines(drawn.objects);
     if (scenario == .dark_reign) {
         const Round = game.deathmatch.dark_reign.Round;
         frame.dark_reign = .{
@@ -1442,9 +1440,7 @@ pub fn apply(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: wir
         frame.drawn.display.readyPrompt(ready);
     }
     const scene = frame.world();
-    if (snapshot.scenario != null and snapshot.scenario.?.hasPowerUps()) {
-        try frame.presentPickups(snapshot.pickups);
-    }
+    if (snapshot.scenario != null) try frame.presentPickups(snapshot.pickups);
     for (snapshot.ships, 0..) |entry, offset| {
         const index: u16 = @intCast(offset);
         const prior = all.playerBinding(index);
@@ -1595,7 +1591,7 @@ pub fn apply(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: wir
     if (own_ship.created) own_ship.flags.hidden = game.camera.inCockpit(viewing.view, viewing.cockpit_mode);
     if (snapshot.blast) |blast| frame.presentBlast(scene, blast);
     if (snapshot.hasOrdnance()) frame.presentWeapons(snapshot.weapons);
-    if (snapshot.scenario != null and snapshot.scenario.?.hasPowerUps()) frame.presentPower(snapshot.power);
+    if (snapshot.scenario != null) frame.presentPower(snapshot.power);
     // Reserve the identities used during the session in the local mission's slot counters.
     for (local.reuses[0..wire.slots], all.reuses[0..wire.slots]) |*reuse, received| reuse.* = received +% 1;
     frame.drawn.tag_bomb = switch (snapshot.objectives) {

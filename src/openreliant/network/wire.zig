@@ -50,8 +50,8 @@ pub const Combat = struct {
 // A tag, mode, tick, pilot ships, and the largest mode payload.
 const inline_pilots = @min(slots, PilotPage.width);
 const snapshot_header = 2 + @sizeOf(u32) + @sizeOf(i32) + 1 + inline_pilots * Ship.encoded_size + 1 + 1;
-const beacon_snapshot_capacity = snapshot_header - inline_pilots + 1 + beacon_count * (1 + 3 * @sizeOf(f32)) + Blast.encoded_size;
 const power_capacity = @sizeOf(powerups.Pickups.Mask) + 1 + @sizeOf(i32);
+const beacon_snapshot_capacity = snapshot_header + 1 + beacon_count * (1 + 3 * @sizeOf(f32)) + Blast.encoded_size + power_capacity;
 const team_scores_capacity = 1 + std.enums.values(Team).len * (@sizeOf(i32) + @sizeOf(u32));
 const arena_capacity = snapshot_header + team_scores_capacity + @max(DarkReign.encoded_size, Blast.encoded_size) + power_capacity;
 const campaign_capacity = snapshot_header - (inline_pilots - cooperative_slots) * (Ship.encoded_size - @sizeOf(u64)) + MissionView.capacity + CampaignCheckpoint.capacity;
@@ -569,14 +569,10 @@ const Mode = struct {
     scenario: ?Scenario = null,
     mission: bool = false,
 
+    /// Whether pilots fly armed ships. Such a ship can also be cloaked: by an arena's power-up,
+    /// or in a co-op mission by the pilot of a ship that carries a cloak.
     fn hasOrdnance(mode: Mode) bool {
         return mode.scenario != null or mode.mission;
-    }
-
-    /// Whether a pilot's ship can be cloaked: by an arena's power-up, or in a co-op mission by
-    /// the pilot of a ship that carries a cloak.
-    fn sendsCloaks(mode: Mode) bool {
-        return mode.mission or (mode.scenario != null and mode.scenario.?.hasPowerUps());
     }
 };
 
@@ -693,7 +689,7 @@ fn writeShips(w: *std.Io.Writer, ships: []const ?Ship, mode: Mode) !void {
                 for (spin.turn) |angle| try w.writeInt(i16, angle, .little);
             }
         }
-        if (mode.sendsCloaks()) try w.writeByte(@intFromBool(ship.cloaked));
+        if (mode.hasOrdnance()) try w.writeByte(@intFromBool(ship.cloaked));
     }
 }
 
@@ -745,7 +741,7 @@ fn readShips(r: *std.Io.Reader, ships: []?Ship, mode: Mode) !void {
                 if (spin.left != 0) ship.spin = spin;
             }
         }
-        if (mode.sendsCloaks()) ship.cloaked = switch (try r.takeByte()) {
+        if (mode.hasOrdnance()) ship.cloaked = switch (try r.takeByte()) {
             0 => false,
             1 => true,
             else => return error.InvalidSnapshot,
@@ -975,7 +971,6 @@ pub const Scenery = struct {
     mines: [powerups.mine_count]?Mine = @splat(null),
 
     fn write(scenery: *const Scenery, w: *std.Io.Writer) !void {
-        if (!scenery.scenario.hasPowerUps()) return error.InvalidScenery;
         try w.writeInt(u32, scenery.tick, .little);
         try w.writeByte(@backingInt(scenery.scenario));
         try scenery.rocks.write(w, compactRocks(scenery.scenario));
@@ -994,7 +989,7 @@ pub const Scenery = struct {
     fn read(r: *std.Io.Reader) !Scenery {
         const tick = try r.takeInt(u32, .little);
         const scenario = try r.takeEnum(Scenario, .little);
-        if (!scenario.hasPowerUps() or tick == 0) return error.InvalidScenery;
+        if (tick == 0) return error.InvalidScenery;
         var scenery: Scenery = .{ .tick = tick, .scenario = scenario, .rocks = try .read(r, compactRocks(scenario)) };
         const mask = try r.takeInt(u32, .little);
         if (mask >> powerups.mine_count != 0) return error.InvalidArenaMines;
@@ -1302,7 +1297,7 @@ pub const Message = union(enum(u8)) {
                         try w.writeByte(roles.mask);
                     },
                 }
-                if (view.scenario != null and view.scenario.?.hasPowerUps()) try writePower(&w, &view);
+                if (view.scenario != null) try writePower(&w, &view);
                 if (view.scenario == .nuclear_threat) try Blast.write(view.blast, &w);
                 if (view.mission) |*mission| {
                     if (view.objectives != .none) return error.InvalidMissionView;
@@ -1532,7 +1527,7 @@ pub const Message = union(enum(u8)) {
                     .vampires => .{ .vampires = .{ .mask = try r.takeByte() } },
                 };
                 try view.checkObjectivePilots(false);
-                if (view.scenario != null and view.scenario.?.hasPowerUps()) try readPower(&r, &view);
+                if (view.scenario != null) try readPower(&r, &view);
                 if (view.scenario == .nuclear_threat) view.blast = try Blast.read(&r, view.tick);
                 if (session_mode.mission) {
                     if (view.objectives != .none) return error.InvalidMissionView;
@@ -2010,6 +2005,8 @@ test "the objective view fits one packet and a carrier needs a current ship" {
         .ships = @splat(.{ .generation = 2, .position = @splat(0), .respawn = 289, .ping_ms = 72 }),
         .objectives = .{ .six_beacons = @splat(.{ .loose = .{ 2, 3, 4 } }) },
         .blast = .{ .owner = 1, .started = 6, .size = 2200, .position = .{ 8, 9, 10 }, .angles = .{ 4, -5, 6 } },
+        .pickups = 0b101,
+        .power = .{ .kind = .mine, .since = 2 },
     } };
     const full = try view.encode(&buffer);
     try std.testing.expectEqual(beacon_snapshot_capacity, full.len);
@@ -2081,9 +2078,8 @@ test "a view too large for a datagram goes without its private readings, and kee
         var view = dark_reign;
         view.scenario = scenario;
         view.teams = if (scenario.record().teams == .none) null else teams;
-        view.power = if (scenario.hasPowerUps()) dark_reign.power else null;
-        // Only an arena with power-ups sends a cloak.
-        for (&view.ships) |*entry| entry.*.?.cloaked = scenario.hasPowerUps();
+        // Every arena has power-ups, so each sends the pilot's power-up and the ships' cloaks.
+        for (&view.ships) |*entry| entry.*.?.cloaked = true;
         view.objectives = switch (scenario.record().rules) {
             .deathmatch, .asteroid_field => .none,
             .six_beacons => .{ .six_beacons = @splat(.{ .loose = .{ 1, 2, 3 } }) },

@@ -1224,7 +1224,7 @@ fn sendView(host: *const Host, view: *wire.Snapshot, slot: u8, delivery: Deliver
     }
     const ship = view.hasOrdnance() and all.playerBinding(slot) != null;
     view.weapons = if (ship) wire.ordnance.Status.capture(all, slot) else null;
-    view.power = if (ship and view.scenario != null and view.scenario.?.hasPowerUps()) wire.Power.capture(&all.slots[slot].object) else null;
+    view.power = if (ship and view.scenario != null) wire.Power.capture(&all.slots[slot].object) else null;
     const message: wire.Message = switch (delivery) {
         .flight, .paused => .{ .view = view.* },
         .final => .{ .finished = view.* },

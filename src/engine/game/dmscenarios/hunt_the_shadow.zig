@@ -150,7 +150,8 @@ test "the host assigns, scores and clears the Shadow role by admission" {
         const pilot = all.joinParticipant(index).?;
         _ = all.bindParticipant(pilot, .of(all, index)).?;
     }
-    all.arena_scenario = .{ .hunt_the_shadow = .{ .powerups = try .start(all) } };
+    all.arena_powerups = try .start(all);
+    all.arena_scenario = .{ .hunt_the_shadow = .{} };
     const round = &all.arena_scenario.hunt_the_shadow.shadow;
     var world = mission.world();
     world.damage_rules = .{ .arena = null };
