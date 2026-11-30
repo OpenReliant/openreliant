@@ -93,6 +93,7 @@ The `sltool` utility, included with `openreliant` in each release, inspects, exp
 | `sltool speech` | Decode the radio's speech files to WAV; encode WAV to a speech file for a mod | [speech](docs/formats/speech.md) |
 | `sltool fm8` | Extract the radio's face films to PNG frames; encode PNG frames to a film for a mod | [fm8](docs/formats/fm8.md) |
 | `sltool fnt` | Render `.fnt` bitmap fonts into glyph atlases | [fnt](docs/formats/fnt.md) |
+| `sltool text` | Write the game's strings and the names of its speech lines as text files, for translators | [textfile](docs/formats/textfile.md) |
 | `sltool dte` | List a `.DTE` mission's ships, triggers and script parts; disassemble its bytecode | [dte](docs/formats/dte.md) |
 | `sltool save` | Show what saved games hold | [save](docs/formats/save.md) |
 | `sltool stats` | Parse ship, weapon, and pilot stat tables | [stats](docs/formats/stats.md) |

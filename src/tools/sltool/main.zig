@@ -25,6 +25,7 @@ pub const speech_encode = @import("speech_encode.zig");
 pub const spr = @import("spr.zig");
 pub const stats = @import("stats.zig");
 pub const tcache = @import("tcache.zig");
+pub const text = @import("text.zig");
 pub const tim = @import("tim.zig");
 pub const trek = @import("trek.zig");
 
@@ -137,6 +138,7 @@ const Command = union(enum) {
     spr: spr.Command,
     stats: stats.Command,
     tcache: tcache.Command,
+    text: text.Command,
     tim: tim.Command,
     trek: trek.Command,
     help,
@@ -150,7 +152,7 @@ const Command = union(enum) {
         \\
         \\commands:
         \\
-    ++ bsg.Command.usage ++ cd.Command.usage ++ dreamcast.Command.usage ++ dte.Command.usage ++ fat.Command.usage ++ fm8.Command.usage ++ fnt.Command.usage ++ hog.Command.usage ++ save.Command.usage ++ shp.Command.usage ++ speech.Command.usage ++ spr.Command.usage ++ stats.Command.usage ++ tcache.Command.usage ++ tim.Command.usage ++ trek.Command.usage ++
+    ++ bsg.Command.usage ++ cd.Command.usage ++ dreamcast.Command.usage ++ dte.Command.usage ++ fat.Command.usage ++ fm8.Command.usage ++ fnt.Command.usage ++ hog.Command.usage ++ save.Command.usage ++ shp.Command.usage ++ speech.Command.usage ++ spr.Command.usage ++ stats.Command.usage ++ tcache.Command.usage ++ text.Command.usage ++ tim.Command.usage ++ trek.Command.usage ++
         \\  help                            show this text
         \\  --version                       show the version
         \\
@@ -225,8 +227,8 @@ test "a failing check flushes its buffered explanation" {
     var buffer: [4096]u8 = undefined;
     var stdout: Io.File.Writer = .initStreaming(output, io, &buffer);
     try std.testing.expectError(error.Differs, run(.{ .dte = .{ .check = .{ .mission = input } } }, io, arena, &stdout));
-    const text = try tmp.dir.readFileAlloc(io, "output.txt", arena, .limited(buffer.len));
-    try std.testing.expectEqualStrings("rooms: rewriting the file with its sections' rooms changes its bytes\n", text);
+    const printed = try tmp.dir.readFileAlloc(io, "output.txt", arena, .limited(buffer.len));
+    try std.testing.expectEqualStrings("rooms: rewriting the file with its sections' rooms changes its bytes\n", printed);
 
     // A failed flush must not hide the command error. On success, it must be reported.
     const read_only = try tmp.dir.openFile(io, "input.dte", .{});
@@ -254,8 +256,8 @@ test "an error in a mission's source is reported with its place" {
     var stdout: Io.File.Writer = .initStreaming(output, io, &buffer);
     // `main` exits with 1 for `Reported`, without a trace: the message says what is wrong.
     try std.testing.expectError(error.Reported, run(.{ .dte = .{ .build = .{ .source = source, .mission = mission } } }, io, arena, &stdout));
-    const text = try tmp.dir.readFileAlloc(io, "output.txt", arena, .limited(buffer.len));
-    try std.testing.expectEqualStrings(try arena.print("{s}:1:4: `nobody` is not declared\n", .{source}), text);
+    const printed = try tmp.dir.readFileAlloc(io, "output.txt", arena, .limited(buffer.len));
+    try std.testing.expectEqualStrings(try arena.print("{s}:1:4: `nobody` is not declared\n", .{source}), printed);
 }
 
 test Command {
