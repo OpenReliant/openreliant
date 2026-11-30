@@ -496,8 +496,10 @@ fn drawSetup(lobby: *const Lobby, canvas: ui.Canvas, art: *hud.Art) !void {
     try widgets.button(canvas, art, setup_done, select_mode, true, lobby.setup_hover == .done);
 }
 
+/// Whether a pilot is ready. A player host's own pilot in slot zero always is. On a dedicated
+/// host, slot zero is a guest who clicks Ready like the others.
 fn isReady(lobby: Lobby, slot: usize) bool {
-    return slot == 0 or (slot < Crew.size and lobby.ready.isSet(slot));
+    return (slot == 0 and !lobby.dedicated) or (slot < Crew.size and lobby.ready.isSet(slot));
 }
 
 fn playerWindow(lobby: Lobby) ui.Scrolled(usize) {
@@ -912,6 +914,17 @@ test "each click requests readiness once even while the mouse is held" {
     try std.testing.expectEqual(null, lobby.frame(click, &keys, &typed, window));
     try std.testing.expectEqual(null, lobby.frame(.{}, &keys, &typed, window));
     try std.testing.expect(!lobby.frame(click, &keys, &typed, window).?.ready);
+}
+
+test "a guest in slot zero of a dedicated host starts out not ready" {
+    var lobby: Lobby = .{ .role = .guest, .roster = &.{}, .local_slot = 0, .mission = 1, .dedicated = true };
+    var keys: input.Keyboard = .{};
+    var typed: Typed = .{};
+    const click: ui.Pointer = .{ .at = coop_start.box.centre(), .down = true };
+    try std.testing.expect(lobby.frame(click, &keys, &typed, ui.size).?.ready);
+    // A player host's own pilot is always ready.
+    lobby.dedicated = false;
+    try std.testing.expect(lobby.isReady(0));
 }
 
 test "co-op help follows the guest's readiness and clears behind a modal" {
