@@ -99,6 +99,8 @@ loaded: ?*game.mission.Loaded = null,
 rocks: stock.RockSlots = .{},
 notices: [notice_capacity]Notice = undefined,
 notice_count: usize = 0,
+/// Whether this round has logged that an objective is gone (`missingObjective`).
+objective_missing: bool = false,
 wrecks: [wire.slots]?wire.Wreck = @splat(null),
 combat: [2 * game.guns.max_bullets + wire.slots]game.guns.FlightEffect = undefined,
 combat_count: usize = 0,
@@ -410,6 +412,14 @@ fn noteVampires(context: *anyopaque, notice: game.deathmatch.vampires.Notice) vo
     arena.note(.{ .vampires = notice });
 }
 
+/// Logs, once a round, that an objective of the arena is gone, which leaves it out of the views
+/// while the pilots fly on.
+fn missingObjective(arena: *Arena, err: anyerror) void {
+    if (arena.objective_missing) return;
+    arena.objective_missing = true;
+    std.log.scoped(.network_host).warn("the arena's objective is gone, so the views leave it out: {s}", .{@errorName(err)});
+}
+
 fn note(arena: *Arena, notice: Notice) void {
     if (arena.notice_count == arena.notices.len) return;
     arena.notices[arena.notice_count] = notice;
@@ -662,8 +672,12 @@ pub fn snapshot(arena: *Arena, tick: u32) !wire.Snapshot {
         };
         ship.*.?.face(object.root.next_orientation);
     }
-    if (all.arena_scenario == .six_beacons) {
-        const captured = try simulation.BeaconView.capture(all);
+    // An objective that is gone is left out of the view, and the round goes on (`missingObjective`).
+    if (all.arena_scenario == .six_beacons) six_beacons: {
+        const captured = simulation.BeaconView.capture(all) catch |err| {
+            arena.missingObjective(err);
+            break :six_beacons;
+        };
         var beacons: [wire.beacon_count]wire.Beacon = undefined;
         for (captured.state.beacons, captured.positions, &beacons) |beacon, position, *entry| {
             entry.* = if (beacon.carrier) |carrier|
@@ -682,10 +696,17 @@ pub fn snapshot(arena: *Arena, tick: u32) !wire.Snapshot {
             };
         };
     }
-    if (all.arena_scenario == .dark_reign) {
+    if (all.arena_scenario == .dark_reign) dark_reign: {
         const round = &all.arena_scenario.dark_reign.relay;
-        const object = &all.slots[round.relay.resolve(all) orelse return error.MissingCommsRelay].object;
-        const tower = round.tower.resolve(all) orelse return error.MissingDarkReign;
+        const relay = round.relay.resolve(all) orelse {
+            arena.missingObjective(error.MissingCommsRelay);
+            break :dark_reign;
+        };
+        const tower = round.tower.resolve(all) orelse {
+            arena.missingObjective(error.MissingDarkReign);
+            break :dark_reign;
+        };
+        const object = &all.slots[relay].object;
         view.objectives = .{ .dark_reign = .{
             .relay = if (round.carrier) |carrier| .{ .carried = @intCast(carrier.participant.slot) } else .{ .loose = object.position() },
             .yaw = wire.packAngle(game.aiioncan.yaw(all, tower)),
@@ -861,4 +882,17 @@ test "a Six Beacons blast queues the original kill line for network delivery" {
         .awarded = true,
         .tick = duration + 1,
     }, arena.notices[0].uber_kill);
+}
+
+test "a beacon that is gone is left out of the view, and the round goes on" {
+    var arena: Arena = undefined;
+    try arena.init(std.testing.allocator, .@"six-beacons", .{}, std.testing.io, .cwd());
+    defer arena.deinit();
+    _ = try arena.join(0, .predator);
+    const all = arena.mission.objects;
+    const beacon = all.arena_scenario.six_beacons.snapshot().beacons[0].object.resolve(all).?;
+    game.create.retire(.of(arena.world()), beacon);
+    const view = try arena.snapshot(1);
+    try std.testing.expect(view.objectives == .none);
+    try std.testing.expect(arena.objective_missing);
 }

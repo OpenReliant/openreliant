@@ -1664,7 +1664,6 @@ pub fn pump(host: *Host) !Pumped {
             try host.returnToArenaLobby();
             return .running;
         } else return err,
-        else => return err,
     };
     // A pilot whose ship could not be made leaves; the others fly on.
     for (&host.arena.unspawnable, 0..) |*failed, slot| if (failed.*) {
