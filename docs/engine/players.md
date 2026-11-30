@@ -216,6 +216,10 @@ the ship's racks and checks the selected weapon, lock and current target before 
 Changing the selected missile or target in the same command as a launch cannot reuse the old
 lock. A replacement ship starts with its own loadout and a fresh lock.
 
+The host runs a pilot's command in each frame's pass and again in each step's pass. The held
+trigger fires in both. Every press, including the gun and power keys and the devices, acts
+once, in the step's pass that uses it up.
+
 Submitted commands advance locks on the game frame, including on a headless host. Local
 single-player controls keep the existing camera and wormhole checks, button latches and input
 order.

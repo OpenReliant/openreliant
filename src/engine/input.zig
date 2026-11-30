@@ -1662,10 +1662,10 @@ pub fn playerControlOrder(ctx: aigeneric.Context, index: u16) void {
                 _ = aimPlayerFor(world, index, target);
             },
         }
-        if (command.cockpit.next_guns) guns.nextGroup(&slot.object, slot.groupCount());
-        if (command.cockpit.sync_guns) slot.object.gun_mode.synchronised = !slot.object.gun_mode.synchronised;
-        if (command.cockpit.full_guns) _ = guns.fullGuns(&slot.object, slot.guns, slot.gun_groups, slot.groupCount());
-        if (command.cockpit.power) |preset| power.choose(&slot.object, preset);
+        // Presses act once, in the step's pass that uses them up. In the frame's own pass they
+        // would act a second time, so FULL GUNS, SYNCHRONISE GUNS and ECM would switch over and
+        // back, and NEXT GUNS and the missile keys would move two places.
+        if (ctx.stepping) applyCockpit(slot, command.cockpit);
         if (ctx.stepping) flight.apply(&state.controls, &state.shield_reserves, &slot.object, combat, command.flight, world.clock.frame_duration, .step);
         const view: camera.View = if (index == all.player) world.view() else .cockpit;
         // The target's speed is matched every pass, as each update runs it; the press
@@ -1673,11 +1673,13 @@ pub fn playerControlOrder(ctx: aigeneric.Context, index: u16) void {
         matchTargetSpeed(&state.controls, all, index, view);
         if (ctx.stepping) toggleMatchSpeed(world, index, &state.controls, command.match_speed, view);
         flight.limitArenaThrottle(&slot.object);
+        const devices: ship_devices.Requests = if (ctx.stepping) command.devices else .empty;
         for ([_]ship_devices.Device{ .ecm, .spectral_shields }) |kind| {
-            if (command.devices.contains(kind)) ship_devices.toggle(world, index, kind);
+            if (devices.contains(kind)) ship_devices.toggle(world, index, kind);
         }
-        applyWeaponCommand(world, index, command.weapons);
-        if (command.devices.contains(.cloak)) ship_devices.toggle(world, index, .cloak);
+        // The trigger is held, so it fires in every pass.
+        applyWeaponCommand(world, index, if (ctx.stepping) command.weapons else .{ .fire_guns = command.weapons.fire_guns });
+        if (devices.contains(.cloak)) ship_devices.toggle(world, index, .cloak);
         return;
     }
     // Non-player Player Control orders retain their local-input behaviour in single player.
@@ -1704,6 +1706,14 @@ pub fn stepShip(world: gameobj.World, index: u16, command: ?flight.Command, fram
         flight.limitArenaThrottle(&slot.object);
     };
     motion.moveSlotWith(world, index, false);
+}
+
+/// A pilot's gun and power keys, which the host applies to the pilot's ship once a step.
+fn applyCockpit(slot: *create.Slot, cockpit: players.CockpitCommand) void {
+    if (cockpit.next_guns) guns.nextGroup(&slot.object, slot.groupCount());
+    if (cockpit.sync_guns) slot.object.gun_mode.synchronised = !slot.object.gun_mode.synchronised;
+    if (cockpit.full_guns) _ = guns.fullGuns(&slot.object, slot.guns, slot.gun_groups, slot.groupCount());
+    if (cockpit.power) |preset| power.choose(&slot.object, preset);
 }
 
 /// `order_multiplayer_control` (`0x00414F70`): disables a ship once it is sent off.
@@ -3631,6 +3641,30 @@ test launchMissile {
     // None left on its rack, the next launches nothing.
     launchMissile(world, player);
     try std.testing.expectEqual(1, armed.live());
+}
+
+test "a pilot's FULL GUNS flips once a step, however many passes it runs" {
+    var mission: gameobj.testing.Mission = undefined;
+    try mission.init(std.testing.allocator);
+    defer mission.deinit();
+    const all = mission.objects;
+    _ = try mission.add(.of(.predator), @splat(0));
+    const remote = try mission.add(.of(.predator), .{ 0, 0, 1000 });
+    all.players = 2;
+    mission.tables.combat[gameobj.GameType.predator.number()].gun_groups = 2;
+    try std.testing.expect(try aigeneric.push(mission.orders(), remote, .multiplayer_control, .none));
+    const source = all.bindParticipant(all.joinParticipant(remote).?, .of(all, remote)).?;
+    try std.testing.expect(all.submitPlayerCommand(source, .{ .cockpit = .{ .full_guns = true } }));
+    const ctx: aigeneric.Context = .of(mission.world());
+    const before = mission.slot(remote).object.gun_mode.all;
+    // The frame's pass, then the step's.
+    multiplayerControlOrder(ctx, remote);
+    multiplayerControlOrder(ctx.inStep(), remote);
+    try std.testing.expectEqual(!before, mission.slot(remote).object.gun_mode.all);
+    // The press is used up.
+    multiplayerControlOrder(ctx, remote);
+    multiplayerControlOrder(ctx.inStep(), remote);
+    try std.testing.expectEqual(!before, mission.slot(remote).object.gun_mode.all);
 }
 
 test "participant commands steer either slot without reading local devices" {
