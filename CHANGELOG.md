@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.2](https://github.com/OpenReliant/openreliant/compare/v1.0.1...v1.0.2) (2026-11-30)
+
+
+### Fixes
+
+* a joystick button that stays down no longer locks the key binding screen ([#1601](https://github.com/OpenReliant/openreliant/issues/1601)) ([09310aa](https://github.com/OpenReliant/openreliant/commit/09310aa55ea1403f12c18186250091be03385fe7)), closes [#1598](https://github.com/OpenReliant/openreliant/issues/1598)
+
 ## [1.0.1](https://github.com/OpenReliant/openreliant/compare/v1.0.0...v1.0.1) (2026-11-16)
 
 
