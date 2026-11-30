@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.1.0-rc.4](https://github.com/OpenReliant/openreliant/compare/v1.1.0-rc.3...v1.1.0-rc.4) (2026-11-30)
+
+
+### Features
+
+* a land order aimed at a component of the Reliant or the Yamato starts at once ([#1572](https://github.com/OpenReliant/openreliant/issues/1572)) ([35debaa](https://github.com/OpenReliant/openreliant/commit/35debaa2df29f599a7de2a72ac51c3aa9f7bd339))
+* fly a co-op campaign at the host's difficulty ([#1576](https://github.com/OpenReliant/openreliant/issues/1576)) ([05593d8](https://github.com/OpenReliant/openreliant/commit/05593d8c4783427af7a55f5c2778731f658d9283)), closes [#1575](https://github.com/OpenReliant/openreliant/issues/1575)
+* mods can fit blind fire and spectral shields to any ship type ([#1571](https://github.com/OpenReliant/openreliant/issues/1571)) ([b26897e](https://github.com/OpenReliant/openreliant/commit/b26897e6e07337d7da31985c1cb24f182c0277ec)), closes [#1580](https://github.com/OpenReliant/openreliant/issues/1580)
+* scripts can put the escort marker at a point near an object ([#1573](https://github.com/OpenReliant/openreliant/issues/1573)) ([04f79d9](https://github.com/OpenReliant/openreliant/commit/04f79d9fd1627d00d5a98cb2741c1b02f366f6ed)), closes [#1581](https://github.com/OpenReliant/openreliant/issues/1581)
+
+
+### Fixes
+
+* keep a slow client and a slow host in step, and send a view too large for a datagram ([#1578](https://github.com/OpenReliant/openreliant/issues/1578)) ([9357036](https://github.com/OpenReliant/openreliant/commit/9357036cc59e2ad0dbe9f6e68b6df4e590b7d17c)), closes [#1577](https://github.com/OpenReliant/openreliant/issues/1577)
+* send the scenery and the pages with the flight views, and round the host's floats safely ([#1584](https://github.com/OpenReliant/openreliant/issues/1584)) ([1ccf789](https://github.com/OpenReliant/openreliant/commit/1ccf7898e9c4499c7315d1bf3452a5713cab72e4)), closes [#1583](https://github.com/OpenReliant/openreliant/issues/1583)
+
 ## [1.1.0-rc.3](https://github.com/OpenReliant/openreliant/compare/v1.1.0-rc.2...v1.1.0-rc.3) (2026-11-25)
 
 
