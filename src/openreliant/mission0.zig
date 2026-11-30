@@ -71,11 +71,11 @@ test "mission 0 is a standard mission, which binds" {
 
 test "the wing waits in the Reliant's tubes as the mission starts, its launch started" {
     const gpa = std.testing.allocator;
-    var world: game.gameobj.testing.Mission = undefined;
+    var world: game.gameobj.Session = undefined;
     try world.init(gpa);
     defer world.deinit();
     var orders = world.orders();
-    orders.world.spawn = world.spawn(game.create.testing.no_models);
+    orders.world.spawn = world.spawn(.none);
     const loaded = try game.mission.Loaded.create(gpa, try gpa.dupe(u8, file), &world.random);
     defer loaded.destroy();
     orders.world.mission = &loaded.bound;

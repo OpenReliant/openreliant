@@ -87,7 +87,7 @@ comptime {
     std.debug.assert(wire.slots == simulation.beacon_spawn_x.len);
 }
 
-mission: game.gameobj.testing.Mission,
+mission: game.gameobj.Session,
 mode: Mode,
 explosions: ?game.explode.Explosions = null,
 devices: engine.input.Devices = .{},
@@ -329,11 +329,25 @@ fn effects(arena: *Arena) ?*game.explode.Explosions {
     return if (arena.explosions) |*explosions| explosions else null;
 }
 
+/// The host's world: what its session keeps, its rules, and what it has of the game's effects.
+/// A co-op mission adds the campaign's own, and the sinks send the pilots what happens.
 fn world(arena: *Arena) game.gameobj.World {
-    var scene = simulation.world(&arena.mission, arena.effects());
-    scene.arena_options = arena.options;
+    const mission = &arena.mission;
+    var scene: game.gameobj.World = .from(.{
+        .objects = mission.objects,
+        .player = &mission.player,
+        .clock = &mission.clock,
+        .shake = &mission.shake,
+        .random = &mission.random,
+        .damage_rules = @as(game.collision.DamageRules, if (arena.campaign != null) .cooperative else .{ .arena = null }),
+        .arena_options = arena.options,
+        .explosions = arena.effects(),
+        .countermeasures = if (arena.decoys) |*decoys| decoys else null,
+        .shockwaves = if (arena.waves) |*waves| waves else null,
+        .ion_cannons = if (arena.cannons) |*cannons| cannons else null,
+        .spawn = if (arena.assets) |assets| game.gameobj.World.Spawn{ .tables = &mission.tables, .types = assets.library.types() } else null,
+    }, &world_set_below ++ world_left_out);
     if (arena.campaign) |campaign| {
-        scene.damage_rules = .cooperative;
         scene.difficulty = campaign.difficulty;
         scene.touchdown = .original;
         scene.gates = &campaign.gates;
@@ -342,16 +356,12 @@ fn world(arena: *Arena) game.gameobj.World {
         scene.environment = &campaign.environment;
         scene.cues = &campaign.cues;
     }
-    if (arena.assets) |assets| scene.spawn = .{ .tables = &arena.mission.tables, .types = assets.library.types() };
     if (arena.loaded) |loaded| scene = stock.withMission(scene, loaded);
     scene.uber_kills = .{ .context = arena, .send = noteUberKill };
     scene.beacon_notices = .{ .context = arena, .send = noteBeacon };
     scene.tag_bomb_notices = .{ .context = arena, .send = noteBomb };
     scene.shadow_notices = .{ .context = arena, .send = noteShadow };
     scene.vampires_notices = .{ .context = arena, .send = noteVampires };
-    if (arena.decoys) |*decoys| scene.countermeasures = decoys;
-    if (arena.waves) |*waves| scene.shockwaves = waves;
-    if (arena.cannons) |*cannons| scene.ion_cannons = cannons;
     if (arena.assets != null) {
         scene.music_output = .{ .context = arena, .send = noteMusic };
         scene.gun_effects = .{ .context = arena, .send = noteCombat };
@@ -359,6 +369,20 @@ fn world(arena: *Arena) game.gameobj.World {
     }
     return scene;
 }
+
+/// What the host's world sets after it is built (`world`): a co-op mission's own, the mission's
+/// script, and the sinks.
+const world_set_below = [_]game.gameobj.World.Field{
+    .difficulty,   .touchdown,      .gates,            .display,        .radio,
+    .environment,  .cues,           .mission,          .events,         .variables,
+    .uber_kills,   .beacon_notices, .tag_bomb_notices, .shadow_notices, .vampires_notices,
+    .music_output, .gun_effects,    .arena_wrecks,
+};
+
+/// What the host's world leaves out: it draws nothing and plays nothing.
+const world_left_out = [_]game.gameobj.World.Field{
+    .presentation_only, .spin_outs, .hangar_beacons, .launch_steam, .arrival_sound, .light_maps, .effects_random, .sounds, .particles, .hit_feedback, .capital_shields, .rays, .tractors, .rippers, .jump_effects, .extras, .flash, .forces, .sparks, .smoke, .gun_particles,
+};
 
 fn noteMusic(context: *anyopaque, command: game.hog_snd.commands.Music) void {
     const arena: *Arena = @ptrCast(@alignCast(context));
@@ -430,7 +454,7 @@ fn createShip(arena: *Arena, slot: u8, fighter: wire.Fighter) !void {
     const mission = &arena.mission;
     const all = mission.objects;
     const x = if (arena.mode == .@"six-beacons") simulation.beacon_spawn_x[slot] else @as(f32, @floatFromInt(slot)) * spawn_spacing;
-    _ = try game.create.createObject(all, &mission.tables, game.create.testing.no_models, slot, fighter.kind(), 0, .{ x, 0, 0 }, &mission.random);
+    _ = try game.create.createObject(all, &mission.tables, .none, slot, fighter.kind(), 0, .{ x, 0, 0 }, &mission.random);
     errdefer game.create.resetSlot(.of(arena.world()), slot);
     if (arena.mode == .@"six-beacons") mission.slot(slot).object.radius = simulation.beacon_ship_radius;
     if (!try game.aigeneric.push(.of(arena.world()), slot, .multiplayer_control, .none)) return error.OrderFailed;

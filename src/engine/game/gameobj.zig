@@ -2890,6 +2890,87 @@ pub const Events = struct {
     fire: *const fn (context: *anyopaque, owner: u16, model: *objects.Model, part: usize, kind: shp.ClipEvent.Kind) void,
 };
 
+/// What a game keeps that its world points at: the objects, the stats they are made from, the
+/// player's record, the clock, the shake from hits and the random numbers. A network game's host
+/// keeps one for its arena or mission (`network.Arena`), and a test keeps one with nothing in it
+/// but what the test puts there (`testing.Mission`). It stays where `init` fills it in, as the
+/// world points into it.
+///
+/// It starts with a fighter's figures for every type (`create.Stats.plain`), which a host loads
+/// the game's own over, and its objects have no models unless they are made with some
+/// (`addWith`).
+pub const Session = struct {
+    random: Random,
+    objects: *create.Objects,
+    tables: create.Stats,
+    player: input.Player,
+    shake: f32,
+    clock: Clock,
+
+    /// Fills in every field, so a field added here has to be filled in too. The player watches
+    /// from the chase view.
+    pub fn init(mission: *Session, gpa: std.mem.Allocator) !void {
+        mission.* = .{
+            .random = .{},
+            .objects = undefined,
+            .tables = .plain(),
+            .player = .{ .viewing = .{ .view = .chase, .last = .chase } },
+            .shake = 0,
+            .clock = .{},
+        };
+        mission.objects = try .create(gpa, &mission.random);
+    }
+
+    pub fn deinit(mission: *Session) void {
+        mission.objects.destroy();
+    }
+
+    /// The world over what the session keeps, with nothing else in it: whoever builds on it adds
+    /// the rest.
+    pub fn world(mission: *Session) World {
+        return .{ .objects = mission.objects, .player = &mission.player, .clock = &mission.clock, .shake = &mission.shake, .random = &mission.random };
+    }
+
+    /// What the objects' orders run against.
+    pub fn orders(mission: *Session) aigeneric.Context {
+        return .of(mission.world());
+    }
+
+    /// The clock moves on `ticks`, and the orders of the object in slot `index` run against
+    /// `ctx` (`aigeneric.objectOrders`).
+    pub fn ordersAfter(mission: *Session, ctx: aigeneric.Context, index: u16, ticks: i32) void {
+        mission.clock.frame_start += ticks;
+        aigeneric.objectOrders(ctx, index);
+    }
+
+    /// An object of `ship_type` at `at`, in the next slot, with no model.
+    pub fn add(mission: *Session, ship_type: Type, at: Vector) !u16 {
+        return mission.addWith(.none, ship_type, at);
+    }
+
+    /// An object of `ship_type` at `at`, in the next slot, of the model `types` gives it.
+    pub fn addWith(mission: *Session, types: create.Types, ship_type: Type, at: Vector) !u16 {
+        return create.createObject(mission.objects, &mission.tables, types, null, ship_type, 0, at, &mission.random);
+    }
+
+    /// What the world makes its ships from: the mission's stats, and the models `types` gives
+    /// (`World.spawn`).
+    pub fn spawn(mission: *Session, types: create.Types) World.Spawn {
+        return .{ .tables = &mission.tables, .types = types };
+    }
+
+    /// A ship that is nobody's, at `at`, which takes the orders the player's refuses: the
+    /// player holds the first slot, so the ship comes after it.
+    pub fn addOther(mission: *Session, at: Vector) !u16 {
+        if (mission.objects.count == 0) _ = try mission.add(.of(.predator), @splat(0));
+        return mission.add(.of(.predator), at);
+    }
+
+    pub fn slot(mission: *Session, index: u16) *create.Slot {
+        return &mission.objects.slots[index];
+    }
+};
+
 /// Fixtures for the tests here and in the modules that move objects.
 pub const testing = struct {
     /// A light fighter's flight stats, near the Predator's.
@@ -2918,78 +2999,9 @@ pub const testing = struct {
         return made;
     }
 
-    /// A mission with nothing in it but what a test puts there: objects with no models, the stats
-    /// they are made from, and what their world points at. It stays where `init` fills it in, as
-    /// the world points into it.
-    pub const Mission = struct {
-        random: Random,
-        objects: *create.Objects,
-        tables: create.Stats,
-        player: input.Player,
-        shake: f32,
-        clock: Clock,
-
-        /// Fills in every field, so a field added here has to be filled in too. The player watches
-        /// from the chase view.
-        pub fn init(mission: *Mission, gpa: std.mem.Allocator) !void {
-            mission.* = .{
-                .random = .{},
-                .objects = undefined,
-                .tables = create.testing.tables(),
-                .player = .{ .viewing = .{ .view = .chase, .last = .chase } },
-                .shake = 0,
-                .clock = .{},
-            };
-            mission.objects = try .create(gpa, &mission.random);
-        }
-
-        pub fn deinit(mission: *Mission) void {
-            mission.objects.destroy();
-        }
-
-        pub fn world(mission: *Mission) World {
-            return .{ .objects = mission.objects, .player = &mission.player, .clock = &mission.clock, .shake = &mission.shake, .random = &mission.random };
-        }
-
-        /// What the objects' orders run against.
-        pub fn orders(mission: *Mission) aigeneric.Context {
-            return .of(mission.world());
-        }
-
-        /// The clock moves on `ticks`, and the orders of the object in slot `index` run against
-        /// `ctx` (`aigeneric.objectOrders`).
-        pub fn ordersAfter(mission: *Mission, ctx: aigeneric.Context, index: u16, ticks: i32) void {
-            mission.clock.frame_start += ticks;
-            aigeneric.objectOrders(ctx, index);
-        }
-
-        /// An object of `ship_type` at `at`, in the next slot, with no model.
-        pub fn add(mission: *Mission, ship_type: Type, at: Vector) !u16 {
-            return mission.addWith(create.testing.no_models, ship_type, at);
-        }
-
-        /// An object of `ship_type` at `at`, in the next slot, of the model `types` gives it.
-        pub fn addWith(mission: *Mission, types: create.Types, ship_type: Type, at: Vector) !u16 {
-            return create.createObject(mission.objects, &mission.tables, types, null, ship_type, 0, at, &mission.random);
-        }
-
-        /// What the world makes its ships from: the mission's stats, and the models `types` gives
-        /// (`World.spawn`).
-        pub fn spawn(mission: *Mission, types: create.Types) World.Spawn {
-            return .{ .tables = &mission.tables, .types = types };
-        }
-
-        /// A ship that is nobody's, at `at`, which takes the orders the player's refuses: the
-        /// player holds the first slot, so the ship comes after it.
-        pub fn addOther(mission: *Mission, at: Vector) !u16 {
-            if (mission.objects.count == 0) _ = try mission.add(.of(.predator), @splat(0));
-            return mission.add(.of(.predator), at);
-        }
-
-        pub fn slot(mission: *Mission, index: u16) *create.Slot {
-            return &mission.objects.slots[index];
-        }
-    };
+    /// A mission for a test (`Session`): objects with no models, and a fighter's figures for
+    /// every type.
+    pub const Mission = Session;
 };
 
 test "World.missionCurves and World.missionShips" {

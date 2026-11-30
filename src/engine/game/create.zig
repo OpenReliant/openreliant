@@ -135,6 +135,22 @@ pub const Stats = struct {
     /// is, with the landing the game offers on it (`ailand.Style.original`), the parts that cloak
     /// on it (`cloak.originalParts`) and the specials the player's ship of the type carries
     /// (`Specials.original`).
+    /// The tables with a light fighter's figures for every type, near the Predator's, for a game
+    /// with no `shipstats.bin`: a network host before it loads the game's, its test arenas, and
+    /// the tests.
+    pub fn plain() Stats {
+        var made: Stats = .initial;
+        for (&made.flight) |*flight| flight.* = gameobj.testing.flight;
+        for (&made.combat) |*record| {
+            record.shield_power = 8;
+            record.armor_class = 5;
+            record.afterburner_fuel = 60;
+            record.shield_recharge = 10;
+            record.gun_energy = 100;
+        }
+        return made;
+    }
+
     pub const initial: Stats = built: {
         @setEvalBranchQuota(ship_type_count * 30);
         var tables: Stats = .{
@@ -517,6 +533,16 @@ pub const Types = struct {
     /// Null for a type with no model, or one the game lacks or cannot read; whoever answers says
     /// why.
     load: *const fn (context: *anyopaque, ship_type: TypeIndex) ?*const Type,
+
+    /// Types with no model at all, for a game that draws nothing and tests nothing against a
+    /// hull: a network host's test arenas, and the tests.
+    pub const none: Types = .{ .context = @constCast(&{}), .load = noModel };
+
+    fn noModel(context: *anyopaque, ship_type: TypeIndex) ?*const Type {
+        _ = context;
+        _ = ship_type;
+        return null;
+    }
 };
 
 /// What `ship_types` keeps of a ship type while a mission runs: how many objects of it
@@ -2420,28 +2446,11 @@ pub const testing = struct {
         return @ptrCast(@alignCast(context));
     }
 
-    /// Types with no model at all.
-    pub const no_models: Types = .{ .context = @constCast(&{}), .load = noModel };
+    /// Types with no model at all (`Types.none`).
+    pub const no_models: Types = .none;
 
-    fn noModel(context: *anyopaque, ship_type: TypeIndex) ?*const Type {
-        _ = context;
-        _ = ship_type;
-        return null;
-    }
-
-    /// The tables with a fighter's figures for every type.
-    pub fn tables() Stats {
-        var made: Stats = .initial;
-        for (&made.flight) |*flight| flight.* = gameobj.testing.flight;
-        for (&made.combat) |*record| {
-            record.shield_power = 8;
-            record.armor_class = 5;
-            record.afterburner_fuel = 60;
-            record.shield_recharge = 10;
-            record.gun_energy = 100;
-        }
-        return made;
-    }
+    /// The tables with a fighter's figures for every type (`Stats.plain`).
+    pub const tables = Stats.plain;
 };
 
 /// `object_reset` (`0x004688B0`): pops the object's orders, running their `exit` routines

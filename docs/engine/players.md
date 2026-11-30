@@ -44,11 +44,17 @@ the host to simulate each ship from its pilot's commands. See
 
 ## The worlds
 
-Single player's loop and a network flight each build the `World` their code runs against, with
-`World.from`. It checks at compile time that the builder either sets each field or lists it as
-left out, so a field added to the world fails the build until both decide what to do with it. The
-host builds its world from its mission container
-([#1626](https://github.com/OpenReliant/openreliant/issues/1626)).
+Single player's loop, a network flight and a network game's host each build the `World` their
+code runs against, with `World.from`. It checks at compile time that the builder either sets each
+field or lists it as left out, so a field added to the world fails the build until all three
+decide what to do with it.
+
+What a game keeps that its world points at is a `gameobj.Session`: the objects, the stats they are
+made from, the player's record, the clock, the shake from hits and the random numbers. Single
+player's loop keeps one, a host keeps one for its arena or mission, and a test keeps one with
+nothing in it but what the test puts there (`testing.Mission`). A session starts with a fighter's
+figures for every type (`create.Stats.plain`), which a host loads the game's own over, and its
+objects have no models (`create.Types.none`) unless they are made with some.
 
 Both loops draw a frame from the same inputs, which `main.Frame.of` builds from a `Drawn`: the
 objects, the player's view and lock, the clock's ticks and every effect under its name

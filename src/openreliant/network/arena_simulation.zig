@@ -11,7 +11,7 @@ const pickup_radius: f32 = 20;
 const inactive_pickup_x: f32 = 20000;
 
 /// Set up the headless Six Beacons test arena and its reserved launch positions.
-pub fn prepareSixBeacons(mission: *game.gameobj.testing.Mission, explosions: *game.explode.Explosions) !void {
+pub fn prepareSixBeacons(mission: *game.gameobj.Session, explosions: *game.explode.Explosions) !void {
     const all = mission.objects;
     all.players = beacon_spawn_x.len;
     all.count = all.players;
@@ -44,7 +44,7 @@ pub const BeaconView = struct {
     }
 };
 
-pub fn world(mission: *game.gameobj.testing.Mission, explosions: ?*game.explode.Explosions) game.gameobj.World {
+pub fn world(mission: *game.gameobj.Session, explosions: ?*game.explode.Explosions) game.gameobj.World {
     var simulation = mission.world();
     simulation.damage_rules = .{ .arena = null };
     simulation.explosions = explosions;
@@ -65,7 +65,7 @@ pub fn leave(simulation: game.gameobj.World, participant: game.players.Participa
     return true;
 }
 
-pub fn step(mission: *game.gameobj.testing.Mission, devices: *engine.input.Devices, explosions: ?*game.explode.Explosions) game.main.FrameEnd {
+pub fn step(mission: *game.gameobj.Session, devices: *engine.input.Devices, explosions: ?*game.explode.Explosions) game.main.FrameEnd {
     mission.clock.advanceTimer(game.gameobj.ticks_per_step);
     return game.main.gameFrames(&mission.clock, devices, null, world(mission, explosions), .in_turn, null);
 }

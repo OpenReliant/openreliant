@@ -79,12 +79,12 @@ test nextShipType {
 }
 
 test bringWing {
-    var world: game.gameobj.testing.Mission = undefined;
+    var world: game.gameobj.Session = undefined;
     try world.init(std.testing.allocator);
     defer world.deinit();
     const player = try world.add(.of(.predator), @splat(0));
     var orders = world.orders();
-    orders.world.spawn = world.spawn(game.create.testing.no_models);
+    orders.world.spawn = world.spawn(.none);
     bringWing(orders);
     // Four Sabres ahead, facing the player, fighting it.
     const all = world.objects;
