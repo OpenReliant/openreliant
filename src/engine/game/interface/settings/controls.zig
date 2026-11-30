@@ -268,6 +268,9 @@ const Waiting = struct {
     generation: u64 = 0,
 };
 
+/// A set of joystick buttons, by their numbers.
+const Buttons = std.bit_set.Static(input.JoystickState.max_buttons);
+
 /// What a waiting row has taken that another action holds: a key of `controls.keys`, by its place
 /// there, with its modifier, or a joystick button.
 const Taken = union(enum) {
@@ -350,8 +353,9 @@ pub const Controls = struct {
     changed: bool = false,
     /// The question a key or a button another action holds asks, while it is up.
     conflict: ?Conflict = null,
-    /// The joystick button taken, which the tab waits to see come up (`0x0042C380`).
-    button_down: ?u8 = null,
+    /// The joystick buttons a waiting row doesn't take: those down as the wait began or taken since,
+    /// each until it comes up (`freshButton`).
+    stale: Buttons = .empty,
     /// The arrow under the pointer, lit (`0x0051DA04`).
     arrow: ?Arrow = null,
     kept_mod: [input.actions.max_actions]?Binding = @splat(null),
@@ -375,10 +379,15 @@ pub const Controls = struct {
         }
     }
 
-    /// Whether the conflict's question or a button taken holds the frame: the question answered,
-    /// YES gives the waiting row what it took, from the action that held it, and NO puts its old
-    /// binding back, the row waiting on (`0x0042C1F2`, `0x0042C284`, `0x0042C34D` on); and a button
-    /// taken holds the screen until it comes up.
+    /// Whether the conflict's question holds the frame: the question answered, YES gives the
+    /// waiting row what it took, from the action that held it, and NO puts its old binding back,
+    /// the row waiting on (`0x0042C1F2`, `0x0042C284`, `0x0042C34D` on).
+    ///
+    /// **Fix:** after a row takes a joystick button, the game runs a loop of its own until the
+    /// button comes up (`0x0042C380` to `0x0042C3B8`), which reads no key and no click. A button
+    /// that stays down, such as a switch on the stick's base, holds the screen for good.
+    /// OpenReliant has no such loop: a button taken isn't taken again until it has come up
+    /// (`freshButton`), so the screen goes on.
     pub fn busy(tab: *Controls, context: Context, escaped: bool) bool {
         const devices = context.devices;
         tab.refresh(devices);
@@ -408,10 +417,23 @@ pub const Controls = struct {
             tab.changed = true;
             return true;
         }
-        const button = tab.button_down orelse return false;
-        if (devices.joystick.down(button)) return true;
-        tab.button_down = null;
         return false;
+    }
+
+    /// The lowest joystick button pressed since the row began to wait, which then counts as taken
+    /// until it comes up. A button down as the wait began doesn't count until it has come up
+    /// (`stale`).
+    fn freshButton(tab: *Controls, joystick: input.Joystick) ?u8 {
+        var fresh: ?u8 = null;
+        for (0..joystick.buttons) |number| {
+            if (!joystick.down(@intCast(number))) {
+                tab.stale.unset(number);
+            } else if (fresh == null and !tab.stale.isSet(number)) {
+                fresh = @intCast(number);
+            }
+        }
+        if (fresh) |button| tab.stale.set(button);
+        return fresh;
     }
 
     /// The item the pointer is over.
@@ -451,6 +473,8 @@ pub const Controls = struct {
                 const action = actionAt(devices, tab.list.rows.first + row) orelse return false;
                 const binding = action.mutable(devices);
                 tab.waiting = .{ .action = action, .old = binding.*, .generation = action.generation(devices) };
+                tab.stale = .empty;
+                for (0..devices.joystick.buttons) |number| tab.stale.setValue(number, devices.joystick.down(@intCast(number)));
                 binding.key = 0;
                 binding.button = null;
                 binding.modifier = .none;
@@ -488,9 +512,14 @@ pub const Controls = struct {
     }
 
     /// A frame's wait, while a row waits (`0x0042C072` on): the first of `controls.keys` pressed
-    /// alone, with Shift or with Ctrl, then the lowest joystick button down. Either is taken, and
-    /// the row waits on, a later key in place of the first; one another action holds asks first
-    /// (`Conflict`). A button taken holds the screen until it comes up.
+    /// alone, with Shift or with Ctrl, then the lowest joystick button pressed. Either is taken,
+    /// and the row waits on, a later key in place of the first; one another action holds asks first
+    /// (`Conflict`).
+    ///
+    /// **Fix:** the game takes the lowest button that is down (`0x0042C317` to `0x0042C344`), so a
+    /// button that was down before the click on the row, such as a switch that stays on, is taken
+    /// at once, before any key. OpenReliant takes only a button pressed since the row began to wait
+    /// (`freshButton`). A switch that stays on is bound by turning it off and on again.
     ///
     /// **Fix:** the game leaves out the action at the key's place in `key_names` as it looks for
     /// the key's holder (`0x0042C119`), so pressing again the key a row has just taken asks whether
@@ -519,10 +548,7 @@ pub const Controls = struct {
         }
         const joystick = &devices.joystick;
         if (joystick.device == null) return;
-        const button: u8 = for (0..joystick.buttons) |number| {
-            if (joystick.down(@intCast(number))) break @intCast(number);
-        } else return;
-        tab.button_down = button;
+        const button = tab.freshButton(joystick.*) orelse return;
         if (conflictAt(devices, waiting.action, .{ .button = button })) |holder| {
             tab.conflict = .{ .taken = .{ .button = button }, .holder = holder, .generation = holder.generation(devices) };
             return;
@@ -899,29 +925,58 @@ test "a key another action holds asks, and YES takes it from that action" {
     try std.testing.expect(!fixture.tab.changed);
 }
 
-test "a joystick button is taken once, and held, holds the screen" {
+test "a joystick button is taken as it is pressed, and held, holds nothing" {
     var fixture: Fixture = .init();
     defer fixture.deinit();
     fixture.enter();
     const devices = &fixture.devices;
     var stick = input.testing.stick();
     devices.joystick.open(stick.device(), input.default_dead_zone);
-    // COUNTERMEASURES takes button 6, which no action holds.
+    const buttons = &devices.joystick.state.buttons;
     const row = for (controls.list, 0..) |entry, at| {
         if (entry == .countermeasures) break at;
     } else unreachable;
     fixture.tab.list.rows.first = @intCast(row);
+    // Button 8 is down before the click on COUNTERMEASURES' row, as a switch that stays on is: the
+    // row doesn't take it, and takes a key.
+    buttons[8] = input.JoystickState.pressed;
     _ = try fixture.tab.choose(.{ .row = 0 }, fixture.context(.{}));
-    devices.joystick.state.buttons[6] = input.JoystickState.pressed;
+    fixture.tab.wait(fixture.context(.{}));
+    try std.testing.expectEqual(null, devices.bindings.get(.countermeasures).button);
+    try std.testing.expect(!fixture.tab.busy(fixture.context(.{}), false));
+    const free: u8 = for (controls.keys) |key| {
+        for (devices.bindings.values) |binding| {
+            if (binding.key == key.code) break;
+        } else break @intCast(key.code);
+    } else unreachable;
+    fixture.press(free, .none);
+    try std.testing.expectEqual(free, devices.bindings.get(.countermeasures).key);
+    try std.testing.expectEqual(null, devices.bindings.get(.countermeasures).button);
+    // Button 6, pressed, is taken, which no action holds. Held, it holds nothing: the screen goes
+    // on, and the row doesn't take it again.
+    buttons[6] = input.JoystickState.pressed;
     fixture.tab.wait(fixture.context(.{}));
     try std.testing.expectEqual(6, devices.bindings.get(.countermeasures).button.?);
-    try std.testing.expect(fixture.tab.busy(fixture.context(.{}), false));
-    devices.joystick.state.buttons[6] = 0;
     try std.testing.expect(!fixture.tab.busy(fixture.context(.{}), false));
-    // FIRE LASERS' button 0 asks first.
-    devices.joystick.state.buttons[0] = input.JoystickState.pressed;
+    devices.bindings.getPtr(.countermeasures).button = null;
+    fixture.tab.wait(fixture.context(.{}));
+    try std.testing.expectEqual(null, devices.bindings.get(.countermeasures).button);
+    // Button 8, up and down again, is taken.
+    buttons[8] = 0;
+    fixture.tab.wait(fixture.context(.{}));
+    buttons[8] = input.JoystickState.pressed;
+    fixture.tab.wait(fixture.context(.{}));
+    try std.testing.expectEqual(8, devices.bindings.get(.countermeasures).button.?);
+    // FIRE LASERS' button 0 asks first. NO, with the button still down, doesn't ask again.
+    buttons[0] = input.JoystickState.pressed;
     fixture.tab.wait(fixture.context(.{}));
     try std.testing.expectEqual(.fire_lasers, fixture.tab.conflict.?.holder.original);
+    try std.testing.expect(fixture.tab.busy(fixture.context(.{ .at = .{ 340, 275 }, .down = true }), false));
+    try std.testing.expect(fixture.tab.busy(fixture.context(.{ .at = .{ 340, 275 } }), false));
+    try std.testing.expect(!fixture.tab.busy(fixture.context(.{}), false));
+    fixture.tab.wait(fixture.context(.{}));
+    try std.testing.expectEqual(null, fixture.tab.conflict);
+    try std.testing.expectEqual(0, devices.bindings.get(.fire_lasers).button.?);
 }
 
 test "the check boxes and the controllers" {
