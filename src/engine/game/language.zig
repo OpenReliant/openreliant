@@ -7,6 +7,9 @@ const Allocator = std.mem.Allocator;
 
 const pe = @import("../../formats/pe.zig");
 
+/// The text the mods give in text files, which is laid over the game's strings.
+pub const text_files = @import("language/text_files.zig");
+
 /// The module the strings come from. The game asks for `language.dll`; the disc's file is
 /// named in capitals, and Windows finds either.
 pub const file_name = "LANGUAGE.DLL";
@@ -88,6 +91,88 @@ pub const Page = enum {
         return Page.western.fromUnit(unit) == '?' and Page.central_european.fromUnit(unit) != '?';
     }
 
+    /// The page `text`, which is UTF-8, needs, by the rule `of` has. Text that isn't UTF-8 needs
+    /// the Western one.
+    pub fn ofText(text: []const u8) Page {
+        const view = std.unicode.Utf8View.init(text) catch return .western;
+        var points = view.iterator();
+        var found: Page = .western;
+        while (points.nextCodepoint()) |point| {
+            const unit = std.math.cast(u16, point) orelse continue;
+            if (unit >= cyrillic_first and unit <= cyrillic_last) return .cyrillic;
+            if (centralOnly(unit)) found = .central_european;
+        }
+        return found;
+    }
+
+    /// The page for text that needs both `in` and `other`: the Cyrillic one if either is, then
+    /// the Central European one, as `of` picks between the letters of one table.
+    pub fn with(in: Page, other: Page) Page {
+        return if (in.rank() >= other.rank()) in else other;
+    }
+
+    /// Which page wins where a game's text needs two (`with`).
+    fn rank(in: Page) u8 {
+        return switch (in) {
+            .western => 0,
+            .central_european => 1,
+            .cyrillic => 2,
+        };
+    }
+
+    /// For each byte of the page, the byte whose glyph in the game's bitmap fonts stands for its
+    /// letter; null for a page the fonts were drawn for.
+    ///
+    /// The game's fonts hold the Western page's letters, and the Russian release's hold the
+    /// Cyrillic page's. No font holds the Central European page's, so a byte whose letter there
+    /// differs from the Western one's, such as `ś` where the fonts have `œ`, takes the glyph of
+    /// its plain letter, `s`. The outline font then draws the real letter in that glyph's place
+    /// and width ([Outline fonts](../../../docs/formats/fnt.md#outline-fonts)).
+    pub fn standIns(in: Page) ?*const [256]u8 {
+        return switch (in) {
+            .western, .cyrillic => null,
+            .central_european => &central_stand_ins,
+        };
+    }
+
+    const central_stand_ins: [256]u8 = table: {
+        @setEvalBranchQuota(20000);
+        var table: [256]u8 = undefined;
+        for (&table, 0..) |*shown, byte| {
+            const letter = Page.central_european.toUnicode(byte);
+            shown.* = if (letter != Page.western.toUnicode(byte)) plainLetter(letter) orelse byte else byte;
+        }
+        break :table table;
+    };
+
+    /// The plain Latin letter under an accented one of Latin Extended-A, for the letters the
+    /// Central European page holds; null for any other character.
+    fn plainLetter(letter: u21) ?u8 {
+        for (accented) |pair| if (pair[0] == letter) return pair[1];
+        return null;
+    }
+
+    const accented = [_]struct { u21, u8 }{
+        .{ 0x0102, 'A' }, .{ 0x0103, 'a' }, .{ 0x0104, 'A' }, .{ 0x0105, 'a' },
+        .{ 0x0106, 'C' }, .{ 0x0107, 'c' }, .{ 0x010C, 'C' }, .{ 0x010D, 'c' },
+        .{ 0x010E, 'D' }, .{ 0x010F, 'd' }, .{ 0x0110, 'D' }, .{ 0x0111, 'd' },
+        .{ 0x0118, 'E' }, .{ 0x0119, 'e' }, .{ 0x011A, 'E' }, .{ 0x011B, 'e' },
+        .{ 0x0139, 'L' }, .{ 0x013A, 'l' }, .{ 0x013D, 'L' }, .{ 0x013E, 'l' },
+        .{ 0x0141, 'L' }, .{ 0x0142, 'l' }, .{ 0x0143, 'N' }, .{ 0x0144, 'n' },
+        .{ 0x0147, 'N' }, .{ 0x0148, 'n' }, .{ 0x0150, 'O' }, .{ 0x0151, 'o' },
+        .{ 0x0154, 'R' }, .{ 0x0155, 'r' }, .{ 0x0158, 'R' }, .{ 0x0159, 'r' },
+        .{ 0x015A, 'S' }, .{ 0x015B, 's' }, .{ 0x015E, 'S' }, .{ 0x015F, 's' },
+        .{ 0x0162, 'T' }, .{ 0x0163, 't' }, .{ 0x0164, 'T' }, .{ 0x0165, 't' },
+        .{ 0x016E, 'U' }, .{ 0x016F, 'u' }, .{ 0x0170, 'U' }, .{ 0x0171, 'u' },
+        .{ 0x0179, 'Z' }, .{ 0x017A, 'z' }, .{ 0x017B, 'Z' }, .{ 0x017C, 'z' },
+    };
+
+    /// Whether the page holds the character `point`.
+    pub fn holds(in: Page, point: u21) bool {
+        const unit = std.math.cast(u16, point) orelse return false;
+        return unit == '?' or in.fromUnit(unit) != '?';
+    }
+
     /// Whether the page holds a letter at `byte` beyond the Latin ones every page shares: the
     /// Russian alphabet, with Ё and ё, in the Cyrillic page. The Western page's accented letters
     /// don't count, as the game's fonts were measured by their plain ones.
@@ -140,6 +225,11 @@ pub const Page = enum {
 /// Windows gives a program the system's. Every conversion below goes by it.
 pub var page: Page = .western;
 
+/// The glyphs the bitmap fonts' letters are drawn with where the fonts weren't drawn for the
+/// game's page (`Page.standIns`), which the driver sets with `page` unless the bitmap fonts are
+/// drawn themselves (`--bitmap-fonts`): those draw each byte's own glyph, as the original does.
+pub var glyph_stand_ins: ?*const [256]u8 = null;
+
 /// The units the head-up display writes after a target's speed and range, which the game keeps in
 /// its executable rather than among its strings (`0x00502523`, `0x0050252C`): `kps` and `k`.
 ///
@@ -163,12 +253,17 @@ pub const Language = struct {
     /// nothing of, which is a missing string or an empty one. A blank string the game wants is
     /// therefore a space.
     pub fn load(gpa: Allocator, module: pe.Image) Allocator.Error!Language {
+        return loadIn(gpa, module, .of(module));
+    }
+
+    /// `load` with the strings in the page `in`, which the mods' text can make another than the
+    /// module's own (`text_files.Files.page`).
+    pub fn loadIn(gpa: Allocator, module: pe.Image, in: Page) Allocator.Error!Language {
         var strings: std.ArrayList([]const u8) = .empty;
         errdefer {
             for (strings.items) |text| gpa.free(text);
             strings.deinit(gpa);
         }
-        const in: Page = .of(module);
         var id: u32 = 1;
         while (id <= std.math.maxInt(u16)) : (id += 1) {
             const units = module.string(@intCast(id)) orelse break;
@@ -407,6 +502,13 @@ test Language {
     try std.testing.expectEqualStrings("English", language.stringOr(2, "English"));
     try std.testing.expectEqualStrings("External Camera", language.stringOr(3, "English"));
     try std.testing.expectEqualStrings("English", language.stringOr(5, "English"));
+
+    // The mods' text can ask for another page than the module's own.
+    try std.testing.expectEqual(.western, language.page);
+    var raised: Language = try .loadIn(gpa, try .parse(bytes), .central_european);
+    defer raised.deinit(gpa);
+    try std.testing.expectEqual(.central_european, raised.page);
+    try std.testing.expectEqualStrings("Cockpit View", raised.string(1).?);
 }
 
 test Page {
@@ -432,6 +534,29 @@ test Page {
     // The Western page has these two of the block itself.
     try std.testing.expect(!Page.centralOnly(0x0161));
     try std.testing.expect(!Page.centralOnly(0x0152));
+    // The page a UTF-8 text needs, and the page for two texts together.
+    try std.testing.expectEqual(.western, Page.ofText("Laser Cannon caf\u{E9}"));
+    try std.testing.expectEqual(.central_european, Page.ofText("Dzia\u{142}ko"));
+    try std.testing.expectEqual(.cyrillic, Page.ofText("\u{142} \u{41F}"));
+    try std.testing.expectEqual(.western, Page.ofText("\xFF"));
+    try std.testing.expectEqual(.central_european, Page.western.with(.central_european));
+    try std.testing.expectEqual(.cyrillic, Page.cyrillic.with(.central_european));
+    try std.testing.expectEqual(.western, Page.western.with(.western));
+    // A Central European letter the fonts lack stands on its plain letter's glyph. A letter both
+    // pages hold at the byte keeps its own, and so does a sign.
+    const stand_ins = Page.central_european.standIns().?;
+    try std.testing.expectEqual('S', stand_ins[0x8C]);
+    try std.testing.expectEqual('l', stand_ins[0xB3]);
+    try std.testing.expectEqual('c', stand_ins[0xE8]);
+    try std.testing.expectEqual(0x8A, stand_ins[0x8A]);
+    try std.testing.expectEqual(0xF3, stand_ins[0xF3]);
+    try std.testing.expectEqual('A', stand_ins['A']);
+    try std.testing.expectEqual(null, Page.western.standIns());
+    try std.testing.expectEqual(null, Page.cyrillic.standIns());
+    try std.testing.expect(Page.central_european.holds(0x0142));
+    try std.testing.expect(!Page.western.holds(0x0142));
+    try std.testing.expect(Page.western.holds('?'));
+    try std.testing.expect(!Page.western.holds(0x1F600));
     // Every byte of each page comes back from its character.
     for (std.enums.values(Page)) |in| for (0..256) |byte| {
         try std.testing.expectEqual(byte, in.fromUnit(@intCast(in.toUnicode(@intCast(byte)))));

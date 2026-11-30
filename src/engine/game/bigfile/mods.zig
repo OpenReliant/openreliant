@@ -89,6 +89,30 @@ const markdown_extension = ".md";
 /// shaders and Markdown files.
 const own_files = [_][]const u8{ manifest_name, thumbnail_name, license_name };
 
+/// The section of the manifest that names the mod's text files (`Text`).
+pub const text_section = "Text";
+
+/// The text files a mod can give, each a text file (`formats/textfile.zig`) named under its key
+/// in `text_section`. They belong to the mod, so they don't replace a game file of the same name
+/// (`Mod.isText`), and their text is laid over the game's (`language.text_files`).
+pub const Text = enum {
+    /// The game's strings, `LANGUAGE.DLL`'s, by id.
+    strings,
+    /// The ITAC's strings, `ITACLANG.DLL`'s, by id.
+    itac,
+    /// What is said in the speech lines, by a line's name.
+    subtitles,
+
+    /// Its key in the manifest, matched ignoring case.
+    pub fn key(text: Text) []const u8 {
+        return switch (text) {
+            .strings => "Strings",
+            .itac => "Itac",
+            .subtitles => "Subtitles",
+        };
+    }
+};
+
 /// The fields of a mod's manifest, each under its key in `manifest_section`.
 pub const Field = enum {
     /// The mod's display name.
@@ -223,27 +247,50 @@ pub const Mod = struct {
         return try mod.read(gpa, file, .expanded);
     }
 
+    /// The name of the mod's text file of the kind `text`, as its manifest gives it; null where
+    /// it gives none.
+    pub fn textFile(mod: *const Mod, text: Text) ?[]const u8 {
+        const name = mod.manifest.value(text_section, text.key()) orelse return null;
+        return if (name.len > 0) name else null;
+    }
+
+    /// Whether `name` is one of the mod's text files (`textFile`), ignoring case.
+    fn isText(mod: *const Mod, name: []const u8) bool {
+        for (std.enums.values(Text)) |text| {
+            if (std.ascii.eqlIgnoreCase(mod.textFile(text) orelse continue, name)) return true;
+        }
+        return false;
+    }
+
+    /// Whether the file `name` belongs to the mod itself rather than replacing a game file: one
+    /// of the files every mod can carry (`isOwn`), or one of its text files.
+    fn owns(mod: *const Mod, name: []const u8) bool {
+        return isOwn(name) or mod.isText(name);
+    }
+
     /// The names of the mod's files that replace or add game files, in order. Files that belong to
-    /// the mod itself, such as the manifest, are skipped (`isOwn`).
+    /// the mod itself, such as the manifest, are skipped (`owns`).
     pub fn names(mod: *const Mod) Names {
-        return .{ .mod = mod, .keeps = isGameFile };
+        return .{ .mod = mod, .keeps = .game_files };
     }
 
     /// The names of the mod's scripts (its `.luau` files), in order.
     pub fn scripts(mod: *const Mod) Names {
-        return .{ .mod = mod, .keeps = isScript };
+        return .{ .mod = mod, .keeps = .scripts };
     }
 
     /// The names of the mod's shaders (`shader_extensions`), in order.
     pub fn shaders(mod: *const Mod) Names {
-        return .{ .mod = mod, .keeps = isShader };
+        return .{ .mod = mod, .keeps = .shaders };
     }
 
     pub const Names = struct {
         mod: *const Mod,
         /// Which files to list.
-        keeps: *const fn (name: []const u8) bool,
+        keeps: Kept,
         file: usize = 0,
+
+        pub const Kept = enum { game_files, scripts, shaders };
 
         /// How many names are left to list.
         pub fn count(listed: Names) usize {
@@ -257,7 +304,12 @@ pub const Mod = struct {
             while (listed.file < listed.mod.count()) {
                 const name = listed.mod.fileName(listed.file);
                 listed.file += 1;
-                if (listed.keeps(name)) return name;
+                const kept = switch (listed.keeps) {
+                    .game_files => !listed.mod.owns(name),
+                    .scripts => isScript(name),
+                    .shaders => isShader(name),
+                };
+                if (kept) return name;
             }
             return null;
         }
@@ -673,12 +725,12 @@ pub const Mods = struct {
 
     /// Indexes each mod file by its name. Within a mod, the first file with a name is used, as in
     /// an archive lookup, and a later mod's file replaces an earlier mod's. Files that belong to
-    /// the mod itself, such as manifests, are skipped.
+    /// the mod itself, such as manifests, are skipped (`Mod.owns`).
     fn makeIndex(mods: *Mods, gpa: Allocator) Allocator.Error!void {
         for (mods.list, 0..) |*mod, at| {
             for (0..mod.count()) |file| {
                 const name = mod.fileName(file);
-                if (isOwn(name)) continue;
+                if (mod.owns(name)) continue;
                 var buffer: [files.max_path]u8 = undefined;
                 const key = try gpa.dupe(u8, lowered(&buffer, name) orelse continue);
                 const slot = mods.index.getOrPut(gpa, key) catch |err| {
@@ -1084,12 +1136,6 @@ fn hasExtension(name: []const u8, extensions: []const []const u8) bool {
     const extension = std.Io.Dir.path.extension(name);
     for (extensions) |each| if (std.ascii.eqlIgnoreCase(extension, each)) return true;
     return false;
-}
-
-/// Whether `name` is a file that replaces or adds a game file: anything that doesn't belong to the
-/// mod itself (`isOwn`).
-fn isGameFile(name: []const u8) bool {
-    return !isOwn(name);
 }
 
 /// Whether `name` has the script extension, ignoring case.

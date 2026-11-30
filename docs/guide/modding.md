@@ -24,6 +24,7 @@ make and change it. The other sections can be read in any order, as you need the
 - [Textures](#textures) and [material maps](#material-maps)
 - [The interface](#the-interface): [shapes](#shapes), [pictures](#pictures) and [fonts](#fonts)
 - [Faces and voices](#faces-and-voices)
+- [Translations](#translations)
 - [New ships, guns, missiles and pilots](#new-ships-guns-missiles-and-pilots)
 - [Game variables](#game-variables)
 - [Models](#models) from OBJ and glTF files
@@ -125,6 +126,7 @@ The manifest's other sections list what the mod runs and adds:
 | `[Missions]` | The scripts that run with a mission ([Kinds of scripts](scripting.md#kinds-of-scripts)) |
 | `[ShipTypes]`, `[Guns]`, `[Missiles]`, `[Pilots]` | The ship types, guns, missiles and pilots the mod adds, each described in a section of its own ([New ships, guns, missiles and pilots](#new-ships-guns-missiles-and-pilots)) |
 | `[GameVariables]` | The game variables the mod adds, each described in a section of its own ([Game variables](#game-variables)) |
+| `[Text]` | The mod's text files, which translate the game's text ([Translations](#translations)) |
 
 The original never reads a file called `mod.ini`, so an archive with a manifest still works with it,
 and the manifest doesn't replace any game file. Neither does the thumbnail, `mod.png`
@@ -814,6 +816,54 @@ So the voice `trp` has lines such as `trptnt_001` and `trp_amt_001`. A pilot bas
 Diceman, Viper, Enriquez or Hawkeye answers the wingmen's commands from a fuller set of lines
 ([The wingmen's commands](../engine/radio.md#the-wingmens-commands)). A line the voice doesn't have
 is left out, and the log says so.
+
+## Translations
+
+A mod can translate the game's text with plain text files, without a script. The manifest names
+them in its `[Text]` section:
+
+```ini
+[Text]
+Strings=strings.txt
+Itac=itac.txt
+```
+
+| Key | What the file holds |
+|---|---|
+| `Strings` | The game's strings: the menus, the display, the names of ships and weapons |
+| `Itac` | The ITAC's strings: the briefings, the news and the ship database |
+| `Subtitles` | What is said in the speech lines. The game doesn't show it yet ([#1587](https://github.com/OpenReliant/openreliant/issues/1587)) |
+
+- **Start from an export.** `sltool text export <game folder> <folder>` writes the three files
+  from your game, with every string in them. Change the text after each `=`, and keep the number
+  before it:
+
+  ```text
+  186 = WCZYTAJ GRĘ
+  188 = WYJŚCIE
+  ```
+
+- **The files are UTF-8**, and any text editor opens them. `\n` stands for a line break, and a
+  text in double quotes keeps the spaces at its ends
+  ([Text files](../formats/textfile.md#the-format)).
+- **Leave out what you don't translate.** A string the file doesn't have, or has without a text,
+  stays as the game has it.
+- **The files belong to the mod.** They can have any name, and they don't replace a game file of
+  the same name.
+- **Several mods can give text.** A later mod's string replaces an earlier mod's, string by
+  string. Load scripts run after the files, so they can still change a string
+  ([The records](scripting.md#the-records)).
+- **Letters.** The game's text is in one Windows code page, which OpenReliant picks from the
+  letters of the game's own text and of the mods' files together: 1251 with Cyrillic letters, 1250
+  with a letter of the central European alphabets that 1252 lacks, such as Polish `ł` or Czech
+  `č`, and 1252 otherwise. A letter the page lacks shows as `?`, and the log names the file and
+  the line. A language outside these three pages can't be shown yet.
+- **Fonts.** The outline fonts have the letters of the three pages. The game's bitmap fonts
+  (`--bitmap-fonts`) have only 1252's, and draw another page's letters wrong.
+
+The log says how many strings each file gives, and names each line it can't use.
+
+**Improvement:** the original takes its text from `LANGUAGE.DLL` and `ITACLANG.DLL` alone.
 
 ## New ships, guns, missiles and pilots
 

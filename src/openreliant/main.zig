@@ -285,11 +285,33 @@ fn readGameFile(io: Io, arena: Allocator, directory: Io.Dir, mods: *const game.b
 /// Reads the strings of the module `name` in the game folder `directory`, as `language_init` does
 /// (`game.language.Language.load`): the Russian release's own module of that name where the
 /// folder has one, and the game's otherwise (`game.language.names`).
-fn readStrings(io: Io, arena: Allocator, directory: Io.Dir, mods: *const game.bigfile.Mods, comptime name: []const u8) !game.language.Language {
+///
+/// The strings are in the page the module's own text needs, raised to the one the mods' text
+/// files need (`texts`), and the text of the files of `kind` is laid over them.
+fn readStrings(
+    io: Io,
+    arena: Allocator,
+    directory: Io.Dir,
+    mods: *const game.bigfile.Mods,
+    comptime name: []const u8,
+    texts: game.language.text_files.Files,
+    kind: game.bigfile.mods.Text,
+) !Strings {
     const local, const plain = game.language.names(name);
     const bytes = readGameFile(io, arena, directory, mods, local) catch try readGameFile(io, arena, directory, mods, plain);
-    return .load(arena, try .parse(bytes));
+    const module: openreliant.pe.Image = try .parse(bytes);
+    const page = game.language.Page.of(module).with(texts.page());
+    const read: game.language.Language = try .loadIn(arena, module, page);
+    const strings = try arena.dupe([]const u8, read.strings);
+    try texts.apply(arena, kind, page, strings);
+    return .{ .strings = strings, .page = page };
 }
+
+/// A module's strings with the mods' text laid over them, and the page they are in.
+const Strings = struct {
+    strings: [][]const u8,
+    page: game.language.Page,
+};
 
 /// Reads the records of the stats table `table` from its file in the game folder `directory`, as
 /// its loader does (`stats_load_ships` and the others).
@@ -368,9 +390,14 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     // The strings `language_init` reads from `language.dll` at startup, with the names the mods
     // give what they add after them. They come first, since the type records and the faces below
     // take those names by their string numbers.
-    const language_strings = try readStrings(io, arena, directory, &mods, game.language.file_name);
+    // The mods' text files, which translate the strings and can take the game to another page.
+    const texts: game.language.text_files.Files = try .read(arena, mods.list);
+    const language_strings = try readStrings(io, arena, directory, &mods, game.language.file_name, texts, .strings);
     // The game's text is in the page its strings are in, as Windows gives a program the system's.
     game.language.page = language_strings.page;
+    // With the outline fonts, a letter the bitmap fonts weren't drawn with takes the room of its
+    // plain letter. The bitmap fonts drawn themselves keep each byte's own glyph.
+    game.language.glyph_stand_ins = if (options.outline_fonts) language_strings.page.standIns() else null;
     if (language_strings.page != .western) std.log.info("the game's strings are in the {t} code page", .{language_strings.page});
     const language_text = try game.additions.addNames(arena, language_strings.strings);
     // The records: the ship stats `stats_load_ships` reads, the words the game keeps in its
@@ -386,7 +413,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         .pilots = try game.additions.pilots.records(stats.Pilot, arena, try readStats(io, arena, directory, &mods, .pilots), 0),
         .faces = try game.pilots.faceRecords(arena),
         .text = language_text,
-        .itac_text = if (readStrings(io, arena, directory, &mods, game.itac.strings_name)) |read| read.strings else |err| blank: {
+        .itac_text = if (readStrings(io, arena, directory, &mods, game.itac.strings_name, texts, .itac)) |read| read.strings else |err| blank: {
             std.log.warn("can't read {s}: {s}", .{ game.itac.strings_name, @errorName(err) });
             break :blank &.{};
         },

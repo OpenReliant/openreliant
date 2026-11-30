@@ -357,7 +357,10 @@ pub const Opened = struct {
 
     /// Takes the widths out of `font`, as `font_open` does with `VFX_character_width`, and keeps
     /// `global` for a font with no palette.
-    pub fn open(font: fnt.Font, global: ?*const [spr.palette_size]u8) Opened {
+    pub fn open(read: fnt.Font, global: ?*const [spr.palette_size]u8) Opened {
+        // In a page the font wasn't drawn for, a letter takes the room of its plain letter.
+        var font = read;
+        font.stand_ins = language.glyph_stand_ins;
         var opened: Opened = .{ .font = font, .widths = @splat(0), .global = global };
         const codes = @min(font.header.count, cached_codes);
         for (0..codes) |code| {

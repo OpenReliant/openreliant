@@ -1,0 +1,189 @@
+//! The text the mods give in text files ([Text files](../../../../docs/formats/textfile.md)),
+//! which is laid over the game's strings, so that a translation is a mod of text files alone. A
+//! mod names its files in its manifest's `[Text]` section (`mods.Text`).
+//!
+//! **Improvement:** the original has its text in `LANGUAGE.DLL` and `ITACLANG.DLL` alone.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+
+const textfile = @import("../../../formats/textfile.zig");
+const mods = @import("../bigfile/mods.zig");
+const language = @import("../language.zig");
+
+const log = std.log.scoped(.mods);
+
+/// A mod's text file, read.
+pub const File = struct {
+    mod: *const mods.Mod,
+    kind: mods.Text,
+    /// Its name in the mod, as the manifest gives it.
+    name: []const u8,
+    /// Its bytes, which are UTF-8.
+    bytes: []const u8,
+};
+
+/// The text files of the mods that are on, in load order.
+pub const Files = struct {
+    list: []const File = &.{},
+
+    /// Reads every text file the mods of `loaded` name, into `arena`. A file a mod names and
+    /// doesn't have, or one that isn't UTF-8, is left out, and the log says so.
+    pub fn read(arena: Allocator, loaded: []const mods.Mod) Allocator.Error!Files {
+        var list: std.ArrayList(File) = .empty;
+        for (loaded) |*mod| for (std.enums.values(mods.Text)) |kind| {
+            const name = mod.textFile(kind) orelse continue;
+            const bytes = mod.readFile(arena, name) catch |err| switch (err) {
+                error.OutOfMemory => |oom| return oom,
+                else => {
+                    log.warn("{s}: can't read the text file {s}: {t}", .{ mod.name, name, err });
+                    continue;
+                },
+            } orelse {
+                log.warn("{s}: {s} names the text file {s}, which the mod doesn't have", .{ mod.name, mods.manifest_name, name });
+                continue;
+            };
+            if (!std.unicode.utf8ValidateSlice(bytes)) {
+                log.warn("{s}: the text file {s} isn't UTF-8, so its text is left out", .{ mod.name, name });
+                continue;
+            }
+            try list.append(arena, .{ .mod = mod, .kind = kind, .name = name, .bytes = bytes });
+        };
+        return .{ .list = list.items };
+    }
+
+    /// The code page the files' text needs (`language.Page.ofText`), which the game's page is
+    /// raised to (`language.Page.with`): the Western one where there are no files.
+    pub fn page(files: Files) language.Page {
+        var needed: language.Page = .western;
+        for (files.list) |file| {
+            var entries: textfile.Entries = .of(file.bytes);
+            // A line that isn't an entry is reported as the file is applied.
+            while (entries.next() catch continue) |entry| needed = needed.with(.ofText(entry.raw));
+        }
+        return needed;
+    }
+
+    /// Lays the text of the files of `kind` over `strings`, the game's strings of that kind in
+    /// the page `in`, where string id 1 is at index 0. Each entry replaces the string of its id,
+    /// and a later mod's entry replaces an earlier mod's. The new strings are made in `arena`.
+    ///
+    /// An entry that can't be used is passed over, and the log names its mod, file and line: a
+    /// line that isn't an entry, a key that isn't the id of one of the game's strings, and a text
+    /// with a letter the page lacks, which is still used, with a question mark for the letter.
+    pub fn apply(files: Files, arena: Allocator, kind: mods.Text, in: language.Page, strings: [][]const u8) Allocator.Error!void {
+        for (files.list) |file| {
+            if (file.kind != kind) continue;
+            var replaced: usize = 0;
+            var entries: textfile.Entries = .of(file.bytes);
+            while (true) {
+                const entry = entries.next() catch |err| {
+                    log.warn("{s}: {s}:{d}: {s}", .{ file.mod.name, file.name, entries.line, switch (err) {
+                        error.NoSeparator => "expected an id, =, and a text",
+                        error.NoKey => "expected an id before the =",
+                    } });
+                    continue;
+                } orelse break;
+                const id = std.fmt.parseInt(usize, entry.key, 10) catch 0;
+                if (id == 0 or id > strings.len) {
+                    log.warn("{s}: {s}:{d}: the game has no string {s}", .{ file.mod.name, file.name, entry.line, entry.key });
+                    continue;
+                }
+                const text = try entry.textAlloc(arena);
+                const encoded = encode(in, text);
+                if (encoded.lost > 0) log.warn("{s}: {s}:{d}: the {t} code page lacks {d} of the text's letters, which show as ?", .{ file.mod.name, file.name, entry.line, in, encoded.lost });
+                if (encoded.cut) log.warn("{s}: {s}:{d}: the text is cut to the {d} characters the game reads of a string", .{ file.mod.name, file.name, entry.line, language.max_length });
+                strings[id - 1] = encoded.text;
+                replaced += 1;
+            }
+            log.info("{s}: {s} gives {d} of the game's {t}", .{ file.mod.name, file.name, replaced, kind });
+        }
+    }
+};
+
+const Encoded = struct {
+    text: []const u8,
+    /// How many of its characters the page lacks, each of which became a question mark.
+    lost: usize,
+    /// Whether it was longer than the game reads of a string (`language.max_length`).
+    cut: bool,
+};
+
+/// `text`, which is UTF-8, in the page `in`, written over its own bytes: a character takes one
+/// byte in a page, and at least one in UTF-8.
+fn encode(in: language.Page, text: []u8) Encoded {
+    var points = (std.unicode.Utf8View.init(text) catch unreachable).iterator();
+    var length: usize = 0;
+    var lost: usize = 0;
+    while (points.nextCodepoint()) |point| {
+        if (length == language.max_length) return .{ .text = text[0..length], .lost = lost, .cut = true };
+        if (!in.holds(point)) lost += 1;
+        text[length] = in.fromUnit(std.math.cast(u16, point) orelse '?');
+        length += 1;
+    }
+    return .{ .text = text[0..length], .lost = lost, .cut = false };
+}
+
+test encode {
+    var polish = "Działko ż".*;
+    const central = encode(.central_european, &polish);
+    try std.testing.expectEqualStrings("Dzia\xB3ko \xBF", central.text);
+    try std.testing.expectEqual(0, central.lost);
+    // The Western page has neither letter. A question mark of the text's own is no loss.
+    var western = "Działko ż?".*;
+    const lossy = encode(.western, &western);
+    try std.testing.expectEqualStrings("Dzia?ko ??", lossy.text);
+    try std.testing.expectEqual(2, lossy.lost);
+    try std.testing.expect(!lossy.cut);
+
+    var long: [language.max_length + 2]u8 = @splat('a');
+    const cut = encode(.western, &long);
+    try std.testing.expectEqual(language.max_length, cut.text.len);
+    try std.testing.expect(cut.cut);
+}
+
+test Files {
+    const io = std.testing.io;
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "mods/a-english");
+    try tmp.dir.writeFile(io, .{ .sub_path = "mods/a-english/mod.ini", .data = "[Text]\nStrings=strings.txt\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "mods/a-english/strings.txt", .data = "1 = Laser\n2 = Shield\n" });
+    try tmp.dir.createDirPath(io, "mods/b-polski");
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "mods/b-polski/mod.ini",
+        .data = "[Text]\nstrings=Strings.TXT\nItac=itac.txt\nSubtitles=missing.txt\n",
+    });
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "mods/b-polski/strings.txt",
+        .data = "# Polish\n2 = Działko\n3 =\nnot an entry\n9 = No such string\n",
+    });
+    try tmp.dir.writeFile(io, .{ .sub_path = "mods/b-polski/itac.txt", .data = "1 = \" \"\n" });
+
+    var loaded: mods.Mods = try .open(arena, io, tmp.dir, null);
+    defer loaded.close(arena);
+    // A text file belongs to its mod, so it replaces no game file of its name.
+    try std.testing.expect(!loaded.has("strings.txt"));
+    try std.testing.expect(!loaded.has("itac.txt"));
+
+    // The file a mod names and doesn't have is left out.
+    const files: Files = try .read(arena, loaded.list);
+    try std.testing.expectEqual(3, files.list.len);
+    // The Polish letter takes the game to the Central European page.
+    try std.testing.expectEqual(.central_european, files.page());
+    try std.testing.expectEqual(.western, (Files{}).page());
+
+    // A later mod's entry wins, an entry without a text changes nothing, and neither does one for
+    // a string the game lacks.
+    var strings = [_][]const u8{ "one", "two", "three" };
+    try files.apply(arena, .strings, .central_european, &strings);
+    try std.testing.expectEqualStrings("Laser", strings[0]);
+    try std.testing.expectEqualStrings("Dzia\xB3ko", strings[1]);
+    try std.testing.expectEqualStrings("three", strings[2]);
+    var itac = [_][]const u8{"ITAC"};
+    try files.apply(arena, .itac, .central_european, &itac);
+    try std.testing.expectEqualStrings(" ", itac[0]);
+}

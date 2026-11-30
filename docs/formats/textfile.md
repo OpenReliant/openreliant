@@ -6,9 +6,9 @@ OpenReliant's own: the game keeps its text in two modules of strings, `LANGUAGE.
 `ITACLANG.DLL` ([Fan translations](translations.md)).
 
 `sltool text export <game dir> <dir>` writes three of them from an installed game
-([`sltool/text.zig`](../../src/tools/sltool/text.zig)). Mods can't load text files yet
-([#1586](https://github.com/OpenReliant/openreliant/issues/1586)), and the display doesn't show
-the text of speech lines yet ([#1587](https://github.com/OpenReliant/openreliant/issues/1587)).
+([`sltool/text.zig`](../../src/tools/sltool/text.zig)), and a mod gives them back translated
+([Translations](../guide/modding.md#translations)). The display doesn't show the text of speech
+lines yet ([#1587](https://github.com/OpenReliant/openreliant/issues/1587)).
 
 ## The format
 
@@ -50,3 +50,26 @@ MS1_MOO_001 =
   game says by itself, such as the wingmen's answers, and the briefings'.
 - The missions are the files of the game's `missions` folder, and those of `resource.hog` that
   the folder doesn't have.
+
+## In a mod
+
+A mod names its text files in its manifest's `[Text]` section, under `Strings`, `Itac` and
+`Subtitles` (`mods.Text`). They belong to the mod, so they replace no game file of their name
+(`Mod.owns`). At start-up OpenReliant reads the files of every mod that is on
+([`language/text_files.zig`](../../src/engine/game/language/text_files.zig), `Files.read`), and
+lays each kind over the strings of its module (`Files.apply`):
+
+- An entry replaces the string of its id. A later mod's entry replaces an earlier mod's.
+- The log names the mod, the file and the line of an entry it can't use: a line that isn't an
+  entry, or a key that isn't the id of one of the module's strings.
+- A text is cut to the 998 characters the game reads of a string (`language.max_length`).
+- A file that isn't UTF-8 is left out whole.
+
+The page the strings are in is the one the module's own text needs
+([The code page](translations.md#the-code-page)), raised to the one the files' text needs
+(`Files.page`, `Page.with`): Cyrillic wins over Central European, which wins over Western. The
+module's strings are converted to that page from their UTF-16 (`Language.loadIn`), and so is
+each file's text. A letter the page lacks becomes a question mark, and the log says how many a
+text lost.
+
+**Improvement:** the original takes its text from the two modules alone.
