@@ -1677,8 +1677,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 game.main.pausedFrame(&devices, hearing, world);
             } else {
                 // The force feedback plays while the controller rumbles and its setting lets it.
-                force_feedback.feedback = devices.joystick.rumbles;
-                force_feedback.setting = devices.settings.force_feedback;
+                force_feedback.allow(devices.joystick.rumbles, devices.settings.force_feedback);
                 // The mission over, once the camera has watched the player's end or the pilot's pickup,
                 // once the player's ship has landed, or once its script ends it, the game settles how
                 // it ended and goes on from it (`missionEnded`): the campaign to its next mission or
@@ -1762,6 +1761,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 .explosions = explosions.settings,
                 .particles = particles.settings,
                 .smoke = .{ .distant = options.distant, .variety = options.smoke },
+                .forces = &force_feedback,
                 .cockpit = &cockpit,
                 .archive = &resources,
                 .models = types.models,

@@ -259,6 +259,10 @@ The local game applies the same effects at their existing points in the damage r
 host's feedback sink only receives presentation events. Damage calculations and mission
 notifications still run on the simulation side.
 
+A joined pilot's controller rumbles for the pilot's own guns and afterburner, through the same
+force feedback single player plays. The hits the pilot's ship takes don't
+reach the controller yet ([#1619](https://github.com/OpenReliant/openreliant/issues/1619)).
+
 Hull impacts use the same recipient checks. The host keeps the struck pilot's sound cooldown and
 sends the positional impact to other bound ships within the sound's range. The recipient places
 the sound using their camera. Network delivery is tracked in [#954](https://github.com/OpenReliant/openreliant/issues/954).
