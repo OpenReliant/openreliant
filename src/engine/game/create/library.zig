@@ -39,7 +39,7 @@ pub const MountCache = struct {
     fn load(context: *anyopaque, file: []const u8) ?objects.Mounts.Mounted {
         const cache: *MountCache = @ptrCast(@alignCast(context));
         if (cache.read.get(file)) |found| return found;
-        const mounted = srofiles.readModel(cache.gpa, cache.resources, cache.textures, file, cache.models) catch |err| missing: {
+        const mounted = srofiles.readModel(cache.gpa, cache.resources, cache.textures, file, cache.models, false) catch |err| missing: {
             log.warn("the model {s} is not mounted: {s}", .{ file, @errorName(err) });
             break :missing null;
         };
@@ -84,6 +84,10 @@ pub const TypeCache = struct {
     /// The display's shapes (`hud.hardware_shapes`), which a mod's type's own wire frame and wing
     /// icon draw over (`ownShapes`); none without them.
     display_shapes: ?spr.Sprite = null,
+    /// Whether the types are a multiplayer mission's. `model_load` (`0x004A44D0`) then gives a ship
+    /// type's model the cloak's meshes, so that an arena's cloak power-up and Hunt the Shadow can
+    /// cloak any fighter (`model_multiplayer_ship`, `0x005959F4`, set at `0x004A4553`).
+    multiplayer: bool = false,
     loaded: [create.max_ship_types]?*Cached = @splat(null),
     /// Types the game names no model for, or whose files it lacks, looked for once.
     missing: std.bit_set.Static(create.max_ship_types) = .empty,
@@ -129,7 +133,7 @@ pub const TypeCache = struct {
         cached.arena = .init(cache.gpa);
         errdefer cached.arena.deinit();
         const gpa = cached.arena.allocator();
-        const file = try srofiles.readModel(gpa, cache.resources, cache.textures, name, cache.models);
+        const file = try srofiles.readModel(gpa, cache.resources, cache.textures, name, cache.models, cache.multiplayer);
         cached.mounted = .{ .gpa = gpa, .resources = cache.resources, .textures = cache.textures, .models = cache.models };
         cached.schematic = if (schematic) |files| found: {
             const bytes = cache.resources.readFile(gpa, files.layout) catch |err| {

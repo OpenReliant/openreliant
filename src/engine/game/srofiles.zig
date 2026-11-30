@@ -569,15 +569,17 @@ pub const ModelFile = struct {
 };
 
 /// Reads the model `file` from `resources` and loads it with `settings` (`modelLoad`), as the
-/// loaders of a ship type's model, of a mounted model and of the cockpit each do. Everything is
-/// made in `gpa`, an arena, since none of it is let go but all at once.
-pub fn readModel(gpa: Allocator, resources: *const bigfile.Hog, textures: *srtexture.Table, file: []const u8, settings: Settings) !ModelFile {
+/// loaders of a ship type's model, of a mounted model and of the cockpit each do.
+/// `multiplayer_ship` marks a ship type's model in a multiplayer mission, which gets the cloak's
+/// meshes whatever its header says. Everything is made in `gpa`, an arena, since none of it is let
+/// go but all at once.
+pub fn readModel(gpa: Allocator, resources: *const bigfile.Hog, textures: *srtexture.Table, file: []const u8, settings: Settings, multiplayer_ship: bool) !ModelFile {
     const model = try gpa.create(shp.Model);
     model.* = try .parse(gpa, try resources.readFile(gpa, file));
     // A mod's own model names the guns and missiles it adds by numbers of its own.
     if (resources.mods.holder(file)) |mod| additions.remapModel(model.parts, mod.name);
     const loaded = try gpa.create(Loaded);
-    loaded.* = try modelLoad(gpa, textures, model, settings, false);
+    loaded.* = try modelLoad(gpa, textures, model, settings, multiplayer_ship);
     return .{ .model = model, .loaded = loaded };
 }
 
@@ -1355,7 +1357,12 @@ test readModel {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
 
-    const file = try readModel(arena.allocator(), &resources, &textures.table, "ship.shp", .{});
+    const file = try readModel(arena.allocator(), &resources, &textures.table, "ship.shp", .{}, false);
     try std.testing.expectEqual(1, file.model.parts.len);
     try std.testing.expectEqual(1, file.loaded.parts.len);
+    // In a multiplayer mission a ship type's model gets the cloak's meshes, whatever its header.
+    const header_cloaks = file.model.header.flags.cloak;
+    try std.testing.expectEqual(header_cloaks, file.loaded.parts[0].cloaking != null);
+    const multiplayer = try readModel(arena.allocator(), &resources, &textures.table, "ship.shp", .{}, true);
+    try std.testing.expect(multiplayer.loaded.parts[0].cloaking != null);
 }

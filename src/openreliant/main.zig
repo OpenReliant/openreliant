@@ -670,6 +670,11 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         .display_shapes = shapes,
     };
     defer types.deinit();
+    // The ship types a network game draws, whose models carry the cloak's meshes, as a multiplayer
+    // mission's do (`TypeCache.multiplayer`).
+    var network_types = types;
+    network_types.multiplayer = true;
+    defer network_types.deinit();
     // What the game lets go of while a drawn frame may still read it, kept until the next drawn
     // frame begins: the objects' extras, the radio film, the break-up pieces, the ion cannons'
     // and the gates' records, the worm and the warp projection. It goes last, after them all.
@@ -1748,7 +1753,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         const network_frame = blk: {
             if (!network_enabled or !flow.in_front_end) break :blk null;
             loading.hud = &display.resources;
-            break :blk network_pilot.frame(gpa, objects, tables, types.types(), .{ .io = io, .directory = directory, .archive = &resources }, strings, presentation, .{ .context = &loading, .showFn = networkLoadingShow }, .{
+            break :blk network_pilot.frame(gpa, objects, tables, network_types.types(), .{ .io = io, .directory = directory, .archive = &resources }, strings, presentation, .{ .context = &loading, .showFn = networkLoadingShow }, .{
                 .textures = &textures,
                 .images = explosions.images,
                 .ordnance_models = .{ .mounts = effects_models.mounts(), .glows = &glows },
