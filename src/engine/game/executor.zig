@@ -374,11 +374,7 @@ pub fn createShip(game: aigeneric.Context, bound: *const mission.Mission, index:
     const slot = &all.slots[made];
     const turn = mission.recordOrientation(ship);
     if (marker) return objects.setOrientation(&slot.object, &slot.drawn, turn);
-    if (game.world.cues) |cues| cues.add(.{ .planet_made = .of(all, made) });
-    create.planetMade(all, made);
-    create.gateMade(game.world, made);
-    create.wreckMade(game.world, made);
-    create.extra.hatMade(game.world, made);
+    create.madeInWorld(game.world, made);
     if (game.world.damage_rules == .cooperative) {
         // Bind before the launch order starts so it can record the carrier for this pilot.
         if (all.playerState(made)) |state| if (state.membership == .joined) {
@@ -1016,7 +1012,7 @@ fn destroyFlightGroup(call: Call, game: aigeneric.Context) void {
     const all = game.world.objects;
     for (machine.mission.groupShips(group.*)) |ship| {
         if (ship >= all.slots.len) continue;
-        if (game.world.cues) |cues| cues.add(.{ .planet_gone = ship });
+        create.leavesWorld(game.world, ship);
         create.retire(game, ship);
     }
 }
