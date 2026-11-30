@@ -7,6 +7,15 @@ Written in **Zig** and built on **SDL3**, OpenReliant renders with Vulkan (Metal
 **[Website](https://openreliant.space/)** · **[Download](../../releases/latest)** · **[Mods](https://mods.openreliant.space/)**
 
 <p align="center">
+  <a href="https://recompendium.com/en/port/starlancer-openreliant/"><img src="https://recompendium.com/insignias/port/starlancer-openreliant.svg" alt="Recompendium"></a>
+  <a href="https://gamerbrowser.com/story/openreliant-starlancer"><img src="https://gamerbrowser.com/badge.svg" alt="Featured on GamerBrowser"></a>
+</p>
+<p align="center">
+  <a href="https://trendshift.io/repositories/253488?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-253488" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/253488/daily?language=Zig" alt="OpenReliant%2Fopenreliant | Trendshift" width="250" height="55"/></a>
+  <a href="https://trendshift.io/repositories/253488?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-253488" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/253488/weekly?language=Zig" alt="OpenReliant%2Fopenreliant | Trendshift" width="250" height="55"/></a>
+</p>
+
+<p align="center">
   <img src="docs/images/predator-wireframe.svg" width="560"
        alt="Wireframe of the Predator light fighter exported from its .SHP model">
 </p>
