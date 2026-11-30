@@ -691,6 +691,14 @@ pub const Drawing = struct {
     trails: ?*missiles.trail.Trails = null,
     /// The sound the frame is heard through, and where from; null where nothing is heard.
     hearing: ?hog_snd.Hearing = null,
+    /// OpenReliant's, for a network flight: the object the view follows in place of the view's
+    /// own, the pilot's ship or a pilot the spectator watches. A network flight's ships are
+    /// replaced as the host respawns them, so the view's own object doesn't last there.
+    watching: ?u16 = null,
+    /// OpenReliant's, for a network flight: where the frame is seen from while the flight has
+    /// the camera (a director's shot, a respawn, the pilot's end), in place of the camera's own
+    /// frame.
+    taken: ?camera.Place = null,
 };
 
 /// `frame_controls` (`0x00414060`), once a game frame where there are devices to read and a
@@ -762,11 +770,14 @@ pub fn viewFrame(drawing: Drawing) void {
     const viewing = &shown.player.viewing;
     const cockpit_input = if (drawing.cockpit) |seat| seat.inputFor(slot, viewing.view) else null;
     const subject = camera.Subject.of(slot);
-    const seen = if (viewing.objectIn(all)) |object| camera.Subject.of(&all.slots[object]) else subject;
+    const followed = drawing.watching orelse viewing.objectIn(all);
+    const seen = if (followed) |object| camera.Subject.of(&all.slots[object]) else subject;
     const marker = if (shown.explosions) |explosions| if (explosions.marker) |left| left.position else null else null;
-    view.frame(.{
+    if (drawing.taken) |place| {
+        view.place = place;
+    } else view.frame(.{
         .object = seen,
-        .object_lost = viewing.object != null and viewing.objectIn(all) == null,
+        .object_lost = drawing.watching == null and viewing.object != null and viewing.objectIn(all) == null,
         .player = subject,
         // The target view goes round the player's target.
         .target = if (shown.display) |display| if (display.target) |aimed| if (aimed.resolve(all)) |live| camera.Subject.of(&all.slots[live.slot]) else null else null else null,
@@ -782,11 +793,11 @@ pub fn viewFrame(drawing: Drawing) void {
         .viewing = viewing,
         .shake = shown.shake.*,
     });
-    slot.object.flags.hidden = viewing.inside(all, all.player);
+    // A network flight's host says which ships show, the pilot's own among them.
+    if (!shown.presentation_only) slot.object.flags.hidden = viewing.inside(all, all.player);
     if (drawing.hearing) |hearing| {
         hearing.sound.timerTick(clock.game_ticks);
-        hearing.sound.surround(shown.player.showing.surroundings(viewing.view));
-        if (hearing.sound.stdsmp) |bank| hearing.sound.frame(bank, hearing.scene(shown));
+        hearing.frame(shown);
     }
     if (shown.forces) |forces| devices.joystick.rumble(forces.motors(clock.frame_start));
 }
@@ -850,8 +861,7 @@ pub fn missionFrame(orders: aigeneric.Context, timing: objects.Timing, loaded: ?
     }
     // The radar's rings step on and the screen's flash counts down, which the game does after
     // drawing them. Then `mission_frame` reads the controls, runs the radio, then its remarks.
-    if (orders.world.display) |display| display.zoomRadar(orders.world);
-    if (orders.world.flash) |lit| lit.countDown(orders.world.clock.frame_duration);
+    presentation.begin(orders.world);
     controlsFrame(orders);
     if (radio_module.onAir(orders.world)) |on_air| {
         const radio, const ctx = on_air;
@@ -890,11 +900,7 @@ pub fn missionFrame(orders: aigeneric.Context, timing: objects.Timing, loaded: ?
     };
     missiles.frame(orders.world, timing.fraction);
     guns.bulletsFrame(orders.world, orders.world.clock, timing.fraction);
-    if (orders.world.sparks) |thrown| thrown.frame(orders.world.clock);
-    if (orders.world.particles) |pool| pool.frame(orders.world.clock);
-    if (orders.world.smoke) |pools| pools.frame(orders.world.clock);
-    if (orders.world.gun_particles) |pools| pools.frame(orders.world.clock);
-    smoke.frame(orders.world);
+    presentation.particles(orders.world);
     objectsPass(orders);
     if (orders.world.damage_rules == .arena) {
         if (orders.world.objects.arena_boundary) |*boundary| boundary.frame(orders.world);
@@ -902,14 +908,9 @@ pub fn missionFrame(orders: aigeneric.Context, timing: objects.Timing, loaded: ?
     }
     keepPlayerTarget(orders.world);
     followCarrier(orders.world);
-    if (orders.world.forces) |forces| forces.pushFrame(orders.world.clock.frame_start);
-    if (orders.world.rays) |rays| rays.frame(orders.world.objects, orders.world.clock.frame_start, orders.world.effectsRandom());
-    if (orders.world.gates) |gates| gates.frame(orders.world.clock.frame_start);
-    if (orders.world.capital_shields) |capital| capital.frame(orders.world.objects, orders.world.clock.frame_start);
+    presentation.effects(orders.world);
     orders.world.objects.exhaust.burn(orders.world);
-    if (orders.world.explosions) |explosions| explosions.frame(orders.world);
-    if (orders.world.countermeasures) |dropped| dropped.frame(orders.world);
-    if (orders.world.shockwaves) |waves| waves.frame(orders.world);
+    presentation.blasts(orders.world);
     runLock(orders.world);
     camera.gameFrame(orders.world);
     player.viewing.last = player.viewing.view;
@@ -919,6 +920,46 @@ pub fn missionFrame(orders: aigeneric.Context, timing: objects.Timing, loaded: ?
     if (orders.world.gates) |gates| gates.endFrame(orders.world.clock.frame_start);
     return if (over or player.terminated != 0) .over else .played;
 }
+
+/// The parts of `mission_frame` that only show things, in the order it runs them. `missionFrame`
+/// runs each between the game's own steps, and a network flight, whose host does the game's steps,
+/// runs them one after another (`network.FlightFrame.present`), so both show a frame's effects by
+/// the same code ([#1624](https://github.com/OpenReliant/openreliant/issues/1624)).
+pub const presentation = struct {
+    /// What the game does after it draws a frame: the radar's rings step on where there is a
+    /// display (`hud.State.zoomRadar`), and the screen's flash counts down
+    /// (`flash.Flash.countDown`).
+    pub fn begin(world: gameobj.World) void {
+        if (world.display) |display| display.zoomRadar(world);
+        if (world.flash) |lit| lit.countDown(world.clock.frame_duration);
+    }
+
+    /// The sparks and the particles, which `particles_frame` runs together, then the damaged
+    /// ships' smoke (`smoke.frame`).
+    pub fn particles(world: gameobj.World) void {
+        if (world.sparks) |thrown| thrown.frame(world.clock);
+        if (world.particles) |pool| pool.frame(world.clock);
+        if (world.smoke) |pools| pools.frame(world.clock);
+        if (world.gun_particles) |pools| pools.frame(world.clock);
+        smoke.frame(world);
+    }
+
+    /// The frame's hits pushing the player's controller, then the rays, the gates' tunnels and
+    /// the capital ships' shields.
+    pub fn effects(world: gameobj.World) void {
+        if (world.forces) |forces| forces.pushFrame(world.clock.frame_start);
+        if (world.rays) |rays| rays.frame(world.objects, world.clock.frame_start, world.effectsRandom());
+        if (world.gates) |gates| gates.frame(world.clock.frame_start);
+        if (world.capital_shields) |capital| capital.frame(world.objects, world.clock.frame_start);
+    }
+
+    /// The explosions, the countermeasures and the shockwaves.
+    pub fn blasts(world: gameobj.World) void {
+        if (world.explosions) |explosions| explosions.frame(world);
+        if (world.countermeasures) |dropped| dropped.frame(world);
+        if (world.shockwaves) |waves| waves.frame(world);
+    }
+};
 
 /// How `missionFrame` ended.
 pub const FrameEnd = enum {
@@ -3773,4 +3814,27 @@ test "a headless host fits and drains devices independently for two pilots" {
     try std.testing.expect(shielded.object.flags.spectral_shields);
     try std.testing.expect(!shielded.object.flags.cloaked);
     try std.testing.expect(shielded.object.flags.ecm != ecm_before);
+}
+
+test "a view frame is seen from where a network flight takes it, and follows the ship it is given" {
+    var mission: gameobj.testing.Mission = undefined;
+    try mission.init(std.testing.allocator);
+    defer mission.deinit();
+    const own = try mission.add(.of(.predator), @splat(0));
+    const other = try mission.add(.of(.predator), .{ 0, 0, 50000 });
+    var devices: input.Devices = .{};
+    var view: camera.Camera = .{};
+    var drawing: Drawing = .{ .world = mission.world(), .devices = &devices, .camera = &view, .cockpit = null, .random = &mission.random, .smooth_motion = false };
+    // While the flight has the camera, the frame is seen from its place.
+    drawing.taken = .{ .position = .{ 1, 2, 3 } };
+    viewFrame(drawing);
+    try std.testing.expectEqual(math.Vector{ 1, 2, 3 }, view.place.position);
+    // The view follows the ship it is given, in place of the view's own object.
+    drawing.taken = null;
+    mission.player.viewing.view = .chase;
+    drawing.watching = other;
+    for (0..50) |_| viewFrame(drawing);
+    const to_other = math.distance(view.place.position, mission.slot(other).drawn.position);
+    const to_own = math.distance(view.place.position, mission.slot(own).drawn.position);
+    try std.testing.expect(to_other < to_own);
 }

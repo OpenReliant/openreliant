@@ -374,14 +374,12 @@ pub fn playAudio(frame: *FlightFrame, listener: game.camera.Place, music: []cons
     if (paused) return audio.sound.updateMusic();
     audio.commands.play(audio.sound, listener);
     audio.sound.surround(scene.player.showing.surroundings(scene.view()));
-    const heard: game.hog_snd.Hearing = .{ .sound = audio.sound, .camera = &listener, .clock = scene.clock };
-    var sound_scene = heard.scene(scene);
-    sound_scene.deathmatch = frame.loaded != null;
-    if (audio.sound.stdsmp) |bank| {
-        audio.sound.frame(bank, sound_scene);
-    } else {
+    // The frame's sound, as single player's drawn frame hears it (`Hearing.frame`).
+    const heard: game.hog_snd.Hearing = .{ .sound = audio.sound, .camera = &listener, .clock = scene.clock, .deathmatch = frame.loaded != null };
+    heard.frame(scene);
+    if (audio.sound.stdsmp == null) {
         audio.sound.updateMusic();
-        audio.sound.update3D(sound_scene);
+        audio.sound.update3D(heard.scene(scene));
     }
 }
 
@@ -802,23 +800,19 @@ const world_left_out = [_]game.gameobj.World.Field{
     .effects_random,
 };
 
-/// Plays the force feedback on the pilot's controller for this frame, with the calls single
-/// player's frames make: the afterburner's effect follows the pilot's ship (`objectOrders`), the
-/// hits' pushes are counted (`missionFrame`), and the motors turn by every effect playing
-/// (`viewFrame`). The pilot's own shots start theirs as they leave (`guns.shoot`), through the
-/// world's `forces`.
+/// Lets the force feedback play on the pilot's controller, and starts or stops the afterburner's
+/// effect with the pilot's ship, as its orders do in single player (`objectOrders`). The frame's
+/// pushes and the motors are single player's own steps (`main.presentation.effects`,
+/// `main.viewFrame`), and the pilot's own shots start theirs as they leave (`guns.shoot`).
 ///
 /// Not sent yet: the hits the pilot's ship takes, which the host works out
 /// ([#1619](https://github.com/OpenReliant/openreliant/issues/1619)).
-pub fn rumble(frame: *FlightFrame, joystick: *const engine.input.Joystick, setting: bool) void {
+pub fn feedback(frame: *FlightFrame, joystick: *const engine.input.Joystick, setting: bool) void {
     const forces = frame.forces orelse return;
     const all = frame.drawn.objects;
-    const now = frame.drawn.clock.frame_start;
     forces.allow(joystick.rumbles, setting);
     const ship = &all.slots[all.player].object;
-    forces.afterburner(ship.created and !ship.flags.stand_in and ship.afterburner, now);
-    forces.pushFrame(now);
-    joystick.rumble(forces.motors(now));
+    forces.afterburner(ship.created and !ship.flags.stand_in and ship.afterburner, frame.drawn.clock.frame_start);
 }
 
 /// Records the client's own predicted muzzle shots as they leave (`guns.shoot` on this world),
@@ -942,7 +936,6 @@ fn presentDarkReign(frame: *FlightFrame, scene: game.gameobj.World, view: wire.D
         }
     }
     try map.cannon.show(scene, tower, wire.unpackAngle(view.yaw), view.shot);
-    if (scene.rays) |rays| rays.frame(all, scene.clock.frame_start, scene.effectsRandom());
 }
 
 /// Keep the host's snapshots authoritative while the client runs the same simulation single
@@ -1004,17 +997,13 @@ pub fn present(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: w
     if (snapshot.ships[admission.slot]) |ship| if (ship.at_wall) {
         frame.drawn.shake = 1;
     };
-    if (scene.flash) |flash| flash.countDown(clock.frame_duration);
-    if (scene.sparks) |sparks| sparks.frame(clock);
-    if (scene.explosions) |effects| effects.frame(scene);
-    if (scene.particles) |particles| particles.frame(clock);
-    // The damaged ships' smoke, which follows the armour and shields the host sends
-    // (`mission_frame`'s pass, `smoke.frame`).
-    if (scene.smoke) |pools| pools.frame(clock);
-    if (scene.gun_particles) |pools| pools.frame(clock);
-    if (scene.capital_shields) |capital| capital.frame(all, clock.frame_start);
-    game.main.smoke.frame(scene);
-    if (scene.shockwaves) |rings| rings.frame(scene);
+    // What `mission_frame` shows of a frame, by its own code and in its order. The host does the
+    // game's steps that single player runs between these (`main.presentation`).
+    const shows = game.main.presentation;
+    shows.begin(scene);
+    shows.particles(scene);
+    shows.effects(scene);
+    shows.blasts(scene);
     for (all.slots[0..wire.slots]) |*slot| {
         if (slot.cloak != null) game.cloak.frame(slot, clock.frame_start);
     }
@@ -1023,7 +1012,6 @@ pub fn present(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: w
     frame.respawns.frame(all, &frame.drawn.portals, clock.mission_ticks, clock.past_tick);
     game.guns.frameReplicas(scene);
     frame.drawn.display.followTarget(all, true);
-    frame.drawn.display.zoomRadar(scene);
     frame.drawn.display.finishGameFrame(scene);
     frame.drawn.display.messages.expire(clock.frame_start);
 }

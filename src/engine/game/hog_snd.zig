@@ -488,10 +488,20 @@ pub const Hearing = struct {
     sound: *Sound,
     camera: *const camera.Place,
     clock: *const Clock,
+    /// Whether the flight is a multiplayer arena's (`Scene.deathmatch`).
+    deathmatch: bool = false,
 
     /// The scene a 3D sound is placed in, for `world`.
     pub fn scene(hearing: Hearing, world: gameobj.World) Scene {
-        return .{ .objects = world.objects, .camera = hearing.camera.*, .view = world.view(), .clock = hearing.clock };
+        return .{ .objects = world.objects, .camera = hearing.camera.*, .view = world.view(), .clock = hearing.clock, .deathmatch = hearing.deathmatch };
+    }
+
+    /// The frame's sound, for single player's drawn frame and a network flight's alike: the
+    /// surround by what the player is shown, then the voices placed in `world` (`Sound.frame`).
+    /// Without the game's samples it does nothing more, and the caller keeps the music going.
+    pub fn frame(hearing: Hearing, world: gameobj.World) void {
+        hearing.sound.surround(world.player.showing.surroundings(world.view()));
+        if (hearing.sound.stdsmp) |bank| hearing.sound.frame(bank, hearing.scene(world));
     }
 };
 
