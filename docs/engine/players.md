@@ -374,6 +374,10 @@ The Dark Reign tower skips the relay carrier's whole team on its next target cho
 (`0x004B3F70`). The team panel orders occupied teams by most kills, then fewest deaths.
 The target brackets and both panels use the same badge table at `0x0050C31C`.
 
+**Fix:** when the Shadow kills a pilot, `shadow_killed_pilot` (`0x004B4B30`) formats string
+`0x2E6`, which is only "the Shadow killed", so the original's message shows no names. OpenReliant
+uses `0x2DE`, "%s the Shadow killed %s %s", with the Shadow's name, the pilot's and the bonus.
+
 ### Six Beacons
 
 Nuclear Threat is the second stock arena in `dm_scenarios` (0x0050C790). Its map has six
