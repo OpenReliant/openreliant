@@ -96,6 +96,14 @@ pub const Notice = struct {
             sink.send(sink.context, .{ .kind = kind, .pilot = pilot, .other = other, .tick = world.clock.frame_start });
     }
 
+    /// The message when the Shadow kills a pilot, with the Shadow's name, the pilot's and the
+    /// bonus.
+    ///
+    /// **Fix:** `shadow_killed_pilot` (`0x004B4B30`) formats string `0x2E6`, which is only "the
+    /// Shadow killed", so the message shows no names. OpenReliant uses `0x2DE`, the string next to
+    /// it with places for them.
+    const shadow_killed = 0x2DE;
+
     pub fn present(notice: Notice, messages: *hud.Messages, strings: language.Language, viewer: players.ParticipantRef, name: []const u8, other: []const u8) void {
         const scorer = std.meta.eql(notice.pilot, viewer);
         switch (notice.kind) {
@@ -106,7 +114,7 @@ pub const Notice = struct {
             },
             .killed => {
                 const bonus = if (scorer) strings.stringOr(0x2F4, "(+1)") else "";
-                deathmatch.addMessage(messages, notice.tick, strings.stringOr(0x2E6, "%s the Shadow killed %s %s"), &.{ name, other, bonus });
+                deathmatch.addMessage(messages, notice.tick, strings.stringOr(shadow_killed, "%s the Shadow killed %s %s"), &.{ name, other, bonus });
                 return;
             },
         }
@@ -187,4 +195,17 @@ test "the host assigns, scores and clears the Shadow role by admission" {
     round.assign(world, replacement, null);
     round.leave(second);
     try std.testing.expectEqual(replacement, round.owner.?);
+}
+
+test "the Shadow's kill names both pilots" {
+    var table: [0x2F5][]const u8 = @splat("");
+    table[0x2DE] = "%s the Shadow killed %s %s";
+    table[0x2E6] = "the Shadow killed";
+    table[0x2F4] = "(+1)";
+    const strings: language.Language = .{ .strings = &table };
+    var messages: hud.Messages = .{};
+    const shadow: players.ParticipantRef = .{ .slot = 0, .generation = 1 };
+    const notice: Notice = .{ .kind = .killed, .pilot = shadow, .other = .{ .slot = 1, .generation = 1 }, .tick = 0 };
+    notice.present(&messages, strings, shadow, "Rook", "Falcon");
+    try std.testing.expectEqualStrings("Rook the Shadow killed Falcon (+1)", messages.line(0));
 }
