@@ -12,6 +12,7 @@ const campaign = @import("campaign_wire.zig");
 pub const MissionView = campaign.MissionView;
 pub const CampaignLoadout = campaign.CampaignLoadout;
 pub const CampaignLine = campaign.CampaignLine;
+pub const Feedback = campaign.Feedback;
 pub const MissionMusic = @import("mission_music.zig");
 pub const CrewRequest = campaign.CrewRequest;
 pub const campaignNumber = campaign.campaignNumber;
@@ -1233,6 +1234,8 @@ pub const Message = union(enum(u8)) {
     flight_ready: u32,
     own_flight: OwnFlight,
     commands: Commands,
+    /// What happened to this pilot's ship, for this pilot alone (`Feedback`).
+    hit_feedback: Feedback,
 
     pub fn encode(message: Message, buffer: []u8) ![]const u8 {
         var w = std.Io.Writer.fixed(buffer);
@@ -1360,6 +1363,7 @@ pub const Message = union(enum(u8)) {
                 try w.writeByte(@intFromBool(next.second_part));
             },
             .campaign_line => |line| try line.write(&w),
+            .hit_feedback => |*feedback| try feedback.write(&w),
             .mission_music => |cue| try cue.write(&w),
             .briefed => |selected| if (selected) |fit| {
                 try w.writeByte(@backingInt(fit.ship));
@@ -1634,6 +1638,7 @@ pub const Message = union(enum(u8)) {
                 },
             } },
             .campaign_line => .{ .campaign_line = try .read(&r) },
+            .hit_feedback => .{ .hit_feedback = try .read(&r) },
             .mission_music => .{ .mission_music = try .read(&r) },
             .briefed => ready: {
                 if (r.bufferedLen() == 0) break :ready .{ .briefed = null };

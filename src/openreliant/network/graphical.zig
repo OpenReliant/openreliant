@@ -69,6 +69,10 @@ combat: [combat_messages_per_frame * wire.Combat.max]game.guns.FlightEffect = un
 combat_count: usize = 0,
 campaign_lines: [game.radio.queue_size + game.radio.report_count]wire.CampaignLine = undefined,
 campaign_line_count: usize = 0,
+/// What the host said happened to the pilot's own ship since the last frame, for the flight to
+/// show (`FlightFrame.presentFeedback`).
+feedback: [32]wire.Feedback = undefined,
+feedback_count: usize = 0,
 campaign_result: ?wire.MissionView = null,
 finishing_campaign: bool = false,
 coop_kept_kills: i32 = 0,
@@ -658,6 +662,12 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
                 if (!pilot.ending_pending) pilot.retirePilot(&front.connection, client, presentation);
                 return;
             },
+            .hit_feedback => |feedback| {
+                if (pilot.feedback_count < pilot.feedback.len) {
+                    pilot.feedback[pilot.feedback_count] = feedback;
+                    pilot.feedback_count += 1;
+                }
+            },
             .campaign_line => |line| {
                 if (pilot.campaign_line_count < pilot.campaign_lines.len) {
                     pilot.campaign_lines[pilot.campaign_line_count] = line;
@@ -930,6 +940,8 @@ fn applyFrame(pilot: *Graphical, flight: *FlightFrame, local: *game.create.Objec
     const now: u64 = @intCast(@max(0, @divTrunc(micros, std.time.us_per_s / game.main.ticks_per_second)));
     const lines = pilot.campaign_lines[0..pilot.campaign_line_count];
     defer pilot.campaign_line_count = 0;
+    const struck = pilot.feedback[0..pilot.feedback_count];
+    defer pilot.feedback_count = 0;
     if (flight.ending_scene != null) {
         flight.presentRadio(lines);
         flight.stepEnding(types, now, pilot.sharedPaused());
@@ -956,6 +968,8 @@ fn applyFrame(pilot: *Graphical, flight: *FlightFrame, local: *game.create.Objec
         }
     };
     try flight.present(&client.latest.?, client.joined.?, local, types, micros);
+    // What happened to the pilot's own ship shows as it does in single player.
+    for (struck) |*feedback| flight.presentFeedback(feedback);
     if (flight.flown) |flown| if (client.flown_tick != flown.tick) try client.sendFlown(micros, flown.tick, flown.command, flown.step);
     if (client.scenery) |*scenery| {
         if (client.latest.?.scenario == scenery.scenario)

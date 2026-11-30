@@ -1256,6 +1256,20 @@ fn noticeName(host: *const Host, pilot: game.players.ParticipantRef) wire.CallSi
     return peer.call_sign orelse .{};
 }
 
+/// Sends each pilot what happened to their own ship this step (`Arena.feedback`): to that
+/// pilot's connection alone, and only while the same pilot still holds the slot.
+fn sendFeedback(host: *Host) void {
+    defer host.arena.feedback_count = 0;
+    for (host.arena.feedback[0..host.arena.feedback_count]) |notice| {
+        const slot = notice.recipient.participant.slot;
+        if (slot >= host.peers.len) continue;
+        const peer = host.peers[slot] orelse continue;
+        const pilot = host.arena.pilots[slot] orelse continue;
+        if (peer.state != .playing or pilot.participant.generation != notice.recipient.participant.generation) continue;
+        host.channel().send(peer.conn, .{ .hit_feedback = .{ .tick = notice.tick, .ship = notice.recipient.ship.reuse, .effect = notice.effect } }) catch continue;
+    }
+}
+
 fn broadcastNotices(host: *Host) void {
     // A departure can queue a notice before the arena step.
     defer host.arena.notice_count = 0;
@@ -1681,6 +1695,7 @@ pub fn pump(host: *Host) !Pumped {
         host.remove(@intCast(slot), true, .rejected);
     };
     host.broadcastNotices();
+    host.sendFeedback();
     for (host.arena.wrecks) |entry| if (entry) |wreck| host.sendPlaying(.{ .wreck = wreck }, null);
     const capped = host.tick - host.arena_floor == host.last_tick;
     const mission_ended = if (host.arena.campaign) |campaign| campaign.finished else false;

@@ -217,6 +217,8 @@ pub const Event = union(enum) {
     scene_page,
     scenery,
     campaign_line: wire.CampaignLine,
+    /// What happened to the pilot's own ship, for the flight to show (`wire.Feedback`).
+    hit_feedback: wire.Feedback,
     mission_music: wire.MissionMusic,
     campaign_result,
     debrief,
@@ -498,6 +500,7 @@ fn take(client: *Client, message: wire.Message, now: i64) !Event {
             if (client.scenery == null or scenery.tick > client.scenery.?.tick) client.scenery = scenery;
             return .scenery;
         },
+        .hit_feedback => |feedback| return if (client.latest != null and client.result_tick == null and !client.leaving) .{ .hit_feedback = feedback } else .idle,
         .campaign_line => |line| {
             if (client.leaving or client.joined == null or (client.latest == null and client.roster.mission == null)) return .idle;
             if (client.latest) |view| {
@@ -777,7 +780,7 @@ pub fn drive(client: *Client, io: Io, controls: Controls, leave_after: ?u32) !vo
         switch (event) {
             .combat => std.debug.print("combat page\n", .{}),
             .projectiles => std.debug.print("projectiles page\n", .{}),
-            .idle, .taken, .scene_page, .scenery, .campaign_line => {},
+            .idle, .taken, .scene_page, .scenery, .campaign_line, .hit_feedback => {},
             .mission_music => |cue| {
                 _ = client.music.take();
                 std.debug.print("mission music {s} {s}\n", .{ if (cue.now) "now" else "fade", cue.track.slice() });
