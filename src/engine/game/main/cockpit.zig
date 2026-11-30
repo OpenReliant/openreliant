@@ -61,7 +61,7 @@ pub const Cockpit = struct {
         _ = cockpit.arena.reset(.free_all);
         const player_ship = ship orelse return;
         const gpa = cockpit.arena.allocator();
-        const file = srofiles.readModel(gpa, resources, textures, player_ship.cockpit, models) catch |err| switch (err) {
+        const file = srofiles.readModel(gpa, resources, textures, player_ship.cockpit, models, false) catch |err| switch (err) {
             error.OutOfMemory => |out| return out,
             else => {
                 log.warn("the cockpit {s} is left out: {s}", .{ player_ship.cockpit, @errorName(err) });

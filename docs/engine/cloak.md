@@ -12,7 +12,9 @@ to `cloak_node_cloaks` (`0x00463C30`), which lie after that code, and `cloak_nod
 An object can cloak where its model's header has flag `0x02` ([`shp.md`](../formats/shp.md)). For
 such a model, and for every ship type's model in a multiplayer mission, `model_load` builds two
 more sets of meshes and gives each part colours of its own
-([Meshes](rendering.md#meshes)):
+([Meshes](rendering.md#meshes)). OpenReliant loads the ship types a network game draws apart
+from single player's, with these sets (`library.TypeCache.multiplayer`), so an arena's cloak
+power-up and the Shadow hide any fighter:
 
 - The see-through set: the part's own meshes, each group's first pass blended by alpha.
 - The shimmer set (`cloak_mesh_build`, `0x004A3CB0`): one group over every polygon, added, lit
