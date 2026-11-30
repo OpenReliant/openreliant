@@ -18,6 +18,15 @@ pub const ScrollArrows = struct {
     x: i16,
     y: i16,
 
+    /// Both arrows, unlit: 33 rows high.
+    const pair_shape = 0x19;
+    /// The upper arrow alone, lit: 16 rows high, so it goes over the pair and not in place of it.
+    const lit_up_shape = 0x1A;
+    /// The lower arrow alone, lit.
+    const lit_down_shape = 0x16;
+    /// How far below the pair's top the lit lower arrow goes.
+    const lit_down_y = 17;
+
     pub fn under(arrows: ScrollArrows, at: [2]i32) ?ui.Arrow {
         const top: ui.Rect = .{ .x = arrows.x, .y = arrows.y, .width = 28, .height = 14 };
         var bottom = top;
@@ -28,8 +37,11 @@ pub const ScrollArrows = struct {
     }
 
     pub fn draw(arrows: ScrollArrows, canvas: ui.Canvas, art: *hud.Art, hover: ?ui.Arrow) !void {
-        try canvas.shape(art, if (hover == .up) 0x1A else 0x19, .{ arrows.x, arrows.y });
-        if (hover == .down) try canvas.shape(art, 0x16, .{ arrows.x, arrows.y + 17 });
+        try canvas.shape(art, pair_shape, .{ arrows.x, arrows.y });
+        if (hover) |way| switch (way) {
+            .up => try canvas.shape(art, lit_up_shape, .{ arrows.x, arrows.y }),
+            .down => try canvas.shape(art, lit_down_shape, .{ arrows.x, arrows.y + lit_down_y }),
+        };
     }
 };
 
