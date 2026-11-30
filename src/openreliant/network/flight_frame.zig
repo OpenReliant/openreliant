@@ -865,8 +865,9 @@ fn presentPickup(all: *game.create.Objects, index: u16, value: wire.Beacon) void
 fn presentDarkReign(frame: *FlightFrame, scene: game.gameobj.World, view: wire.DarkReign) !void {
     const map = if (frame.dark_reign) |*found| found else return error.UnexpectedArena;
     const all = scene.objects;
-    const relay = map.relay.resolve(all) orelse return error.MissingCommsRelay;
-    const tower = map.tower.resolve(all) orelse return error.MissingDarkReign;
+    // A relay or a tower that is gone is left out, and the rest of the view still shows.
+    const relay = map.relay.resolve(all) orelse return;
+    const tower = map.tower.resolve(all) orelse return;
     const before = frame.drawn.relay_carrier;
     presentPickup(all, relay, view.relay);
     const carrier = if (view.relay == .carried) all.playerBinding(view.relay.carried) else null;
