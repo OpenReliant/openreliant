@@ -207,6 +207,13 @@ pub const Forces = struct {
     next_hit: u8 = 0,
 
     /// Whether the effects play: the controller rumbles and the setting lets it.
+    /// Lets the effects play while the controller rumbles (`rumbles`) and the FORCE FEEDBACK
+    /// setting is on (`setting`). Single player's frame and a network flight's both call it.
+    pub fn allow(forces: *Forces, rumbles: bool, setting: bool) void {
+        forces.feedback = rumbles;
+        forces.setting = setting;
+    }
+
     pub fn on(forces: *const Forces) bool {
         return forces.feedback and forces.setting;
     }

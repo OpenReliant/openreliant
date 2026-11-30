@@ -122,6 +122,9 @@ ending_scene: ?EndingScene = null,
 effect_tick: ?i32 = null,
 blast_started: ?i32 = null,
 audio: ?Audio = null,
+/// The controller's force feedback (`CombatAssets.forces`), which the pilot's own guns and
+/// afterburner start (`rumble`).
+forces: ?*engine.input.force.Forces = null,
 engine_ship: ?game.gameobj.ObjectRef = null,
 lock_tone: game.main.lock.Tone = .{},
 projectiles: ?Projectiles = null,
@@ -328,6 +331,9 @@ pub const CombatAssets = struct {
     cockpit: ?*game.main.cockpit.Cockpit = null,
     archive: ?*const game.bigfile.Hog = null,
     models: game.srofiles.Settings = .{},
+    /// The force feedback the pilot's controller plays, as in single player; null where it plays
+    /// none.
+    forces: ?*engine.input.force.Forces = null,
 };
 
 pub const Audio = struct {
@@ -376,6 +382,7 @@ fn setEngineShip(frame: *FlightFrame, scene: game.gameobj.World, ship: ?game.gam
 
 pub fn enableCombat(frame: *FlightFrame, assets: CombatAssets, types: game.create.Types) !void {
     const gpa = frame.drawn.gpa;
+    frame.forces = assets.forces;
     frame.drawn.effects.explosions = try .init(gpa, assets.images);
     frame.drawn.effects.explosions.?.settings = assets.explosions;
     var kept: game.create.TypeSet = .empty;
@@ -677,6 +684,9 @@ fn presentWeapons(frame: *FlightFrame, status: ?wire.ordnance.Status) void {
         const charges = &all.player_states[all.player].charges;
         for (std.enums.values(game.ship_devices.Device), shown.charges) |device, share|
             charges.getPtr(device).ticks = @intFromFloat(@as(f32, @floatFromInt(share)) / 255 * @as(f32, @floatFromInt(device.spec().full)));
+        // Whether its ECM and spectral shields are on, which their keys' sounds go by.
+        slot.object.flags.ecm = shown.ecm;
+        slot.object.flags.spectral_shields = shown.spectral_shields;
     }
     const decoys_before = slot.object.countermeasures;
     weapons.ring = if (status) |shown| shown.ring() else .{};
@@ -743,6 +753,7 @@ pub fn world(frame: *FlightFrame) game.gameobj.World {
         .random = &frame.random,
         .clock = &frame.drawn.clock,
         .presentation_only = true,
+        .forces = frame.forces,
         .spin_outs = &frame.spin_outs,
         .shake = &frame.drawn.shake,
         .sounds = if (frame.audio) |audio| audio.commands else null,
@@ -758,6 +769,25 @@ pub fn world(frame: *FlightFrame) game.gameobj.World {
         .display = &frame.drawn.display,
         .gun_effects = .{ .context = frame, .send = noteOwnShot },
     };
+}
+
+/// Plays the force feedback on the pilot's controller for this frame, with the calls single
+/// player's frames make: the afterburner's effect follows the pilot's ship (`objectOrders`), the
+/// hits' pushes are counted (`missionFrame`), and the motors turn by every effect playing
+/// (`viewFrame`). The pilot's own shots start theirs as they leave (`guns.shoot`), through the
+/// world's `forces`.
+///
+/// Not sent yet: the hits the pilot's ship takes, which the host works out
+/// ([#1619](https://github.com/OpenReliant/openreliant/issues/1619)).
+pub fn rumble(frame: *FlightFrame, joystick: *const engine.input.Joystick, setting: bool) void {
+    const forces = frame.forces orelse return;
+    const all = frame.drawn.objects;
+    const now = frame.drawn.clock.frame_start;
+    forces.allow(joystick.rumbles, setting);
+    const ship = &all.slots[all.player].object;
+    forces.afterburner(ship.created and !ship.flags.stand_in and ship.afterburner, now);
+    forces.pushFrame(now);
+    joystick.rumble(forces.motors(now));
 }
 
 /// Records the client's own predicted muzzle shots as they leave (`guns.shoot` on this world),

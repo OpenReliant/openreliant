@@ -1651,7 +1651,15 @@ pub fn playerControlOrder(ctx: aigeneric.Context, index: u16) void {
             flight.limitArenaThrottle(&slot.object);
             return;
         }
-        switch (command.target) {
+        // A press acts once, in the step's pass, which takes it from the command. An update's
+        // pass before the step in the same frame sees it too, and must leave it alone: acted on
+        // twice, a key that switches something over switches it straight back.
+        const pressed: players.Command = if (ctx.stepping) command else held: {
+            var only = command;
+            only.consumePresses();
+            break :held only;
+        };
+        switch (pressed.target) {
             .keep => {},
             .clear => {
                 if (ai.controlEntry(all, index)) |entry| entry.target = .none;
@@ -1662,10 +1670,10 @@ pub fn playerControlOrder(ctx: aigeneric.Context, index: u16) void {
                 _ = aimPlayerFor(world, index, target);
             },
         }
-        // Presses act once, in the step's pass that uses them up. In the frame's own pass they
-        // would act a second time, so FULL GUNS, SYNCHRONISE GUNS and ECM would switch over and
-        // back, and NEXT GUNS and the missile keys would move two places.
-        if (ctx.stepping) applyCockpit(slot, command.cockpit);
+        if (pressed.cockpit.next_guns) guns.nextGroup(&slot.object, slot.groupCount());
+        if (pressed.cockpit.sync_guns) slot.object.gun_mode.synchronised = !slot.object.gun_mode.synchronised;
+        if (pressed.cockpit.full_guns) _ = guns.fullGuns(&slot.object, slot.guns, slot.gun_groups, slot.groupCount());
+        if (pressed.cockpit.power) |preset| power.choose(&slot.object, preset);
         if (ctx.stepping) flight.apply(&state.controls, &state.shield_reserves, &slot.object, combat, command.flight, world.clock.frame_duration, .step);
         const view: camera.View = if (index == all.player) world.view() else .cockpit;
         // The target's speed is matched every pass, as each update runs it; the press
@@ -1673,13 +1681,11 @@ pub fn playerControlOrder(ctx: aigeneric.Context, index: u16) void {
         matchTargetSpeed(&state.controls, all, index, view);
         if (ctx.stepping) toggleMatchSpeed(world, index, &state.controls, command.match_speed, view);
         flight.limitArenaThrottle(&slot.object);
-        const devices: ship_devices.Requests = if (ctx.stepping) command.devices else .empty;
         for ([_]ship_devices.Device{ .ecm, .spectral_shields }) |kind| {
-            if (devices.contains(kind)) ship_devices.toggle(world, index, kind);
+            if (pressed.devices.contains(kind)) ship_devices.toggle(world, index, kind);
         }
-        // The trigger is held, so it fires in every pass.
-        applyWeaponCommand(world, index, if (ctx.stepping) command.weapons else .{ .fire_guns = command.weapons.fire_guns });
-        if (devices.contains(.cloak)) ship_devices.toggle(world, index, .cloak);
+        applyWeaponCommand(world, index, pressed.weapons);
+        if (pressed.devices.contains(.cloak)) ship_devices.toggle(world, index, .cloak);
         return;
     }
     // Non-player Player Control orders retain their local-input behaviour in single player.
@@ -1706,14 +1712,6 @@ pub fn stepShip(world: gameobj.World, index: u16, command: ?flight.Command, fram
         flight.limitArenaThrottle(&slot.object);
     };
     motion.moveSlotWith(world, index, false);
-}
-
-/// A pilot's gun and power keys, which the host applies to the pilot's ship once a step.
-fn applyCockpit(slot: *create.Slot, cockpit: players.CockpitCommand) void {
-    if (cockpit.next_guns) guns.nextGroup(&slot.object, slot.groupCount());
-    if (cockpit.sync_guns) slot.object.gun_mode.synchronised = !slot.object.gun_mode.synchronised;
-    if (cockpit.full_guns) _ = guns.fullGuns(&slot.object, slot.guns, slot.gun_groups, slot.groupCount());
-    if (cockpit.power) |preset| power.choose(&slot.object, preset);
 }
 
 /// `order_multiplayer_control` (`0x00414F70`): disables a ship once it is sent off.

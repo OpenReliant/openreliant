@@ -530,6 +530,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
             const display = &flight.drawn.display;
             const multiplayer_ordnance = client.latest.?.hasOrdnance();
             const cooperative = client.latest.?.mission != null;
+            flight.rumble(&devices.joystick, devices.settings.force_feedback);
             var cockpit: game.players.CockpitCommand = .{};
             var asked: game.ship_devices.Requests = .empty;
             // MATCH SPEED is read ahead of the targeting keys, as the simulation's pass reads
@@ -821,7 +822,9 @@ fn showCampaignResult(pilot: *Graphical, front: *engine.genilib.interf.Interface
 }
 
 fn showLobbyReadiness(pilot: *Graphical, previous: Connection.DebriefCrew.Pilots, roster: *const wire.Roster, strings: game.language.Language, now: i64) void {
-    for (1..wire.cooperative_slots) |slot| {
+    // A player host's own pilot in slot zero is always ready. On a dedicated host it is a guest.
+    const first: usize = if (roster.dedicated) 0 else 1;
+    for (first..wire.cooperative_slots) |slot| {
         const ready = roster.ready.isSet(slot);
         if (previous.isSet(slot) == ready) continue;
         const before = pilot.roster[slot] orelse continue;
