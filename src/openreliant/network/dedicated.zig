@@ -165,6 +165,17 @@ pub fn run(io: std.Io, gpa: std.mem.Allocator, args: []const [:0]const u8) !void
     defer if (game_directory) |*opened| opened.close(io);
     var buffer: [128]u8 = undefined;
     const address = try std.fmt.bufPrintSentinel(&buffer, "{f}", .{config.bind}, 0);
+    // A co-op server's session ends when its campaign does or its crew leaves. It then opens its
+    // lobby again for the next crew, with the mission it was set up with. A server with a tick
+    // limit, as the checks use, stops there.
+    while (true) {
+        try serveOnce(io, gpa, directory, &config, address, game_directory);
+        if (config.mission == null or config.ticks != null) return;
+        std.log.scoped(.network_host).info("the session is over: the lobby opens again", .{});
+    }
+}
+
+fn serveOnce(io: std.Io, gpa: std.mem.Allocator, directory: std.Io.Dir, config: *const Config, address: [:0]const u8, game_directory: ?std.Io.Dir) !void {
     try session.serve(io, gpa, directory, config.identity, .{
         .address = address,
         .mode = config.mode,

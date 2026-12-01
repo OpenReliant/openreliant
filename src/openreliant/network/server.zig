@@ -28,11 +28,19 @@ const Results = struct {
     ready: Crew.Pilots = .empty,
     next: ?Crew.Choice = null,
     dirty: bool = true,
+    /// When the debrief began, and when everyone but the lead was ready (`crew_wait`).
+    since: i64,
+    all_ready_since: ?i64 = null,
 };
 const Movie = struct { waiting: Crew.Pilots, until: i64 };
 const Retiring = struct { conn: net.Connection, until: i64 };
 
 const timeout = 5 * std.time.us_per_s;
+/// How long a crew waits for one pilot: at a briefing once another pilot has finished it, at the
+/// debrief, and in a dedicated host's waiting room once enough of the others are ready. Past
+/// it, that pilot no longer holds the crew. OpenReliant's: the original's session screens have
+/// the host at them, who can drop a pilot, and a dedicated host has nobody.
+const crew_wait = 180 * std.time.us_per_s;
 const loading_timeout = 60 * std.time.us_per_s;
 const held_input_timeout = 250 * std.time.us_per_ms;
 const paused_roster_interval = std.time.us_per_s;
@@ -122,6 +130,9 @@ starts: [max_pending]?struct { address: [16]u8, time: i64 } = @splat(null),
 next_start: usize = 0,
 retiring: [wire.cooperative_slots]?Retiring = @splat(null),
 roster_dirty: bool = false,
+/// Since when some pilots have held up a crew that is otherwise ready, at the briefing or in a
+/// dedicated host's waiting room (`crew_wait`); null while nobody does.
+held_since: ?i64 = null,
 paused: bool = false,
 paused_view_pending: bool = false,
 next_paused_roster: i64 = 0,
@@ -1431,7 +1442,7 @@ fn beginDebrief(host: *Host, mission: wire.MissionView) void {
         counts[slot] = result.rescues;
         if (result.canAdvance()) eligible.set(slot);
     }
-    host.debrief = .{ .directory = host.campaign_directory.?, .eligible = eligible, .rescues = counts };
+    host.debrief = .{ .directory = host.campaign_directory.?, .eligible = eligible, .rescues = counts, .since = host.now() };
 }
 
 fn campaignCheckpoint(host: *const Host) wire.CampaignCheckpoint {
@@ -1487,12 +1498,102 @@ fn serviceDebrief(host: *Host, time: i64) !bool {
         try host.stageCampaign(time, number, false, choice == .advance);
         return true;
     }
+    host.hurryDebrief(results, time);
     if (results.dirty) {
         results.dirty = false;
         const crew = host.debriefCrew(results.*);
         host.sendCampaignPhase(.{ .debrief = .{ .tick = host.tick, .crew = crew } });
     }
     return true;
+}
+
+/// Keeps one pilot from holding the crew at the debrief for good (`crew_wait`). A pilot who has
+/// not answered by then counts as ready. A lead who is not at the host and still has not chosen
+/// a while after everyone was ready has the choice made: the next mission where anyone may go
+/// on, the same mission again where nobody may.
+fn hurryDebrief(host: *Host, results: *Results, time: i64) void {
+    var crew = host.debriefCrew(results.*);
+    if (crew.present.count() == 0) return;
+    var waiting = crew.present;
+    waiting.unset(crew.lead);
+    if (!waiting.subsetOf(results.ready)) {
+        results.all_ready_since = null;
+        if (time - results.since < crew_wait) return;
+        results.ready = results.ready.unionWith(waiting);
+        results.dirty = true;
+        crew = host.debriefCrew(results.*);
+    }
+    const since = results.all_ready_since orelse {
+        results.all_ready_since = time;
+        return;
+    };
+    const lead = host.peers[crew.lead] orelse return;
+    if (lead.local or time - since < crew_wait) return;
+    results.next = if (crew.permits(crew.lead, .advance)) .advance else .replay;
+}
+
+/// Whether a crew still waits for some of its pilots, where `ready` says who is ready and at
+/// least `enough` have to be before anyone is hurried. Once it has waited `crew_wait` for the
+/// rest, they are named in `overdue`: all but the host's own pilot, who is never hurried.
+const Held = union(enum) {
+    ready,
+    waiting,
+    overdue: std.StaticBitSet(wire.slots),
+};
+
+fn crewHeld(host: *Host, time: i64, enough: usize, comptime ready: fn (Peer) bool) Held {
+    var done: usize = 0;
+    var holding: std.StaticBitSet(wire.slots) = .empty;
+    var local_holds = false;
+    for (host.peers, 0..) |entry, slot| {
+        const peer = entry orelse continue;
+        if (peer.state != .playing) continue;
+        if (ready(peer)) {
+            done += 1;
+        } else if (peer.local) {
+            local_holds = true;
+        } else holding.set(slot);
+    }
+    if (holding.count() == 0 and !local_holds) {
+        host.held_since = null;
+        return .ready;
+    }
+    if (done < enough or holding.count() == 0) {
+        host.held_since = null;
+        return .waiting;
+    }
+    const since = host.held_since orelse {
+        host.held_since = time;
+        return .waiting;
+    };
+    if (time - since < crew_wait) return .waiting;
+    host.held_since = null;
+    return .{ .overdue = holding };
+}
+
+/// Lets the pilots who hold up an otherwise ready crew go, once it has waited `crew_wait` for
+/// them (`crewHeld`). Returns whether the crew still waits.
+fn waitForCrew(host: *Host, time: i64, enough: usize, comptime ready: fn (Peer) bool) bool {
+    switch (host.crewHeld(time, enough, ready)) {
+        .ready => return false,
+        .waiting => return true,
+        .overdue => |pilots| {
+            var each = pilots.iterator(.{});
+            while (each.next()) |slot| {
+                log.info("the pilot in slot {d} kept the crew waiting and is let go", .{slot});
+                host.remove(@intCast(slot), true, .timed_out);
+            }
+            return host.crewHeld(time, enough, ready) != .ready;
+        },
+    }
+}
+
+fn isBriefed(peer: Peer) bool {
+    return peer.briefed;
+}
+
+fn isLobbyReady(peer: Peer) bool {
+    return peer.lobby_ready;
 }
 
 fn stageCampaign(host: *Host, time: i64, number: u16, second_part: bool, advance: bool) !void {
@@ -1616,6 +1717,9 @@ pub fn pump(host: *Host) !Pumped {
     }
     try host.publishRoster();
     if (host.debrief != null and host.playingCount() == 0) return .finished;
+    // A co-op mission nobody flies any more is over. It takes no new pilots, so without this a
+    // dedicated host would fly it on alone, out of reach.
+    if (host.arena.campaign != null and host.playingCount() == 0) return .finished;
     if (try host.serviceDebrief(time)) return .running;
     if (host.campaign_movie) |movie| {
         if (movie.waiting.count() != 0 and time < movie.until) return .running;
@@ -1627,6 +1731,8 @@ pub fn pump(host: *Host) !Pumped {
             host.campaign_briefing = false;
             return .running;
         }
+        // One pilot who never leaves the briefing doesn't keep the others from flying.
+        if (host.waitForCrew(time, 1, isBriefed)) return .running;
         if (!host.crewBriefed()) return .running;
         try host.seatCampaignCrew();
         if (host.playingCount() == 0) return .running;
@@ -1640,7 +1746,8 @@ pub fn pump(host: *Host) !Pumped {
         },
         .automatic => if (host.tick == 0) {
             // A co-op mission waits for every pilot to be ready before its countdown starts.
-            if (host.campaign_start != null and !host.crewReady(0)) {
+            // Enough ready pilots don't wait for good for one who never clicks Ready.
+            if (host.campaign_start != null and host.waitForCrew(time, host.launch_wait.minimum, isLobbyReady)) {
                 host.launch_wait.reset();
                 return .running;
             }
@@ -2067,7 +2174,7 @@ test "replaying a split mission restores the first part's campaign and rescue co
         .arena = try Arena.create(std.testing.allocator, .training, std.testing.io, .cwd()),
         .campaign_record = game.gameflow.Campaign.begin(),
         .split_restart = .{ .variables = .{ .reliant_alive = 1 }, .wing = .{} },
-        .debrief = .{ .directory = .cwd(), .eligible = .empty, .rescues = @splat(0) },
+        .debrief = .{ .directory = .cwd(), .eligible = .empty, .rescues = @splat(0), .since = 0 },
     };
     defer host.arena.destroy();
     host.campaign_record.?.variables.reliant_alive = 0;
@@ -2154,4 +2261,76 @@ test "a pilot who joined long ago has time to load the briefing" {
     host.allowLoading(late);
     try std.testing.expect(!host.peers[0].?.expired(late + timeout + 1));
     try std.testing.expect(host.peers[0].?.expired(late + loading_timeout));
+}
+
+test "one idle pilot holds a crew for a while, and then no longer" {
+    var host: Host = .{ .io = std.testing.io, .arena = undefined, .campaign_briefing = true };
+    for (host.peers[0..3], 1..) |*entry, conn| entry.* = .{ .conn = @intCast(conn), .state = .playing, .expires = 0 };
+
+    // While nobody has finished the briefing, nobody is kept waiting, however long it takes.
+    try std.testing.expect(host.crewHeld(0, 1, isBriefed) == .waiting);
+    try std.testing.expect(host.crewHeld(10 * crew_wait, 1, isBriefed) == .waiting);
+    try std.testing.expectEqual(null, host.held_since);
+
+    // Once one has, the others have `crew_wait` to follow.
+    host.peers[0].?.briefed = true;
+    const start = 10 * crew_wait + 1;
+    try std.testing.expect(host.crewHeld(start, 1, isBriefed) == .waiting);
+    host.peers[1].?.briefed = true;
+    try std.testing.expect(host.crewHeld(start + crew_wait - 1, 1, isBriefed) == .waiting);
+    const overdue = host.crewHeld(start + crew_wait, 1, isBriefed).overdue;
+    try std.testing.expectEqual(1, overdue.count());
+    try std.testing.expect(overdue.isSet(2));
+    host.peers[2] = null;
+    try std.testing.expect(host.crewHeld(start + crew_wait, 1, isBriefed) == .ready);
+
+    // The host's own pilot is never hurried: the crew waits on.
+    host.peers[0].?.briefed = false;
+    host.peers[0].?.local = true;
+    try std.testing.expect(host.crewHeld(0, 1, isBriefed) == .waiting);
+    try std.testing.expect(host.crewHeld(9 * crew_wait, 1, isBriefed) == .waiting);
+
+    // A dedicated host's waiting room needs enough ready pilots before it hurries anyone.
+    host.peers[0].?.local = false;
+    host.peers[0].?.lobby_ready = true;
+    try std.testing.expect(host.crewHeld(0, 2, isLobbyReady) == .waiting);
+    try std.testing.expect(host.crewHeld(9 * crew_wait, 2, isLobbyReady) == .waiting);
+    host.peers[2] = .{ .conn = 3, .state = .playing, .expires = 0, .lobby_ready = true };
+    try std.testing.expect(host.crewHeld(0, 2, isLobbyReady) == .waiting);
+    try std.testing.expect(host.crewHeld(crew_wait, 2, isLobbyReady).overdue.isSet(1));
+}
+
+test "the debrief goes on without a pilot or a lead who never answers" {
+    var host: Host = .{ .io = std.testing.io, .arena = undefined };
+    for (host.peers[0..3], 1..) |*entry, conn| entry.* = .{ .conn = @intCast(conn), .state = .playing, .expires = 0 };
+    var results: Results = .{ .directory = .cwd(), .eligible = .{ .mask = 0b011 }, .rescues = @splat(0), .since = 100 };
+    results.dirty = false;
+
+    // Pilot 1 answers; pilot 2 never does, and counts as ready once the crew has waited.
+    results.ready.set(1);
+    host.hurryDebrief(&results, 100 + crew_wait - 1);
+    try std.testing.expect(!results.ready.isSet(2));
+    try std.testing.expectEqual(null, results.next);
+    host.hurryDebrief(&results, 100 + crew_wait);
+    try std.testing.expect(results.ready.isSet(2));
+    try std.testing.expect(results.dirty);
+
+    // The lead, who is not at the host, never chooses: after as long again the crew goes on.
+    host.hurryDebrief(&results, 100 + 2 * crew_wait - 1);
+    try std.testing.expectEqual(null, results.next);
+    host.hurryDebrief(&results, 100 + 2 * crew_wait);
+    try std.testing.expectEqual(Crew.Choice.advance, results.next.?);
+
+    // With nobody who may go on, the mission is flown again.
+    results.next = null;
+    results.eligible = .empty;
+    host.hurryDebrief(&results, 100 + 2 * crew_wait);
+    try std.testing.expectEqual(Crew.Choice.replay, results.next.?);
+
+    // The host's own pilot leads at their own pace.
+    results.next = null;
+    host.peers[0].?.local = true;
+    host.lan_only = true;
+    host.hurryDebrief(&results, 100 + 9 * crew_wait);
+    try std.testing.expectEqual(null, results.next);
 }
