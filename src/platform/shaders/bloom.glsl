@@ -34,15 +34,20 @@ layout(set = 2, binding = 1) uniform sampler2D frame_image;
 
 layout(set = 3, binding = 0) uniform Frame {
     // x: which pass, 0 to take the bright parts, 1 to blur, 2 to add the bloom back and finish the
-    // frame, 3 to put the finished frame on the screen through the gamma ramp. yz: one texel of the
+    // frame, 3 to put the finished frame on the screen through the gamma ramp, 4 to work out the
+    // sun's light from the scene's depth. yz: one texel of the
     // image being read, along the axis a blur runs. w: the brightness a colour must pass to bloom;
     // in the third pass, how much of the bloom is added; in the fourth, the display's brightness.
     vec4 settings;
     // x: 1 for a frame kept in floats, whose highlights, past 1 where glows are stacked, are eased
     // rather than clipped, before they bloom and as the last pass finishes the frame. y: 1 for the
     // last pass to dither it to eight bits a channel. z: 1 where the frame's alpha keeps the light
-    // that mustn't bloom.
+    // that mustn't bloom. w: 1 where the bloom's alpha is the share of the frame's light that the
+    // sun's pass left. The sun's pass reads these its own way (pass 4).
     vec4 finish;
+    // For the sun's pass, the part of the frame the scene is drawn in: its left, top, right and
+    // bottom, from 0 to 1.
+    vec4 area;
 } frame;
 
 layout(location = 0) in vec2 uv;
@@ -65,18 +70,108 @@ void main() {
     } else if (pass == 1) {
         // Nine taps along one axis, weighted as a Gaussian; the two passes together blur both.
         const float weights[5] = float[](0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216);
-        vec3 color = texture(source, uv).rgb * weights[0];
+        // The alpha is blurred with the colours: it is 1, or the light shafts' share of the sun.
+        vec4 color = texture(source, uv) * weights[0];
         for (int tap = 1; tap < 5; tap++) {
             vec2 along = texel * float(tap);
-            color += texture(source, uv + along).rgb * weights[tap];
-            color += texture(source, uv - along).rgb * weights[tap];
+            color += texture(source, uv + along) * weights[tap];
+            color += texture(source, uv - along) * weights[tap];
         }
-        result = vec4(color, 1.0);
+        result = color;
     } else if (pass == 2) {
-        vec3 color = texture(frame_image, uv).rgb + texture(source, uv).rgb * frame.settings.w;
+        vec4 bloom = texture(source, uv);
+        // Where the sun's pass ran, the bloom's alpha is the share of the frame's light it left.
+        float lit = frame.finish.w > 0.0 ? bloom.a : 1.0;
+        vec3 color = texture(frame_image, uv).rgb * lit + bloom.rgb * frame.settings.w;
         if (frame.finish.x > 0.0) color = shouldered(color);
         if (frame.finish.y > 0.0) color = dithered(color, ivec2(gl_FragCoord.xy), vec3(255.0));
         result = vec4(color, 1.0);
+    } else if (pass == 4) {
+        // The sun's light in the space between the ships, which the original draws none of.
+        // `frame_image` is the scene's depth here: the square root of the near plane over the
+        // distance, 0 for the sky. The pass keeps the bright parts, adds light to them, and
+        // writes as the alpha the share of the frame's light that is left, which the last pass
+        // dims the frame by.
+        //
+        // - Shafts: a pixel of the sky is shaded where something stands between it and the sun on
+        //   the frame, the more the nearer that thing is, and only within the sun's glow.
+        // - Glare: the bright parts near the sun, gathered along the way to it, as an eye or a
+        //   lens veils what stands beside a bright light.
+        // - Dust, where the scene has any: light is lost with distance, and the dust scatters
+        //   the sun's toward the eye, far more looking toward the sun than away from it.
+        //
+        // settings.yz: the sun on the frame. settings.w: the shafts' strength. finish: the
+        // frame's width over its height, the dust's thickness, nothing, and the glare's
+        // strength. area: the part of the frame the scene is drawn in.
+        vec3 base = texture(source, uv).rgb;
+        if (uv.x < frame.area.x || uv.y < frame.area.y || uv.x > frame.area.z || uv.y > frame.area.w) {
+            result = vec4(base, 1.0);
+            return;
+        }
+        // The near plane in flight (`srapi.in_flight_near`).
+        const float near_plane = 100.0;
+        // How far around the sun its glow is shaded, how far a shaft reaches behind what casts
+        // it, and how far around the sun the glare takes its light from, in frame heights.
+        const float glow_reach = 0.6;
+        const float shaft_reach = 0.4;
+        const float glare_source = 0.16;
+        const int steps = 48;
+        vec2 sun = frame.settings.yz;
+        vec2 shape = vec2(frame.finish.x, 1.0);
+        float depth = texture(frame_image, uv).r;
+        float away = length((uv - sun) * shape);
+        // Each pixel starts a little further along, in a pattern, so that the steps don't band.
+        float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        float lit = 1.0;
+        vec3 added = vec3(0.0);
+
+        if (depth <= 0.0 && frame.settings.w > 0.0) {
+            float along = min(away, shaft_reach);
+            vec2 stride = away > 0.0 ? (sun - uv) / away * along / float(steps) : vec2(0.0);
+            vec2 at = uv + stride * jitter;
+            float shade = 0.0;
+            for (int taken = 0; taken < steps; taken++) {
+                float covered = texture(frame_image, at).r > 0.0 ? 1.0 : 0.0;
+                shade = max(shade, covered * (1.0 - float(taken) / float(steps)));
+                at += stride;
+            }
+            shade *= 1.0 - smoothstep(glow_reach * 0.25, glow_reach, away);
+            lit -= clamp(shade * frame.settings.w, 0.0, 1.0);
+        }
+
+        if (frame.finish.w > 0.0) {
+            vec2 stride = (sun - uv) / float(steps);
+            vec2 at = uv + stride * jitter;
+            float kept = 1.0;
+            vec3 glare = vec3(0.0);
+            for (int taken = 0; taken < steps; taken++) {
+                float from_sun = length((at - sun) * shape);
+                glare += texture(source, at).rgb * (1.0 - smoothstep(glare_source * 0.5, glare_source, from_sun)) * kept;
+                kept *= 0.98;
+                at += stride;
+            }
+            added += glare * frame.finish.w / float(steps) * (1.0 - smoothstep(0.0, 0.8, away));
+        }
+
+        if (frame.finish.y > 0.0) {
+            // The cloud is `cloud_depth` deep at most. The sky keeps its light: the stars and the
+            // nebula are the game's backdrop, and the dust lies among the ships.
+            const float cloud_depth = 60000.0;
+            const vec3 sun_colour = vec3(1.0, 0.78, 0.5);
+            float distance_ = depth > 0.0 ? near_plane / (depth * depth) : cloud_depth;
+            float through = exp(-frame.finish.y * min(distance_, cloud_depth) / cloud_depth);
+            // Henyey and Greenstein's phase function with g = 0.75, forward scattering, scaled so
+            // that it is 1 toward the sun. The angle from the sun is taken from the frame, whose
+            // height spans about 64 degrees. With the sun behind the camera the glare's strength
+            // is 0, and so is what the dust scatters toward the eye, near enough.
+            const float g = 0.75;
+            float cosine = 1.0 / sqrt(1.0 + away * away * 1.56);
+            float phase = pow((1.0 - g) * (1.0 - g) / (1.0 + g * g - 2.0 * g * cosine), 1.5);
+            float ahead = frame.finish.w > 0.0 ? 1.0 : 0.0;
+            added += sun_colour * phase * (1.0 - through) * ahead;
+            if (depth > 0.0) lit *= through;
+        }
+        result = vec4(base + added, lit);
     } else {
         // The gamma ramp `srd3d.dll` sets (`0x10005270`): each level at its power 1 / brightness,
         // and black for a brightness of 0.

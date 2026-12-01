@@ -49,6 +49,10 @@ pub const Settings = struct {
     /// Bleeds a little light out of the frame's bright parts, its lights, glows, flares and the
     /// sun, as a camera does. The original drew none.
     bloom: bool = true,
+    /// The sun's light in the space between the ships: shafts of shade behind what stands in
+    /// front of the sun, its glare, and the glow of dust where a scene has any (`Gpu.sunDrawn`).
+    /// It is part of the bloom's passes, so it needs the bloom. The original drew none.
+    sun_light: bool = true,
     /// Dithers 32-bit colour as well, which keeps a dark gradient from banding.
     dither: bool = true,
     /// Waits for the display to show each frame, as DirectDraw's flip did.
@@ -292,8 +296,9 @@ const HeldBloom = enum(u2) {
 /// display is drawn over, of one sample and no depth; a face of the reflections' cube, in the
 /// scene's format, of one sample and no depth; or what lies behind the draws that add their light
 /// linearly (`Gpu.drawBehind`), the scene before the first of them, in the scene's format, of one
-/// sample and no depth.
-const Into = enum { scene, finished, reflections, behind };
+/// sample and no depth; or the depth that is read back (`Gpu.drawDepth`), of one sample and no
+/// colour.
+const Into = enum { scene, finished, reflections, behind, depth };
 
 /// The pipeline that draws a run of the scene, of `key`, into what lies behind (`Gpu.drawBehind`):
 /// its states as the scene's, but for the depth buffer, which the target has none of. The runs
@@ -303,6 +308,13 @@ fn behindKey(key: PipelineKey) PipelineKey {
     behind.into = .behind;
     behind.depth = .{ .testing = false, .writing = false };
     return behind;
+}
+
+/// The pipeline that draws a run of the scene, of `key`, into the depth that is read back
+/// (`Gpu.drawDepth`): its topology and its depth test, with no colour, OpenReliant's own vertex
+/// stage and the shadows' fragment stage, which writes nothing.
+fn depthKey(key: PipelineKey) PipelineKey {
+    return .{ .topology = key.topology, .depth = key.depth, .blend = null, .into = .depth };
 }
 
 /// The pipelines the device makes as it starts (`Gpu.prepare`): the scene's, for each layer and
@@ -530,6 +542,9 @@ const Run = struct {
     /// that asks for it (`device.State.adds_linearly`). It reads what lies behind from the scene
     /// drawn before the frame's first such run (`Gpu.drawBehind`).
     adds_linearly: bool = false,
+    /// It is part of the cockpit (`device.Receives.cockpit`), which the depth that is read back
+    /// leaves out: the cockpit is no part of the scene outside.
+    cockpit: bool = false,
     first: u32,
     count: u32,
 };
@@ -590,6 +605,10 @@ pub const Gpu = struct {
     /// frame on the screen as it is. Where the ramp's pass can't be made, the frame goes as it is.
     brightness: f32 = 1,
     gamma_failed: bool = false,
+    /// The frame's sun (`Device.sun`), whose light the frame's finish draws (`sunDrawn`).
+    sun: device.Sun = .{},
+    /// The scene's depth as this frame read it back (`drawDepth`), or null where nothing reads it.
+    read_depth: ?*c.SDL_GPUTexture = null,
     pipelines: std.AutoHashMapUnmanaged(PipelineKey, *c.SDL_GPUGraphicsPipeline) = .empty,
     /// Whether the log has said that an image whose pixels were let go of was drawn again
     /// (`warnReleased`).
@@ -687,6 +706,9 @@ pub const Gpu = struct {
         /// What lies behind the draws that add their light linearly (`Gpu.drawBehind`), in the
         /// scene's format, of one sample; made the first time a frame has such a draw.
         behind: ?*c.SDL_GPUTexture = null,
+        /// The scene's depth as it is read back (`Gpu.drawDepth`), of one sample; made the first
+        /// time a frame reads it.
+        read_depth: ?*c.SDL_GPUTexture = null,
 
         /// What the frame was drawn into.
         fn frame(targets: Targets) *c.SDL_GPUTexture {
@@ -701,6 +723,18 @@ pub const Gpu = struct {
 
     /// How bright a colour must be before it blooms, and how much of the bloom is added back.
     const bloom_threshold: f32 = 0.35;
+    /// The sun's light (`sunDrawn`): how much of the sky's light a shaft takes away at most, and
+    /// how much of the sun's glare is added.
+    const shaft_strength: f32 = 0.3;
+    const glare_strength: f32 = 0.8;
+
+    /// Whether this frame draws the sun's light: its shafts and glare where the sun stands ahead,
+    /// and the dust's glow where the scene has dust. It is part of the bloom's passes, so it needs
+    /// the bloom.
+    fn sunDrawn(gpu: *const Gpu) bool {
+        if (!gpu.settings.sun_light or !gpu.settings.bloom or gpu.bloom_pipeline == null) return false;
+        return gpu.sun.share() > 0 or gpu.sun.dust > 0;
+    }
     const bloom_strength: f32 = 0.9;
 
     /// One GPU device a run: the textures' slots it keeps in their images are its own. It draws
@@ -1041,7 +1075,7 @@ pub const Gpu = struct {
 
     /// Which of the screen's passes the shader runs, as `frame.settings.x` picks it
     /// (`shaders/bloom.glsl`).
-    const ScreenPass = enum(u2) {
+    const ScreenPass = enum(u3) {
         /// Takes the frame's bright parts, past a threshold.
         bright,
         /// Blurs along one axis.
@@ -1050,6 +1084,9 @@ pub const Gpu = struct {
         finish,
         /// Puts the finished frame on the screen through the gamma ramp.
         gamma,
+        /// Works the sun's light out from the scene's depth, before the bright parts are blurred:
+        /// its shafts, its glare and the dust's glow.
+        sun,
     };
 
     /// What the screen's passes read, in std140's layout (`shaders/bloom.glsl`).
@@ -1060,6 +1097,9 @@ pub const Gpu = struct {
         /// pass finishes it; 1 for the last pass to dither; and 1 where the frame's alpha keeps the
         /// light that mustn't bloom (`HeldBloom`).
         finish: [4]f32 = @splat(0),
+        /// For the sun's pass, the part of the frame the scene is drawn in, from 0 to 1: its left,
+        /// top, right and bottom. The rest, such as a cutscene's bars, is left as it is.
+        area: [4]f32 = .{ 0, 0, 1, 1 },
 
         /// The uniforms of `pass`, stepping `texel` along a blur's axis, with the threshold or the
         /// bloom's strength `level`, and `finishing` as `finish`.
@@ -1069,7 +1109,8 @@ pub const Gpu = struct {
 
         comptime {
             std.debug.assert(@offsetOf(ScreenUniforms, "finish") == 16);
-            std.debug.assert(@sizeOf(ScreenUniforms) == 32);
+            std.debug.assert(@offsetOf(ScreenUniforms, "area") == 32);
+            std.debug.assert(@sizeOf(ScreenUniforms) == 48);
         }
     };
 
@@ -1084,7 +1125,7 @@ pub const Gpu = struct {
         frame_image: *c.SDL_GPUTexture,
         uniforms: ScreenUniforms,
     ) sdl.Error!void {
-        return drawScreenPass(commands, into, pipeline_, gpu.screen_sampler, source, frame_image, std.mem.asBytes(&uniforms));
+        return drawScreenPass(commands, into, pipeline_, gpu.screen_sampler, &.{ source, frame_image }, std.mem.asBytes(&uniforms));
     }
 
     pub fn interface(gpu: *Gpu) device.Device {
@@ -1100,9 +1141,15 @@ pub const Gpu = struct {
         .shadow_settings = shadowSettings,
         .shadows = takeShadows,
         .gamma = setGamma,
+        .sun = setSun,
         .materials = materials,
         .reflections = reflectionsFace,
     };
+
+    /// The frame's sun, whose light the frame's finish draws (`finish`).
+    fn setSun(ptr: *anyopaque, sun: device.Sun) void {
+        from(ptr).sun = sun;
+    }
 
     /// The gamma ramp, which the frame goes to the screen through (`present`).
     fn setGamma(ptr: *anyopaque, brightness: f32) void {
@@ -1219,6 +1266,7 @@ pub const Gpu = struct {
             .array = if (slot) |s| s.array else null,
             .held = state.filter == .point,
             .adds_linearly = shading.adds_linearly,
+            .cockpit = state.receives == .cockpit,
             .first = first,
             .count = count,
         };
@@ -1561,9 +1609,9 @@ pub const Gpu = struct {
             gpu.post.set(shown_passes, seconds());
         }
         const screen = if (gpu.post.passes.items.len > 0) try gpu.effectScreen(targets) else null;
-        if (screen) |drawn| shown = gpu.post.draw(commands, drawn, .before_hud, shown, finished);
+        if (screen) |drawn| shown = gpu.post.draw(commands, drawn, .before_hud, shown, finished, gpu.read_depth orelse gpu.no_behind);
         try gpu.drawOverlay(commands, targets, shown);
-        if (screen) |drawn| shown = gpu.post.draw(commands, drawn, .after_hud, shown, finished);
+        if (screen) |drawn| shown = gpu.post.draw(commands, drawn, .after_hud, shown, finished, gpu.read_depth orelse gpu.no_behind);
         gpu.shown = shown;
         return shown;
     }
@@ -1584,7 +1632,7 @@ pub const Gpu = struct {
     /// Adds a mod's post effect from its shader, compiled for both kinds of device. It draws when
     /// a frame's passes name it (`effect_source`).
     pub fn addEffect(gpu: *Gpu, spirv_words: []const u32, metal: []const u8) Error!effects.Id {
-        return gpu.post.add(gpu.handle, gpu.spirv, if (gpu.spirv) std.mem.sliceAsBytes(spirv_words) else metal);
+        return gpu.post.add(gpu.handle, gpu.spirv, if (gpu.spirv) std.mem.sliceAsBytes(spirv_words) else metal, effects.usesDepth(spirv_words));
     }
 
     /// Removes a mod's post effect.
@@ -1639,9 +1687,25 @@ pub const Gpu = struct {
         const down = 1 / @as(f32, @floatFromInt(targets.bloom_height));
         const unfinished: [4]f32 = @splat(0);
         try gpu.screenPass(commands, bloom[0], blur, frame_image, frame_image, .of(.bright, .{ 0, 0 }, bloom_threshold, finishing));
-        try gpu.screenPass(commands, bloom[1], blur, bloom[0], frame_image, .of(.blur, .{ across, 0 }, 0, unfinished));
-        try gpu.screenPass(commands, bloom[0], blur, bloom[1], frame_image, .of(.blur, .{ 0, down }, 0, unfinished));
-        try gpu.screenPass(commands, composed, last, bloom[0], frame_image, .of(.finish, .{ 0, 0 }, bloom_strength, finishing));
+        var first = bloom[0];
+        var second = bloom[1];
+        var shaded = finishing;
+        if (gpu.read_depth) |depth| if (gpu.sunDrawn()) {
+            // The sun's light, from the scene's depth: the pass keeps the bright parts, adds the
+            // glare and the dust's glow to them, and writes as the alpha the share of the frame's
+            // light that is left. The blur softens it with them, and the last pass dims the frame
+            // by it.
+            const share = gpu.sun.share();
+            const aspect = @as(f32, @floatFromInt(targets.bloom_width)) / @as(f32, @floatFromInt(targets.bloom_height));
+            var uniforms: ScreenUniforms = .of(.sun, gpu.sun.at, shaft_strength * share, .{ aspect, gpu.sun.dust, 0, glare_strength * share });
+            uniforms.area = gpu.sun.viewport;
+            try gpu.screenPass(commands, second, blur, first, depth, uniforms);
+            std.mem.swap(*c.SDL_GPUTexture, &first, &second);
+            shaded[3] = 1;
+        };
+        try gpu.screenPass(commands, second, blur, first, frame_image, .of(.blur, .{ across, 0 }, 0, unfinished));
+        try gpu.screenPass(commands, first, blur, second, frame_image, .of(.blur, .{ 0, down }, 0, unfinished));
+        try gpu.screenPass(commands, composed, last, first, frame_image, .of(.finish, .{ 0, 0 }, bloom_strength, shaded));
     }
 
     /// The frame's copy pass, the shadows' passes and the frame's render pass.
@@ -1673,9 +1737,54 @@ pub const Gpu = struct {
         depth.store_op = c.SDL_GPU_STOREOP_DONT_CARE;
         depth.stencil_load_op = c.SDL_GPU_LOADOP_DONT_CARE;
         depth.stencil_store_op = c.SDL_GPU_STOREOP_DONT_CARE;
-        const pass = c.SDL_BeginGPURenderPass(commands, &colour, 1, &depth) orelse return fail("SDL_BeginGPURenderPass");
+        {
+            const pass = c.SDL_BeginGPURenderPass(commands, &colour, 1, &depth) orelse return fail("SDL_BeginGPURenderPass");
+            defer c.SDL_EndGPURenderPass(pass);
+            gpu.drawRuns(commands, pass, size, scene, .scene, null);
+        }
+        gpu.read_depth = if (gpu.readsDepth()) try gpu.drawDepth(commands, size, scene) else null;
+    }
+
+    /// Whether this frame's depth is read back: for the sun's light, or by a mod's post effect.
+    fn readsDepth(gpu: *const Gpu) bool {
+        return gpu.sunDrawn() or (gpu.mod_effects and gpu.post.readsDepth());
+    }
+
+    /// Draws the scene's depth again into a texture of one sample that can be read, and returns
+    /// it: the runs of `scene` that write depth, but for the cockpit's, with a pipeline that
+    /// shades nothing (`depthKey`). The scene's own depth can't be read while it has several
+    /// samples a pixel, which SDL's GPU interface can't sample, so this is drawn whatever the
+    /// anti-aliasing. A value is the square root of the near plane over the distance, nearer
+    /// greater, and 0 where nothing was drawn.
+    fn drawDepth(gpu: *Gpu, commands: *c.SDL_GPUCommandBuffer, size: [2]u32, scene: []const Run) Error!*c.SDL_GPUTexture {
+        for (scene) |run| {
+            if (run.key.depth.writing and !run.cockpit) _ = try gpu.pipeline(depthKey(run.key));
+        }
+        const targets = &gpu.targets.?;
+        const texture = targets.read_depth orelse made: {
+            const usage = c.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER;
+            targets.read_depth = try gpu.target(size, gpu.depth_format, usage, c.SDL_GPU_SAMPLECOUNT_1);
+            break :made targets.read_depth.?;
+        };
+        var depth = std.mem.zeroes(c.SDL_GPUDepthStencilTargetInfo);
+        depth.texture = texture;
+        depth.clear_depth = 0;
+        depth.load_op = c.SDL_GPU_LOADOP_CLEAR;
+        depth.store_op = c.SDL_GPU_STOREOP_STORE;
+        depth.stencil_load_op = c.SDL_GPU_LOADOP_DONT_CARE;
+        depth.stencil_store_op = c.SDL_GPU_STOREOP_DONT_CARE;
+        const pass = c.SDL_BeginGPURenderPass(commands, null, 0, &depth) orelse return fail("SDL_BeginGPURenderPass");
         defer c.SDL_EndGPURenderPass(pass);
-        gpu.drawRuns(commands, pass, size, scene, .scene, null);
+        const target_size = [4]f32{ @floatFromInt(size[0]), @floatFromInt(size[1]), 0, 0 };
+        c.SDL_PushGPUVertexUniformData(commands, 0, &target_size, @sizeOf(@TypeOf(target_size)));
+        const geometry = gpu.geometry orelse return texture;
+        geometry.bind(pass);
+        for (scene) |run| {
+            if (run.face != null or !run.key.depth.writing or run.cockpit) continue;
+            c.SDL_BindGPUGraphicsPipeline(pass, gpu.pipelines.get(depthKey(run.key)).?);
+            c.SDL_DrawGPUIndexedPrimitives(pass, run.count, 1, run.first, 0, 0);
+        }
+        return texture;
     }
 
     /// Draws what lies behind the draws of the scene that add their light linearly
@@ -1763,7 +1872,7 @@ pub const Gpu = struct {
         // The scene's textures wrap; the images drawn over the finished frame are held at their
         // edges.
         const sampler = switch (into) {
-            .scene, .reflections, .behind => gpu.sampler,
+            .scene, .reflections, .behind, .depth => gpu.sampler,
             .finished => gpu.edge_sampler,
         };
         const around = if (reflecting) gpu.reflections orelse gpu.no_reflections else gpu.no_reflections;
@@ -1993,6 +2102,7 @@ pub const Gpu = struct {
         if (targets.bloom) |bloom| for (bloom) |texture| c.SDL_ReleaseGPUTexture(gpu.handle, texture);
         if (targets.composed) |texture| c.SDL_ReleaseGPUTexture(gpu.handle, texture);
         if (targets.behind) |texture| c.SDL_ReleaseGPUTexture(gpu.handle, texture);
+        if (targets.read_depth) |texture| c.SDL_ReleaseGPUTexture(gpu.handle, texture);
         gpu.targets = null;
         gpu.shown = null;
     }
@@ -2018,7 +2128,7 @@ pub const Gpu = struct {
         var colour = std.mem.zeroes(c.SDL_GPUColorTargetDescription);
         // What is drawn over the finished frame goes into its format.
         colour.format = switch (key.into) {
-            .scene, .reflections, .behind => gpu.colour_format,
+            .scene, .reflections, .behind, .depth => gpu.colour_format,
             .finished => gpu.finish_format,
         };
         // The original's back buffer kept no alpha, and blending reads only the source's: alpha
@@ -2039,7 +2149,10 @@ pub const Gpu = struct {
         }
         var info = std.mem.zeroes(c.SDL_GPUGraphicsPipelineCreateInfo);
         info.vertex_shader = gpu.vertex_shader;
-        info.fragment_shader = if (key.variant == 0) gpu.fragment_shader else gpu.mod_shaders.shaders.get(key.variant) orelse gpu.fragment_shader;
+        info.fragment_shader = if (key.into == .depth)
+            // Depth alone: nothing is shaded.
+            gpu.shadows.fragment_shader orelse gpu.fragment_shader
+        else if (key.variant == 0) gpu.fragment_shader else gpu.mod_shaders.shaders.get(key.variant) orelse gpu.fragment_shader;
         info.vertex_input_state = .{ .vertex_buffer_descriptions = &buffer, .num_vertex_buffers = 1, .vertex_attributes = &attributes, .num_vertex_attributes = attributes.len };
         info.primitive_type = switch (key.topology) {
             .points => c.SDL_GPU_PRIMITIVETYPE_POINTLIST,
@@ -2056,11 +2169,12 @@ pub const Gpu = struct {
         info.depth_stencil_state.compare_op = c.SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
         info.target_info = .{
             .color_target_descriptions = &colour,
-            .num_color_targets = 1,
+            // The depth that is read back has no colour to go with it.
+            .num_color_targets = if (key.into == .depth) 0 else 1,
             .depth_stencil_format = gpu.depth_format,
             // What is drawn over the finished frame, or into the reflections, has no depth buffer
             // to go with it.
-            .has_depth_stencil_target = key.into == .scene,
+            .has_depth_stencil_target = key.into == .scene or key.into == .depth,
         };
         const made = c.SDL_CreateGPUGraphicsPipeline(gpu.handle, &info) orelse own: {
             // The GPU can refuse a mod's variant even though it compiled. The variant is then left
@@ -2165,6 +2279,7 @@ fn hasAlpha(format: c.SDL_GPUTextureFormat) bool {
 /// texture joins any.
 fn join(last: *Run, next: Run) bool {
     if (!std.meta.eql(last.key, next.key) or last.held != next.held or last.face != next.face or last.adds_linearly != next.adds_linearly) return false;
+    if (last.cockpit != next.cockpit) return false;
     if (!std.meta.eql(last.parameters, next.parameters) or !std.meta.eql(last.object, next.object) or last.bloom != next.bloom) return false;
     if (last.array != null and next.array != null and last.array.? != next.array.?) return false;
     if (last.first + last.count != next.first) return false;
@@ -2201,24 +2316,24 @@ fn colourTarget(texture: *c.SDL_GPUTexture, load: c.SDL_GPULoadOp) c.SDL_GPUColo
 /// Draws the screen-wide triangle into `into` with `pipeline`, reading `source` and `frame_image`
 /// with `sampler` and pushing `uniforms` to the fragment stage. Used by the screen's passes and by
 /// the mods' post effects (`gpu/effects.zig`).
+/// The most textures a screen pass reads: a mod's post effect's (`effects.zig`).
+const most_screen_textures = 3;
+
 pub fn drawScreenPass(
     commands: *c.SDL_GPUCommandBuffer,
     into: *c.SDL_GPUTexture,
     pipeline: *c.SDL_GPUGraphicsPipeline,
     sampler: *c.SDL_GPUSampler,
-    source: *c.SDL_GPUTexture,
-    frame_image: *c.SDL_GPUTexture,
+    textures: []const *c.SDL_GPUTexture,
     uniforms: []const u8,
 ) sdl.Error!void {
     const colour = colourTarget(into, c.SDL_GPU_LOADOP_DONT_CARE);
     const pass = c.SDL_BeginGPURenderPass(commands, &colour, 1, null) orelse return fail("SDL_BeginGPURenderPass");
     defer c.SDL_EndGPURenderPass(pass);
     c.SDL_BindGPUGraphicsPipeline(pass, pipeline);
-    const bindings = [_]c.SDL_GPUTextureSamplerBinding{
-        .{ .texture = source, .sampler = sampler },
-        .{ .texture = frame_image, .sampler = sampler },
-    };
-    c.SDL_BindGPUFragmentSamplers(pass, 0, &bindings, bindings.len);
+    var bindings: [most_screen_textures]c.SDL_GPUTextureSamplerBinding = undefined;
+    for (textures, bindings[0..textures.len]) |texture, *binding| binding.* = .{ .texture = texture, .sampler = sampler };
+    c.SDL_BindGPUFragmentSamplers(pass, 0, &bindings, @intCast(textures.len));
     c.SDL_PushGPUFragmentUniformData(commands, 0, uniforms.ptr, @intCast(uniforms.len));
     c.SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 }

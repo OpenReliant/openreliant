@@ -20,7 +20,7 @@ struct Result {
 
 static constexpr unsigned texture_set = 2;
 static constexpr unsigned uniform_set = 3;
-static constexpr unsigned texture_slots = 2;
+static constexpr unsigned texture_slots = 3;
 static constexpr unsigned vector_bytes = 16;
 static constexpr unsigned uniform_vectors = 2;
 
@@ -59,7 +59,7 @@ static void check(spirv_cross::CompilerMSL &compiler) {
     for (const auto &resource : resources.builtin_inputs)
         require(resource.builtin == spv::BuiltInFragCoord, "post effects only support gl_FragCoord as a built-in input");
     require(resources.sampled_images.size() <= texture_slots && resources.uniform_buffers.size() <= 1,
-            "post effects support at most two textures and one uniform block");
+            "post effects support at most three textures and one uniform block");
     bool occupied[texture_slots] = {};
     for (const auto &resource : resources.sampled_images) {
         const auto &type = compiler.get_type(resource.type_id);
@@ -71,7 +71,7 @@ static void check(spirv_cross::CompilerMSL &compiler) {
                 type.array.empty() && type.image.dim == spv::Dim2D && !type.image.arrayed &&
                 !type.image.ms && !type.image.depth &&
                 compiler.get_type(type.image.type).basetype == spirv_cross::SPIRType::Float,
-                "post-effect textures must be float sampler2D at set 2, binding 0 or 1");
+                "post-effect textures must be float sampler2D at set 2, binding 0, 1 or 2");
         require(!occupied[binding], "post-effect texture bindings must be unique");
         occupied[binding] = true;
     }

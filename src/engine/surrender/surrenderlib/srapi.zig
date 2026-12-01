@@ -194,6 +194,11 @@ pub const Context = struct {
     /// the driver lessens it for each triangle of an object flagged `sun_occluder` near the point.
     sun: [2]f32 = .{ 0, 0 },
     sun_visibility: f32 = 0,
+    /// OpenReliant's: whether the sun stands ahead of the camera this frame, which `sun` alone
+    /// doesn't tell (`backdrop.Backdrop.frame`), and how thick the dust around the camera is, 0
+    /// for none: what the device draws the sun's light from (`srd3d.Driver.sunOnFrame`).
+    sun_ahead: bool = false,
+    dust: f32 = 0,
     /// OpenReliant's: set for a frame whose device lights each pixel with the directional and point
     /// lights (`device.Device.lights`). The pipeline then leaves them out of the vertices' colours
     /// and hands the device the vertices' normals instead.
