@@ -578,6 +578,18 @@ affected pilot the stock Reliant or Yamato landing on their own copy of the scen
 friendly fire, including the script's `FriendlyFire` command, ends with the ship jumping away.
 The host keeps running the shared mission without moving the carrier into the cutaway.
 
+## A crew that waits
+
+A co-op mission takes no new pilots, so one that nobody flies any more ends the session at once
+(`Host.pump`), and a dedicated server opens its lobby again (`dedicated.run`). Before, it flew the
+mission on alone, out of reach.
+
+The host waits `crew_wait`, three minutes, for a pilot who holds an otherwise ready crew
+(`Host.crewHeld`, `Host.hurryDebrief`): in a dedicated host's waiting room and at the briefing
+that pilot is then removed, and at the debrief counts as ready, and a lead who is not at the host
+has the choice made after as long again. OpenReliant's: the original's session screens have the
+host at them, who can drop a pilot.
+
 ## Remaining work
 
 The overall split is [#955](https://github.com/OpenReliant/openreliant/issues/955).

@@ -432,6 +432,18 @@ your pilots can reach. Allow incoming UDP on `Port` and use the same port if you
 The dedicated server takes no pilot slot. When co-op's countdown ends, the server opens the
 mission briefing and waits for the admitted crew to finish it.
 
+One idle pilot can't hold a crew for good. Each of these waits lasts three minutes:
+
+- In the server's lobby, once enough pilots are ready, a pilot who still isn't is removed.
+- At the briefing, once one pilot has finished it, a pilot who still hasn't is removed. A game a
+  player hosts does the same, except for the host's own pilot.
+- At the debrief, a pilot who hasn't answered counts as ready. If the lead still hasn't chosen
+  three minutes after that, the server chooses: the next mission where anyone may go on, the same
+  mission again where nobody may. A host's own pilot leads at their own pace.
+
+When the campaign ends or every pilot has left, the session is over. A co-op server then opens
+its lobby again with the same mission and the same invite, so the next crew can start.
+
 ### Optional Prometheus metrics
 
 Add a `[Metrics]` section with a TCP port other than the game's UDP port. Leave out `Port` to
