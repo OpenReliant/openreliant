@@ -52,7 +52,7 @@ pub const Settings = struct {
     /// The sun's light in the space between the ships: shafts of shade behind what stands in
     /// front of the sun, its glare, and the glow of dust where a scene has any (`Gpu.sunDrawn`).
     /// It is part of the bloom's passes, so it needs the bloom. The original drew none.
-    light_shafts: bool = true,
+    volumetric_light: bool = true,
     /// Dithers 32-bit colour as well, which keeps a dark gradient from banding.
     dither: bool = true,
     /// Waits for the display to show each frame, as DirectDraw's flip did.
@@ -96,7 +96,7 @@ pub const Settings = struct {
         .samples = 1,
         .filter = .original,
         .bloom = false,
-        .light_shafts = false,
+        .volumetric_light = false,
         .dither = false,
         .pixel_lighting = false,
         .linear_light = false,
@@ -740,7 +740,7 @@ pub const Gpu = struct {
     /// and the dust's glow where the scene has dust. It is part of the bloom's passes, so it needs
     /// the bloom, and OpenReliant's own shader for them (`own_screen_passes`).
     fn sunDrawn(gpu: *const Gpu) bool {
-        if (!gpu.settings.light_shafts or !gpu.settings.bloom or gpu.bloom_pipeline == null or !gpu.own_screen_passes) return false;
+        if (!gpu.settings.volumetric_light or !gpu.settings.bloom or gpu.bloom_pipeline == null or !gpu.own_screen_passes) return false;
         return gpu.sunShare() > 0 or gpu.sun.dust > 0;
     }
 
@@ -932,7 +932,7 @@ pub const Gpu = struct {
         gpu.settings.dither = wanted.dither;
         gpu.settings.cockpit_shadows = wanted.cockpit_shadows;
         gpu.settings.materials = wanted.materials;
-        gpu.settings.light_shafts = wanted.light_shafts;
+        gpu.settings.volumetric_light = wanted.volumetric_light;
         if (wanted.filter != gpu.settings.filter) gpu.setFilter(wanted.filter) catch |err| log.err("the texture filter is left as it was: {s}", .{@errorName(err)});
         if (wanted.bloom != gpu.settings.bloom) gpu.setBloom(wanted.bloom) catch |err| log.err("the bloom is left as it was: {s}", .{@errorName(err)});
         if (wanted.pixel_lighting != gpu.settings.pixel_lighting or wanted.shadows != gpu.settings.shadows) {

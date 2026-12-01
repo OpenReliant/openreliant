@@ -58,7 +58,7 @@ const keys = [_]Key{
     .{ .name = samples_key, .takes = "1, 2, 4 or 8", .read = byOption(.@"--msaa") },
     .{ .name = filter_key, .takes = "original, trilinear or crisp", .read = byOption(.@"--filter") },
     .{ .name = bloom_key, .takes = on_off, .read = onOff("settings.bloom") },
-    .{ .name = light_shafts_key, .takes = on_off, .read = onOff("settings.light_shafts") },
+    .{ .name = volumetric_light_key, .takes = on_off, .read = onOff("settings.volumetric_light") },
     .{ .name = dither_key, .takes = on_off, .read = onOff("settings.dither") },
     .{ .name = pixel_lighting_key, .takes = on_off, .read = onOff("settings.pixel_lighting") },
     .{ .name = linear_light_key, .takes = on_off, .read = onOff("settings.linear_light") },
@@ -91,7 +91,7 @@ const samples_key = "Samples";
 const sixteen_bit_key = "SixteenBit";
 const filter_key = "Filter";
 const bloom_key = "Bloom";
-const light_shafts_key = "LightShafts";
+const volumetric_light_key = "VolumetricLight";
 const dither_key = "Dither";
 const pixel_lighting_key = "PixelLighting";
 const linear_light_key = "LinearLight";
@@ -121,7 +121,7 @@ const graphics_keys = [_]FieldKey{
     .{ .field = "shot_lights", .name = shot_lights_key },
     .{ .field = "real_lights", .name = real_lights_key },
     .{ .field = "bloom", .name = bloom_key },
-    .{ .field = "light_shafts", .name = light_shafts_key },
+    .{ .field = "volumetric_light", .name = volumetric_light_key },
     .{ .field = "dither", .name = dither_key },
     .{ .field = "filter", .name = filter_key },
     .{ .field = "samples", .name = samples_key },
@@ -311,7 +311,7 @@ pub const Own = struct {
         wanted.shadows = sameTag(platform.gpu.Settings.Shadows, chosen.shadows);
         wanted.cockpit_shadows = chosen.cockpit_shadows;
         wanted.bloom = chosen.bloom;
-        wanted.light_shafts = chosen.light_shafts;
+        wanted.volumetric_light = chosen.volumetric_light;
         wanted.dither = chosen.dither;
         wanted.filter = sameTag(platform.gpu.Settings.Filter, chosen.filter);
         wanted.samples = chosen.samples;
@@ -527,7 +527,7 @@ pub fn graphicsOf(options: Options, details: Details) screen.Own.Graphics {
         .shot_lights = options.shot_lights,
         .real_lights = options.real_lights,
         .bloom = gpu.bloom,
-        .light_shafts = gpu.light_shafts,
+        .volumetric_light = gpu.volumetric_light,
         .dither = gpu.dither,
         .filter = sameTag(screen.Own.Graphics.Filter, gpu.filter),
         .samples = gpu.samples,
@@ -594,8 +594,8 @@ test read {
     // A value of the wrong kind is left out too, and the names are read as the game reads its own,
     // without regard to case.
     try std.testing.expect(optionsOf("[OpenReliant]\nBloom=yes\n").settings.bloom);
-    try std.testing.expect(optionsOf("").settings.light_shafts);
-    try std.testing.expect(!optionsOf("[OpenReliant]\nLightShafts=0\n").settings.light_shafts);
+    try std.testing.expect(optionsOf("").settings.volumetric_light);
+    try std.testing.expect(!optionsOf("[OpenReliant]\nVolumetricLight=0\n").settings.volumetric_light);
     try std.testing.expect(!optionsOf("[openreliant]\nbloom=0\n").settings.bloom);
 }
 

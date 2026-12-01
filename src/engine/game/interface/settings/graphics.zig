@@ -51,7 +51,7 @@ pub const Row = enum {
     shot_lights,
     real_lights,
     bloom,
-    light_shafts,
+    volumetric_light,
     dither,
     filter,
     anti_aliasing,
@@ -76,7 +76,7 @@ pub const Row = enum {
             .shot_lights => .{ .words = "SHOT LIGHTS" },
             .real_lights => .{ .words = "REAL LIGHTS" },
             .bloom => .{ .words = "BLOOM" },
-            .light_shafts => .{ .words = "LIGHT SHAFTS" },
+            .volumetric_light => .{ .words = "VOLUMETRIC LIGHT" },
             .dither => .{ .words = "DITHER" },
             .filter => .{ .words = "TEXTURE FILTER" },
             .anti_aliasing => .{ .words = "ANTI-ALIASING" },
@@ -90,14 +90,14 @@ pub const Row = enum {
 
     /// Whether it can be changed, else it is dimmed: the shadows and the material maps are drawn
     /// only where each pixel is lit, the cockpit's shadows only with the shadows, the light shafts
-    /// only with the bloom, whose passes they are part of, and 16-bit colour keeps the original's
+    /// only with the bloom, whose passes it is part of, and 16-bit colour keeps the original's
     /// light (`platform.gpu.Settings`).
     fn usable(row: Row, chosen: Chosen) bool {
         return switch (row) {
             .shadows, .materials => chosen.pixel_lighting,
             .cockpit_shadows => chosen.pixel_lighting and chosen.shadows != .off,
             .linear_light => !chosen.sixteen_bit,
-            .light_shafts => chosen.bloom,
+            .volumetric_light => chosen.bloom,
             .texture_detail, .graphic_detail, .light_maps, .pixel_lighting, .shot_lights, .real_lights, .bloom, .dither, .filter, .anti_aliasing, .color_depth, .smooth_motion, .outline_fonts, .ui_scale, .mod_effects => true,
         };
     }
@@ -126,7 +126,7 @@ pub const Check = enum {
     cockpit_shadows,
     real_lights,
     bloom,
-    light_shafts,
+    volumetric_light,
     dither,
     smooth_motion,
     outline_fonts,
@@ -532,11 +532,11 @@ test "the presets set every option, and the rows change them" {
     _ = tab.choose(bloom, context);
     try std.testing.expect(recorder.graphics.chosen.bloom);
     try std.testing.expectEqual(null, tab.graphics.chosen.preset());
-    // LIGHT SHAFTS can be changed only with the bloom, whose passes they are part of.
-    try std.testing.expect(Row.light_shafts.usable(recorder.graphics.chosen));
+    // VOLUMETRIC LIGHT can be changed only with the bloom, whose passes it is part of.
+    try std.testing.expect(Row.volumetric_light.usable(recorder.graphics.chosen));
     var unbloomed = recorder.graphics.chosen;
     unbloomed.bloom = false;
-    try std.testing.expect(!Row.light_shafts.usable(unbloomed));
+    try std.testing.expect(!Row.volumetric_light.usable(unbloomed));
     // From CUSTOM, GRAPHICS' arrow back sets MODERN.
     _ = tab.choose(.{ .preset = .back }, context);
     try std.testing.expectEqual(Chosen{}, recorder.graphics.chosen);

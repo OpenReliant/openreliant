@@ -259,9 +259,10 @@ share. So the pass needs the bloom, and it costs no target of its own.
 - What lies outside the scene's part of the frame, such as a cutscene's bars, is left as it is.
 - The cockpit casts no shafts, since the depth read back leaves it out.
 
-`--no-light-shafts`, `--no-bloom` and `--original` leave it out, and so does LIGHT SHAFTS on the
-VIDEO tab. A mod's `bloom.glsl` leaves it out too ([Replacements](#replacements)): a replacement
-written before the pass has none. Not yet: dust in the debris of a capital ship or behind an engine
+VOLUMETRIC LIGHT on the VIDEO tab turns the shafts, the glare and the dust on and off together.
+`--no-volumetric-light`, `--no-bloom` and `--original` leave them out. A mod's `bloom.glsl` leaves
+them out too ([Replacements](#replacements)): a replacement written before the pass has none. Not
+yet: dust in the debris of a capital ship or behind an engine
 ([#1655](https://github.com/OpenReliant/openreliant/issues/1655)).
 
 ## Post effects

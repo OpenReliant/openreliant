@@ -189,7 +189,7 @@ pub const Own = struct {
             bloom: bool = true,
             /// Whether the sun's light is drawn in the space between the ships: its shafts, its
             /// glare and the glow of dust.
-            light_shafts: bool = true,
+            volumetric_light: bool = true,
             dither: bool = true,
             filter: Filter = .crisp,
             /// Samples a pixel, for smooth edges: 1, 2, 4 or 8.
@@ -264,7 +264,7 @@ pub const Own = struct {
                         .shot_lights = .latest_two,
                         .real_lights = false,
                         .bloom = false,
-                        .light_shafts = false,
+                        .volumetric_light = false,
                         .dither = false,
                         .filter = .original,
                         .samples = 1,
