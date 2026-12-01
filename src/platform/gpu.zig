@@ -733,7 +733,7 @@ pub const Gpu = struct {
     const bloom_threshold: f32 = 0.35;
     /// The sun's light (`sunDrawn`): how much of the sky's light a shaft takes away at most, and
     /// how much of the sun's glare is added.
-    const shaft_strength: f32 = 0.3;
+    const shaft_strength: f32 = 0.18;
     const glare_strength: f32 = 0.8;
 
     /// Whether this frame draws the sun's light: its shafts and glare where the sun stands ahead,

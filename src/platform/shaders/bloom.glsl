@@ -137,7 +137,8 @@ void main() {
             float shade = 0.0;
             for (int taken = 0; taken < steps; taken++) {
                 float covered = texture(frame_image, at).r > 0.0 ? 1.0 : 0.0;
-                shade = max(shade, covered * (1.0 - float(taken) / float(steps)));
+                float near = 1.0 - float(taken) / float(steps);
+                shade = max(shade, covered * near * near);
                 at += stride;
             }
             shade *= 1.0 - smoothstep(glow_reach * 0.25, glow_reach, away);

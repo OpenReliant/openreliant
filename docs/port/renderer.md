@@ -239,8 +239,9 @@ frame's size:
 - **Shafts.** A pixel of the sky is shaded where something stands between it and the sun on the
   frame: 48 steps toward the sun over at most 0.4 of the frame's height, the shade the less the
   further off the hull is, and only within 0.6 of the frame's height from the sun, where its
-  glow is. A shaft takes away at most 30% of the light. Hulls are not shaded: the shadows do
-  that ([Shadows](#shadows)).
+  glow is. A shaft takes away at most 18% of the light, and fades with the square of the way to
+  the hull, so its end is soft. Hulls are not shaded: the shadows do that
+  ([Shadows](#shadows)).
 - **Glare.** The bright parts within 0.16 of the frame's height from the sun are gathered along
   the way to it and added, so the glow reaches a little over what stands in front of it, as an
   eye or a lens veils what is beside a bright light. It takes 16 steps, all within that part
