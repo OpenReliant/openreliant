@@ -243,7 +243,8 @@ frame's size:
   that ([Shadows](#shadows)).
 - **Glare.** The bright parts within 0.16 of the frame's height from the sun are gathered along
   the way to it and added, so the glow reaches a little over what stands in front of it, as an
-  eye or a lens veils what is beside a bright light.
+  eye or a lens veils what is beside a bright light. It takes 16 steps, all within that part
+  of the way, and reaches 0.8 of the frame's height from the sun.
 - **Dust**, where the scene has any: light is lost with distance through a cloud 60,000 deep,
   and the dust scatters the sun's light toward the eye by Henyey and Greenstein's phase function
   with g = 0.75, far more looking toward the sun than away from it. The sky keeps its light.

@@ -115,7 +115,12 @@ void main() {
         const float glow_reach = 0.6;
         const float shaft_reach = 0.4;
         const float glare_source = 0.16;
+        // How far from the sun the glare reaches, and how much a step at the sun itself counts
+        // beside one at the pixel.
+        const float glare_reach = 0.8;
+        const float glare_fade = 0.38;
         const int steps = 48;
+        const int glare_steps = 16;
         vec2 sun = frame.settings.yz;
         vec2 shape = vec2(frame.finish.x, 1.0);
         float depth = texture(frame_image, uv).r;
@@ -125,7 +130,7 @@ void main() {
         float lit = 1.0;
         vec3 added = vec3(0.0);
 
-        if (depth <= 0.0 && frame.settings.w > 0.0) {
+        if (depth <= 0.0 && frame.settings.w > 0.0 && away < glow_reach) {
             float along = min(away, shaft_reach);
             vec2 stride = away > 0.0 ? (sun - uv) / away * along / float(steps) : vec2(0.0);
             vec2 at = uv + stride * jitter;
@@ -139,18 +144,20 @@ void main() {
             lit -= clamp(shade * frame.settings.w, 0.0, 1.0);
         }
 
-        if (frame.finish.w > 0.0) {
-            vec2 stride = (sun - uv) / float(steps);
-            vec2 at = uv + stride * jitter;
-            float kept = 1.0;
+        if (frame.finish.w > 0.0 && away < glare_reach) {
+            // Only the end of the way to the sun, within `glare_source` of it, gives any light,
+            // so the steps are all taken there. A step counts the less the further along the
+            // way it is, down to `glare_fade` at the sun.
+            float begin = away > glare_source ? 1.0 - glare_source / away : 0.0;
+            float part = (1.0 - begin) / float(glare_steps);
             vec3 glare = vec3(0.0);
-            for (int taken = 0; taken < steps; taken++) {
-                float from_sun = length((at - sun) * shape);
-                glare += texture(source, at).rgb * (1.0 - smoothstep(glare_source * 0.5, glare_source, from_sun)) * kept;
-                kept *= 0.98;
-                at += stride;
+            for (int taken = 0; taken < glare_steps; taken++) {
+                float along = begin + (float(taken) + jitter) * part;
+                vec2 at = mix(uv, sun, along);
+                float from_sun = away * (1.0 - along);
+                glare += texture(source, at).rgb * (1.0 - smoothstep(glare_source * 0.5, glare_source, from_sun)) * pow(glare_fade, along);
             }
-            added += glare * frame.finish.w / float(steps) * (1.0 - smoothstep(0.0, 0.8, away));
+            added += glare * part * frame.finish.w * (1.0 - smoothstep(0.0, glare_reach, away));
         }
 
         if (frame.finish.y > 0.0) {
