@@ -1,5 +1,38 @@
 # Changelog
 
+## [1.1.0-rc.6](https://github.com/OpenReliant/openreliant/compare/v1.1.0-rc.5...v1.1.0-rc.6) (2026-12-01)
+
+
+### Features
+
+* a joined pilot feels and hears what happens to their ship ([#1639](https://github.com/OpenReliant/openreliant/issues/1639)) ([3bbac24](https://github.com/OpenReliant/openreliant/commit/3bbac2459ffa79044e7d12001d4d1cb7aa4cdebb)), closes [#1619](https://github.com/OpenReliant/openreliant/issues/1619)
+* joined pilots see gate tunnels, warp tunnels, the worm ride and Ripper beams ([#1647](https://github.com/OpenReliant/openreliant/issues/1647)) ([ee133a2](https://github.com/OpenReliant/openreliant/commit/ee133a20cf2d84dda61cc487ef32dceea8ae7a1e)), closes [#1634](https://github.com/OpenReliant/openreliant/issues/1634)
+
+
+### Fixes
+
+* a cloaked fighter goes see-through and shimmers in network games ([#1613](https://github.com/OpenReliant/openreliant/issues/1613)) ([ede0e93](https://github.com/OpenReliant/openreliant/commit/ede0e931e27a0479a64605b790d0567b3380a461)), closes [#1608](https://github.com/OpenReliant/openreliant/issues/1608)
+* a co-op crew is no longer stuck on an empty mission or one idle pilot ([#1648](https://github.com/OpenReliant/openreliant/issues/1648)) ([74e737b](https://github.com/OpenReliant/openreliant/commit/74e737b1fbd56510752014812b83ebb5ee4e3999))
+* a dedicated server's lobby relays chat and takes every pilot's Ready ([#1606](https://github.com/OpenReliant/openreliant/issues/1606)) ([23bdf64](https://github.com/OpenReliant/openreliant/commit/23bdf64744b516846b83a84487b3569ece8bda78))
+* a joystick button that stays down no longer locks the key binding screen ([#1599](https://github.com/OpenReliant/openreliant/issues/1599)) ([e825705](https://github.com/OpenReliant/openreliant/commit/e82570516cea6a864e7756463eda10c486e1a837)), closes [#1598](https://github.com/OpenReliant/openreliant/issues/1598)
+* a missing arena objective no longer stops the host ([#1616](https://github.com/OpenReliant/openreliant/issues/1616)) ([e20c87a](https://github.com/OpenReliant/openreliant/commit/e20c87ae6c14fd96a1ed9a1c67a7f1f39b85a174)), closes [#1615](https://github.com/OpenReliant/openreliant/issues/1615)
+* a network flight sets up and draws what single player does ([#1633](https://github.com/OpenReliant/openreliant/issues/1633)) ([2f1e8aa](https://github.com/OpenReliant/openreliant/commit/2f1e8aa4ee0bada7038706d8edeec8d6e7899af6)), closes [#1622](https://github.com/OpenReliant/openreliant/issues/1622) [#1623](https://github.com/OpenReliant/openreliant/issues/1623)
+* a pilot's gun, missile and device keys act once on the host ([#1612](https://github.com/OpenReliant/openreliant/issues/1612)) ([298de0c](https://github.com/OpenReliant/openreliant/commit/298de0c03d4d9bbfdb5c4d8f3164e2f751f6d66f)), closes [#1610](https://github.com/OpenReliant/openreliant/issues/1610)
+* a view the pilot picks stays up in network games ([#1630](https://github.com/OpenReliant/openreliant/issues/1630)) ([4e1914f](https://github.com/OpenReliant/openreliant/commit/4e1914fd7d05ae81173a51556e476e9d8f14c3be)), closes [#1629](https://github.com/OpenReliant/openreliant/issues/1629)
+* co-op pilots have time to load the briefing ([#1617](https://github.com/OpenReliant/openreliant/issues/1617)) ([6c08c39](https://github.com/OpenReliant/openreliant/commit/6c08c39b03b441ee2a856095d72d574dfb43a9fb)), closes [#1607](https://github.com/OpenReliant/openreliant/issues/1607)
+* nothing harms an arena's beacons or the comms relay ([#1640](https://github.com/OpenReliant/openreliant/issues/1640)) ([eace86a](https://github.com/OpenReliant/openreliant/commit/eace86a7a4b6e1ed3cf8d943772e45044bbb771d)), closes [#1618](https://github.com/OpenReliant/openreliant/issues/1618)
+* Nuclear Threat has its power-ups, and the repair power-up works as the original's ([#1641](https://github.com/OpenReliant/openreliant/issues/1641)) ([4f73911](https://github.com/OpenReliant/openreliant/commit/4f739115fa64553983accfd4b6acc00474e0ce01))
+* other pilots' ships no longer stutter and jump for a pilot with a high ping ([#1644](https://github.com/OpenReliant/openreliant/issues/1644)) ([ad61104](https://github.com/OpenReliant/openreliant/commit/ad61104344d7371ec7414a9f34de9144ea010e19)), closes [#1643](https://github.com/OpenReliant/openreliant/issues/1643)
+* pilots fly through beacons and the comms relay without destroying them ([#1603](https://github.com/OpenReliant/openreliant/issues/1603)) ([68db3da](https://github.com/OpenReliant/openreliant/commit/68db3da464cebcce512895119b6d19ea25058af1))
+* restore the once-only key presses and device state, and rumble in network games ([#1620](https://github.com/OpenReliant/openreliant/issues/1620)) ([dfad510](https://github.com/OpenReliant/openreliant/commit/dfad5109dcab818c993d8d484ebb755b004ef834))
+* the lobby's lower scroll arrow stays visible while the upper one is lit ([#1642](https://github.com/OpenReliant/openreliant/issues/1642)) ([fd6905c](https://github.com/OpenReliant/openreliant/commit/fd6905ccc664d49c8b2b0d1d6a862e9df7fbf1d6))
+* the Shadow's kill message names both pilots ([#1611](https://github.com/OpenReliant/openreliant/issues/1611)) ([19b3648](https://github.com/OpenReliant/openreliant/commit/19b3648c813363118da8a4b11c41f0f2953ae5c3)), closes [#1609](https://github.com/OpenReliant/openreliant/issues/1609)
+
+
+### Documentation
+
+* the README shows the Recompendium, GamerBrowser and Trendshift badges ([#1645](https://github.com/OpenReliant/openreliant/issues/1645)) ([a3d273e](https://github.com/OpenReliant/openreliant/commit/a3d273ed3c2df2413528489d1e81c6556a5e6b5e))
+
 ## [1.1.0-rc.5](https://github.com/OpenReliant/openreliant/compare/v1.1.0-rc.4...v1.1.0-rc.5) (2026-11-30)
 
 
