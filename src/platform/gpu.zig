@@ -96,6 +96,7 @@ pub const Settings = struct {
         .samples = 1,
         .filter = .original,
         .bloom = false,
+        .light_shafts = false,
         .dither = false,
         .pixel_lighting = false,
         .linear_light = false,
@@ -920,6 +921,7 @@ pub const Gpu = struct {
         gpu.settings.dither = wanted.dither;
         gpu.settings.cockpit_shadows = wanted.cockpit_shadows;
         gpu.settings.materials = wanted.materials;
+        gpu.settings.light_shafts = wanted.light_shafts;
         if (wanted.filter != gpu.settings.filter) gpu.setFilter(wanted.filter) catch |err| log.err("the texture filter is left as it was: {s}", .{@errorName(err)});
         if (wanted.bloom != gpu.settings.bloom) gpu.setBloom(wanted.bloom) catch |err| log.err("the bloom is left as it was: {s}", .{@errorName(err)});
         if (wanted.pixel_lighting != gpu.settings.pixel_lighting or wanted.shadows != gpu.settings.shadows) {

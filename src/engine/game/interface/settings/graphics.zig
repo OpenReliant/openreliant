@@ -51,6 +51,7 @@ pub const Row = enum {
     shot_lights,
     real_lights,
     bloom,
+    light_shafts,
     dither,
     filter,
     anti_aliasing,
@@ -75,6 +76,7 @@ pub const Row = enum {
             .shot_lights => .{ .words = "SHOT LIGHTS" },
             .real_lights => .{ .words = "REAL LIGHTS" },
             .bloom => .{ .words = "BLOOM" },
+            .light_shafts => .{ .words = "LIGHT SHAFTS" },
             .dither => .{ .words = "DITHER" },
             .filter => .{ .words = "TEXTURE FILTER" },
             .anti_aliasing => .{ .words = "ANTI-ALIASING" },
@@ -87,13 +89,15 @@ pub const Row = enum {
     }
 
     /// Whether it can be changed, else it is dimmed: the shadows and the material maps are drawn
-    /// only where each pixel is lit, the cockpit's shadows only with the shadows, and 16-bit colour
-    /// keeps the original's light (`platform.gpu.Settings`).
+    /// only where each pixel is lit, the cockpit's shadows only with the shadows, the light shafts
+    /// only with the bloom, whose passes they are part of, and 16-bit colour keeps the original's
+    /// light (`platform.gpu.Settings`).
     fn usable(row: Row, chosen: Chosen) bool {
         return switch (row) {
             .shadows, .materials => chosen.pixel_lighting,
             .cockpit_shadows => chosen.pixel_lighting and chosen.shadows != .off,
             .linear_light => !chosen.sixteen_bit,
+            .light_shafts => chosen.bloom,
             .texture_detail, .graphic_detail, .light_maps, .pixel_lighting, .shot_lights, .real_lights, .bloom, .dither, .filter, .anti_aliasing, .color_depth, .smooth_motion, .outline_fonts, .ui_scale, .mod_effects => true,
         };
     }
@@ -122,6 +126,7 @@ pub const Check = enum {
     cockpit_shadows,
     real_lights,
     bloom,
+    light_shafts,
     dither,
     smooth_motion,
     outline_fonts,
