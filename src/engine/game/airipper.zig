@@ -65,6 +65,9 @@ pub const Rippers = struct {
     next_grip: Place = 0,
     /// OpenReliant's: how many sets of beams it has made, which numbers the next (`Grip.serial`).
     made: u32 = 0,
+    /// OpenReliant's: on a machine that only draws the game, the number the other machine gave
+    /// the set of beams each place shows (`show`).
+    mirrored: [capacity]?u32 = @splat(null),
 
     /// `airipper_init` (`0x0040FC90`), as a mission loads: nothing carried, no beams, and `laser2`
     /// (`tractor.Look.init`) from `textures`, where there are textures to draw with.
@@ -93,6 +96,11 @@ pub const Rippers = struct {
     fn take(rippers: *Rippers, world: gameobj.World, ripper: u16) ?Taken {
         const index = rippers.next_grip;
         rippers.next_grip = if (index == capacity - 1) 0 else index + 1;
+        return rippers.takeAt(world, ripper, index);
+    }
+
+    /// `take` for the set of beams at `index`.
+    fn takeAt(rippers: *Rippers, world: gameobj.World, ripper: u16, index: Place) ?Taken {
         rippers.free(index);
         const made = rippers.gpa.create(Grip) catch return null;
         made.* = .{ .serial = rippers.made };
@@ -126,6 +134,50 @@ pub const Rippers = struct {
         const held = rippers.grips[index] orelse return;
         rippers.gpa.destroy(held);
         rippers.grips[index] = null;
+    }
+
+    /// OpenReliant's: the sets of beams the last game frame showed, into `room`, for a machine
+    /// that only draws the game (`show`): each one's place and number, its Ripper, the pod it
+    /// reaches for and how solid it is.
+    pub fn capture(rippers: *const Rippers, room: []Shown) []Shown {
+        var count: usize = 0;
+        for (rippers.grips, 0..) |held, place| {
+            const grip = held orelse continue;
+            if (!grip.shown) continue;
+            if (count == room.len) break;
+            const ripper = for (grip.beams) |beam| {
+                if (beam) |from| break from.ship;
+            } else continue;
+            const pod: ?u16 = for (grip.targets) |target| {
+                if (target) |aimed| break aimed.ship;
+            } else null;
+            room[count] = .{ .place = @intCast(place), .serial = grip.serial, .ripper = ripper, .pod = pod, .solid = grip.solid };
+            count += 1;
+        }
+        return room[0..count];
+    }
+
+    /// OpenReliant's: shows the sets of beams another machine's game frame showed (`capture`), on
+    /// a machine that only draws the game. A set is made the first time it is shown, and again
+    /// once its Ripper's or its pod's model is there to take its points from, as both inits make
+    /// and aim them (`takeFor`). It runs once a frame, after `beginFrame`.
+    pub fn show(rippers: *Rippers, world: gameobj.World, taken: []const Shown) void {
+        const all = world.objects;
+        for (taken) |entry| {
+            if (entry.place >= capacity or entry.ripper >= all.count) continue;
+            if (entry.pod) |pod| if (pod >= all.count) continue;
+            const kept = &rippers.mirrored[entry.place];
+            var grip = rippers.grips[entry.place];
+            const aimed = if (grip) |held| held.targets[0] != null or entry.pod == null else false;
+            const armed = if (grip) |held| held.beams[0] != null else false;
+            if (grip == null or kept.* == null or kept.*.? != entry.serial or !aimed or !armed) {
+                const made = rippers.takeAt(world, entry.ripper, @intCast(entry.place)) orelse continue;
+                if (entry.pod) |pod| made.grip.aimAt(world, pod);
+                kept.* = entry.serial;
+                grip = made.grip;
+            }
+            grip.?.show(entry.solid);
+        }
     }
 
     /// OpenReliant's: the Rippers' tables as a drawn frame copies them (`main.Drawn.Effects`), each
@@ -189,6 +241,10 @@ pub const Rippers = struct {
         return null;
     }
 };
+
+/// A set of beams as a machine that only draws the game takes it from the one that runs it
+/// (`Rippers.capture`, `Rippers.show`).
+pub const Shown = struct { place: u8, serial: u32, ripper: u16, pod: ?u16, solid: f32 };
 
 /// A Ripper and what it carries (`rippercargo`, 8 bytes: `ripper_idx` and the object's).
 pub const Carried = struct { ripper: u16, object: u16 };
@@ -1708,4 +1764,40 @@ test fitTurn {
 
 test {
     std.testing.refAllDecls(@This());
+}
+
+test "a machine that only draws the game shows the beams the one that runs it showed" {
+    var host: TestRipper = undefined;
+    try host.init();
+    defer host.deinit();
+    var viewer: TestRipper = undefined;
+    try viewer.init();
+    defer viewer.deinit();
+    try std.testing.expect(try aigeneric.push(host.orders(), host.ripper, .ripper_grabs_target_object, .at(host.pod, null)));
+    var room: [4]Shown = undefined;
+    var shown = false;
+    for (0..400) |_| {
+        host.rippers.beginFrame();
+        host.run(1);
+        const taken = host.rippers.capture(&room);
+        viewer.rippers.beginFrame();
+        viewer.rippers.show(viewer.orders().world, taken);
+        const there = host.rippers.gripAt(host.game.slot(host.ripper).state.ripper_grab.grip) orelse continue;
+        if (!there.shown) continue;
+        shown = true;
+        // The viewer's set stands at the same place, from the same pincers to the same points of
+        // the pod, as solid.
+        try std.testing.expectEqual(1, taken.len);
+        const here = viewer.rippers.grips[taken[0].place].?;
+        try std.testing.expect(here.shown);
+        try std.testing.expectEqual(there.solid, here.solid);
+        for (there.beams, here.beams) |theirs, mine| try std.testing.expectEqual(theirs.?.point, mine.?.point);
+        for (there.targets, here.targets) |theirs, mine| try std.testing.expectEqual(theirs.?.point, mine.?.point);
+        try std.testing.expectEqual(viewer.pod, here.targets[0].?.ship);
+    }
+    try std.testing.expect(shown);
+    // A frame the host shows none in, the viewer shows none either.
+    viewer.rippers.beginFrame();
+    viewer.rippers.show(viewer.orders().world, &.{});
+    for (viewer.rippers.grips) |held| if (held) |grip| try std.testing.expect(!grip.shown);
 }

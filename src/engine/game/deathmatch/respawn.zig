@@ -116,10 +116,8 @@ pub const View = struct {
 
     /// A client's effects as of a drawn frame, `past_tick` of a tick past `mission_ticks`, by the
     /// ends the snapshots gave, so the sweep and the camera move with the frames and not the
-    /// snapshots.
+    /// snapshots. The caller begins and ends the portals around it (`xtrabits.Portals.begin`).
     pub fn frame(view: *View, all: *create.Objects, portals: *xtrabits.Portals, mission_ticks: i32, past_tick: f32) void {
-        portals.begin();
-        defer portals.end();
         for (0..view.left.len) |index| {
             const slot = &all.slots[index];
             const ahead = @as(f32, @floatFromInt(view.until[index] -% mission_ticks)) - past_tick;

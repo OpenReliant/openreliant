@@ -74,6 +74,29 @@ the radar and the flash, the sparks and particles, the rays, gates and capital s
 explosions, countermeasures and shockwaves. `missionFrame` runs each between the game's steps, in
 the original's order; a client, whose host does the game's steps, runs them one after another.
 
+The gates' and the warps' orders and the Rippers' run on the host alone, so the host sends what
+they show with each view of a mission (`GatesPage`), and a client shows it through the same code:
+
+- A fixed gate's tunnel (`wgate.Gates.capture`, `wgate.Gates.show`): that it stands, the size Open
+  and Close gave it, the wipe a collapse gave its colours, its two flashes, and the ships its
+  portal cuts. A client makes no tunnel of its own for a gate, so a gate closed on the host is
+  closed for every pilot.
+- A warping ship's tunnel (`wgate.warp.shownOf`, `wgate.warp.mirror`): the order the ship runs,
+  its step and how far through it, and where the tunnel stands. The client shapes its own tunnel
+  from those with what the orders themselves call at each step, so the beams, the particles they
+  stream and the fighter's stretch come with it.
+- The worm ride (`wgate.Gates.riders`, `wgate.Gates.showRide`): which pilots' ships are between
+  two gates. A pilot's own machine shows the worm, the flashes and the rumbles for its own ship.
+- The Rippers' beams (`airipper.Rippers.capture`, `airipper.Rippers.show`): each set's Ripper, the
+  pod it reaches for and how solid it is.
+
+**Fix:** the host had no Rippers' tables, so in a co-op mission a Ripper's orders gave up before
+it carried anything.
+
+Not ported: the views a pilot's own warp switches to, and the rules Jump In and Jump Out keep for
+the player's ship alone, which the host applies to none of the joined pilots
+([#1646](https://github.com/OpenReliant/openreliant/issues/1646)).
+
 A network flight's view goes through `main.viewFrame` too, which runs the camera and turns the
 controller's motors. The view follows the pilot's ship or the pilot a spectator watches
 (`Drawing.watching`), and while the flight has the camera, for a director's shot, a respawn or the

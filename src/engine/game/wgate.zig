@@ -133,6 +133,9 @@ pub const Gates = struct {
     spread: i32 = -2,
     /// The tick the ride's rumbles were last drawn for, in the steady style (`Rumbles`).
     rumbled_at: i32 = 0,
+    /// OpenReliant's: the tick a machine that only draws the game last showed the ride at
+    /// (`showRide`).
+    ride_shown_at: i32 = 0,
 
     /// `wgates_init` (`0x0041E280`): loads tunnel, flash and projector-beam textures and
     /// selects the grid by detail. Warp particle templates are static values in `warp_orders`.
@@ -365,6 +368,165 @@ pub const Gates = struct {
         }
     }
 
+    /// The player's ship's worm, made anew as its Jump Out starts (`jumpOutInit`).
+    fn makeWorm(gates: *Gates) void {
+        if (gates.worm) |tube| Retired.destroy(gates.retired, gates.gpa, tube);
+        gates.worm = Worm.create(gates.gpa, gates.warp) catch |err| made: {
+            log.warn("the worm is left out: {s}", .{@errorName(err)});
+            break :made null;
+        };
+    }
+
+    /// The ride through the worm begins for the player's ship in `slot`, which Jump Out has just
+    /// put where it waits: the worm stands at the ship, and the screen flashes.
+    fn rideBegins(gates: *Gates, world: gameobj.World, slot: *const create.Slot) void {
+        gates.riding = true;
+        gates.rumbled_at = world.clock.frame_start;
+        if (gates.worm) |tube| {
+            tube.object.position = slot.object.position();
+            tube.object.orientation = slot.object.root.orientation;
+        }
+        if (world.flash) |flash| flash.start();
+    }
+
+    /// A frame of the ride, `elapsed` on: the worm shows, wobbles and scrolls, and now and then
+    /// the ride rumbles (`rumbles`): the view shakes, the screen flashes and the ship is heard.
+    fn rideGoes(gates: *Gates, world: gameobj.World, slot: *const create.Slot, elapsed: f32) void {
+        if (gates.worm) |tube| {
+            gates.worm_shown = true;
+            tube.wobble(world.clock.frame_start);
+            tube.scroll(elapsed);
+        }
+        if (gates.rumbles(world.random, world.clock.frame_start)) {
+            world.shake.* = ride_shake;
+            if (world.flash) |flash| flash.start();
+            if (world.sounds) |asked| asked.add(.{ .buffered = .{ .index = ride_sound, .at = slot.drawn.position, .volume = slot.object.radius * ride_loudness } });
+        }
+    }
+
+    /// The ride ends: the screen flashes and the view shakes.
+    fn rideEnds(gates: *Gates, world: gameobj.World) void {
+        if (world.flash) |flash| flash.start();
+        world.shake.* = ride_shake;
+        gates.riding = false;
+    }
+
+    /// OpenReliant's: the ride through the worm for the ship in slot `index`, on a machine that
+    /// only draws the game, while the machine that runs it says the ship is `riding`: it begins,
+    /// goes on by the ticks since the frame before, and ends, as Jump Out shows it for the
+    /// player's ship. It runs once a frame, after `beginFrame`.
+    pub fn showRide(gates: *Gates, world: gameobj.World, index: u16, riding: bool) void {
+        const slot = &world.objects.slots[index];
+        const now = world.clock.frame_start;
+        if (riding and slot.object.created) {
+            if (!gates.riding) {
+                gates.makeWorm();
+                gates.rideBegins(world, slot);
+                gates.ride_shown_at = now;
+            }
+            const ticks: u32 = @bitCast(now -% gates.ride_shown_at);
+            gates.ride_shown_at = now;
+            gates.rideGoes(world, slot, @as(f32, @floatFromInt(ticks)) * gameobj.progress_per_tick);
+        } else if (gates.riding) gates.rideEnds(world);
+    }
+
+    /// OpenReliant's: the pilots whose ships ride the worm, a bit for each of the first eight
+    /// slots, for the machines that draw their games (`showRide`).
+    pub fn riders(all: *const create.Objects) u8 {
+        var mask: u8 = 0;
+        for (all.slots[0..@min(all.players, 8)], 0..) |*slot, index| {
+            if (!slot.object.created or slot.running(.fixed_gate_jump_out) == null) continue;
+            if (slot.state.gate.step.out == .riding) mask |= @as(u8, 1) << @intCast(index);
+        }
+        return mask;
+    }
+
+    /// OpenReliant's: what each tunnel shows, a fixed gate's or a warping ship's, into `room`, for a machine that only
+    /// draws the game (`show`). A ship counts as cut by a tunnel's portal where its first part is.
+    pub fn capture(gates: *const Gates, all: *const create.Objects, room: []Shown) []Shown {
+        var count: usize = 0;
+        for (gates.records) |held| {
+            const record: *const Record = held orelse continue;
+            if (count == room.len) break;
+            const entry = &room[count];
+            if (record.kind == .warp) {
+                const warp = warp_orders.shownOf(record, &all.slots[record.slot]) orelse continue;
+                entry.* = .{ .slot = record.slot, .kind = .warp, .made_at = record.made_at, .at = record.at, .warp = warp };
+                count += 1;
+                continue;
+            }
+            count += 1;
+            entry.* = .{
+                .slot = record.slot,
+                .kind = record.kind,
+                .made_at = record.made_at,
+                .at = record.at,
+                .scale = record.tunnel.object.scale,
+                .wiped = record.tunnel.wiped,
+                .flashes = if (record.squares_shown) .{ record.squares[0].look, record.squares[1].look } else null,
+            };
+            var cut: usize = 0;
+            for (all.slots[0..all.count], 0..) |*slot, index| {
+                const model = if (slot.model) |*live| live else continue;
+                if (!slot.object.created or model.parts.len == 0 or model.parts[0].object.portal != &record.portal) continue;
+                if (cut == entry.cut.len) break;
+                entry.cut[cut] = @intCast(index);
+                cut += 1;
+            }
+        }
+        return room[0..count];
+    }
+
+    /// OpenReliant's: makes the fixed gates' tunnels show what another machine's do (`capture`), on
+    /// a machine that only draws the game it runs. A tunnel the other machine let go of is let go
+    /// of, and one it made is made; each takes its size, its colours' wipe and its flashes, and
+    /// its portal cuts the ships that are coming through it and lets go of the ones that came.
+    /// It runs once a frame, after `beginFrame` and before the portals stand (`standPortals`).
+    pub fn show(gates: *Gates, world: gameobj.World, taken: []const Shown) Allocator.Error!void {
+        const all = world.objects;
+        for (gates.records, 0..) |held, index| {
+            const record = held orelse continue;
+            for (taken) |entry| {
+                if (entry.slot == record.slot and entry.kind == record.kind) break;
+            } else {
+                record.cutShips(all, &@splat(null));
+                if (record.kind == .warp and all.slots[record.slot].object.created) {
+                    if (all.slots[record.slot].model) |*model| xtrabits.clipTree(model, null);
+                }
+                gates.free(index);
+            }
+        }
+        for (taken) |entry| {
+            // A warp's ship may be hidden, and so out of the world here; a fixed gate stands at
+            // an object.
+            if (entry.slot >= all.slots.len) continue;
+            if (entry.warp == null and (entry.slot >= all.count or !all.slots[entry.slot].object.created)) continue;
+            const record = for (gates.records) |held| {
+                const record = held orelse continue;
+                if (record.slot == entry.slot and record.kind == entry.kind) break record;
+            } else try gates.make(world, entry.slot, entry.kind, entry.at) orelse continue;
+            if (entry.warp) |warp| {
+                const now = world.clock.frame_start;
+                const ticks: u32 = if (record.mirrored == null) 0 else @bitCast(now -% record.mirrored_at);
+                record.mirrored_at = now;
+                warp_orders.mirror(world, record, warp, @as(f32, @floatFromInt(ticks)) * gameobj.progress_per_tick);
+                continue;
+            }
+            record.made_at = entry.made_at;
+            record.at = entry.at;
+            record.tunnel.object.scale = entry.scale;
+            if (entry.wiped) |wiped| record.tunnel.showWiped(wiped);
+            if (entry.flashes) |flashes| {
+                for (&record.squares, flashes) |*square, look| {
+                    square.depth = record.tunnel.throat()[2];
+                    square.set(look.half, look.shade);
+                }
+                record.squares_shown = true;
+            }
+            record.cutShips(all, &entry.cut);
+        }
+    }
+
     /// `order_start_warp_projection_from_boridin_init`'s projection (`0x004230A0`), made anew at
     /// tick `now` (`projection.Projection.build`).
     ///
@@ -482,6 +644,13 @@ pub const Record = struct {
     warp_shown: bool = false,
     /// Radius from the shared ship-type warp size table (`+0x18`).
     warp_size: f32 = warp_default_size,
+    /// OpenReliant's: the ships a machine that only draws the game last cut by its portal
+    /// (`Gates.show`), so it lets go of the ones that came through.
+    cut: [Shown.most_cut]?u16 = @splat(null),
+    /// OpenReliant's: the order and step a warp tunnel goes by on a machine that only draws the
+    /// game (`warp_orders.mirror`), and the tick it last did; null where the ship runs its orders.
+    mirrored: ?warp_orders.Mirrored = null,
+    mirrored_at: i32 = 0,
 
     /// Frees the record, its tunnel, its flashes and its warp effect.
     pub fn destroy(record: *Record, gpa: Allocator) void {
@@ -499,6 +668,23 @@ pub const Record = struct {
         return turned.within(all.slots[record.slot].drawn);
     }
 
+    /// OpenReliant's: its portal cuts the ships in `ships`, and no longer the ones it cut before
+    /// that are not among them (`Gates.show`). The portal is set up as Jump In's start sets it.
+    fn cutShips(record: *Record, all: *create.Objects, ships: *const [Shown.most_cut]?u16) void {
+        for (record.cut) |was| {
+            const index = was orelse continue;
+            if (std.mem.indexOfScalar(?u16, ships, index) != null) continue;
+            if (index < all.count) if (all.slots[index].model) |*model| xtrabits.clipTree(model, null);
+        }
+        record.cut = ships.*;
+        for (ships) |now| {
+            const index = now orelse continue;
+            if (index >= all.count or !all.slots[index].object.created) continue;
+            record.portalSetUp();
+            if (all.slots[index].model) |*model| xtrabits.clipTree(model, &record.portal);
+        }
+    }
+
     /// `0x0041FDF0`: its portal faces along the tunnel's axis, at the throat's ring
     /// (`tunnel.Tunnel.throat`) as the tunnel stands now.
     pub fn portalSetUp(record: *Record) void {
@@ -513,6 +699,29 @@ pub const Record = struct {
         if (record.scrolled_at != 0) record.tunnel.scroll(recordTime(record.scrolled_at, frame_start));
         record.scrolled_at = frame_start;
     }
+};
+
+/// What a tunnel shows, as a machine that only draws the game takes it from the one
+/// that runs it (`Gates.capture`, `Gates.show`).
+pub const Shown = struct {
+    /// How many ships a tunnel's portal cuts at once: one comes through at a time, and the next
+    /// starts once it is half way.
+    pub const most_cut = 4;
+
+    slot: u16,
+    kind: Kind,
+    made_at: i32,
+    at: Vector,
+    /// The size Open and Close gave it.
+    scale: f32 = 1,
+    /// The wipe a collapse last gave its colours.
+    wiped: ?tunnel.Wiped = null,
+    /// Its two flashes, while a ship comes through.
+    flashes: ?[2]tunnel.Square.Look = null,
+    /// The ships its portal cuts.
+    cut: [most_cut]?u16 = @splat(null),
+    /// For a ship's warp tunnel, which the rest doesn't describe: what it shows.
+    warp: ?warp_orders.Shown = null,
 };
 
 /// How a tunnel stands in its object's frame: a half turn about the Y axis (`0x0041FE60`).
@@ -927,13 +1136,7 @@ pub fn jumpOutInit(ctx: aigeneric.Context, index: u16) void {
     if (slot.model) |*model| xtrabits.clipTree(model, &record.portal);
     state.to = .of(inTunnel(record, all, .{ 0, 0, if (index == all.player) exit_player else exit_other }));
     record.portalSetUp();
-    if (index == all.player) {
-        if (gates.worm) |tube| Retired.destroy(gates.retired, gates.gpa, tube);
-        gates.worm = Worm.create(gates.gpa, gates.warp) catch |err| made: {
-            log.warn("the worm is left out: {s}", .{@errorName(err)});
-            break :made null;
-        };
-    }
+    if (index == all.player) gates.makeWorm();
     state.progress = 0;
     state.updated = ctx.world.clock.frame_start;
     ai.setTargetable(object, slot.combat, false);
@@ -996,37 +1199,16 @@ pub fn jumpOut(ctx: aigeneric.Context, index: u16) void {
             state.next(.{ .out = .riding });
             objects.setPosition(&slot.object, &slot.drawn, .{ @as(f32, @floatFromInt(index)) * away_spacing, 0, away_depth });
             if (!player) return;
-            gates.riding = true;
-            gates.rumbled_at = ctx.world.clock.frame_start;
-            if (gates.worm) |tube| {
-                tube.object.position = slot.object.position();
-                tube.object.orientation = slot.object.root.orientation;
-            }
-            if (world.flash) |flash| flash.start();
+            gates.rideBegins(world, slot);
         },
         .riding => {
-            if (player) {
-                if (gates.worm) |tube| {
-                    gates.worm_shown = true;
-                    tube.wobble(ctx.world.clock.frame_start);
-                    tube.scroll(elapsed);
-                }
-                if (gates.rumbles(world.random, ctx.world.clock.frame_start)) {
-                    world.shake.* = ride_shake;
-                    if (world.flash) |flash| flash.start();
-                    if (world.sounds) |asked| asked.add(.{ .buffered = .{ .index = ride_sound, .at = slot.drawn.position, .volume = slot.object.radius * ride_loudness } });
-                }
-            }
+            if (player) gates.rideGoes(world, slot, elapsed);
             state.progress += elapsed * ride_rate;
             if (!(state.progress > 1)) return;
             state.next(.{ .out = .done });
         },
         .done => {
-            if (player) {
-                if (world.flash) |flash| flash.start();
-                world.shake.* = ride_shake;
-                gates.riding = false;
-            }
+            if (player) gates.rideEnds(world);
             gates.exiting = false;
             release(slot);
             const gate = slot.orders[0].target;
@@ -2015,4 +2197,89 @@ test "a Krasny a third of the way through is too late for a collapse to catch" {
     // A new mission sets the gates' flags back.
     gates.reset();
     try std.testing.expect(gates.krasny_in_time and !gates.krasny_caught);
+}
+
+test "a machine that only draws the game shows the tunnels the one that runs it has" {
+    const gpa = std.testing.allocator;
+    var host: testing.Run = undefined;
+    try host.init(gpa);
+    defer host.deinit(gpa);
+    var viewer: testing.Run = undefined;
+    try viewer.init(gpa);
+    defer viewer.deinit(gpa);
+    const gate = try host.mission.addOther(@splat(0));
+    try std.testing.expectEqual(gate, try viewer.mission.addOther(@splat(0)));
+
+    // The host's tunnel is half open, a collapse has faded part of it and a ship comes through.
+    const there = (try host.built.gates.make(host.mission.world(), gate, .advanced, .{ 0, 0, 40 })).?;
+    there.tunnel.object.scale = 0.5;
+    there.tunnel.fadeOut(0.25);
+    there.squares[0].set(300, 0.75);
+    there.squares[1].set(2, 0.25);
+    there.squares_shown = true;
+    var room: [4]Shown = undefined;
+    var taken = host.built.gates.capture(host.mission.objects, &room);
+    try std.testing.expectEqual(1, taken.len);
+    taken[0].cut[0] = gate;
+
+    const gates = &viewer.built.gates;
+    gates.beginFrame();
+    try gates.show(viewer.mission.world(), taken);
+    const here = gates.of(gate).?;
+    try std.testing.expectEqual(Kind.advanced, here.kind);
+    try std.testing.expectEqual(there.at, here.at);
+    try std.testing.expectEqual(0.5, here.tunnel.object.scale);
+    try std.testing.expectEqualSlices([4]f32, there.tunnel.colours, here.tunnel.colours);
+    try std.testing.expect(here.squares_shown);
+    try std.testing.expectEqual(there.squares[0].look, here.squares[0].look);
+    try std.testing.expectEqual(there.squares[1].look, here.squares[1].look);
+    try std.testing.expectEqual(gate, here.cut[0].?);
+
+    // Shown again with no ship coming through, it is the same tunnel, with no flashes.
+    taken[0].cut[0] = null;
+    taken[0].flashes = null;
+    gates.beginFrame();
+    try gates.show(viewer.mission.world(), taken);
+    try std.testing.expectEqual(here, gates.of(gate).?);
+    try std.testing.expect(!here.squares_shown);
+    try std.testing.expectEqual(null, here.cut[0]);
+
+    // The host closes its tunnel: it goes here too.
+    gates.beginFrame();
+    try gates.show(viewer.mission.world(), &.{});
+    try std.testing.expectEqual(null, gates.of(gate));
+}
+
+test "a pilot's own ship rides the worm on a machine that only draws the game" {
+    const gpa = std.testing.allocator;
+    var run: testing.Run = undefined;
+    try run.init(gpa);
+    defer run.deinit(gpa);
+    const ship = try run.mission.add(.of(.predator), .{ 5, 6, 7 });
+    const gates = &run.built.gates;
+    const world = run.mission.world();
+
+    // The host says the ship rides: the worm is made at the ship, shown each frame, and the gates
+    // hide the rest (`ridingWorm`).
+    try std.testing.expectEqual(0, Gates.riders(run.mission.objects));
+    gates.beginFrame();
+    gates.showRide(world, ship, true);
+    try std.testing.expect(ridingWorm(gates));
+    try std.testing.expect(gates.worm_shown);
+    try std.testing.expectEqual(Vector{ 5, 6, 7 }, gates.worm.?.object.position);
+    const tube = gates.worm.?;
+    run.mission.clock.frame_start += 4;
+    gates.beginFrame();
+    try std.testing.expect(!gates.worm_shown);
+    gates.showRide(world, ship, true);
+    try std.testing.expect(gates.worm_shown);
+    try std.testing.expectEqual(tube, gates.worm.?);
+
+    // The ride ends with a shake, and the tunnels show again.
+    world.shake.* = 0;
+    gates.beginFrame();
+    gates.showRide(world, ship, false);
+    try std.testing.expect(!ridingWorm(gates));
+    try std.testing.expect(!gates.worm_shown);
+    try std.testing.expectEqual(ride_shake, world.shake.*);
 }

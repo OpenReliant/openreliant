@@ -9,6 +9,8 @@ const Arena = @This();
 
 const Campaign = struct {
     gates: game.wgate.Gates,
+    /// The Rippers' cargo and beams. The host draws no beam, so they have no look.
+    rippers: game.airipper.Rippers,
     radio: game.radio.Radio,
     lines: [game.radio.queue_size + game.radio.report_count]wire.CampaignLine = undefined,
     line_count: usize = 0,
@@ -264,6 +266,7 @@ pub fn prepareCampaign(staging: *const Arena, leg: wire.NextMission, io: std.Io,
     };
     campaign.* = .{
         .gates = gates,
+        .rippers = try .init(gpa, null),
         .radio = .openAt(gpa, io, directory, game.radio.speech_archive, game.hudmovie.archive_path),
         .cues = .{ .gpa = gpa },
         .started_after = leg.after,
@@ -321,6 +324,7 @@ fn deinit(arena: *Arena) void {
         campaign.cues.deinit();
         campaign.radio.deinit();
         campaign.gates.deinit();
+        campaign.rippers.deinit();
         gpa.destroy(campaign);
     }
     if (arena.decoys) |*decoys| decoys.reset();
@@ -358,6 +362,7 @@ fn world(arena: *Arena) game.gameobj.World {
         scene.difficulty = campaign.difficulty;
         scene.touchdown = .original;
         scene.gates = &campaign.gates;
+        scene.rippers = &campaign.rippers;
         scene.display = &campaign.display;
         scene.radio = &campaign.radio;
         scene.environment = &campaign.environment;
@@ -380,15 +385,15 @@ fn world(arena: *Arena) game.gameobj.World {
 /// What the host's world sets after it is built (`world`): a co-op mission's own, the mission's
 /// script, and the sinks.
 const world_set_below = [_]game.gameobj.World.Field{
-    .difficulty,   .touchdown,      .gates,            .display,        .radio,
-    .environment,  .cues,           .mission,          .events,         .variables,
-    .uber_kills,   .beacon_notices, .tag_bomb_notices, .shadow_notices, .vampires_notices,
-    .music_output, .gun_effects,    .arena_wrecks,
+    .difficulty,     .touchdown,        .gates,          .rippers,          .display,      .radio,
+    .environment,    .cues,             .mission,        .events,           .variables,    .uber_kills,
+    .beacon_notices, .tag_bomb_notices, .shadow_notices, .vampires_notices, .music_output, .gun_effects,
+    .arena_wrecks,
 };
 
 /// What the host's world leaves out: it draws nothing and plays nothing.
 const world_left_out = [_]game.gameobj.World.Field{
-    .presentation_only, .spin_outs, .hangar_beacons, .launch_steam, .arrival_sound, .light_maps, .effects_random, .sounds, .particles, .capital_shields, .rays, .tractors, .rippers, .jump_effects, .extras, .flash, .forces, .sparks, .smoke, .gun_particles,
+    .presentation_only, .spin_outs, .hangar_beacons, .launch_steam, .arrival_sound, .light_maps, .effects_random, .sounds, .particles, .capital_shields, .rays, .tractors, .jump_effects, .extras, .flash, .forces, .sparks, .smoke, .gun_particles,
 };
 
 /// How many pilots' effects a step keeps. A step past it drops the rest, which are shakes and

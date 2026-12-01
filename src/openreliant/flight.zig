@@ -150,6 +150,7 @@ pub const Flight = union(enum) {
                     .countermeasures = if (projectiles) |visuals| &visuals.decoys else null,
                     .environment = &online.environment,
                     .rays_drawing = &online.rays_drawing,
+                    .rippers_drawing = &online.rippers_drawing,
                     .respawns = &online.respawns,
                     .wall = if (online.wall_mesh) |*mesh| .{ .flashes = &online.wall, .mesh = mesh } else null,
                 };

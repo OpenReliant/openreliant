@@ -5,6 +5,7 @@ const flight_input = @import("flight_input.zig");
 const engine = @import("openreliant").engine;
 pub const ordnance = @import("ordnance.zig");
 pub const ScenePage = @import("scene_page.zig");
+pub const GatesPage = @import("gates_page.zig");
 const flight = engine.input.flight;
 pub const Fighter = engine.game.dmscenarios.Fighter;
 pub const Scenario = engine.game.dmscenarios.Scenario;
@@ -56,7 +57,7 @@ const team_scores_capacity = 1 + std.enums.values(Team).len * (@sizeOf(i32) + @s
 const arena_capacity = snapshot_header + team_scores_capacity + @max(DarkReign.encoded_size, Blast.encoded_size) + power_capacity;
 const campaign_capacity = snapshot_header - (inline_pilots - cooperative_slots) * (Ship.encoded_size - @sizeOf(u64)) + MissionView.capacity + CampaignCheckpoint.capacity;
 const roster_capacity = 8 + @sizeOf(u32) + slots * (@sizeOf(u64) + 2 + @as(CallSign, .{}).bytes.len);
-pub const capacity = @max(@max(beacon_snapshot_capacity, arena_capacity, campaign_capacity) + ordnance.Status.capacity, roster_capacity, PilotPage.capacity, Combat.capacity, ordnance.Page.capacity, ScenePage.capacity, Scenery.capacity, Commands.capacity);
+pub const capacity = @max(@max(beacon_snapshot_capacity, arena_capacity, campaign_capacity) + ordnance.Status.capacity, roster_capacity, PilotPage.capacity, Combat.capacity, ordnance.Page.capacity, ScenePage.capacity, GatesPage.capacity, Scenery.capacity, Commands.capacity);
 comptime {
     std.debug.assert(capacity < 1200);
     std.debug.assert(slots <= PilotPage.width * (PilotPage.max_extra + 1));
@@ -1231,6 +1232,8 @@ pub const Message = union(enum(u8)) {
     commands: Commands,
     /// What happened to this pilot's ship, for this pilot alone (`Feedback`).
     hit_feedback: Feedback,
+    /// What the fixed gates' tunnels show (`GatesPage`).
+    gates_page: GatesPage,
 
     pub fn encode(message: Message, buffer: []u8) ![]const u8 {
         var w = std.Io.Writer.fixed(buffer);
@@ -1359,6 +1362,7 @@ pub const Message = union(enum(u8)) {
             },
             .campaign_line => |line| try line.write(&w),
             .hit_feedback => |*feedback| try feedback.write(&w),
+            .gates_page => |*page| try page.write(&w),
             .mission_music => |cue| try cue.write(&w),
             .briefed => |selected| if (selected) |fit| {
                 try w.writeByte(@backingInt(fit.ship));
@@ -1634,6 +1638,7 @@ pub const Message = union(enum(u8)) {
             } },
             .campaign_line => .{ .campaign_line = try .read(&r) },
             .hit_feedback => .{ .hit_feedback = try .read(&r) },
+            .gates_page => .{ .gates_page = try GatesPage.read(&r) },
             .mission_music => .{ .mission_music = try .read(&r) },
             .briefed => ready: {
                 if (r.bufferedLen() == 0) break :ready .{ .briefed = null };
