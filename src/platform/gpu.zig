@@ -52,7 +52,7 @@ pub const Settings = struct {
     /// The sun's light in the space between the ships: shafts of shade behind what stands in
     /// front of the sun, its glare, and the glow of dust where a scene has any (`Gpu.sunDrawn`).
     /// It is part of the bloom's passes, so it needs the bloom. The original drew none.
-    sun_light: bool = true,
+    light_shafts: bool = true,
     /// Dithers 32-bit colour as well, which keeps a dark gradient from banding.
     dither: bool = true,
     /// Waits for the display to show each frame, as DirectDraw's flip did.
@@ -311,8 +311,8 @@ fn behindKey(key: PipelineKey) PipelineKey {
 }
 
 /// The pipeline that draws a run of the scene, of `key`, into the depth that is read back
-/// (`Gpu.drawDepth`): its topology and its depth test, with no colour, OpenReliant's own vertex
-/// stage and the shadows' fragment stage, which writes nothing.
+/// (`Gpu.drawDepth`): its topology and its depth test, with no colour, drawn by `depth.glsl`,
+/// which shades nothing.
 fn depthKey(key: PipelineKey) PipelineKey {
     return .{ .topology = key.topology, .depth = key.depth, .blend = null, .into = .depth };
 }
@@ -579,6 +579,9 @@ pub const Gpu = struct {
     depth_format: c.SDL_GPUTextureFormat,
     vertex_shader: *c.SDL_GPUShader,
     fragment_shader: *c.SDL_GPUShader,
+    /// The stages that draw the scene's depth as it is read back (`drawDepth`, `depth.glsl`).
+    depth_vertex_shader: *c.SDL_GPUShader,
+    depth_fragment_shader: *c.SDL_GPUShader,
     sampler: *c.SDL_GPUSampler,
     /// What the images drawn over the finished frame, the display's and the menus', and the
     /// point-filtered draws, the background image's, are read with: as `sampler`, but held at their
@@ -732,7 +735,7 @@ pub const Gpu = struct {
     /// and the dust's glow where the scene has dust. It is part of the bloom's passes, so it needs
     /// the bloom.
     fn sunDrawn(gpu: *const Gpu) bool {
-        if (!gpu.settings.sun_light or !gpu.settings.bloom or gpu.bloom_pipeline == null) return false;
+        if (!gpu.settings.light_shafts or !gpu.settings.bloom or gpu.bloom_pipeline == null) return false;
         return gpu.sun.share() > 0 or gpu.sun.dust > 0;
     }
     const bloom_strength: f32 = 0.9;
@@ -755,6 +758,11 @@ pub const Gpu = struct {
         errdefer c.SDL_ReleaseGPUShader(handle, vertex_shader);
         const fragment_shader = try shader(handle, spirv, c.SDL_GPU_SHADERSTAGE_FRAGMENT, device_code.fragment, fragment_samplers, fragment_uniforms);
         errdefer c.SDL_ReleaseGPUShader(handle, fragment_shader);
+        const depth_code = code.get(.depth);
+        const depth_vertex_shader = try shader(handle, spirv, c.SDL_GPU_SHADERSTAGE_VERTEX, depth_code.vertex, 0, 1);
+        errdefer c.SDL_ReleaseGPUShader(handle, depth_vertex_shader);
+        const depth_fragment_shader = try shader(handle, spirv, c.SDL_GPU_SHADERSTAGE_FRAGMENT, depth_code.fragment, 0, 0);
+        errdefer c.SDL_ReleaseGPUShader(handle, depth_fragment_shader);
         // Shadows darken what each pixel is lit by, so they need each pixel lit.
         var shadows: shadow.Shadows = try .init(handle, spirv, if (settings.pixel_lighting) settings.shadows else .off, code.get(.shadow));
         errdefer shadows.deinit(handle);
@@ -809,6 +817,8 @@ pub const Gpu = struct {
             .depth_format = depth_format,
             .vertex_shader = vertex_shader,
             .fragment_shader = fragment_shader,
+            .depth_vertex_shader = depth_vertex_shader,
+            .depth_fragment_shader = depth_fragment_shader,
             .sampler = sampler,
             .edge_sampler = edge_sampler,
             .shadows = shadows,
@@ -1035,6 +1045,8 @@ pub const Gpu = struct {
         c.SDL_ReleaseGPUSampler(gpu.handle, gpu.edge_sampler);
         c.SDL_ReleaseGPUShader(gpu.handle, gpu.vertex_shader);
         c.SDL_ReleaseGPUShader(gpu.handle, gpu.fragment_shader);
+        c.SDL_ReleaseGPUShader(gpu.handle, gpu.depth_vertex_shader);
+        c.SDL_ReleaseGPUShader(gpu.handle, gpu.depth_fragment_shader);
         gpu.closed = true;
     }
 
@@ -2148,10 +2160,10 @@ pub const Gpu = struct {
             colour.blend_state.alpha_blend_op = c.SDL_GPU_BLENDOP_ADD;
         }
         var info = std.mem.zeroes(c.SDL_GPUGraphicsPipelineCreateInfo);
-        info.vertex_shader = gpu.vertex_shader;
+        // The depth that is read back has stages of its own, which shade nothing.
+        info.vertex_shader = if (key.into == .depth) gpu.depth_vertex_shader else gpu.vertex_shader;
         info.fragment_shader = if (key.into == .depth)
-            // Depth alone: nothing is shaded.
-            gpu.shadows.fragment_shader orelse gpu.fragment_shader
+            gpu.depth_fragment_shader
         else if (key.variant == 0) gpu.fragment_shader else gpu.mod_shaders.shaders.get(key.variant) orelse gpu.fragment_shader;
         info.vertex_input_state = .{ .vertex_buffer_descriptions = &buffer, .num_vertex_buffers = 1, .vertex_attributes = &attributes, .num_vertex_attributes = attributes.len };
         info.primitive_type = switch (key.topology) {
