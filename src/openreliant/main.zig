@@ -1810,6 +1810,8 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 .trails = trails.images,
                 .audio = if (output != null) .{ .commands = &online_sounds, .sound = sound } else null,
                 .explosions = explosions.settings,
+                .gates = options.gates,
+                .beam_glow = options.beam_glow,
                 .particles = particles.settings,
                 .smoke = .{ .distant = options.distant, .variety = options.smoke },
                 .forces = &force_feedback,

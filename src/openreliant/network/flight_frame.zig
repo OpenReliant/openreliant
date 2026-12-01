@@ -15,11 +15,14 @@ const powerups = game.deathmatch.powerups;
 
 drawn: game.main.Drawn,
 rays_drawing: game.erayfx.Drawing,
+rippers_drawing: game.airipper.Drawing,
 tables: game.create.Stats,
 random: engine.random.Random = .{},
 round_start: u32 = 0,
 tick: ?u32 = null,
 scenery_tick: u32 = 0,
+/// What the host's fixed gates last showed (`presentGates`).
+gates_page: ?wire.GatesPage = null,
 bomb_was_active: ?bool = null,
 shadow_was_active: ?bool = null,
 vampires_started: bool = false,
@@ -319,6 +322,7 @@ pub fn create(gpa: std.mem.Allocator, local: *const game.create.Objects, tables:
             .player = .{ .viewing = .{ .cockpit_mode = .chase } },
         },
         .rays_drawing = .{ .gpa = gpa },
+        .rippers_drawing = .{ .gpa = gpa },
         .tables = tables.*,
         .random = random,
         .cues = .{ .gpa = gpa },
@@ -335,6 +339,10 @@ pub const CombatAssets = struct {
     trails: game.missiles.trail.Trails.Images,
     audio: ?Audio = null,
     explosions: game.explode.Settings,
+    /// How the gates' tunnels are built and how the ride rumbles, as in single player.
+    gates: game.wgate.Settings = .{},
+    /// Whether the Rippers' beams glow, as in single player.
+    beam_glow: game.tractor.Glow = .halo,
     particles: game.particles.Pool.Settings,
     /// How the damaged ships' smoke is sent and drawn, as in single player.
     smoke: game.particles.Pool.Settings,
@@ -409,6 +417,11 @@ pub fn enableCombat(frame: *FlightFrame, assets: CombatAssets, types: game.creat
     frame.drawn.effects.sparks = try .create(gpa, assets.textures);
     frame.drawn.effects.shockwaves = try .create(gpa, assets.textures, .round);
     frame.drawn.effects.flash = .{};
+    // The fixed gates' tunnels, which show what the host's do (`presentGates`).
+    frame.drawn.effects.gates = try .init(gpa, assets.textures, assets.explosions.detail, assets.gates);
+    // The Rippers' beams, likewise.
+    frame.drawn.effects.rippers = try .init(gpa, assets.textures);
+    if (frame.drawn.effects.rippers.?.look) |*look| look.glow = assets.beam_glow;
     if (frame.dark_reign != null) {
         frame.drawn.effects.rays = try .init(gpa, assets.textures);
         frame.drawn.effects.ion_cannons = try .init(gpa, assets.textures);
@@ -429,6 +442,9 @@ pub fn destroy(frame: *FlightFrame) void {
     }
     if (frame.loaded) |loaded| loaded.destroy();
     if (frame.projectiles) |*shown| shown.deinit();
+    if (frame.drawn.effects.gates) |*gates| gates.deinit();
+    if (frame.drawn.effects.rippers) |*rippers| rippers.deinit();
+    frame.rippers_drawing.deinit();
     if (frame.drawn.effects.explosions) |*effects| effects.deinit();
     if (frame.drawn.effects.particles) |*particles| particles.deinit();
     if (frame.drawn.effects.smoke) |*smoke| smoke.deinit();
@@ -632,6 +648,13 @@ pub fn presentScene(frame: *FlightFrame, pages: *const [wire.ScenePage.count]?wi
         const page = entry orelse continue;
         if (page.tick <= tick) try frame.scene_replica.apply(scene, &page);
     }
+}
+
+/// Takes what the host's fixed gates show, which each frame gives the client's own tunnels
+/// (`wgate.Gates.show`).
+pub fn presentGates(frame: *FlightFrame, page: *const wire.GatesPage) void {
+    const tick = frame.tick orelse return;
+    if (page.tick <= tick) frame.gates_page = page.*;
 }
 
 pub fn presentScenery(frame: *FlightFrame, scenery: *const wire.Scenery, types: game.create.Types) !void {
@@ -1050,6 +1073,20 @@ pub fn present(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: w
     // What `mission_frame` shows of a frame, by its own code and in its order. The host does the
     // game's steps that single player runs between these (`main.presentation`).
     const shows = game.main.presentation;
+    // The host runs the gates' orders. The tunnels here show what its tunnels do, through the
+    // frame the game gives them in single player (`main.gameFrames`).
+    if (scene.gates) |gates| {
+        gates.beginFrame();
+        if (frame.gates_page) |*page| {
+            gates.show(scene, page.items()) catch |err| std.log.warn("a gate's tunnel is left out: {s}", .{@errorName(err)});
+            // The pilot's own ship rides the worm between two gates as it does in single player.
+            gates.showRide(scene, admission.slot, admission.slot < 8 and page.riders >> @intCast(admission.slot) & 1 != 0);
+        }
+    }
+    if (scene.rippers) |rippers| {
+        rippers.beginFrame();
+        if (frame.gates_page) |*page| rippers.show(scene, page.shownTethers());
+    }
     shows.begin(scene);
     shows.particles(scene);
     shows.effects(scene);
@@ -1059,7 +1096,18 @@ pub fn present(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: w
     }
     game.main.frameDrawn(all, .of(clock, true, .together), clock.frame_start);
     frame.drawOffsets(@as(f32, @floatFromInt(clock.frame_duration)) / game.main.ticks_per_second);
+    // Drawing's portals stand for the respawn sweeps' and the gates', and cut the ships
+    // (`main.Drawn.take`).
+    frame.drawn.portals.begin();
     frame.respawns.frame(all, &frame.drawn.portals, clock.mission_ticks, clock.past_tick);
+    if (scene.gates) |gates| {
+        gates.endFrame(clock.frame_start);
+        gates.standPortals(&frame.drawn.portals, all);
+    }
+    frame.drawn.portals.end();
+    if (scene.gates != null) for (all.slots[0..all.count]) |*slot| {
+        if (slot.object.created) if (slot.model) |*model| frame.drawn.portals.cut(model);
+    };
     game.guns.frameReplicas(scene);
     frame.drawn.display.followTarget(all, true);
     frame.drawn.display.finishGameFrame(scene);

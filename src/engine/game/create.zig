@@ -1648,7 +1648,9 @@ pub fn gateMade(world: gameobj.World, index: u16) void {
     if (door.points.len < 2) return;
     const middle = (door.points[0].position.vector() + door.points[1].position.vector()) * @as(Vector, @splat(0.5));
     if (kind == .proto) explode.burnPart(world, index, proto_power_core, .{ .forever = true, .flickers = false, .lights = false });
-    _ = gates.make(world, index, kind, ref.part().frameWithin(.{}).point(middle)) catch |err| {
+    // A machine that only draws the game makes the tunnels the one that runs it has
+    // (`wgate.Gates.show`), so a gate closed there stands closed here.
+    if (!world.presentation_only) _ = gates.make(world, index, kind, ref.part().frameWithin(.{}).point(middle)) catch |err| {
         std.log.warn("the gate in slot {d} opens no tunnel: {s}", .{ index, @errorName(err) });
     };
     for (0..model.parts.len) |part| {

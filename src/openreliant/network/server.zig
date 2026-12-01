@@ -128,6 +128,8 @@ next_paused_roster: i64 = 0,
 projectile_pages: [ProjectilePage.pages]bool = @splat(false),
 scene_pages: [wire.ScenePage.count]bool = @splat(false),
 next_scene_page: u8 = 0,
+/// Whether the last gates page sent held a tunnel, so an empty one still has to go out.
+gates_sent: bool = false,
 campaign_start: ?struct { number: u16, directory: Io.Dir, second_part: bool = false } = null,
 campaign_briefing: bool = false,
 campaign_directory: ?Io.Dir = null,
@@ -1540,6 +1542,7 @@ fn enterCampaignStage(host: *Host, staging: *Arena, time: i64, number: u16, seco
     host.scene_pages = @splat(false);
     host.projectile_pages = @splat(false);
     host.next_scene_page = 0;
+    host.gates_sent = false;
     host.clearFlightControls();
     for (&host.peers) |*entry| if (entry.*) |*peer| {
         if (!advance) peer.rescues = peer.attempt_rescues;
@@ -1739,7 +1742,10 @@ pub fn pump(host: *Host) !Pumped {
         if (sendsFlightView(host.tick)) {
             try host.broadcastScenery();
             if (view.hasOrdnance()) try host.broadcastProjectiles();
-            if (view.mission != null) try host.broadcastScene();
+            if (view.mission != null) {
+                try host.broadcastScene();
+                try host.broadcastGates();
+            }
         }
     }
     return .running;
@@ -1772,6 +1778,26 @@ fn broadcastCommands(host: *Host) !void {
         const peer = entry orelse continue;
         if (peer.state == .playing) host.channel().sendBytes(peer.conn, bytes, false) catch continue;
     }
+}
+
+/// Sends what the fixed gates' tunnels show with each view of a mission, and once more, reliably,
+/// when the last tunnel has gone.
+fn broadcastGates(host: *Host) !void {
+    const campaign = host.arena.campaign orelse return;
+    const page = wire.GatesPage.capture(&campaign.gates, &campaign.rippers, host.arena.mission.objects, host.tick);
+    const active = page.active();
+    if (!active and !host.gates_sent) return;
+    var buffer: [wire.capacity]u8 = undefined;
+    const bytes = try (wire.Message{ .gates_page = page }).encode(&buffer);
+    var retry_clear = false;
+    for (host.peers) |entry| {
+        const peer = entry orelse continue;
+        if (peer.state != .playing) continue;
+        host.channel().sendBytes(peer.conn, bytes, !active) catch {
+            retry_clear = !active;
+        };
+    }
+    host.gates_sent = active or retry_clear;
 }
 
 fn broadcastScene(host: *Host) !void {

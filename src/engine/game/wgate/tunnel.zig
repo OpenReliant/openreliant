@@ -189,6 +189,9 @@ pub const Tunnel = struct {
     /// (`+0x7C`).
     radii: []f32,
     depths: []f32,
+    /// OpenReliant's: the last wipe a collapse gave its colours (`wipe`), which a machine that only
+    /// draws the game takes from the one that runs it (`showWiped`).
+    wiped: ?Wiped = null,
 
     /// `0x0041DD70`: a tunnel of `kind`, `size` across (`ringRadius`), on `grid` with each of its
     /// bands split `split` ways (`Tunnels`), drawn with `image`, its highlight and its colours
@@ -380,6 +383,11 @@ pub const Tunnel = struct {
         tunnel.wipe((@sin(at * burn_flicker) + 1) * 0.5, .burning);
     }
 
+    /// OpenReliant's: gives its colours the wipe another machine's tunnel last took (`wiped`).
+    pub fn showWiped(tunnel: *Tunnel, taken: Wiped) void {
+        tunnel.wipe(taken.portion, taken.look);
+    }
+
     /// `0x004221E0`, as the collapse ends: the tunnel fades, `at` of its vertices taking the fading
     /// colours (`wipe`, with its **Fix**).
     pub fn fadeOut(tunnel: *Tunnel, at: f32) void {
@@ -394,6 +402,7 @@ pub const Tunnel = struct {
     /// of the mouth's black rim and blacking out one of the ring before the last; OpenReliant
     /// writes each vertex's own.
     fn wipe(tunnel: *Tunnel, portion: f32, look: Wipe) void {
+        tunnel.wiped = .{ .portion = portion, .look = look };
         const grid = tunnel.grid;
         const count: f32 = @floatFromInt(tunnel.colours.len);
         const reach = count * portion;
@@ -453,7 +462,10 @@ const burn_flicker: f32 = 1000;
 
 /// The colours a collapsing gate's tunnel wipes through: burning, then fading (`0x00422380`,
 /// `0x004221E0`).
-const Wipe = enum {
+/// A wipe of a tunnel's colours: how much of it, and with which colours.
+pub const Wiped = struct { portion: f32, look: Wipe };
+
+pub const Wipe = enum(u8) {
     burning,
     fading,
 
@@ -693,6 +705,10 @@ pub const Square = struct {
     colours: [4][4]f32 = @splat(@splat(0)),
     /// How deep it stands in the tunnel's frame.
     depth: f32 = 0,
+    /// OpenReliant's: the size and the shade it was last given (`set`).
+    look: Look = .{},
+
+    pub const Look = struct { half: f32 = 0, shade: f32 = 0 };
 
     /// Makes the square's mesh over the whole of `image` (`loadout.addedSquare`), and the object
     /// that draws it by its colours.
@@ -730,6 +746,7 @@ pub const Square = struct {
     /// Sizes it `half` either way of its centre and colours it `shade` grey, its alpha as it was,
     /// as the game sets only the red, the green and the blue.
     pub fn set(square: *Square, half: f32, shade: f32) void {
+        square.look = .{ .half = half, .shade = shade };
         square.mesh.positions[0..4].* = loadout.squareCorners(2 * half, 2 * half);
         const alpha = square.colours[0][3];
         square.colours = @splat(.{ shade, shade, shade, alpha });

@@ -90,6 +90,7 @@ weapons: ?wire.ordnance.Order = null,
 sent_aim: ?wire.ordnance.Aim = null,
 projectiles: [wire.ordnance.Page.pages]?wire.ordnance.Page = @splat(null),
 scene: [wire.ScenePage.count]?wire.ScenePage = @splat(null),
+gates: ?wire.GatesPage = null,
 presses: Presses = .{},
 
 pub fn status(client: *Client, conn: net.Connection, event: net.Status, name: ?[]const u8) void {
@@ -367,6 +368,7 @@ fn clearFlightView(client: *Client) void {
     client.pilot_pages = @splat(null);
     client.projectiles = @splat(null);
     client.scene = @splat(null);
+    client.gates = null;
     client.scenery = null;
     client.music.count = 0;
     client.releaseFlight();
@@ -490,6 +492,12 @@ fn take(client: *Client, message: wire.Message, now: i64) !Event {
             if (client.leaving or view.mission == null or page.tick <= client.campaign_floor) return .idle;
             const entry = &client.scene[page.number];
             if (entry.* == null or page.tick > entry.*.?.tick) entry.* = page;
+            return .scene_page;
+        },
+        .gates_page => |page| {
+            const view = &(client.latest orelse return .idle);
+            if (client.leaving or view.mission == null or page.tick <= client.campaign_floor) return .idle;
+            if (client.gates == null or page.tick > client.gates.?.tick) client.gates = page;
             return .scene_page;
         },
         .scenery => |scenery| {

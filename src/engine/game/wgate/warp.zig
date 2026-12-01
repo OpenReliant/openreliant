@@ -113,7 +113,7 @@ pub const Effect = struct {
     /// until the frame is drawn (`srapiext.Mesh.copy`), stretched to its length.
     pub fn draw(effect: *const Effect, gpa: std.mem.Allocator, arena: std.mem.Allocator, scene: *srcore.Scene, record: *const wgate.Record, all: *const create.Objects) !void {
         const slot = &all.slots[record.slot];
-        if (slot.running(.warp_out) == null or slot.state.warp.step != @backingInt(OutStep.open)) return;
+        if (!atStep(record, slot, .out, OutStep.open)) return;
         const sources = projectorSources(slot);
         for (effect.emitters, &effect.meshes, sources) |emitter, *built, source| {
             const target = record.warp_place.point(emitter.place.position);
@@ -386,16 +386,14 @@ pub fn outUpdate(ctx: aigeneric.Context, index: u16) void {
         .open => {
             const held = record orelse return abort(ctx, index);
             if (held.progress > 1) return advance(state, OutStep.extend, held);
-            openingShape(held, slot.object.flags.components, held.progress);
-            if (held.warp_effect) |*effect| effect.stream(world, held, held.progress, delta);
+            showOpening(world, held, slot.object.flags.components, delta);
             held.progress += delta * opening_rate;
         },
         .extend => {
             const held = record orelse return abort(ctx, index);
             if (held.progress > 1) {
                 slot.object.throttle = warp_throttle;
-                held.tunnel.reshapeWarp(world.clock.frame_start, held.deeper);
-                held.portalSetUp();
+                standPortal(held, world.clock.frame_start);
                 if (slot.model) |*model| xtrabits.clipTree(model, &held.portal);
                 sound3d.playIn(world, null, null, index, .warpout, 1, sound3d.fxClass(all, index));
                 if (index == all.player) {
@@ -406,14 +404,7 @@ pub fn outUpdate(ctx: aigeneric.Context, index: u16) void {
                 }
                 return advance(state, OutStep.enter, held);
             }
-            extendedShape(held, slot.object.flags.components, held.progress);
-            if (held.warp_effect) |*effect| {
-                effect.spin = if (held.progress < departure_fade_start)
-                    ease.cosine(0, extension_spin, held.progress / departure_fade_start)
-                else
-                    extension_spin;
-                effect.angle += delta * effect.spin;
-            }
+            showExtending(held, slot.object.flags.components, delta);
             held.progress += delta * extending_rate;
         },
         .enter => {
@@ -427,11 +418,7 @@ pub fn outUpdate(ctx: aigeneric.Context, index: u16) void {
             // (`0x0041F039`), not along the stretched one `frame` draws it with.
             const unstretched: math.Place = .{ .position = slot.drawn.position, .orientation = slot.object.root.orientation };
             objects.setPosition(&slot.object, &slot.drawn, unstretched.ahead(distance * delta));
-            if (held.progress > departure_fade_start) held.tunnel.fadeOut((held.progress - departure_fade_start) / (1 - departure_fade_start));
-            if (held.warp_effect) |*effect| {
-                effect.angle += delta * effect.spin;
-                if (held.progress > departure_fade_start) effect.spin = ease.cosine(extension_spin, 0, (held.progress - departure_fade_start) / (1 - departure_fade_start));
-            }
+            showDeparting(held, delta);
             held.progress += delta * entering_rate;
         },
         .finish => {
@@ -456,7 +443,8 @@ pub fn outUpdate(ctx: aigeneric.Context, index: u16) void {
 /// stretch the stretch again each frame, since the frozen ship's frame isn't rebuilt
 /// (`objects.frameTree`), and the ship, which moves along it, would fly off to infinity.
 pub fn frame(slot: *create.Slot, record: ?*const wgate.Record) void {
-    if (slot.running(.warp_out) == null or slot.state.warp.step != @backingInt(OutStep.enter) or slot.object.flags.components) return;
+    if (slot.object.flags.components) return;
+    if (!atStep(record orelse return, slot, .out, OutStep.enter)) return;
     const held = record orelse return;
     if (held.progress <= spin_rise_end or held.progress >= stretch_end) return;
     const length = ease.in(1, stretch_length, (held.progress - spin_rise_end) / (stretch_end - spin_rise_end));
@@ -499,10 +487,7 @@ pub fn inUpdate(ctx: aigeneric.Context, index: u16) void {
             slot.object.flags.unpowered = slot.object.type.base() == .yamato;
             slot.object.throttle = 1;
             advance(state, InStep.begin, held);
-            if (world.gates != null) held.tunnel.colour(.warp);
-            for (held.tunnel.radii) |*r| r.* = closed_radius;
-            held.tunnel.reshapeWarp(world.clock.frame_start, held.deeper);
-            held.portalSetUp();
+            startArrival(held, world.clock.frame_start);
             if (slot.model) |*model| xtrabits.clipTree(model, &held.portal);
         },
         .begin => {
@@ -542,6 +527,135 @@ pub fn inUpdate(ctx: aigeneric.Context, index: u16) void {
         _ => {},
     }
     if (held.warp_effect) |effect| held.warp_place.orientation = math.turned(held.warp_place.orientation, .z, delta * effect.spin * arrival_spin_share);
+}
+
+/// What the tunnel of `record` shows while Warp Out opens it: its shape (`openingShape`), and the
+/// beams' ends moving and streaming their particles (`Effect.stream`), `delta` on.
+fn showOpening(world: gameobj.World, record: *wgate.Record, capital: bool, delta: f32) void {
+    openingShape(record, capital, record.progress);
+    if (record.warp_effect) |*effect| effect.stream(world, record, record.progress, delta);
+}
+
+/// What it shows while Warp Out stretches it: its shape (`extendedShape`), and the beams' ends
+/// spinning up.
+fn showExtending(record: *wgate.Record, capital: bool, delta: f32) void {
+    extendedShape(record, capital, record.progress);
+    if (record.warp_effect) |*effect| {
+        effect.spin = if (record.progress < departure_fade_start)
+            ease.cosine(0, extension_spin, record.progress / departure_fade_start)
+        else
+            extension_spin;
+        effect.angle += delta * effect.spin;
+    }
+}
+
+/// What it shows while the ship goes in: it fades past `departure_fade_start`, and the beams'
+/// ends spin down.
+fn showDeparting(record: *wgate.Record, delta: f32) void {
+    if (record.progress > departure_fade_start) record.tunnel.fadeOut((record.progress - departure_fade_start) / (1 - departure_fade_start));
+    if (record.warp_effect) |*effect| {
+        effect.angle += delta * effect.spin;
+        if (record.progress > departure_fade_start) effect.spin = ease.cosine(extension_spin, 0, (record.progress - departure_fade_start) / (1 - departure_fade_start));
+    }
+}
+
+/// The tunnel takes the shape its rings have at tick `now`, and its portal stands at its throat,
+/// as the ship is about to go through.
+fn standPortal(record: *wgate.Record, now: i32) void {
+    record.tunnel.reshapeWarp(now, record.deeper);
+    record.portalSetUp();
+}
+
+/// What it shows as Warp In places it: a warp's colours, closed, with its portal at its throat.
+fn startArrival(record: *wgate.Record, now: i32) void {
+    record.tunnel.colour(.warp);
+    for (record.tunnel.radii) |*r| r.* = closed_radius;
+    standPortal(record, now);
+}
+
+/// Which of the warp's two orders a tunnel's ship runs.
+pub const Order = enum(u8) { out, in };
+
+/// The order and the step a tunnel goes by, on a machine that only draws the game: the ship runs
+/// no order there (`mirror`).
+pub const Mirrored = struct { order: Order, step: i32 };
+
+/// Whether the ship in `slot`, whose tunnel is `record`, is at `step` of `order`: by the order
+/// it runs, or on a machine that only draws the game by what the tunnel mirrors.
+fn atStep(record: *const wgate.Record, slot: *const create.Slot, order: Order, step: anytype) bool {
+    if (record.mirrored) |mirrored| return mirrored.order == order and mirrored.step == @backingInt(step);
+    const running = slot.running(switch (order) {
+        .out => .warp_out,
+        .in => .warp_in,
+    });
+    return running != null and slot.state.warp.step == @backingInt(step);
+}
+
+/// What a warp tunnel shows, as a machine that only draws the game takes it from the one that
+/// runs it (`shownOf`, `mirror`): the order its ship runs and how far it is, where the tunnel
+/// stands, and what the ship's type gives it, since the ship may be hidden there.
+pub const Shown = struct {
+    order: Order,
+    step: u8,
+    progress: f32,
+    place: math.Place,
+    shown: bool,
+    capital: bool,
+    deeper: f32,
+    size: f32,
+};
+
+/// What the tunnel of `record` shows, at the ship in `slot`; null where the ship runs neither of
+/// the warp's orders.
+pub fn shownOf(record: *const wgate.Record, slot: *const create.Slot) ?Shown {
+    const order: Order = if (slot.running(.warp_out) != null) .out else if (slot.running(.warp_in) != null) .in else return null;
+    return .{
+        .order = order,
+        .step = std.math.cast(u8, slot.state.warp.step) orelse return null,
+        .progress = record.progress,
+        .place = record.warp_place,
+        .shown = record.warp_shown,
+        .capital = slot.object.flags.components,
+        .deeper = record.deeper,
+        .size = record.warp_size,
+    };
+}
+
+/// Makes the tunnel of `record` show what another machine's does (`shownOf`), `delta` on since it
+/// last did, through what the orders themselves show at each step. Its portal cuts the ship while
+/// the ship is in the tunnel, where the ship is in the world here.
+pub fn mirror(world: gameobj.World, record: *wgate.Record, taken: Shown, delta: f32) void {
+    const before = record.mirrored;
+    record.mirrored = .{ .order = taken.order, .step = taken.step };
+    record.progress = taken.progress;
+    record.warp_place = taken.place;
+    record.warp_shown = taken.shown;
+    record.deeper = taken.deeper;
+    record.warp_size = taken.size;
+    const now = world.clock.frame_start;
+    var cut = false;
+    switch (taken.order) {
+        .out => switch (@as(OutStep, @fromBackingInt(taken.step))) {
+            // Past the end of a step the order only moves on to the next, and shows nothing more.
+            .open => if (!(taken.progress > 1)) showOpening(world, record, taken.capital, delta),
+            .extend => if (!(taken.progress > 1)) showExtending(record, taken.capital, delta),
+            .enter => {
+                if (before == null or before.?.order != .out or before.?.step != taken.step) standPortal(record, now);
+                if (!(taken.progress >= 1)) showDeparting(record, delta);
+                cut = true;
+            },
+            else => {},
+        },
+        .in => {
+            if (before == null or before.?.order != .in) startArrival(record, now);
+            record.tunnel.scrollArrival(delta);
+            const step: InStep = @fromBackingInt(taken.step);
+            if (step == .emerge) arrivalShape(record, taken.capital, taken.progress);
+            cut = step != .finish;
+        },
+    }
+    const slot = &world.objects.slots[record.slot];
+    if (slot.object.created) if (slot.model) |*model| xtrabits.clipTree(model, if (cut) &record.portal else null);
 }
 
 /// **Fix:** allocation failure or a removed tunnel must not leave the order frozen forever.
@@ -820,4 +934,68 @@ test "Warp In restores a reused tunnel's colours after the departure fade" {
     _ = try aigeneric.pushShip(ctx, ship, .warp_in, target, null);
     aigeneric.objectOrders(ctx, ship);
     try std.testing.expectEqualSlices([4]f32, colours, record.tunnel.colours);
+}
+
+test "a machine that only draws the game shows a warp tunnel as the orders shape it" {
+    const gpa = std.testing.allocator;
+    var host: wgate.testing.Run = undefined;
+    try host.init(gpa);
+    defer host.deinit(gpa);
+    var viewer: wgate.testing.Run = undefined;
+    try viewer.init(gpa);
+    defer viewer.deinit(gpa);
+    var ship: u16 = undefined;
+    var target: u16 = undefined;
+    for ([_]*wgate.testing.Run{ &host, &viewer }) |run| {
+        _ = try run.mission.add(.of(.predator), .{ 0, 100000, 0 });
+        ship = try run.mission.add(.of(.predator), @splat(0));
+        target = try run.mission.addOther(.{ 0, 0, 100000 });
+    }
+    const ctx = host.orders();
+    _ = try aigeneric.pushShip(ctx, ship, .warp_out, target, null);
+
+    // What the viewer's tunnel showed a frame ago is what the host's shows now: the host shapes
+    // its tunnel, then moves its progress on, and the viewer shapes its own by that progress.
+    const Seen = struct { at: Mirrored, radii: []f32, depths: []f32 };
+    var seen: ?Seen = null;
+    defer if (seen) |kept| {
+        gpa.free(kept.radii);
+        gpa.free(kept.depths);
+    };
+    var compared: usize = 0;
+    var orders: std.EnumSet(Order) = .empty;
+    var room: [4]wgate.Shown = undefined;
+    for (0..1000) |_| {
+        host.mission.clock.frame_start += 4;
+        host.mission.clock.frame_duration = 4;
+        viewer.mission.clock.frame_start = host.mission.clock.frame_start;
+        aigeneric.objectOrders(ctx, ship);
+        const there = host.built.gates.of(ship);
+        if (seen) |kept| {
+            if (there) |record| if (shownOf(record, host.mission.slot(ship))) |now| if (now.order == kept.at.order and now.step == kept.at.step) {
+                for (kept.radii, record.tunnel.radii) |mine, theirs| try std.testing.expectApproxEqAbs(theirs, mine, 1e-3 * @max(@abs(theirs), 1));
+                for (kept.depths, record.tunnel.depths) |mine, theirs| try std.testing.expectApproxEqAbs(theirs, mine, 1e-3 * @max(@abs(theirs), 1));
+                compared += 1;
+            };
+            gpa.free(kept.radii);
+            gpa.free(kept.depths);
+            seen = null;
+        }
+        const taken = host.built.gates.capture(host.mission.objects, &room);
+        viewer.built.gates.beginFrame();
+        try viewer.built.gates.show(viewer.mission.world(), taken);
+        const here = viewer.built.gates.of(ship);
+        try std.testing.expectEqual(taken.len != 0, here != null);
+        if (here) |record| {
+            const at = record.mirrored.?;
+            orders.insert(at.order);
+            try std.testing.expectEqual(there.?.warp_shown, record.warp_shown);
+            seen = .{ .at = at, .radii = try gpa.dupe(f32, record.tunnel.radii), .depths = try gpa.dupe(f32, record.tunnel.depths) };
+        }
+        if (host.mission.slot(ship).object.order_count == 0) break;
+    }
+    // The viewer followed the ship out and in again, and its tunnel went when the host's did.
+    try std.testing.expect(orders.contains(.out) and orders.contains(.in));
+    try std.testing.expect(compared > 50);
+    try std.testing.expectEqual(null, viewer.built.gates.of(ship));
 }
