@@ -613,6 +613,10 @@ pub const Gpu = struct {
     sun: device.Sun = .{},
     /// The scene's depth as this frame read it back (`drawDepth`), or null where nothing reads it.
     read_depth: ?*c.SDL_GPUTexture = null,
+    /// Whether the screen's passes are OpenReliant's own. A mod's `bloom.glsl` in their place
+    /// (`programs.Replacements`) may have no pass for the sun's light, as one written before that
+    /// pass has none, so the light is left out with it.
+    own_screen_passes: bool = true,
     pipelines: std.AutoHashMapUnmanaged(PipelineKey, *c.SDL_GPUGraphicsPipeline) = .empty,
     /// Whether the log has said that an image whose pixels were let go of was drawn again
     /// (`warnReleased`).
@@ -734,10 +738,16 @@ pub const Gpu = struct {
 
     /// Whether this frame draws the sun's light: its shafts and glare where the sun stands ahead,
     /// and the dust's glow where the scene has dust. It is part of the bloom's passes, so it needs
-    /// the bloom.
+    /// the bloom, and OpenReliant's own shader for them (`own_screen_passes`).
     fn sunDrawn(gpu: *const Gpu) bool {
-        if (!gpu.settings.light_shafts or !gpu.settings.bloom or gpu.bloom_pipeline == null) return false;
-        return gpu.sun.share() > 0 or gpu.sun.dust > 0;
+        if (!gpu.settings.light_shafts or !gpu.settings.bloom or gpu.bloom_pipeline == null or !gpu.own_screen_passes) return false;
+        return gpu.sunShare() > 0 or gpu.sun.dust > 0;
+    }
+
+    /// How much of the sun's light shows on this frame (`device.Sun.shareAt`).
+    fn sunShare(gpu: *const Gpu) f32 {
+        const size = gpu.frameSize();
+        return gpu.sun.shareAt(@as(f32, @floatFromInt(size[0])) / @as(f32, @floatFromInt(size[1])));
     }
     const bloom_strength: f32 = 0.9;
 
@@ -820,6 +830,7 @@ pub const Gpu = struct {
             .fragment_shader = fragment_shader,
             .depth_vertex_shader = depth_vertex_shader,
             .depth_fragment_shader = depth_fragment_shader,
+            .own_screen_passes = replaced.get(.bloom) == null,
             .sampler = sampler,
             .edge_sampler = edge_sampler,
             .shadows = shadows,
@@ -1709,7 +1720,7 @@ pub const Gpu = struct {
             // glare and the dust's glow to them, and writes as the alpha the share of the frame's
             // light that is left. The blur softens it with them, and the last pass dims the frame
             // by it.
-            const share = gpu.sun.share();
+            const share = gpu.sunShare();
             const aspect = @as(f32, @floatFromInt(targets.bloom_width)) / @as(f32, @floatFromInt(targets.bloom_height));
             var uniforms: ScreenUniforms = .of(.sun, gpu.sun.at, shaft_strength * share, .{ aspect, gpu.sun.dust, 0, glare_strength * share });
             uniforms.area = gpu.sun.viewport;
@@ -2499,6 +2510,21 @@ test Shading {
     var added: Shading = .of(state, false);
     added.adds_linearly = true;
     try std.testing.expectEqual(0x100001, @as(u32, @bitCast(added)));
+}
+
+test depthKey {
+    // The depth that is read back keeps a run's topology and depth test, and nothing of how it is
+    // shaded, so that runs that differ only in that share a pipeline.
+    const run: PipelineKey = .{ .topology = .triangles, .depth = .{ .testing = true, .writing = true }, .blend = srd3d.factors(.add), .variant = 3, .held_bloom = .added };
+    const key = depthKey(run);
+    try std.testing.expectEqual(Into.depth, key.into);
+    try std.testing.expectEqual(run.topology, key.topology);
+    try std.testing.expectEqual(run.depth, key.depth);
+    try std.testing.expectEqual(null, key.blend);
+    try std.testing.expectEqual(0, key.variant);
+    try std.testing.expectEqual(HeldBloom.left, key.held_bloom);
+    const plain: PipelineKey = .{ .topology = .triangles, .depth = run.depth, .blend = null };
+    try std.testing.expectEqual(key, depthKey(plain));
 }
 
 test "the device's shader reads each field of the shading where Shading puts it" {

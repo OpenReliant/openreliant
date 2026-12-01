@@ -272,12 +272,6 @@ pub const Sun = struct {
         const past = @sqrt(across * across + down * down);
         return std.math.clamp(1 - past / reach_past_edge, 0, 1);
     }
-
-    /// `shareAt` for a frame four units across to three down, where the frame's shape isn't at
-    /// hand: whether any of the light shows.
-    pub fn share(sun: Sun) f32 {
-        return sun.shareAt(4.0 / 3.0);
-    }
 };
 
 test Sun {

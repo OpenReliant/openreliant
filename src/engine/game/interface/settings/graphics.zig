@@ -532,6 +532,11 @@ test "the presets set every option, and the rows change them" {
     _ = tab.choose(bloom, context);
     try std.testing.expect(recorder.graphics.chosen.bloom);
     try std.testing.expectEqual(null, tab.graphics.chosen.preset());
+    // LIGHT SHAFTS can be changed only with the bloom, whose passes they are part of.
+    try std.testing.expect(Row.light_shafts.usable(recorder.graphics.chosen));
+    var unbloomed = recorder.graphics.chosen;
+    unbloomed.bloom = false;
+    try std.testing.expect(!Row.light_shafts.usable(unbloomed));
     // From CUSTOM, GRAPHICS' arrow back sets MODERN.
     _ = tab.choose(.{ .preset = .back }, context);
     try std.testing.expectEqual(Chosen{}, recorder.graphics.chosen);

@@ -765,6 +765,14 @@ test "Environment.update" {
     try std.testing.expectEqual(1, cues.list.items.len);
     try std.testing.expectEqual(3, cues.list.items[0].nebula_asked);
     try std.testing.expect(environment.effects.ice_field);
+
+    // The ice field's dust is there while the field is on and built, and gone with it.
+    try std.testing.expectEqual(0, environment.dust());
+    var field: IceField = undefined;
+    environment.ice_field = &field;
+    try std.testing.expectEqual(Environment.ice_field_dust, environment.dust());
+    environment.effects.ice_field = false;
+    try std.testing.expectEqual(0, environment.dust());
 }
 
 test "Environment.changeObjects" {

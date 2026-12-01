@@ -226,7 +226,7 @@ test "post-effect reflection rejects resource and interface variants" {
         .{ "in vec2 uv", "in vec3 uv" },
         .{ "location=0) out", "location=1) out" },
         .{ "sampler2D source", "sampler2D source[2]" },
-        .{ "binding=0) uniform sampler", "binding=2) uniform sampler" },
+        .{ "binding=0) uniform sampler", "binding=3) uniform sampler" },
         .{ "vec4 size_time; vec4 parameters", "vec3 size_time; vec4 parameters" },
         .{ "set=3, binding=0", "set=3, binding=1" },
         .{ "color = texture(source, uv)", "gl_FragDepth = 0.5; color = texture(source, uv)" },
@@ -248,7 +248,7 @@ test "post-effect reflection rejects resource and interface variants" {
     try std.testing.expect(include == .diagnostic);
 }
 
-test "post effects can omit resources and read the second texture slot" {
+test "post effects can omit resources and read the second and third texture slots" {
     const gpa = std.testing.allocator;
     const plain = try compile(gpa, "plain.frag",
         \\#version 450
@@ -264,6 +264,13 @@ test "post effects can omit resources and read the second texture slot" {
     defer second.deinit(gpa);
     try std.testing.expect(second == .compiled);
     try std.testing.expect(std.mem.find(u8, second.compiled.metal, "[[texture(1)]]") != null);
+    // The third slot is the scene's depth (`gpu/effects.zig`).
+    const with_depth = try std.mem.replaceOwned(u8, gpa, fixture, "set=2, binding=0", "set=2, binding=2");
+    defer gpa.free(with_depth);
+    const third = try compile(gpa, "third.frag", with_depth);
+    defer third.deinit(gpa);
+    try std.testing.expect(third == .compiled);
+    try std.testing.expect(std.mem.find(u8, third.compiled.metal, "[[texture(2)]]") != null);
 }
 
 test "shader input bounds and failed diagnostic allocations clean up" {

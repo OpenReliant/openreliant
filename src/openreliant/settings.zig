@@ -594,6 +594,8 @@ test read {
     // A value of the wrong kind is left out too, and the names are read as the game reads its own,
     // without regard to case.
     try std.testing.expect(optionsOf("[OpenReliant]\nBloom=yes\n").settings.bloom);
+    try std.testing.expect(optionsOf("").settings.light_shafts);
+    try std.testing.expect(!optionsOf("[OpenReliant]\nLightShafts=0\n").settings.light_shafts);
     try std.testing.expect(!optionsOf("[openreliant]\nbloom=0\n").settings.bloom);
 }
 

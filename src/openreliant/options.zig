@@ -736,6 +736,10 @@ test Options {
     try std.testing.expectEqual(.off, retro.settings.shadows);
     try std.testing.expectEqual(.low, (try parsed(&.{ "--shadows", "low" })).settings.shadows);
     try std.testing.expect(!(try parsed(&.{"--no-cockpit-shadows"})).settings.cockpit_shadows);
+    // The sun's light between the ships is on, off with its option, and off with the original's look.
+    try std.testing.expect((try parsed(&.{})).settings.light_shafts);
+    try std.testing.expect(!(try parsed(&.{"--no-light-shafts"})).settings.light_shafts);
+    try std.testing.expect(!(try parsed(&.{"--original"})).settings.light_shafts);
     try std.testing.expect(!(try parsed(&.{"--gamma-space"})).settings.linear_light);
     try std.testing.expect(plain.settings.materials);
     try std.testing.expect(!(try parsed(&.{"--no-materials"})).settings.materials);

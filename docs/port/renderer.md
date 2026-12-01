@@ -203,12 +203,74 @@ shader compiles again and replaces it. Files are written to a temporary file fir
 into place. A file that can't be written is logged, and the shader is used anyway. Shaders that
 don't compile aren't kept.
 
+## The depth read back
+
+**Improvement:** the scene's depth can be read by a pass that comes after the scene, which the
+sun's light ([Sunlight](#sunlight)) and the mods' post effects do
+([#633](https://github.com/OpenReliant/openreliant/issues/633)). The scene's own depth buffer has
+several samples a pixel while anti-aliasing is on, which SDL's GPU interface can't sample. So the
+GPU device draws the depth again (`Gpu.drawDepth`):
+
+- After the scene, the runs of the scene that write depth are drawn into a depth texture of one
+  sample, made the first time a frame reads it. The cockpit's runs are left out
+  (`device.Receives.cockpit`), since the cockpit is no part of the scene outside.
+- Each run is drawn with a pipeline of its topology and its depth test and no colour
+  (`depthKey`), by [`depth.glsl`](../../src/platform/shaders/depth.glsl): the device shader's
+  placing of a vertex, and a fragment stage that writes nothing. Runs that differ only in how
+  they are shaded share a pipeline.
+- A value is what the scene's depth holds: the square root of the near plane over the distance,
+  nearer greater, and 0 where nothing was drawn.
+- It is drawn only in a frame that reads it: one that draws the sun's light, or one whose post
+  effects include a shader that declares the depth (`effects.usesDepth`, read from the compiled
+  shader).
+
+## Sunlight
+
+**Improvement:** the sun's light shows in the space between the ships
+([#1650](https://github.com/OpenReliant/openreliant/issues/1650)). The original draws the sun, its
+glow and its lens flares ([Backdrop](../engine/backdrop.md#sun-and-lens-flares)), and nothing of
+its light on the way. The driver hands the device the frame's sun as each frame begins
+(`device.Sun`, `srd3d.Driver.sunOnFrame`): where the backdrop put it on the frame, whether it
+stands ahead of the camera, the part of the frame the scene is drawn in, and how thick the dust
+around the camera is. A pass of [`bloom.glsl`](../../src/platform/shaders/bloom.glsl) between the
+bloom's bright parts and its blur works out three things from the depth read back, at half the
+frame's size:
+
+- **Shafts.** A pixel of the sky is shaded where something stands between it and the sun on the
+  frame: 48 steps toward the sun over at most 0.4 of the frame's height, the shade the less the
+  further off the hull is, and only within 0.6 of the frame's height from the sun, where its
+  glow is. A shaft takes away at most 30% of the light. Hulls are not shaded: the shadows do
+  that ([Shadows](#shadows)).
+- **Glare.** The bright parts within 0.16 of the frame's height from the sun are gathered along
+  the way to it and added, so the glow reaches a little over what stands in front of it, as an
+  eye or a lens veils what is beside a bright light.
+- **Dust**, where the scene has any: light is lost with distance through a cloud 60,000 deep,
+  and the dust scatters the sun's light toward the eye by Henyey and Greenstein's phase function
+  with g = 0.75, far more looking toward the sun than away from it. The sky keeps its light.
+  The ice field has dust, of optical depth 0.18 across the cloud (`environfx.Environment.dust`);
+  clear space has none.
+
+The pass adds its light to the bright parts and writes, as their alpha, the share of the frame's
+light that is left. The bloom's blur softens both, and the frame's finish dims the frame by that
+share. So the pass needs the bloom, and it costs no target of its own.
+
+- The light fades as the sun leaves the frame, and is gone a quarter of the frame's height past
+  an edge, or with the sun behind the camera (`device.Sun.shareAt`).
+- What lies outside the scene's part of the frame, such as a cutscene's bars, is left as it is.
+- The cockpit casts no shafts, since the depth read back leaves it out.
+
+`--no-light-shafts`, `--no-bloom` and `--original` leave it out, and so does LIGHT SHAFTS on the
+VIDEO tab. A mod's `bloom.glsl` leaves it out too ([Replacements](#replacements)): a replacement
+written before the pass has none. Not yet: dust in the debris of a capital ship or behind an engine
+([#1655](https://github.com/OpenReliant/openreliant/issues/1655)).
+
 ## Post effects
 
 **Improvement:** the mods' post effects ([`gpu/effects.zig`](../../src/platform/gpu/effects.zig),
 [Post effects](scripting.md#post-effects)). Each effect is a fragment shader that draws the
 screen-wide triangle of the bloom's passes, reading the frame through the screen sampler
-(`gpu.drawScreenPass`, `gpu.screenPassPipeline`). As a frame is put on the screen
+(`gpu.drawScreenPass`, `gpu.screenPassPipeline`), and the scene's depth where it declares it
+([The depth read back](#the-depth-read-back)). As a frame is put on the screen
 (`Gpu.compose`):
 
 1. The bloom and the tone finish the frame, as before.
@@ -226,7 +288,7 @@ draws at most 64 passes, as many as the scripts can register.
 
 ## Replacements
 
-**Improvement:** a mod's `device.glsl`, `bloom.glsl` or `shadow.glsl` replaces OpenReliant's own
+**Improvement:** a mod's `device.glsl`, `bloom.glsl`, `shadow.glsl` or `depth.glsl` replaces OpenReliant's own
 shader ([`gpu/programs.zig`](../../src/platform/gpu/programs.zig),
 [`whole_shaders.zig`](../../src/openreliant/whole_shaders.zig),
 [Replacing OpenReliant's shaders](../guide/scripting.md#replacing-openreliants-shaders)). As
