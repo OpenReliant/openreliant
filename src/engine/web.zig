@@ -43,7 +43,12 @@ pub const redirect_size = std.fmt.parseIntSizeSuffix("8KiB", 10) catch unreachab
 /// another host.
 const most_redirects = 5;
 /// How often a download's thread looks at its limits and at whether its owner has let go of it.
+/// It measures the download's speed at the same time.
 const watch_step: Io.Duration = .fromMilliseconds(100);
+/// The speed is the bytes received over the last `speed_window`, so it follows changes in the
+/// connection without jumping at each read. It is shown once it covers at least `least_speed_span`.
+const speed_window: Io.Duration = .fromSeconds(3);
+const least_speed_span: Io.Duration = .fromSeconds(1);
 /// The room for a host name, which DNS limits to 253 characters.
 const host_size = 256;
 
@@ -145,6 +150,10 @@ pub const Progress = struct {
     /// How many times something has arrived: the answer's head, and each part of its body. A
     /// download whose count stays the same has stalled (`Limits.quiet`).
     arrivals: std.atomic.Value(u32) = .init(0),
+    /// The recent speed in bytes per second (`speed_window`), or 0 while it isn't known yet.
+    speed: std.atomic.Value(u64) = .init(0),
+    /// The time since the download started, in nanoseconds.
+    elapsed: std.atomic.Value(u64) = .init(0),
 
     /// Counts something that arrived.
     pub fn heard(progress: *Progress) void {
@@ -163,6 +172,43 @@ pub const Progress = struct {
         if (total == 0) return null;
         const received = progress.received.load(.monotonic);
         return @min(1, @as(f32, @floatFromInt(received)) / @as(f32, @floatFromInt(total)));
+    }
+
+    /// The seconds left at the recent speed, rounded up; null while the length or the speed is
+    /// unknown.
+    pub fn secondsLeft(progress: *const Progress) ?u64 {
+        const total = progress.total.load(.monotonic);
+        const speed = progress.speed.load(.monotonic);
+        if (total == 0 or speed == 0) return null;
+        const left = total -| progress.received.load(.monotonic);
+        return std.math.divCeil(u64, left, speed) catch unreachable;
+    }
+};
+
+/// Measures a download's speed from the bytes received at each step of `watch`: the bytes received
+/// over the last `speed_window`, divided by the time they took.
+const SpeedMeter = struct {
+    samples: [count]Sample = undefined,
+    /// How many samples are kept, and where the next one goes.
+    kept: usize = 0,
+    next: usize = 0,
+
+    /// One more than the steps in a window, since the window runs from the oldest sample to the
+    /// newest.
+    const count: usize = @intCast(@divExact(speed_window.nanoseconds, watch_step.nanoseconds) + 1);
+    const least_span: u64 = @intCast(least_speed_span.nanoseconds);
+    const Sample = struct { at: u64, received: u64 };
+
+    /// Adds the bytes `received` so far, `at` nanoseconds after the download started. Returns the
+    /// speed in bytes per second, or 0 while the samples span less than `least_speed_span`.
+    fn add(meter: *SpeedMeter, at: u64, received: u64) u64 {
+        meter.samples[meter.next] = .{ .at = at, .received = received };
+        meter.next = (meter.next + 1) % count;
+        meter.kept = @min(meter.kept + 1, count);
+        const oldest = meter.samples[if (meter.kept < count) 0 else meter.next];
+        const span = at - oldest.at;
+        if (span < least_span) return 0;
+        return @intCast(std.math.mulWide(u64, received - oldest.received, std.time.ns_per_s) / span);
     }
 };
 
@@ -471,15 +517,19 @@ const Ended = enum { returned, timed_out, stopped };
 
 /// Waits for a job to return, looking every `watch_step` at whether it is past `limits`, by the
 /// time since it started and since something last arrived (`Progress.arrivals`), or asked to
-/// `stop`.
-fn watch(io: Io, returned: *Io.Event, progress: *const Progress, stop: *const std.atomic.Value(bool), limits: Limits) Ended {
+/// `stop`. Each step, it records in `progress` the time since the start and the recent speed.
+fn watch(io: Io, returned: *Io.Event, progress: *Progress, stop: *const std.atomic.Value(bool), limits: Limits) Ended {
     const started = Io.Clock.awake.now(io);
     var arrivals = progress.arrivals.load(.monotonic);
     var heard_at = started;
+    var meter: SpeedMeter = .{};
     while (true) {
         if (returned.waitTimeout(io, .{ .duration = .{ .raw = watch_step, .clock = .awake } })) |_| return .returned else |_| {}
         if (stop.load(.acquire)) return .stopped;
         const now = Io.Clock.awake.now(io);
+        const elapsed: u64 = @intCast(@max(0, started.durationTo(now).nanoseconds));
+        progress.elapsed.store(elapsed, .monotonic);
+        progress.speed.store(meter.add(elapsed, progress.received.load(.monotonic)), .monotonic);
         if (limits.whole) |whole| if (started.durationTo(now).nanoseconds >= whole.nanoseconds) return .timed_out;
         const counted = progress.arrivals.load(.monotonic);
         if (counted != arrivals) {
@@ -540,6 +590,37 @@ test ipv4 {
     for ([_][]const u8{ "", "example.com", "1.2.3.4.5", "256.1.1.1", "1..2", "08.1.1.1", "1.2.3.256", "4294967296" }) |name| {
         try std.testing.expectEqual(null, ipv4(name));
     }
+}
+
+test SpeedMeter {
+    const step: u64 = @intCast(watch_step.nanoseconds);
+    var meter: SpeedMeter = .{};
+    // Under a second, the speed isn't known yet.
+    try std.testing.expectEqual(0, meter.add(0, 0));
+    for (1..10) |n| try std.testing.expectEqual(0, meter.add(n * step, n * 100_000));
+    // At 100 KB a step, ten steps a second: 1 MB/s.
+    try std.testing.expectEqual(1_000_000, meter.add(10 * step, 1_000_000));
+    // Past the window, only the last 3 seconds count: the speed drops to 0.5 MB/s once the
+    // last 3 seconds came at that speed.
+    var received: u64 = 1_000_000;
+    for (11..41) |n| {
+        received += 50_000;
+        _ = meter.add(n * step, received);
+    }
+    try std.testing.expectEqual(500_000, meter.add(41 * step, received + 50_000));
+}
+
+test "Progress.secondsLeft" {
+    var progress: Progress = .{};
+    try std.testing.expectEqual(null, progress.secondsLeft());
+    progress.total.store(10_000_000, .monotonic);
+    try std.testing.expectEqual(null, progress.secondsLeft());
+    progress.received.store(4_000_000, .monotonic);
+    progress.speed.store(1_000_000, .monotonic);
+    try std.testing.expectEqual(6, progress.secondsLeft());
+    // Rounded up.
+    progress.speed.store(4_000_000, .monotonic);
+    try std.testing.expectEqual(2, progress.secondsLeft());
 }
 
 /// Jobs for the tests: one that answers at once, one that waits past any limit, one that ignores

@@ -4,7 +4,8 @@
 //! MISSIONS, ...) under headings that fold and unfold, with the chosen mod's thumbnail, version,
 //! author, category, repository, size and description in the panel next to it. INSTALL downloads
 //! the chosen mod's archive into the `mods` folder, checks it against the catalogue's digest and
-//! records in `starlancer.ini` which repository it came from, showing the progress in the panel.
+//! records in `starlancer.ini` which repository it came from. The panel shows the download's
+//! progress, speed and time left.
 //! UPDATE does the same for a mod that is installed in an older version. RELOAD reads the
 //! repositories again. The indexes and the downloads run on other threads, so the screen keeps
 //! running while they come in. The repositories are read one after another, and one download
@@ -120,6 +121,15 @@ const bar_height = 8;
 const bar_inside = 2;
 const bar_at: [2]i32 = .{ details_frame.at[0] + details_inside, details_frame.at[1] + frame_height - details_inside - bar_height };
 const bar_width = details_lines.width;
+/// Where the download's two lines start, under the panel, so that they never cover the mod's
+/// details: how much has arrived, then the speed and the time left. They end above the buttons.
+const transfer_at: [2]i32 = .{ details_frame.at[0], details_frame.at[1] + frame_height + transfer_gap };
+const transfer_gap = 4;
+
+comptime {
+    const transfer_end = transfer_at[1] + 2 * details_lines.height;
+    std.debug.assert(transfer_end <= settings.Button.reset_defaults.rect().y);
+}
 
 /// The buttons, in the settings screen's places: INSTALL (or UPDATE, or CANCEL while the chosen
 /// mod downloads) where RESET DEFAULTS is, and RELOAD where CANCEL CHANGES is.
@@ -905,7 +915,25 @@ pub const ModCatalogue = struct {
             shown.most = @min(description_lines.most, @as(usize, @intCast(@max(room, 1))));
             try canvas.wrapped(font, .{ x, y }, description, canvas_module.blue, .left, shown);
         }
-        if (downloading) screen.drawBar(canvas);
+        if (downloading) {
+            try screen.drawTransfer(canvas);
+            screen.drawBar(canvas);
+        }
+    }
+
+    /// Draws the download's lines under the panel: how much has arrived of how much, then the
+    /// recent speed and the time left, once they are known.
+    fn drawTransfer(screen: ModCatalogue, canvas: Canvas) canvas_module.Error!void {
+        if (screen.install.cancelling()) return;
+        const progress = screen.install.transfer() orelse return;
+        const font = canvas.fonts.small;
+        var buffer: [name_buffer]u8 = undefined;
+        const received = progress.received.load(.monotonic);
+        try canvas.wrapped(font, transfer_at, receivedText(&buffer, received, progress.total.load(.monotonic)), canvas_module.blue, .left, details_lines);
+        const speed = progress.speed.load(.monotonic);
+        if (speed == 0) return;
+        const below: [2]i32 = .{ transfer_at[0], transfer_at[1] + details_lines.height };
+        try canvas.wrapped(font, below, speedText(&buffer, speed, progress.secondsLeft()), canvas_module.blue, .left, details_lines);
     }
 
     /// The status line of the mod at `index` in the catalogue, written into `buffer`: the download's
@@ -918,8 +946,9 @@ pub const ModCatalogue = struct {
         const entry = screen.entries()[index];
         if (screen.installing == index) {
             if (screen.install.cancelling()) return .{ .text = "CANCELING", .colour = canvas_module.gold };
-            const text = if (screen.install.fraction()) |fraction|
-                std.mem.print(buffer, "DOWNLOADING {d}%", .{@as(u32, @intFromFloat(fraction * 100))}) catch "DOWNLOADING"
+            const fraction = if (screen.install.transfer()) |progress| progress.fraction() else null;
+            const text = if (fraction) |share|
+                std.mem.print(buffer, "DOWNLOADING {d}%", .{@as(u32, @intFromFloat(share * 100))}) catch "DOWNLOADING"
             else
                 "DOWNLOADING";
             return .{ .text = text, .colour = canvas_module.gold };
@@ -953,7 +982,8 @@ pub const ModCatalogue = struct {
     /// Draws the progress bar at the bottom of the panel, filled to the download's progress.
     fn drawBar(screen: ModCatalogue, canvas: Canvas) void {
         canvas.box(bar_at, .{ bar_width, bar_height });
-        const fraction = screen.install.fraction() orelse return;
+        const progress = screen.install.transfer() orelse return;
+        const fraction = progress.fraction() orelse return;
         const filled: i32 = @intFromFloat(@round(fraction * @as(f32, @floatFromInt(bar_width - 2 * bar_inside))));
         if (filled <= 0) return;
         canvas.wipe(.{ bar_at[0] + bar_inside, bar_at[1] + bar_inside }, .{ bar_at[0] + bar_inside + filled - 1, bar_at[1] + bar_height - bar_inside - 1 }, canvas_module.gold);
@@ -1017,6 +1047,35 @@ fn sizeText(buffer: []u8, bytes: u64) []const u8 {
         return std.mem.print(buffer, "{d}.{d} MB", .{ tenths / 10, tenths % 10 }) catch "";
     }
     return std.mem.print(buffer, "{d} KB", .{(bytes + kilobyte / 2) / kilobyte}) catch "";
+}
+
+/// How much of a download has arrived, written into `buffer`: `64.3 MB OF 153.7 MB`, or only
+/// what has arrived where the size is unknown (`total` is 0).
+fn receivedText(buffer: *[name_buffer]u8, received: u64, total: u64) []const u8 {
+    var have: [name_buffer]u8 = undefined;
+    const arrived = sizeText(&have, received);
+    if (total == 0) return std.mem.print(buffer, "{s}", .{arrived}) catch arrived;
+    var whole: [name_buffer]u8 = undefined;
+    return std.mem.print(buffer, "{s} OF {s}", .{ arrived, sizeText(&whole, total) }) catch arrived;
+}
+
+/// A download's speed in bytes per second and the seconds left, where they are known, written
+/// into `buffer`: `6.1 MB/S, 2 MIN LEFT`.
+fn speedText(buffer: *[name_buffer]u8, speed: u64, seconds_left: ?u64) []const u8 {
+    var size: [name_buffer]u8 = undefined;
+    const per_second = sizeText(&size, speed);
+    const seconds = seconds_left orelse return std.mem.print(buffer, "{s}/S", .{per_second}) catch "";
+    var time: [name_buffer]u8 = undefined;
+    return std.mem.print(buffer, "{s}/S, {s} LEFT", .{ per_second, timeText(&time, seconds) }) catch "";
+}
+
+/// A time left as the panel shows it, written into `buffer`: in seconds under a minute, else in
+/// minutes, rounded up, with the hours from an hour on: `45 S`, `2 MIN`, `1 H 5 MIN`.
+fn timeText(buffer: []u8, seconds: u64) []const u8 {
+    if (seconds < std.time.s_per_min) return std.mem.print(buffer, "{d} S", .{seconds}) catch "";
+    const minutes = std.math.divCeil(u64, seconds, std.time.s_per_min) catch unreachable;
+    if (minutes < 60) return std.mem.print(buffer, "{d} MIN", .{minutes}) catch "";
+    return std.mem.print(buffer, "{d} H {d} MIN", .{ minutes / 60, minutes % 60 }) catch "";
 }
 
 /// Where the name of the `place`th visible row starts.
@@ -1375,6 +1434,18 @@ test "the mods screen asks which version the catalogue offers for a mod, and GET
     // An id the catalogue doesn't list changes nothing.
     screen.chooseMod("nothing");
     try std.testing.expectEqual(1, screen.chosen.?);
+}
+
+test "the download's lines" {
+    var buffer: [name_buffer]u8 = undefined;
+    try std.testing.expectEqualStrings("64.3 MB OF 153.7 MB", receivedText(&buffer, 67_423_436, 161_166_131));
+    try std.testing.expectEqualStrings("512 KB", receivedText(&buffer, 512 * 1024, 0));
+    try std.testing.expectEqualStrings("6.1 MB/S, 2 MIN LEFT", speedText(&buffer, 6_396_314, 95));
+    try std.testing.expectEqualStrings("850 KB/S", speedText(&buffer, 850 * 1024, null));
+    try std.testing.expectEqualStrings("45 S", timeText(&buffer, 45));
+    try std.testing.expectEqualStrings("1 MIN", timeText(&buffer, 60));
+    try std.testing.expectEqualStrings("2 MIN", timeText(&buffer, 61));
+    try std.testing.expectEqualStrings("1 H 5 MIN", timeText(&buffer, 3900));
 }
 
 test sizeText {

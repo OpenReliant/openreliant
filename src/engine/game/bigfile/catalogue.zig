@@ -687,11 +687,21 @@ pub const Install = struct {
         install.id = id;
     }
 
-    /// The download's state. Takes its answer in once it has arrived, logging how it ended.
+    /// The download's state. Takes its answer in once it has arrived, logging how it ended, with
+    /// the average speed of a download that succeeded, which helps compare it with a browser's.
     pub fn state(install: *Install) State {
+        // The progress goes with the answer, so it is read first.
+        const received, const elapsed = if (install.download.progress()) |measured|
+            .{ measured.received.load(.monotonic), measured.elapsed.load(.monotonic) }
+        else
+            .{ 0, 0 };
         if (install.download.take()) |answer| {
             if (answer) |_| {
-                log.info("installed the mod {s} in the mods folder", .{install.id.?});
+                const megabytes = @as(f64, @floatFromInt(received)) / (1024 * 1024);
+                const seconds = @as(f64, @floatFromInt(elapsed)) / std.time.ns_per_s;
+                log.info("installed the mod {s} in the mods folder: {d:.1} MB in {d:.1} s, {d:.1} MB/s", .{
+                    install.id.?, megabytes, seconds, if (seconds > 0) megabytes / seconds else 0,
+                });
                 install.done = true;
             } else |err| if (err == error.Canceled) {
                 log.info("the download of the mod {s} was cancelled", .{install.id.?});
@@ -708,10 +718,10 @@ pub const Install = struct {
         return .idle;
     }
 
-    /// The share of the archive received so far, while it downloads.
-    pub fn fraction(install: Install) ?f32 {
-        const progress = install.download.progress() orelse return null;
-        return progress.fraction();
+    /// How far the download has got, while it runs: the bytes received, the archive's size, the
+    /// recent speed and the time left.
+    pub fn transfer(install: Install) ?*const web.Progress {
+        return install.download.progress();
     }
 
     /// Asks the download to stop (`web.Download.cancel`), while it runs. The install stays

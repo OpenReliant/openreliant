@@ -220,8 +220,9 @@ leaves nothing in the `mods` folder, and the panel says CANCELING for a moment w
 stops. Leaving the screen lets a download go on. OK goes back to the mods screen, which now lists
 the installed mods. Like every change on the mods screen, they take effect at the next start.
 
-The catalogue and the downloads run in the background, so the menus keep working, and the panel
-shows the download's progress. Besides the check for a newer release ([Newer
+The catalogue and the downloads run in the background, so the menus keep working. During a
+download, the panel shows how much has arrived, the speed over the last few seconds and the time
+left, and the log gives the average speed once the mod is installed. Besides the check for a newer release ([Newer
 releases](configuration.md#newer-releases)), OpenReliant connects to the web only for this screen:
 to read the repositories, and to download the mods you install. Everything is downloaded over HTTPS:
 a plain `http` link is changed to `https` before it is requested, and so is every redirect, so
