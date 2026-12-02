@@ -1679,6 +1679,7 @@ pub fn drawFrame(gpa: Allocator, arena: Allocator, scene: *srcore.Scene, context
     if (frame.shockwaves) |waves| try waves.draw(gpa, arena, scene, frame.ahead);
     frame.space.shortenDust(frame.jumping_in);
     if (frame.environment) |environment| try environment.frame(gpa, scene, context.camera, attachments.frame_start);
+    context.dust = if (frame.environment) |environment| environment.dust() else 0;
     try frame.space.frame(gpa, scene, context, frame.view, frame.cockpit_mode);
     if (frame.atmospheres) |atmospheres| try atmospheres.frame(gpa, scene, frame.objects, context.camera.position, frame.space.sun_direction, frame.space.flare_brightness, frame.attachments.frame_start);
     if (frame.escort_marker) |marker| try marker.frame(gpa, scene, frame.objects, context.camera.position, frame.view, frame.ticks);

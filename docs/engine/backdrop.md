@@ -344,6 +344,10 @@ by its rate for each tick of the frame's time.
 OpenReliant builds and draws the ice field
 ([`game/environfx.zig`](../../src/engine/game/environfx.zig)).
 
+**Improvement:** OpenReliant takes the ice field to hold dust as well, which scatters the sun's
+light while the field is on ([Sunlight](../port/renderer.md#sunlight)). `--no-volumetric-light` and
+`--original` leave it out.
+
 **Improvement:** OpenReliant draws every rock ahead of the camera, so that the field fills the whole
 view however wide it is, and no rock appears or vanishes within it as the view turns; the game's cone
 leaves the corners of the view bare, and the sides of a wide one. `--original` draws only the rocks

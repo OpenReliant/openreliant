@@ -35,6 +35,7 @@ pub const Arg = enum {
     @"--msaa",
     @"--filter",
     @"--no-bloom",
+    @"--no-volumetric-light",
     @"--no-dither",
     @"--no-pixel-lighting",
     @"--gamma-space",
@@ -125,6 +126,7 @@ const docs: std.enums.EnumArray(Arg, Doc) = .init(.{
     .@"--msaa" = .{ .section = .graphics, .value = "<1|2|4|8>", .text = "samples a pixel, for smooth edges; 4 by default" },
     .@"--filter" = .{ .section = .graphics, .value = "<original|trilinear|crisp>", .text = "how textures are filtered; crisp by default" },
     .@"--no-bloom" = .{ .section = .graphics, .text = "draw without the bloom around bright things" },
+    .@"--no-volumetric-light" = .{ .section = .graphics, .text = "draw without the sun's light between the ships: its shafts behind hulls, its glare and the glow of dust" },
     .@"--no-dither" = .{ .section = .graphics, .text = "draw 32-bit colour without dithering" },
     .@"--no-pixel-lighting" = .{ .section = .graphics, .text = "light each vertex rather than each pixel, as the original does" },
     .@"--gamma-space" = .{ .section = .graphics, .text = "light, blend and filter the encoded colours, as the original does, rather than in linear light" },
@@ -560,6 +562,7 @@ pub const Options = struct {
             },
             .@"--filter" => options.settings.filter = std.meta.stringToEnum(platform.gpu.Settings.Filter, value) orelse return error.BadValue,
             .@"--no-bloom" => options.settings.bloom = false,
+            .@"--no-volumetric-light" => options.settings.volumetric_light = false,
             .@"--no-dither" => options.settings.dither = false,
             .@"--no-pixel-lighting" => options.settings.pixel_lighting = false,
             .@"--gamma-space" => options.settings.linear_light = false,
@@ -733,6 +736,10 @@ test Options {
     try std.testing.expectEqual(.off, retro.settings.shadows);
     try std.testing.expectEqual(.low, (try parsed(&.{ "--shadows", "low" })).settings.shadows);
     try std.testing.expect(!(try parsed(&.{"--no-cockpit-shadows"})).settings.cockpit_shadows);
+    // The sun's light between the ships is on, off with its option, and off with the original's look.
+    try std.testing.expect((try parsed(&.{})).settings.volumetric_light);
+    try std.testing.expect(!(try parsed(&.{"--no-volumetric-light"})).settings.volumetric_light);
+    try std.testing.expect(!(try parsed(&.{"--original"})).settings.volumetric_light);
     try std.testing.expect(!(try parsed(&.{"--gamma-space"})).settings.linear_light);
     try std.testing.expect(plain.settings.materials);
     try std.testing.expect(!(try parsed(&.{"--no-materials"})).settings.materials);

@@ -152,6 +152,20 @@ pub const Environment = struct {
         if (!environment.effects.ice_field) return;
         if (environment.ice_field) |field| try field.frame(gpa, scene, camera, frame_start);
     }
+
+    /// How thick the dust around the camera is (`srapi.Context.dust`): the ice field's while it is
+    /// on, and none otherwise.
+    ///
+    /// **Improvement:** the original draws the ice field's rocks alone. OpenReliant takes the
+    /// field to hold dust as well, which scatters the sun's light
+    /// ([Sunlight](../../../docs/port/renderer.md#sunlight)).
+    pub fn dust(environment: *const Environment) f32 {
+        return if (environment.effects.ice_field and environment.ice_field != null) ice_field_dust else 0;
+    }
+
+    /// The ice field's dust: the optical depth across the whole of it, thin enough that a ship
+    /// at its far side keeps five sixths of its light.
+    pub const ice_field_dust: f32 = 0.18;
 };
 
 /// What `DisableObjectAtNextJump` asks of an object for the next jump (`Environment.next_jump`):
@@ -751,6 +765,14 @@ test "Environment.update" {
     try std.testing.expectEqual(1, cues.list.items.len);
     try std.testing.expectEqual(3, cues.list.items[0].nebula_asked);
     try std.testing.expect(environment.effects.ice_field);
+
+    // The ice field's dust is there while the field is on and built, and gone with it.
+    try std.testing.expectEqual(0, environment.dust());
+    var field: IceField = undefined;
+    environment.ice_field = &field;
+    try std.testing.expectEqual(Environment.ice_field_dust, environment.dust());
+    environment.effects.ice_field = false;
+    try std.testing.expectEqual(0, environment.dust());
 }
 
 test "Environment.changeObjects" {

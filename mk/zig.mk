@@ -43,7 +43,7 @@ play: $(TRANSPORT_LIB) | $(GAME_DIR)/.stamp-install ## Build OpenReliant optimiz
 # the SHA-256 of the source it was compiled from, which a test checks against the source
 # (src/platform/gpu/programs.zig), so that a shader changed without `make shaders` fails the tests.
 SHADER_DIR   := $(ROOT)/src/platform/shaders
-SHADER_NAMES := device bloom shadow
+SHADER_NAMES := device bloom shadow depth
 SHADERS      := $(foreach name,$(SHADER_NAMES),$(foreach stage,vert frag,$(SHADER_DIR)/$(name).$(stage).spv $(SHADER_DIR)/$(name).$(stage).msl) $(SHADER_DIR)/$(name).sha256)
 GLSLC        ?= glslc
 

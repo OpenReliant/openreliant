@@ -251,8 +251,24 @@ pub const Driver = struct {
         driver.context = context;
         context.projection.depth_scale = srapi.depthScale(context.projection.near);
         driver.target.gamma(context.brightness);
+        driver.target.sun(sunOnFrame(context));
         driver.target.begin();
         if (context.background) |image| driver.drawBackground(image, context.projection.viewport);
+    }
+
+    /// The frame's sun as the device takes it (`device.Sun`): where the backdrop put it last frame
+    /// (`backdrop.Backdrop.frame`), and the viewport, as shares of the screen.
+    fn sunOnFrame(context: *const srapi.Context) device.Sun {
+        const projection = context.projection;
+        const width: f32 = @floatFromInt(projection.screen[0]);
+        const height: f32 = @floatFromInt(projection.screen[1]);
+        const viewport = projection.viewport;
+        return .{
+            .at = .{ context.sun[0] / width, context.sun[1] / height },
+            .ahead = context.sun_ahead,
+            .viewport = .{ viewport[0] / width, viewport[1] / height, viewport[2] / width, viewport[3] / height },
+            .dust = context.dust,
+        };
     }
 
     /// The background image over `viewport`, the screen's pixels left, top, right and bottom, as

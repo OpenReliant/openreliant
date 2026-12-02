@@ -242,6 +242,48 @@ pub const Receives = enum(u8) {
     cockpit = 2,
 };
 
+/// The frame's sun, for a device that draws its light in the space between the ships: shafts of
+/// shade behind what stands in front of it, its glare, and the glow of dust
+/// ([Sunlight](../../../../docs/port/renderer.md#sunlight)).
+///
+/// **Improvement:** the original draws none of it.
+pub const Sun = struct {
+    /// Where it stands on the frame, from 0 to 1 across and down. It can lie past the edges.
+    at: [2]f32 = .{ 0.5, 0.5 },
+    /// Whether it stands ahead of the camera. Behind it, `at` means nothing.
+    ahead: bool = false,
+    /// The part of the frame the scene is drawn in, from 0 to 1: its left, top, right and
+    /// bottom. A cutscene's bars lie outside it.
+    viewport: [4]f32 = .{ 0, 0, 1, 1 },
+    /// How thick the dust around the camera is, 0 for none: the share of light lost across the
+    /// whole of a cloud, as an optical depth.
+    dust: f32 = 0,
+
+    /// How far past the frame's edge the sun still throws its light in, in frame heights.
+    pub const reach_past_edge: f32 = 0.25;
+
+    /// How much of the sun's light shows, from 0 to 1: all of it while the sun stands on the
+    /// frame, less as it leaves, and none once it is `reach_past_edge` past an edge or behind the
+    /// camera. `aspect` is the frame's width over its height.
+    pub fn shareAt(sun: Sun, aspect: f32) f32 {
+        if (!sun.ahead) return 0;
+        const across = @max(0, @max(-sun.at[0], sun.at[0] - 1)) * aspect;
+        const down = @max(0, @max(-sun.at[1], sun.at[1] - 1));
+        const past = @sqrt(across * across + down * down);
+        return std.math.clamp(1 - past / reach_past_edge, 0, 1);
+    }
+};
+
+test Sun {
+    // On the frame, all of its light shows; behind the camera, none.
+    try std.testing.expectEqual(1, (Sun{ .at = .{ 0.3, 0.9 }, .ahead = true }).shareAt(2));
+    try std.testing.expectEqual(0, (Sun{ .at = .{ 0.3, 0.9 } }).shareAt(2));
+    // Past an edge it fades: half way out, half of it; further than it reaches, none.
+    try std.testing.expectApproxEqAbs(0.5, (Sun{ .at = .{ 0.5, -0.125 }, .ahead = true }).shareAt(2), 1e-6);
+    try std.testing.expectApproxEqAbs(0.5, (Sun{ .at = .{ 1.0625, 0.5 }, .ahead = true }).shareAt(2), 1e-6);
+    try std.testing.expectEqual(0, (Sun{ .at = .{ 0.5, 1.3 }, .ahead = true }).shareAt(2));
+}
+
 pub const Device = struct {
     ptr: *anyopaque,
     vtable: *const VTable,
@@ -274,6 +316,9 @@ pub const Device = struct {
         /// (`sr + 0x38` bit 0 clear), and the brightness can't be set. A screenshot keeps the frame
         /// as drawn, as the game's did, the ramp being the display's.
         gamma: ?*const fn (*anyopaque, f32) void = null,
+        /// OpenReliant's: the frame's sun (`Sun`), whose light the device draws in the space
+        /// between the ships. A device without it draws none.
+        sun: ?*const fn (*anyopaque, Sun) void = null,
         /// OpenReliant's: whether it shades a texture's material maps (`srtexture.Image.Maps`),
         /// whose highlights then stand in for the driver's highlight pass. A device without it
         /// shades none.
@@ -323,6 +368,12 @@ pub const Device = struct {
     /// Whether the device has a gamma ramp, which the brightness sets (`sr + 0x38` bit 0).
     pub fn setsGamma(device: Device) bool {
         return device.vtable.gamma != null;
+    }
+
+    /// Hands the device the frame's sun, where it draws its light.
+    pub fn sun(device: Device, frame_sun: Sun) void {
+        const set = device.vtable.sun orelse return;
+        set(device.ptr, frame_sun);
     }
 
     /// Sets the device's gamma ramp to `brightness`, where it has one.

@@ -33,6 +33,7 @@ the mods screen ([The mods screen](modding.md#the-mods-screen)).
 | Replace the interface's fonts with TrueType or OpenType fonts | [Fonts](modding.md#fonts) | |
 | Change how surfaces are lit, with GLSL surface and lighting functions | [Surface and lighting functions](scripting.md#surface-and-lighting-functions) | [`cel-shading`](../../examples/mods/cel-shading) |
 | Draw post effects over the frame | [Post effects](scripting.md#post-effects) | [`crt`](../../examples/mods/crt) |
+| Read the scene's depth in a post effect, for fog, outlines or depth of field | [Post effects](scripting.md#post-effects) | |
 | Replace OpenReliant's own shaders | [Replacing OpenReliant's shaders](scripting.md#replacing-openreliants-shaders) | |
 
 ## Add ships, weapons and pilots

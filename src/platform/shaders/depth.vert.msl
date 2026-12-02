@@ -1,0 +1,38 @@
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct _37
+{
+    float2 _m0;
+};
+
+struct main0_out
+{
+    float4 gl_Position [[position]];
+    float gl_PointSize [[point_size]];
+};
+
+struct main0_in
+{
+    float4 m_11 [[attribute(0)]];
+};
+
+vertex main0_out main0(main0_in in [[stage_in]], constant _37& _39 [[buffer(0)]])
+{
+    main0_out out = {};
+    float _80;
+    if (in.m_11.w > 0.0)
+    {
+        _80 = 1.0 / in.m_11.w;
+    }
+    else
+    {
+        _80 = 1.0;
+    }
+    out.gl_Position = float4(float2((((in.m_11.x + 0.5) / _39._m0.x) * 2.0) - 1.0, 1.0 - (((in.m_11.y + 0.5) / _39._m0.y) * 2.0)) * _80, in.m_11.z * _80, _80);
+    out.gl_PointSize = 1.0;
+    return out;
+}
+

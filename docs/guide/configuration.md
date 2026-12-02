@@ -53,6 +53,7 @@ player doesn't launch, the launch counts as over 600 ticks, six seconds, into th
 | `--msaa <1\|2\|4\|8>` | Samples a pixel, for smooth edges; 4 by default |
 | `--filter <original\|trilinear\|crisp>` | How textures are filtered; `crisp` by default (trilinear, sixteen times anisotropic, and magnified with a Catmull-Rom filter, or the nebulae with a smooth cubic one; the bitmap fonts' text is drawn crisp from its glyphs' coverage) |
 | `--no-bloom` | Draw without the bloom around bright things |
+| `--no-volumetric-light` | Draw without the sun's light between the ships: its shafts behind hulls, its glare and the glow of dust |
 | `--no-dither` | Draw 32-bit colour without dithering |
 | `--no-pixel-lighting` | Light each vertex rather than each pixel, as the original does |
 | `--gamma-space` | Light, blend and filter the encoded colours, as the original does, rather than in linear light |
@@ -186,6 +187,7 @@ Samples=8
 | `Samples` | 1, 2, 4 or 8, which VIDEO's ANTI-ALIASING sets | `--msaa` |
 | `Filter` | `original`, `trilinear` or `crisp`, which VIDEO's TEXTURE FILTER sets | `--filter` |
 | `Bloom` | 1 or 0, which VIDEO's BLOOM sets | `--no-bloom` |
+| `VolumetricLight` | 1 or 0, which VIDEO's VOLUMETRIC LIGHT sets | `--no-volumetric-light` |
 | `Dither` | 1 or 0, which VIDEO's DITHER sets | `--no-dither` |
 | `PixelLighting` | 1 or 0, which VIDEO's PER-PIXEL LIGHTING sets | `--no-pixel-lighting` |
 | `LinearLight` | 1 or 0, which VIDEO's LINEAR LIGHT sets | `--gamma-space` |

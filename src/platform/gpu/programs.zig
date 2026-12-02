@@ -25,6 +25,8 @@ pub const Name = enum {
     bloom,
     /// The shadow maps' depth pass.
     shadow,
+    /// The scene's depth as it is read back, for the sun's light and the mods' post effects.
+    depth,
 
     /// Its file, which a mod's file of the same name replaces.
     pub fn file(name: Name) []const u8 {

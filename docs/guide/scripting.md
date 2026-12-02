@@ -2625,6 +2625,8 @@ The shader is GLSL 450, and reads:
 layout(set = 2, binding = 0) uniform sampler2D source;
 // The frame before any effect.
 layout(set = 2, binding = 1) uniform sampler2D frame_image;
+// The scene's depth, for a shader that declares it.
+layout(set = 2, binding = 2) uniform sampler2D scene_depth;
 layout(set = 3, binding = 0, std140) uniform Frame {
     vec4 size_time;   // x and y: the frame's size in pixels; z: the seconds passed
     vec4 parameters;  // the script's numbers
@@ -2634,6 +2636,26 @@ layout(location = 0) out vec4 color;
 
 void main() {
     color = texture(source, uv);
+}
+```
+
+A shader that declares a texture at set 2, binding 2, reads the scene's depth there, under any
+name. OpenReliant draws the depth only for a frame whose effects declare it.
+
+- The red channel holds the depth: 0 for the sky, and otherwise the square root of 100 over the
+  distance from the camera, so nearer is greater. The distance is `100.0 / (depth * depth)`, in
+  the game's units, in which a fighter is a few hundred long.
+- It holds the scene's solid surfaces, without the cockpit, the display and what is blended over
+  the scene, such as glows, shots and explosions.
+- It has one sample a pixel whatever the anti-aliasing, so an edge drawn from it shows steps.
+
+```glsl
+void main() {
+    float depth = texture(scene_depth, uv).r;
+    float distance_ = depth > 0.0 ? 100.0 / (depth * depth) : 1.0e9;
+    // A thin blue haze over what is far off.
+    float haze = 1.0 - exp(-distance_ / 40000.0);
+    color = vec4(mix(texture(source, uv).rgb, vec3(0.05, 0.08, 0.15), haze * 0.5), 1.0);
 }
 ```
 
@@ -2841,8 +2863,9 @@ level of the mod with the same name as one of OpenReliant's shaders.
 | File | What it draws |
 |---|---|
 | `device.glsl` | The scene, the flight display and the menus |
-| `bloom.glsl` | The bloom, the frame's finish and the gamma ramp, and the vertex stage of post effects |
+| `bloom.glsl` | The bloom, the frame's finish and the gamma ramp, and the vertex stage of post effects. With a replacement, the light shafts are left out |
 | `shadow.glsl` | The shadow maps |
+| `depth.glsl` | The scene's depth as it is read back, for the light shafts and for post effects |
 
 Start from OpenReliant's own, in [`src/platform/shaders`](../../src/platform/shaders) of the
 version you play. A replacement is at your mod's risk: OpenReliant's shaders change between
