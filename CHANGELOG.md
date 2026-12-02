@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.0-rc.7](https://github.com/OpenReliant/openreliant/compare/v1.1.0-rc.6...v1.1.0-rc.7) (2026-12-02)
+
+
+### Features
+
+* HDR output, with highlights brighter than white on an HDR display ([#1662](https://github.com/OpenReliant/openreliant/issues/1662)) ([8a910c8](https://github.com/OpenReliant/openreliant/commit/8a910c8fccb1d4f136084b8fdf7c7c3d83976cb9)), closes [#1659](https://github.com/OpenReliant/openreliant/issues/1659)
+* light shafts and the sun's glare, from a depth that post effects can read ([#1656](https://github.com/OpenReliant/openreliant/issues/1656)) ([1d1a7a4](https://github.com/OpenReliant/openreliant/commit/1d1a7a4360cce7ce9e9d705b34e33e2aa18530aa)), closes [#1650](https://github.com/OpenReliant/openreliant/issues/1650) [#633](https://github.com/OpenReliant/openreliant/issues/633)
+
 ## [1.1.0-rc.6](https://github.com/OpenReliant/openreliant/compare/v1.1.0-rc.5...v1.1.0-rc.6) (2026-12-01)
 
 
