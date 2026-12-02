@@ -191,7 +191,7 @@ pub const Own = struct {
             /// glare and the glow of dust.
             volumetric_light: bool = true,
             /// Whether highlights go brighter than white on a display in HDR.
-            hdr: bool = false,
+            hdr: bool = true,
             dither: bool = true,
             filter: Filter = .crisp,
             /// Samples a pixel, for smooth edges: 1, 2, 4 or 8.
@@ -206,9 +206,9 @@ pub const Own = struct {
             mod_effects: bool = true,
 
             /// The options the presets leave as they are: the UI's scale, which is the player's
-            /// own rather than a look, HDR, which depends on the display, and the mods' shaders,
-            /// which are part of the mods, like their textures.
-            const kept = [_][]const u8{ "ui_scale", "hdr", "mod_effects" };
+            /// own rather than a look, and the mods' shaders, which are part of the mods, like
+            /// their textures.
+            const kept = [_][]const u8{ "ui_scale", "mod_effects" };
 
             /// The preset these options match, if any, whatever the options it keeps.
             pub fn preset(chosen: Chosen) ?Preset {
@@ -235,7 +235,7 @@ pub const Own = struct {
             real_lights: bool = true,
             linear_light: bool = true,
             sixteen_bit: bool = false,
-            hdr: bool = false,
+            hdr: bool = true,
             outline_fonts: bool = true,
 
             /// What a game started with `chosen` runs with.
@@ -268,6 +268,7 @@ pub const Own = struct {
                         .real_lights = false,
                         .bloom = false,
                         .volumetric_light = false,
+                        .hdr = false,
                         .dither = false,
                         .filter = .original,
                         .samples = 1,

@@ -270,8 +270,9 @@ yet: dust in the debris of a capital ship or behind an engine
 ## HDR output
 
 **Improvement:** on a display in HDR, the sun, explosions and glows go brighter than white
-([#1659](https://github.com/OpenReliant/openreliant/issues/1659)). HDR on the VIDEO tab or `--hdr` turns it on from the next start. It is off by default, and
-needs linear light and 32-bit colour.
+([#1659](https://github.com/OpenReliant/openreliant/issues/1659)). HDR on the VIDEO tab turns it on
+and off from the next start, and `--no-hdr` and `--original` leave it out. It needs linear light and
+32-bit colour.
 
 The window's output follows its display (`Gpu.updateOutput`), from the headroom and white level SDL
 gives:

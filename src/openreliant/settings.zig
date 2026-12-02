@@ -599,8 +599,8 @@ test read {
     // without regard to case.
     try std.testing.expect(optionsOf("[OpenReliant]\nBloom=yes\n").settings.bloom);
     try std.testing.expect(optionsOf("").settings.volumetric_light);
-    try std.testing.expect(!optionsOf("").settings.hdr);
-    try std.testing.expect(optionsOf("[OpenReliant]\nHdr=1\n").settings.hdr);
+    try std.testing.expect(optionsOf("").settings.hdr);
+    try std.testing.expect(!optionsOf("[OpenReliant]\nHdr=0\n").settings.hdr);
     try std.testing.expect(!optionsOf("[OpenReliant]\nVolumetricLight=0\n").settings.volumetric_light);
     try std.testing.expect(!optionsOf("[openreliant]\nbloom=0\n").settings.bloom);
 }

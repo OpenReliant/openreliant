@@ -54,7 +54,7 @@ player doesn't launch, the launch counts as over 600 ticks, six seconds, into th
 | `--filter <original\|trilinear\|crisp>` | How textures are filtered; `crisp` by default (trilinear, sixteen times anisotropic, and magnified with a Catmull-Rom filter, or the nebulae with a smooth cubic one; the bitmap fonts' text is drawn crisp from its glyphs' coverage) |
 | `--no-bloom` | Draw without the bloom around bright things |
 | `--no-volumetric-light` | Draw without the sun's light between the ships: its shafts behind hulls, its glare and the glow of dust |
-| `--hdr` | Let highlights go brighter than white, on a display in HDR ([HDR output](../port/renderer.md#hdr-output)) |
+| `--no-hdr` | Keep highlights at white on a display in HDR, rather than brighter ([HDR output](../port/renderer.md#hdr-output)) |
 | `--no-dither` | Draw 32-bit colour without dithering |
 | `--no-pixel-lighting` | Light each vertex rather than each pixel, as the original does |
 | `--gamma-space` | Light, blend and filter the encoded colours, as the original does, rather than in linear light |
@@ -189,7 +189,7 @@ Samples=8
 | `Filter` | `original`, `trilinear` or `crisp`, which VIDEO's TEXTURE FILTER sets | `--filter` |
 | `Bloom` | 1 or 0, which VIDEO's BLOOM sets | `--no-bloom` |
 | `VolumetricLight` | 1 or 0, which VIDEO's VOLUMETRIC LIGHT sets | `--no-volumetric-light` |
-| `Hdr` | 1 or 0, which VIDEO's HDR sets; 0 by default. GRAPHICS' presets and `Original` leave it as it is | `--hdr` |
+| `Hdr` | 1 or 0, which VIDEO's HDR sets | `--no-hdr` |
 | `Dither` | 1 or 0, which VIDEO's DITHER sets | `--no-dither` |
 | `PixelLighting` | 1 or 0, which VIDEO's PER-PIXEL LIGHTING sets | `--no-pixel-lighting` |
 | `LinearLight` | 1 or 0, which VIDEO's LINEAR LIGHT sets | `--gamma-space` |

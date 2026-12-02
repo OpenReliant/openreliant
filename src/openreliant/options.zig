@@ -36,7 +36,7 @@ pub const Arg = enum {
     @"--filter",
     @"--no-bloom",
     @"--no-volumetric-light",
-    @"--hdr",
+    @"--no-hdr",
     @"--no-dither",
     @"--no-pixel-lighting",
     @"--gamma-space",
@@ -128,7 +128,7 @@ const docs: std.enums.EnumArray(Arg, Doc) = .init(.{
     .@"--filter" = .{ .section = .graphics, .value = "<original|trilinear|crisp>", .text = "how textures are filtered; crisp by default" },
     .@"--no-bloom" = .{ .section = .graphics, .text = "draw without the bloom around bright things" },
     .@"--no-volumetric-light" = .{ .section = .graphics, .text = "draw without the sun's light between the ships: its shafts behind hulls, its glare and the glow of dust" },
-    .@"--hdr" = .{ .section = .graphics, .text = "let highlights go brighter than white, on a display in HDR" },
+    .@"--no-hdr" = .{ .section = .graphics, .text = "keep highlights at white on a display in HDR, rather than brighter" },
     .@"--no-dither" = .{ .section = .graphics, .text = "draw 32-bit colour without dithering" },
     .@"--no-pixel-lighting" = .{ .section = .graphics, .text = "light each vertex rather than each pixel, as the original does" },
     .@"--gamma-space" = .{ .section = .graphics, .text = "light, blend and filter the encoded colours, as the original does, rather than in linear light" },
@@ -565,7 +565,7 @@ pub const Options = struct {
             .@"--filter" => options.settings.filter = std.meta.stringToEnum(platform.gpu.Settings.Filter, value) orelse return error.BadValue,
             .@"--no-bloom" => options.settings.bloom = false,
             .@"--no-volumetric-light" => options.settings.volumetric_light = false,
-            .@"--hdr" => options.settings.hdr = true,
+            .@"--no-hdr" => options.settings.hdr = false,
             .@"--no-dither" => options.settings.dither = false,
             .@"--no-pixel-lighting" => options.settings.pixel_lighting = false,
             .@"--gamma-space" => options.settings.linear_light = false,
@@ -743,9 +743,9 @@ test Options {
     try std.testing.expect((try parsed(&.{})).settings.volumetric_light);
     try std.testing.expect(!(try parsed(&.{"--no-volumetric-light"})).settings.volumetric_light);
     try std.testing.expect(!(try parsed(&.{"--original"})).settings.volumetric_light);
-    try std.testing.expect(!(try parsed(&.{})).settings.hdr);
-    try std.testing.expect((try parsed(&.{"--hdr"})).settings.hdr);
-    try std.testing.expect(!(try parsed(&.{ "--hdr", "--original" })).settings.hdr);
+    try std.testing.expect((try parsed(&.{})).settings.hdr);
+    try std.testing.expect(!(try parsed(&.{"--no-hdr"})).settings.hdr);
+    try std.testing.expect(!(try parsed(&.{"--original"})).settings.hdr);
     try std.testing.expect(!(try parsed(&.{"--gamma-space"})).settings.linear_light);
     try std.testing.expect(plain.settings.materials);
     try std.testing.expect(!(try parsed(&.{"--no-materials"})).settings.materials);

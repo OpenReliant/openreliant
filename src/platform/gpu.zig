@@ -56,7 +56,7 @@ pub const Settings = struct {
     /// It is part of the bloom's passes, so it needs the bloom. The original drew none.
     volumetric_light: bool = true,
     /// Whether highlights go brighter than white where the window's display can show it (`Output`).
-    hdr: bool = false,
+    hdr: bool = true,
     /// Dithers 32-bit colour as well, which keeps a dark gradient from banding.
     dither: bool = true,
     /// Waits for the display to show each frame, as DirectDraw's flip did.
@@ -101,6 +101,7 @@ pub const Settings = struct {
         .filter = .original,
         .bloom = false,
         .volumetric_light = false,
+        .hdr = false,
         .dither = false,
         .pixel_lighting = false,
         .linear_light = false,
