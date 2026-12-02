@@ -1572,7 +1572,9 @@ included, and works just as the folder did. `--checksum` writes `coyote.hog.sha2
 
 A mod can include a picture of itself, `mod.png`, which the mods screen shows above the mod's
 details. It fits in a box 175 by 70 of the screen's 640x480 points, so a wide picture such as
-700x280 fills it best. Like the manifest, it doesn't replace any game file.
+700x280 fills it best. On a large window the box is a little wider for its height, since the
+panel's margins take less room, so the same picture still fits. Like the manifest, it doesn't
+replace any game file.
 
 ### Checksums
 

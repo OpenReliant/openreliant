@@ -73,43 +73,31 @@ const no_category_heading = "OTHER MODS";
 /// `SHIPS / FIGHTERS / ALLIANCE`.
 const path_separator = " / ";
 
-/// The list and the panel, in the same places as the mods screen's.
-const list_frame = mod_manager.list_frame;
-const details_frame = mod_manager.details_frame;
+/// The list and the panel, in the same places as the mods screen's, and laid out as it is on a
+/// large window (`Layout`).
+const Layout = mod_manager.Layout;
 const arrows = mod_manager.arrows;
 const shown_rows = mod_manager.shown_rows;
 const row_spacing = mod_manager.row_spacing;
-const first_row = mod_manager.first_row;
-const name_x = mod_manager.box_x;
-/// How wide a row's text can be: up to the list's frame, less a margin before the arrows.
-const name_width = list_frame.at[0] + list_frame.extent[0] - name_x - name_margin;
+/// How far before the list's arrows a row's text ends.
 const name_margin = 8;
-const list_middle = mod_manager.list_middle;
-const details_middle = mod_manager.details_middle;
 const details_inside = mod_manager.details_inside;
-const details_lines = mod_manager.details_lines;
-const description_lines = mod_manager.description_lines;
-const frame_height = mod_manager.frame_height;
 const name_buffer = mod_manager.name_buffer;
 
 /// The title, where the settings screen has its tabs.
 const title: Label = .{ .text = .{ .words = "GET MODS" }, .at = .{ 320, settings.title_y }, .alignment = .centre };
 
-/// The notes the list shows while the catalogue downloads, when it can't be read, and when it is
-/// empty. Words OpenReliant adds to the screens use American spelling.
-const reading_note: Label = .{ .text = .{ .words = "READING THE CATALOG" }, .at = list_middle, .alignment = .centre };
-const unreadable_note: Label = .{ .text = .{ .words = "CAN'T READ THE CATALOG" }, .at = list_middle, .alignment = .centre };
-const empty_note: Label = .{ .text = .{ .words = "THE CATALOG OFFERS NO MODS" }, .at = list_middle, .alignment = .centre };
-/// Where the second line of the list's note goes: the reason the catalogue can't be read.
-const note_below: [2]i32 = .{ list_middle[0], list_middle[1] + row_spacing };
-/// Where the note about a repository that can't be read goes, while the others' mods are listed:
-/// above the list, ending at the panel's right edge like the mods screen's RESTART TO APPLY.
-const repository_note_at: [2]i32 = .{ details_frame.at[0] + details_frame.extent[0], list_frame.at[1] - mod_manager.restart_note_above };
+/// The notes the list shows in its middle while the catalogue downloads, when it can't be read,
+/// and when it is empty. The reason the catalogue can't be read goes a row below. Words
+/// OpenReliant adds to the screens use American spelling.
+const reading_note = "READING THE CATALOG";
+const unreadable_note = "CAN'T READ THE CATALOG";
+const empty_note = "THE CATALOG OFFERS NO MODS";
 /// The note the panel shows for a folder mod copied in by hand, which INSTALL leaves alone.
 const by_hand_note = "INSTALLED BY HAND AS A FOLDER: INSTALL WON'T REPLACE IT";
 
-/// The note the panel shows when no mod is chosen.
-const choose_note: Label = .{ .text = .{ .words = "CHOOSE A MOD" }, .at = details_middle, .alignment = .centre };
+/// The note the panel shows in its middle when no mod is chosen.
+const choose_note = "CHOOSE A MOD";
 
 /// The gap under the chosen mod's thumbnail, the same as the mods screen's.
 const thumbnail_gap = mod_manager.thumbnail_gap;
@@ -118,8 +106,6 @@ const thumbnail_gap = mod_manager.thumbnail_gap;
 /// fill.
 const bar_height = 8;
 const bar_inside = 2;
-const bar_at: [2]i32 = .{ details_frame.at[0] + details_inside, details_frame.at[1] + frame_height - details_inside - bar_height };
-const bar_width = details_lines.width;
 
 /// The buttons, in the settings screen's places: INSTALL (or UPDATE, or CANCEL while the chosen
 /// mod downloads) where RESET DEFAULTS is, and RELOAD where CANCEL CHANGES is.
@@ -212,6 +198,8 @@ pub const Context = struct {
     ticks: u32,
     /// The loaded mods, and how to reread them.
     source: mod_manager.Source,
+    /// The window's size in pixels, which the screen is laid out for (`Layout.forWindow`).
+    window: [2]u32 = canvas_module.size,
 };
 
 /// How the screen ends.
@@ -287,7 +275,7 @@ pub const ModCatalogue = struct {
         screen.held = false;
         screen.installed_any = false;
         screen.makeRows();
-        screen.list = .of(screen.row_count, shown_rows, context.ticks);
+        screen.list = .of(screen.row_count, Layout.forWindow(context.window).shown_rows, context.ticks);
         if (screen.chosen == null) screen.chosen = screen.firstMod();
         screen.scan(context);
         if (screen.loaded == null and screen.reading == null) screen.startReading(context);
@@ -386,7 +374,8 @@ pub const ModCatalogue = struct {
         screen.folded.toggle(group);
         screen.makeRows();
         screen.list.rows.count = screen.row_count;
-        if (screen.list.rows.first + shown_rows > screen.row_count) screen.list.rows.first = screen.row_count -| shown_rows;
+        const shown = screen.list.rows.shown;
+        if (screen.list.rows.first + shown > screen.row_count) screen.list.rows.first = screen.row_count -| shown;
     }
 
     /// A group's heading, written into `buffer`: its mark, then its name in capitals, such as
@@ -444,7 +433,7 @@ pub const ModCatalogue = struct {
         screen.loaded = gathered;
         screen.folded = .empty;
         screen.makeRows();
-        screen.list = .of(screen.row_count, shown_rows, context.ticks);
+        screen.list = .of(screen.row_count, Layout.forWindow(context.window).shown_rows, context.ticks);
         screen.chosen = screen.firstMod();
         const listed = gathered.entries().len;
         log.info("the catalogue lists {d} mods", .{listed});
@@ -571,8 +560,10 @@ pub const ModCatalogue = struct {
         var pointer = context.pointer;
         if (pointer.down and screen.held) pointer.down = false else screen.held = false;
         screen.lit = null;
+        const layout: Layout = .forWindow(context.window);
+        layout.fit(&screen.list);
         screen.list.scrollBy(pointer.wheel, context.keyboard, context.ticks);
-        const under = screen.itemAt(pointer.at) orelse return null;
+        const under = screen.itemIn(layout, pointer.at) orelse return null;
         if (!pointer.down) {
             screen.lit = under;
             return null;
@@ -759,17 +750,24 @@ pub const ModCatalogue = struct {
         _ = screen.thumbnails.keep(gpa, id, image);
     }
 
-    /// The item under the pointer at `at`: a button, a list arrow, or a visible row, which is a mod's
-    /// name or a group's heading. INSTALL is found only when it has something to do, and RELOAD
-    /// only when it can reload.
+    /// The item under the pointer at `at` on the full size screen (`Layout.backdrop`).
     pub fn itemAt(screen: ModCatalogue, at: [2]i32) ?Item {
+        return screen.itemIn(.backdrop, at);
+    }
+
+    /// The item under the pointer at `at` with the screen laid out as `layout`: a button, a list
+    /// arrow, or a visible row, which is a mod's name or a group's heading. INSTALL is found only
+    /// when it has something to do, and RELOAD only when it can reload. `at` is on the full size
+    /// screen, where the buttons stand; the list is found on the layout's canvas.
+    fn itemIn(screen: ModCatalogue, layout: Layout, at: [2]i32) ?Item {
         for (std.enums.values(Button)) |button| {
             if (!screen.usable(button)) continue;
             if (button.rect().holds(at)) return .{ .button = button };
         }
-        if (arrows.itemAt(at)) |arrow| return .{ .scroll = arrow };
+        const inside = layout.point(at);
+        if (layout.arrows.itemAt(inside)) |arrow| return .{ .scroll = arrow };
         for (screen.list.rows.first..screen.list.rows.end(), 0..) |row, place| {
-            if (!nameRect(place).holds(at)) continue;
+            if (!nameRect(layout, place).holds(inside)) continue;
             return switch (screen.rows[row]) {
                 .mod => |index| .{ .choose = index },
                 .heading => |group| .{ .fold = group },
@@ -793,11 +791,13 @@ pub const ModCatalogue = struct {
     /// version. The pointer goes over it all, after what scripts draw
     /// (`canvas.Canvas.drawPointer`).
     pub fn draw(screen: ModCatalogue, canvas: Canvas, art: *hud.Art) canvas_module.Error!void {
+        const layout: Layout = .forWindow(canvas.window);
+        const inner = layout.inner(canvas);
         try title.write(canvas, canvas.fonts.large, canvas_module.white);
-        list_frame.draw(canvas);
-        details_frame.draw(canvas);
-        try screen.drawList(canvas, art);
-        try screen.drawDetails(canvas);
+        layout.list_frame.draw(inner);
+        layout.details_frame.draw(inner);
+        try screen.drawList(inner, layout, art);
+        try screen.drawDetails(inner, layout);
         const doing = screen.action();
         for (std.enums.values(Button)) |button| {
             try button.shown(doing).draw(canvas.dimmedUnless(screen.usable(button)), art, settings.button_shapes, std.meta.eql(screen.lit, Item{ .button = button }));
@@ -810,32 +810,34 @@ pub const ModCatalogue = struct {
     /// OpenReliant is red, else the selected mod is white, a mod with an update available is gold,
     /// and an installed mod is dimmed. Then draws the arrows, with the one under the pointer
     /// highlighted.
-    fn drawList(screen: ModCatalogue, canvas: Canvas, art: *hud.Art) canvas_module.Error!void {
+    fn drawList(screen: ModCatalogue, canvas: Canvas, layout: Layout, art: *hud.Art) canvas_module.Error!void {
         const font = canvas.fonts.small;
+        const middle = layout.listMiddle();
+        const below: [2]i32 = .{ middle[0], middle[1] + row_spacing };
         if (screen.loaded == null) {
             if (screen.reading != null) {
-                try reading_note.write(canvas, font, canvas_module.blue);
+                try canvas.text(font, middle, reading_note, canvas_module.blue, .centre);
             } else if (screen.failed) |failed| {
-                try unreadable_note.write(canvas, font, canvas_module.red);
-                try canvas.text(font, note_below, failed.failure.words(), canvas_module.red, .centre);
+                try canvas.text(font, middle, unreadable_note, canvas_module.red, .centre);
+                try canvas.text(font, below, failed.failure.words(), canvas_module.red, .centre);
             }
         } else if (screen.count() == 0) {
             if (screen.failed) |failed| {
-                try unreadable_note.write(canvas, font, canvas_module.red);
-                try canvas.text(font, note_below, failed.failure.words(), canvas_module.red, .centre);
+                try canvas.text(font, middle, unreadable_note, canvas_module.red, .centre);
+                try canvas.text(font, below, failed.failure.words(), canvas_module.red, .centre);
             } else {
-                try empty_note.write(canvas, font, canvas_module.blue);
+                try canvas.text(font, middle, empty_note, canvas_module.blue, .centre);
             }
         } else if (screen.failed) |failed| {
             // The other repositories' mods are listed; the one that can't be read is named above.
             var note: [name_buffer]u8 = undefined;
-            try canvas.text(font, repository_note_at, repositoryNote(&note, failed), canvas_module.red, .right);
+            try canvas.text(font, layout.noteAt(), repositoryNote(&note, failed), canvas_module.red, .right);
         }
         for (screen.list.rows.first..screen.list.rows.end(), 0..) |row, place| {
             var named: [name_buffer]u8 = undefined;
-            const lines: Canvas.Lines = .{ .width = name_width, .height = row_spacing, .most = 1 };
+            const lines: Canvas.Lines = .{ .width = nameWidth(layout), .height = row_spacing, .most = 1 };
             switch (screen.rows[row]) {
-                .heading => |group| try canvas.wrapped(canvas.fonts.large, nameAt(place), screen.headingOf(&named, group), canvas_module.blue, .left, lines),
+                .heading => |group| try canvas.wrapped(canvas.fonts.large, nameAt(layout, place), screen.headingOf(&named, group), canvas_module.blue, .left, lines),
                 .mod => |index| {
                     const entry = screen.entries()[index];
                     const is_chosen = screen.chosen == index;
@@ -843,7 +845,7 @@ pub const ModCatalogue = struct {
                     const updatable = screen.actionFor(index) == .update;
                     const colour = if (too_new) canvas_module.red else if (is_chosen) canvas_module.white else if (updatable) canvas_module.gold else canvas_module.blue;
                     const bright = is_chosen or too_new or updatable or screen.statusOf(entry) == .absent;
-                    const at = nameAt(place);
+                    const at = nameAt(layout, place);
                     try canvas.dimmedUnless(bright).wrapped(font, .{ at[0] + indent, at[1] }, nameOf(&named, entry), colour, .left, lines);
                 },
             }
@@ -852,7 +854,7 @@ pub const ModCatalogue = struct {
             .scroll => |arrow| arrow,
             .button, .choose, .fold => null,
         } else null;
-        try arrows.draw(canvas, art, lit_arrow);
+        try layout.arrows.draw(canvas, art, lit_arrow);
     }
 
     /// Draws the panel: the selected mod's thumbnail if it has downloaded, its name, then its status
@@ -860,23 +862,23 @@ pub const ModCatalogue = struct {
     /// or the result of its install), then what the catalogue says about it (version, author,
     /// category, the OpenReliant it needs, size, description), and the progress bar at the bottom
     /// during a download.
-    fn drawDetails(screen: ModCatalogue, canvas: Canvas) canvas_module.Error!void {
-        const chosen = screen.chosen orelse return choose_note.write(canvas, canvas.fonts.small, canvas_module.blue);
+    fn drawDetails(screen: ModCatalogue, canvas: Canvas, layout: Layout) canvas_module.Error!void {
+        const chosen = screen.chosen orelse return canvas.text(canvas.fonts.small, layout.detailsMiddle(), choose_note, canvas_module.blue, .centre);
         const entry = screen.entries()[chosen];
         const font = canvas.fonts.small;
-        const x = details_frame.at[0] + details_inside;
-        var y = details_frame.at[1] + details_inside;
+        const x = layout.details_frame.at[0] + details_inside;
+        var y = layout.details_frame.at[1] + details_inside;
         if (screen.thumbnails.kept(entry.id)) |kept| if (kept.image) |picture| {
-            const size = mod_manager.thumbnailSize(picture);
-            canvas.imageOver(picture, .{ x + @divTrunc(details_lines.width - size[0], 2), y }, size);
+            const size = layout.thumbnailSize(picture);
+            canvas.imageOver(picture, .{ x + @divTrunc(layout.details_lines.width - size[0], 2), y }, size);
             y += size[1] + thumbnail_gap;
         };
-        try canvas.wrapped(font, .{ x, y }, entry.title(), canvas_module.white, .left, details_lines);
-        y += details_lines.height;
+        try canvas.wrapped(font, .{ x, y }, entry.title(), canvas_module.white, .left, layout.details_lines);
+        y += layout.details_lines.height;
         var status_buffer: [name_buffer]u8 = undefined;
         if (screen.statusLine(&status_buffer, chosen)) |line| {
-            try canvas.wrapped(font, .{ x, y }, line.text, line.colour, .left, status_lines);
-            y += status_lines.height * @as(i32, @intCast(status_lines.count(font, line.text)));
+            try canvas.wrapped(font, .{ x, y }, line.text, line.colour, .left, layout.note_lines);
+            y += layout.note_lines.height * @as(i32, @intCast(layout.note_lines.count(font, line.text)));
         }
         var size_buffer: [name_buffer]u8 = undefined;
         var category_buffer: [name_buffer]u8 = undefined;
@@ -892,20 +894,20 @@ pub const ModCatalogue = struct {
         for (facts) |fact| if (fact.value) |value| {
             var line_buffer: [name_buffer]u8 = undefined;
             const line = std.mem.print(&line_buffer, "{s}{s}", .{ fact.prefix, value }) catch value;
-            try canvas.wrapped(font, .{ x, y }, line, fact.colour, .left, details_lines);
-            y += details_lines.height;
+            try canvas.wrapped(font, .{ x, y }, line, fact.colour, .left, layout.details_lines);
+            y += layout.details_lines.height;
         };
         // The description takes the lines left above the bottom, or above the progress bar during
         // a download.
         const downloading = screen.installing == chosen;
-        const bottom = if (downloading) bar_at[1] - thumbnail_gap else details_frame.at[1] + frame_height - details_inside;
+        const bottom = if (downloading) barAt(layout)[1] - thumbnail_gap else layout.details_frame.at[1] + layout.details_frame.extent[1] - details_inside;
         if (entry.description) |description| {
-            const room = @divTrunc(bottom - y, details_lines.height);
-            var shown = description_lines;
-            shown.most = @min(description_lines.most, @as(usize, @intCast(@max(room, 1))));
+            const room = @divTrunc(bottom - y, layout.details_lines.height);
+            var shown = layout.description_lines;
+            shown.most = @min(layout.description_lines.most, @as(usize, @intCast(@max(room, 1))));
             try canvas.wrapped(font, .{ x, y }, description, canvas_module.blue, .left, shown);
         }
-        if (downloading) screen.drawBar(canvas);
+        if (downloading) screen.drawBar(canvas, layout);
     }
 
     /// The status line of the mod at `index` in the catalogue, written into `buffer`: the download's
@@ -951,7 +953,9 @@ pub const ModCatalogue = struct {
     }
 
     /// Draws the progress bar at the bottom of the panel, filled to the download's progress.
-    fn drawBar(screen: ModCatalogue, canvas: Canvas) void {
+    fn drawBar(screen: ModCatalogue, canvas: Canvas, layout: Layout) void {
+        const bar_at = barAt(layout);
+        const bar_width = layout.details_lines.width;
         canvas.box(bar_at, .{ bar_width, bar_height });
         const fraction = screen.install.fraction() orelse return;
         const filled: i32 = @intFromFloat(@round(fraction * @as(f32, @floatFromInt(bar_width - 2 * bar_inside))));
@@ -972,9 +976,6 @@ fn repositoryNote(buffer: *[name_buffer]u8, failed: Failed) []const u8 {
     writer.print(": {s}", .{failed.failure.words()}) catch {};
     return writer.buffered();
 }
-
-/// The layout of the status line: up to two lines.
-const status_lines: Canvas.Lines = .{ .width = details_lines.width, .height = details_lines.height, .most = 2 };
 
 /// A line of the panel's facts about a mod: its prefix, such as `VERSION `, its value where the
 /// catalogue gives one, and its colour.
@@ -1019,23 +1020,34 @@ fn sizeText(buffer: []u8, bytes: u64) []const u8 {
     return std.mem.print(buffer, "{d} KB", .{(bytes + kilobyte / 2) / kilobyte}) catch "";
 }
 
-/// Where the name of the `place`th visible row starts.
-fn nameAt(place: usize) [2]i32 {
-    return .{ name_x, first_row + @as(i32, @intCast(place)) * row_spacing };
+/// Where the name of the `place`th visible row starts, with the screen laid out as `layout`.
+fn nameAt(layout: Layout, place: usize) [2]i32 {
+    return .{ layout.boxX(), layout.rowTop(place) };
+}
+
+/// How wide a row's text can be: up to the list's frame, less a margin before the arrows.
+fn nameWidth(layout: Layout) i32 {
+    return Layout.right(layout.list_frame) - layout.boxX() - name_margin;
 }
 
 /// The area of the name of the `place`th visible row, for the pointer: the row's height, and the
 /// text's width plus a little on each side, as on the mods screen.
-fn nameRect(place: usize) Rect {
-    const at = nameAt(place);
-    return .{ .x = @intCast(at[0] - name_reach), .y = @intCast(at[1]), .width = name_width + 2 * name_reach, .height = widgets.Box.size };
+fn nameRect(layout: Layout, place: usize) Rect {
+    const at = nameAt(layout, place);
+    return .{ .x = @intCast(at[0] - name_reach), .y = @intCast(at[1]), .width = @intCast(nameWidth(layout) + 2 * name_reach), .height = widgets.Box.size };
+}
+
+/// Where the progress bar stands, at the bottom of the panel.
+fn barAt(layout: Layout) [2]i32 {
+    const details = layout.details_frame;
+    return .{ details.at[0] + details_inside, details.at[1] + details.extent[1] - details_inside - bar_height };
 }
 
 /// How far past a name's text the pointer still finds it, on each side.
 const name_reach = 2;
 
 fn nameCentre(place: usize) [2]i32 {
-    return nameRect(place).centre();
+    return nameRect(.backdrop, place).centre();
 }
 
 /// The test setup: a catalogue of three mods, two under `ships` and one without a category, a `mods`

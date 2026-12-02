@@ -1026,17 +1026,17 @@ fn modsContext(front: *Interface, context: Context, settings_file: *profile.File
     // The mods screen reads the catalogue through the GET MODS screen, where CHECK FOR UPDATES is
     // on; without OpenReliant's options, as in the tests, it reads nothing from the web.
     const update_check = if (context.own) |own| own.display().chosen.update_check else false;
-    return .{ .pointer = pointer, .keyboard = &context.devices.keyboard, .settings_file = settings_file, .ticks = front.ticks, .source = source, .catalogue = &front.mod_catalogue, .update_check = update_check };
+    return .{ .pointer = pointer, .keyboard = &context.devices.keyboard, .settings_file = settings_file, .ticks = front.ticks, .source = source, .catalogue = &front.mod_catalogue, .update_check = update_check, .window = context.window };
 }
 
 /// What a pass of the GET MODS screen reads, with the pointer at `pointer`.
 fn catalogueContext(front: *const Interface, context: Context, settings_file: *profile.File, source: mod_manager.Source, pointer: canvas.Pointer) mod_catalogue.Context {
-    return .{ .pointer = pointer, .keyboard = &context.devices.keyboard, .settings_file = settings_file, .ticks = front.ticks, .source = source };
+    return .{ .pointer = pointer, .keyboard = &context.devices.keyboard, .settings_file = settings_file, .ticks = front.ticks, .source = source, .window = context.window };
 }
 
 /// What a pass of the game modes screen reads, with the pointer at `pointer`.
 fn modesContext(front: *const Interface, context: Context, pointer: canvas.Pointer) game_modes.Context {
-    return .{ .pointer = pointer, .keyboard = &context.devices.keyboard, .ticks = front.ticks, .modes = context.modes };
+    return .{ .pointer = pointer, .keyboard = &context.devices.keyboard, .ticks = front.ticks, .modes = context.modes, .window = context.window };
 }
 
 /// What a pass of a mod's options reads, with the pointer at `pointer`.
