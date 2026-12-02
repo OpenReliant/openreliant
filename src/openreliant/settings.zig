@@ -59,6 +59,7 @@ const keys = [_]Key{
     .{ .name = filter_key, .takes = "original, trilinear or crisp", .read = byOption(.@"--filter") },
     .{ .name = bloom_key, .takes = on_off, .read = onOff("settings.bloom") },
     .{ .name = volumetric_light_key, .takes = on_off, .read = onOff("settings.volumetric_light") },
+    .{ .name = hdr_key, .takes = on_off, .read = onOff("settings.hdr") },
     .{ .name = dither_key, .takes = on_off, .read = onOff("settings.dither") },
     .{ .name = pixel_lighting_key, .takes = on_off, .read = onOff("settings.pixel_lighting") },
     .{ .name = linear_light_key, .takes = on_off, .read = onOff("settings.linear_light") },
@@ -92,6 +93,7 @@ const sixteen_bit_key = "SixteenBit";
 const filter_key = "Filter";
 const bloom_key = "Bloom";
 const volumetric_light_key = "VolumetricLight";
+const hdr_key = "Hdr";
 const dither_key = "Dither";
 const pixel_lighting_key = "PixelLighting";
 const linear_light_key = "LinearLight";
@@ -122,6 +124,7 @@ const graphics_keys = [_]FieldKey{
     .{ .field = "real_lights", .name = real_lights_key },
     .{ .field = "bloom", .name = bloom_key },
     .{ .field = "volumetric_light", .name = volumetric_light_key },
+    .{ .field = "hdr", .name = hdr_key },
     .{ .field = "dither", .name = dither_key },
     .{ .field = "filter", .name = filter_key },
     .{ .field = "samples", .name = samples_key },
@@ -528,6 +531,7 @@ pub fn graphicsOf(options: Options, details: Details) screen.Own.Graphics {
         .real_lights = options.real_lights,
         .bloom = gpu.bloom,
         .volumetric_light = gpu.volumetric_light,
+        .hdr = gpu.hdr,
         .dither = gpu.dither,
         .filter = sameTag(screen.Own.Graphics.Filter, gpu.filter),
         .samples = gpu.samples,
@@ -595,6 +599,8 @@ test read {
     // without regard to case.
     try std.testing.expect(optionsOf("[OpenReliant]\nBloom=yes\n").settings.bloom);
     try std.testing.expect(optionsOf("").settings.volumetric_light);
+    try std.testing.expect(optionsOf("").settings.hdr);
+    try std.testing.expect(!optionsOf("[OpenReliant]\nHdr=0\n").settings.hdr);
     try std.testing.expect(!optionsOf("[OpenReliant]\nVolumetricLight=0\n").settings.volumetric_light);
     try std.testing.expect(!optionsOf("[openreliant]\nbloom=0\n").settings.bloom);
 }

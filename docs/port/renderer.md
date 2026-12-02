@@ -267,6 +267,38 @@ them out too ([Replacements](#replacements)): a replacement written before the p
 yet: dust in the debris of a capital ship or behind an engine
 ([#1655](https://github.com/OpenReliant/openreliant/issues/1655)).
 
+## HDR output
+
+**Improvement:** on a display in HDR, the sun, explosions and glows go brighter than white
+([#1659](https://github.com/OpenReliant/openreliant/issues/1659)). HDR on the VIDEO tab turns it on
+and off from the next start, and `--no-hdr` and `--original` leave it out. It needs linear light and
+32-bit colour.
+
+The window's output follows its display (`Gpu.updateOutput`), from the headroom and white level SDL
+gives:
+
+| Output | What it holds | White |
+|---|---|---|
+| `extended_linear`, where the window has it | Extended linear sRGB in half floats | 1 on macOS; elsewhere the system's level in scRGB's units of 80 nits (IEC 61966-2-2) |
+| `hdr10`, otherwise | PQ (SMPTE ST 2084, ITU-R BT.2100) in BT.2020's primaries (ITU-R BT.2087) | The system's level in nits, or the 203 nits of ITU-R BT.2408 where it gives none above 80 |
+| `sdr`, without headroom | sRGB, dithered to eight bits a channel | 1 |
+
+- The frame is finished into floats. Its last pass eases each channel past 0.8 toward the level the
+  display shows now, rather than toward 1, so the picture is SDR's where there is no headroom. The
+  most is 1000 nits over a white of 203. What is below 0.8 stays as it is in SDR.
+- The flight display and the mods' post effects draw on that frame, with white as 1. A post effect
+  can read values past 1, and one that clamps its colours flattens the highlights.
+- The last step applies the brightness, decodes sRGB and scales to the output's white
+  (`bloom.glsl`, pass 3).
+- On macOS the headroom is the window's screen's own (`macos.headroom`), since it changes with the
+  screen's brightness and SDL leaves a window's as it moves between displays. On Windows, a display
+  other than the one the window opened on shows SDR ([#1660](https://github.com/OpenReliant/openreliant/issues/1660)).
+- With a mod's `bloom.glsl` the window shows SDR, as the replacement doesn't encode for the others.
+- Screenshots hold SDR: what is past white is clipped ([#1661](https://github.com/OpenReliant/openreliant/issues/1661)).
+
+**Unverified:** the output on Windows and Linux, which is written from SDL's documentation and
+source ([#1660](https://github.com/OpenReliant/openreliant/issues/1660)).
+
 ## Post effects
 
 **Improvement:** the mods' post effects ([`gpu/effects.zig`](../../src/platform/gpu/effects.zig),
