@@ -515,6 +515,8 @@ Not ported: 3D RENDER MODE, which OpenReliant has no Direct3D devices for.
 - OPTIONS, in the foot of the panel, where the chosen mod's scripts offer a page of options ([The mod's options](#the-mods-options)). It is a button of the settings screen's shapes (`0x28`, lit `0x29`) with its label right of it.
 - RESTART TO APPLY, in gold over the right frame, while the mods that load, in their order, differ from the ones OpenReliant started with.
 
+**Improvement:** on a window larger than 640 by 480, the frames stay where they are on the background, but what they hold is drawn smaller, as in the server browser ([Server browser](#server-browser)): the list's rows, its arrows, the box of arrows, the panel's text and thumbnail, OPTIONS, GET MODS and RESTART TO APPLY. The list then shows more rows, 13 in a 1920 by 1080 window, and the panel fits longer lines. The title and the settings screen's buttons keep their size. The share is the server browser's (`connection/layout.zig`, `shareFor`), from 1 in a 640 by 480 window down to 0.5; the positions above are those at full size. The GET MODS screen and the game modes screen use the same layout (`mod_manager.Layout`).
+
 Each change is written to `starlancer.ini` at once, in the section `[OpenReliantMods]` ([Load order](../guide/modding.md#load-order)), and takes effect at the next start. A mod whose folder name can't be a key of the settings file (it has an equals sign, starts with a bracket or has spaces at either end) stays on, in name order after the mods the list names. The screen lists at most 255 mods. It stays shut with `--no-mods`.
 
 ## The GET MODS screen
