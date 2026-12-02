@@ -32,6 +32,8 @@ pub const variants = @import("gpu/variants.zig");
 pub const programs = @import("gpu/programs.zig");
 const sdl = @import("sdl.zig");
 
+const macos = @import("macos.zig");
+const builtin = @import("builtin");
 const log = std.log.scoped(.gpu);
 
 pub const Error = sdl.Error || Allocator.Error;
@@ -53,6 +55,8 @@ pub const Settings = struct {
     /// front of the sun, its glare, and the glow of dust where a scene has any (`Gpu.sunDrawn`).
     /// It is part of the bloom's passes, so it needs the bloom. The original drew none.
     volumetric_light: bool = true,
+    /// Whether highlights go brighter than white where the window's display can show it (`Output`).
+    hdr: bool = false,
     /// Dithers 32-bit colour as well, which keeps a dark gradient from banding.
     dither: bool = true,
     /// Waits for the display to show each frame, as DirectDraw's flip did.
@@ -577,6 +581,13 @@ pub const Gpu = struct {
     holds_bloom: bool,
     /// What the finished frame is kept in, encoded for the display, which the display is drawn over.
     finish_format: c.SDL_GPUTextureFormat,
+    /// Whether the window may show HDR, and what it shows now (`updateOutput`).
+    hdr: bool = false,
+    output: Output = .{},
+    /// The display the window opened on (`updateOutput`).
+    opened_on: c.SDL_DisplayID = 0,
+    /// Compositions the window has refused, which are not asked for again.
+    refused: std.EnumSet(Output.Composition) = .empty,
     depth_format: c.SDL_GPUTextureFormat,
     vertex_shader: *c.SDL_GPUShader,
     fragment_shader: *c.SDL_GPUShader,
@@ -790,8 +801,15 @@ pub const Gpu = struct {
             c.SDL_GPU_TEXTURETYPE_2D,
             c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER,
         );
-        const finish_format: c.SDL_GPUTextureFormat = if (sixteen) c.SDL_GPU_TEXTUREFORMAT_B5G6R5_UNORM else c.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         const linear = settings.linear_light and !settings.sixteen_bit;
+        // The mods' own shader for the screen's passes doesn't know the window's HDR encodings.
+        const hdr = settings.hdr and linear and !capture_only and replaced.get(.bloom) == null;
+        const finish_format: c.SDL_GPUTextureFormat = if (sixteen)
+            c.SDL_GPU_TEXTUREFORMAT_B5G6R5_UNORM
+        else if (hdr)
+            c.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+        else
+            c.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         const colour_format = if (linear) floatFormat(handle, settings.bloom) else finish_format;
         const depth_format: c.SDL_GPUTextureFormat = if (settings.sixteen_bit)
             c.SDL_GPU_TEXTUREFORMAT_D16_UNORM
@@ -825,6 +843,8 @@ pub const Gpu = struct {
             .colour_format = colour_format,
             .holds_bloom = settings.bloom and hasAlpha(colour_format),
             .finish_format = finish_format,
+            .hdr = hdr,
+            .opened_on = if (hdr) c.SDL_GetDisplayForWindow(window.handle) else 0,
             .depth_format = depth_format,
             .vertex_shader = vertex_shader,
             .fragment_shader = fragment_shader,
@@ -875,6 +895,110 @@ pub const Gpu = struct {
         return 1;
     }
 
+    /// What the window holds, from what SDL says of its display.
+    ///
+    /// **Improvement:** the original's screen went no further than white.
+    ///
+    /// Not tested on Windows and Linux, and on Windows only the display the window opened on shows
+    /// HDR
+    /// ([#1660](https://github.com/OpenReliant/openreliant/issues/1660)).
+    const Output = struct {
+        composition: Composition = .sdr,
+        /// White in scRGB's units of 80 nits, as SDL gives it: 1 on Apple's systems, whose extended
+        /// range counts from white.
+        white: f32 = 1,
+        /// How many times as bright as white the display goes.
+        headroom: f32 = 1,
+
+        const Composition = enum(u2) { sdr, extended_linear, hdr10 };
+
+        /// scRGB's unit (IEC 61966-2-2).
+        const scrgb_nits = 80;
+        /// HDR's reference white (ITU-R BT.2408), for a display that says nothing of its own.
+        const reference_nits = 203;
+        /// The brightest a highlight goes, in times white: 1000 nits on a display whose white is
+        /// BT.2408's, so that a sun doesn't dazzle on a display that goes further.
+        const most_headroom: f32 = 1000.0 / @as(f32, reference_nits);
+        /// Below this, a display shows no more than SDR does.
+        const least_headroom: f32 = 1.05;
+
+        fn sdlComposition(composition: Composition) c.SDL_GPUSwapchainComposition {
+            return switch (composition) {
+                .sdr => c.SDL_GPU_SWAPCHAINCOMPOSITION_SDR,
+                .extended_linear => c.SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR,
+                .hdr10 => c.SDL_GPU_SWAPCHAINCOMPOSITION_HDR10_ST2084,
+            };
+        }
+
+        /// White in the units the composition holds.
+        fn whiteLevel(output: Output) f32 {
+            return switch (output.composition) {
+                .sdr => 1,
+                .extended_linear => output.white,
+                .hdr10 => if (output.white > 1) output.white * scrgb_nits else reference_nits,
+            };
+        }
+
+        /// The level highlights are eased toward, encoded in sRGB: 1 in SDR.
+        fn peak(output: Output) f32 {
+            if (output.composition == .sdr) return 1;
+            const level = std.math.clamp(output.headroom, 1, most_headroom);
+            return 1.055 * std.math.pow(f32, level, 1.0 / 2.4) - 0.055;
+        }
+    };
+
+    test Output {
+        // Without headroom, highlights are eased to white, as in SDR.
+        try std.testing.expectEqual(1, (Output{}).peak());
+        try std.testing.expectApproxEqAbs(1, (Output{ .composition = .extended_linear, .headroom = 1 }).peak(), 1e-5);
+        const bright: Output = .{ .composition = .extended_linear, .headroom = 4 };
+        try std.testing.expect(bright.peak() > 1.5);
+        // A display far past the most is eased no further.
+        try std.testing.expectEqual((Output{ .composition = .hdr10, .headroom = 16 }).peak(), (Output{ .composition = .hdr10, .headroom = 50 }).peak());
+        try std.testing.expectEqual(200, (Output{ .composition = .hdr10, .white = 2.5 }).whiteLevel());
+        try std.testing.expectEqual(203, (Output{ .composition = .hdr10 }).whiteLevel());
+        try std.testing.expectEqual(2.5, (Output{ .composition = .extended_linear, .white = 2.5 }).whiteLevel());
+    }
+
+    /// Follows the window's display: HDR while the display has headroom, SDR otherwise. The headroom
+    /// changes as the window moves between displays, and on a Mac with the display's brightness.
+    fn updateOutput(gpu: *Gpu) void {
+        if (!gpu.hdr) return;
+        const properties = c.SDL_GetWindowProperties(gpu.window);
+        var headroom = c.SDL_GetFloatProperty(properties, c.SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT, 1);
+        var most = headroom;
+        // SDL gives a window the headroom of the display it opened on, and leaves it as the window
+        // moves to another: macOS is asked for its own, and on Windows another display shows SDR.
+        switch (builtin.target.os.tag) {
+            .macos => if (macos.headroom(c.SDL_GetPointerProperty(properties, c.SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, null))) |screen| {
+                headroom = screen.now;
+                most = screen.most;
+            },
+            .windows => if (c.SDL_GetDisplayForWindow(gpu.window) != gpu.opened_on) {
+                headroom = 1;
+                most = 1;
+            },
+            else => {},
+        }
+        const white = c.SDL_GetFloatProperty(properties, c.SDL_PROP_WINDOW_SDR_WHITE_LEVEL_FLOAT, 1);
+        const before = gpu.output;
+        gpu.output.headroom = headroom;
+        gpu.output.white = white;
+        const wanted: Output.Composition = if (most < Output.least_headroom) .sdr else for ([_]Output.Composition{ .extended_linear, .hdr10 }) |each| {
+            if (!gpu.refused.contains(each) and c.SDL_WindowSupportsGPUSwapchainComposition(gpu.handle, gpu.window, Output.sdlComposition(each))) break each;
+        } else .sdr;
+        if (wanted != gpu.output.composition) {
+            if (c.SDL_SetGPUSwapchainParameters(gpu.handle, gpu.window, Output.sdlComposition(wanted), presentMode(gpu.handle, gpu.window, gpu.settings.vsync))) {
+                gpu.output.composition = wanted;
+            } else {
+                log.warn("the window can't show {t}: {s}", .{ wanted, c.SDL_GetError() });
+                gpu.refused.insert(wanted);
+            }
+        }
+        if (gpu.output.composition != before.composition or @abs(headroom - before.headroom) > 0.1 or white != before.white)
+            log.info("the window shows {t}, with headroom {d:.2} and white {d:.2}", .{ gpu.output.composition, headroom, white });
+    }
+
     /// How the frames go to the window: as the display shows each, with vsync; otherwise at once,
     /// or each replacing the last waiting, where the window offers either.
     fn presentMode(handle: *c.SDL_GPUDevice, window: *c.SDL_Window, vsync: bool) c.SDL_GPUPresentMode {
@@ -889,7 +1013,7 @@ pub const Gpu = struct {
         if (gpu.settings.vsync == vsync) return;
         gpu.settings.vsync = vsync;
         if (gpu.capture_only) return;
-        if (!c.SDL_SetGPUSwapchainParameters(gpu.handle, gpu.window, c.SDL_GPU_SWAPCHAINCOMPOSITION_SDR, presentMode(gpu.handle, gpu.window, vsync)))
+        if (!c.SDL_SetGPUSwapchainParameters(gpu.handle, gpu.window, Output.sdlComposition(gpu.output.composition), presentMode(gpu.handle, gpu.window, vsync)))
             log.warn("vsync is left as it was: {s}", .{c.SDL_GetError()});
     }
 
@@ -1123,7 +1247,8 @@ pub const Gpu = struct {
         /// light that mustn't bloom (`HeldBloom`).
         finish: [4]f32 = @splat(0),
         /// For the sun's pass, the part of the frame the scene is drawn in, from 0 to 1: its left,
-        /// top, right and bottom. The rest, such as a cutscene's bars, is left as it is.
+        /// top, right and bottom. The rest, such as a cutscene's bars, is left as it is. For the
+        /// last pass, the first is the level highlights are eased toward.
         area: [4]f32 = .{ 0, 0, 1, 1 },
 
         /// The uniforms of `pass`, stepping `texel` along a blur's axis, with the threshold or the
@@ -1517,6 +1642,7 @@ pub const Gpu = struct {
     /// they wait for the next frame.
     fn submit(gpu: *Gpu) Error!void {
         if (gpu.failed) return;
+        gpu.updateOutput();
         const size = gpu.frameSize();
         try gpu.ensureTargets(size);
         const targets = gpu.targets.?;
@@ -1605,10 +1731,10 @@ pub const Gpu = struct {
     /// screen.
     fn present(gpu: *Gpu, commands: *c.SDL_GPUCommandBuffer, targets: Targets, swapchain: *c.SDL_GPUTexture, width: u32, height: u32) Error!void {
         const shown = try gpu.finishFrame(commands, targets);
-        if (gpu.brightness != 1 and !gpu.gamma_failed) {
+        if ((gpu.brightness != 1 or gpu.output.composition != .sdr) and !gpu.gamma_failed) {
             const format = c.SDL_GetGPUSwapchainTextureFormat(gpu.handle, gpu.window);
             if (gpu.gammaPipeline(format)) |pipeline_| {
-                return gpu.screenPass(commands, swapchain, pipeline_, shown, shown, .of(.gamma, .{ 0, 0 }, gpu.brightness, @splat(0)));
+                return gpu.screenPass(commands, swapchain, pipeline_, shown, shown, .of(.gamma, .{ 0, 0 }, gpu.brightness, .{ @floatFromInt(@backingInt(gpu.output.composition)), gpu.output.whiteLevel(), 0, 0 }));
             } else |err| {
                 log.err("the brightness is left out: {s}", .{@errorName(err)});
                 gpu.gamma_failed = true;
@@ -1704,9 +1830,9 @@ pub const Gpu = struct {
         const composed = targets.composed orelse return;
         const last = gpu.finish_pipeline orelse return;
         const frame_image = targets.frame();
-        const finishing = [4]f32{ @floatFromInt(@intFromBool(gpu.linear)), @floatFromInt(@intFromBool(gpu.linear and gpu.settings.dither)), @floatFromInt(@intFromBool(gpu.holds_bloom)), 0 };
+        const finishing = [4]f32{ @floatFromInt(@intFromBool(gpu.linear)), @floatFromInt(@intFromBool(gpu.linear and gpu.settings.dither and gpu.output.composition == .sdr)), @floatFromInt(@intFromBool(gpu.holds_bloom)), 0 };
         const bloom = targets.bloom orelse
-            return gpu.screenPass(commands, composed, last, frame_image, frame_image, .of(.finish, .{ 0, 0 }, 0, finishing));
+            return gpu.screenPass(commands, composed, last, frame_image, frame_image, gpu.lastPass(0, finishing));
         const blur = gpu.bloom_pipeline.?;
         const across = 1 / @as(f32, @floatFromInt(targets.bloom_width));
         const down = 1 / @as(f32, @floatFromInt(targets.bloom_height));
@@ -1730,7 +1856,15 @@ pub const Gpu = struct {
         };
         try gpu.screenPass(commands, second, blur, first, frame_image, .of(.blur, .{ across, 0 }, 0, unfinished));
         try gpu.screenPass(commands, first, blur, second, frame_image, .of(.blur, .{ 0, down }, 0, unfinished));
-        try gpu.screenPass(commands, composed, last, first, frame_image, .of(.finish, .{ 0, 0 }, bloom_strength, shaded));
+        try gpu.screenPass(commands, composed, last, first, frame_image, gpu.lastPass(bloom_strength, shaded));
+    }
+
+    /// The uniforms of the pass that finishes the frame, its highlights eased toward what the window
+    /// shows.
+    fn lastPass(gpu: *const Gpu, level: f32, finishing: [4]f32) ScreenUniforms {
+        var uniforms: ScreenUniforms = .of(.finish, .{ 0, 0 }, level, finishing);
+        uniforms.area[0] = gpu.output.peak();
+        return uniforms;
     }
 
     /// The frame's copy pass, the shadows' passes and the frame's render pass.

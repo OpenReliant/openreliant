@@ -190,6 +190,8 @@ pub const Own = struct {
             /// Whether the sun's light is drawn in the space between the ships: its shafts, its
             /// glare and the glow of dust.
             volumetric_light: bool = true,
+            /// Whether highlights go brighter than white on a display in HDR.
+            hdr: bool = false,
             dither: bool = true,
             filter: Filter = .crisp,
             /// Samples a pixel, for smooth edges: 1, 2, 4 or 8.
@@ -204,9 +206,9 @@ pub const Own = struct {
             mod_effects: bool = true,
 
             /// The options the presets leave as they are: the UI's scale, which is the player's
-            /// own rather than a look, and the mods' shaders, which are part of the mods, like
-            /// their textures.
-            const kept = [_][]const u8{ "ui_scale", "mod_effects" };
+            /// own rather than a look, HDR, which depends on the display, and the mods' shaders,
+            /// which are part of the mods, like their textures.
+            const kept = [_][]const u8{ "ui_scale", "hdr", "mod_effects" };
 
             /// The preset these options match, if any, whatever the options it keeps.
             pub fn preset(chosen: Chosen) ?Preset {
@@ -223,8 +225,8 @@ pub const Own = struct {
         };
 
         /// What the game runs with of the options that take effect at the next start: the base,
-        /// the game's details, linear light and 16-bit colour, which change the GPU's formats, and
-        /// the fonts.
+        /// the game's details, linear light, 16-bit colour and HDR, which change the GPU's formats,
+        /// and the fonts.
         pub const Running = struct {
             original: bool = false,
             texture_detail: xtrabits.TextureDetail = .high,
@@ -233,6 +235,7 @@ pub const Own = struct {
             real_lights: bool = true,
             linear_light: bool = true,
             sixteen_bit: bool = false,
+            hdr: bool = false,
             outline_fonts: bool = true,
 
             /// What a game started with `chosen` runs with.

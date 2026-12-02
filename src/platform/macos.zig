@@ -21,6 +21,10 @@ const send = struct {
         const f: *const fn (Id, Sel) callconv(.c) Id = @ptrCast(&objc_msgSend);
         return f(receiver, sel_registerName(selector));
     }
+    fn number(receiver: Id, selector: [*:0]const u8) f64 {
+        const f: *const fn (Id, Sel) callconv(.c) f64 = @ptrCast(&objc_msgSend);
+        return f(receiver, sel_registerName(selector));
+    }
     fn string(text: [*:0]const u8) Id {
         const f: *const fn (Id, Sel, [*:0]const u8) callconv(.c) Id = @ptrCast(&objc_msgSend);
         return f(objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), text);
@@ -54,6 +58,19 @@ const send = struct {
 pub fn ignoreSavedState() void {
     const defaults = send.object(objc_getClass("NSUserDefaults"), "standardUserDefaults") orelse return;
     send.register(defaults, send.pair(send.yes(), send.string("ApplePersistenceIgnoreState")));
+}
+
+/// How many times as bright as white a screen goes: now, and at most. macOS gives more as a window
+/// shows its extended range, and less as the screen's brightness rises.
+pub const Headroom = struct { now: f32, most: f32 };
+
+/// The headroom of the screen that `window`, an `NSWindow`, is on.
+pub fn headroom(window: ?*anyopaque) ?Headroom {
+    const screen = send.object(window orelse return null, "screen") orelse return null;
+    return .{
+        .now = @floatCast(send.number(screen, "maximumExtendedDynamicRangeColorComponentValue")),
+        .most = @floatCast(send.number(screen, "maximumPotentialExtendedDynamicRangeColorComponentValue")),
+    };
 }
 
 /// Core Graphics' `CGEventFlags`: the modifier keys held for an event.

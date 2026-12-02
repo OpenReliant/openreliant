@@ -23,13 +23,37 @@ vec3 encoded(vec3 c) {
     return encodedPastWhite(min(c, vec3(1.0)));
 }
 
-// A colour with each channel past `knee` eased toward 1 rather than clipped: what is far past it
-// still goes white, as a fireball's heart does, but what lies between keeps its shading. What
+// A colour with each channel past `knee` eased toward `peak` rather than clipped: what is far past
+// it still goes white, as a fireball's heart does, but what lies between keeps its shading. What
 // stays below the knee is left as it is.
-vec3 shouldered(vec3 c) {
+vec3 shouldered(vec3 c, float peak) {
     const float knee = 0.8;
     vec3 over = max(c - knee, 0.0);
-    return min(c, vec3(knee)) + (1.0 - knee) * over / (over + 1.0 - knee);
+    return min(c, vec3(knee)) + (peak - knee) * over / (over + peak - knee);
+}
+
+// The same, eased toward white.
+vec3 shouldered(vec3 c) {
+    return shouldered(c, 1.0);
+}
+
+// A colour in linear light, in BT.709's primaries, in BT.2020's (ITU-R BT.2087).
+vec3 toBt2020(vec3 c) {
+    return vec3(
+        dot(c, vec3(0.6274, 0.3293, 0.0433)),
+        dot(c, vec3(0.0691, 0.9195, 0.0114)),
+        dot(c, vec3(0.0164, 0.0880, 0.8956)));
+}
+
+// Light in nits, encoded as PQ (SMPTE ST 2084, ITU-R BT.2100).
+vec3 perceptuallyQuantized(vec3 nits) {
+    const float m1 = 2610.0 / 16384.0;
+    const float m2 = 2523.0 / 4096.0 * 128.0;
+    const float c1 = 3424.0 / 4096.0;
+    const float c2 = 2413.0 / 4096.0 * 32.0;
+    const float c3 = 2392.0 / 4096.0 * 32.0;
+    vec3 y = pow(clamp(nits / 10000.0, 0.0, 1.0), vec3(m1));
+    return pow((c1 + c2 * y) / (1.0 + c3 * y), vec3(m2));
 }
 
 // `c` rounded to `levels` a channel over a 4 by 4 ordered dither at `pixel`.

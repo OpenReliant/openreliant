@@ -51,6 +51,30 @@ inline T spvFindLSB(T x)
     return select(ctz(x), T(-1), x == T(0));
 }
 
+template <typename T>
+static inline depth2d<T> spvDepthCast(texture2d<T> t)
+{
+    return reinterpret_cast<thread const depth2d<T> &>(t);
+}
+
+template <typename T>
+static inline depth2d_array<T> spvDepthCast(texture2d_array<T> t)
+{
+    return reinterpret_cast<thread const depth2d_array<T> &>(t);
+}
+
+template <typename T>
+static inline depthcube<T> spvDepthCast(texturecube<T> t)
+{
+    return reinterpret_cast<thread const depthcube<T> &>(t);
+}
+
+template <typename T>
+static inline depthcube_array<T> spvDepthCast(texturecube_array<T> t)
+{
+    return reinterpret_cast<thread const depthcube_array<T> &>(t);
+}
+
 struct _293
 {
     float4 _m0[3];
@@ -120,7 +144,7 @@ struct main0_in
     uint m_451 [[user(locn6)]];
 };
 
-fragment main0_out main0(main0_in in [[stage_in]], constant _812& _814 [[buffer(0)]], constant _751& _753 [[buffer(1)]], constant _296& _298 [[buffer(2)]], constant _2885& _2887 [[buffer(3)]], texture2d_array<float> _1439 [[texture(0)]], depth2d_array<float> _416 [[texture(1)]], texture2d_array<float> _1307 [[texture(2)]], texture2d_array<float> _1348 [[texture(3)]], texturecube<float> _1068 [[texture(4)]], texture2d_array<float> _3078 [[texture(5)]], texture2d<float> _2983 [[texture(6)]], sampler _1439Smplr [[sampler(0)]], sampler _416Smplr [[sampler(1)]], sampler _1307Smplr [[sampler(2)]], sampler _1348Smplr [[sampler(3)]], sampler _1068Smplr [[sampler(4)]], sampler _3078Smplr [[sampler(5)]], sampler _2983Smplr [[sampler(6)]], float4 gl_FragCoord [[position]])
+fragment main0_out main0(main0_in in [[stage_in]], constant _812& _814 [[buffer(0)]], constant _751& _753 [[buffer(1)]], constant _296& _298 [[buffer(2)]], constant _2885& _2887 [[buffer(3)]], texture2d_array<float> _1439 [[texture(0)]], texture2d_array<float> _416 [[texture(1)]], texture2d_array<float> _1307 [[texture(2)]], texture2d_array<float> _1348 [[texture(3)]], texturecube<float> _1068 [[texture(4)]], texture2d_array<float> _3078 [[texture(5)]], texture2d<float> _2983 [[texture(6)]], sampler _1439Smplr [[sampler(0)]], sampler _416Smplr [[sampler(1)]], sampler _1307Smplr [[sampler(2)]], sampler _1348Smplr [[sampler(3)]], sampler _1068Smplr [[sampler(4)]], sampler _3078Smplr [[sampler(5)]], sampler _2983Smplr [[sampler(6)]], float4 gl_FragCoord [[position]])
 {
     main0_out out = {};
     float2 _3009 = fwidth(in.m_1310);
@@ -1007,7 +1031,7 @@ fragment main0_out main0(main0_in in [[stage_in]], constant _812& _814 [[buffer(
                                             for (int _8579 = 0; _8579 < _7154; )
                                             {
                                                 float4 _7192 = float4(_7151 + ((float2(float(_8579), float(_8577)) - float2(_7158)) * _298._m0[4]._m4), 4.0, _7134);
-                                                _8581 += _416.sample_compare(_416Smplr, _7192.xy, uint(rint(_7192.z)), _7134);
+                                                _8581 += spvDepthCast(_416).sample_compare(_416Smplr, _7192.xy, uint(rint(_7192.z)), _7134);
                                                 _8579++;
                                                 continue;
                                             }
@@ -1063,7 +1087,7 @@ fragment main0_out main0(main0_in in [[stage_in]], constant _812& _814 [[buffer(
                                             for (int _8567 = 0; _8567 < _7294; )
                                             {
                                                 float4 _7332 = float4(_7291 + ((float2(float(_8567), float(_8565)) - float2(_7298)) * _298._m0[_8564]._m4), float(_8564), _7274);
-                                                _8569 += _416.sample_compare(_416Smplr, _7332.xy, uint(rint(_7332.z)), _7274);
+                                                _8569 += spvDepthCast(_416).sample_compare(_416Smplr, _7332.xy, uint(rint(_7332.z)), _7274);
                                                 _8567++;
                                                 continue;
                                             }

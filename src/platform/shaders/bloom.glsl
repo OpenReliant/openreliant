@@ -46,7 +46,8 @@ layout(set = 3, binding = 0) uniform Frame {
     // sun's pass left. The sun's pass reads these its own way (pass 4).
     vec4 finish;
     // For the sun's pass, the part of the frame the scene is drawn in: its left, top, right and
-    // bottom, from 0 to 1.
+    // bottom, from 0 to 1. For the pass that finishes the frame, x is the level its highlights are
+    // eased toward, encoded: 1 is white.
     vec4 area;
 } frame;
 
@@ -83,7 +84,7 @@ void main() {
         // Where the sun's pass ran, the bloom's alpha is the share of the frame's light it left.
         float lit = frame.finish.w > 0.0 ? bloom.a : 1.0;
         vec3 color = texture(frame_image, uv).rgb * lit + bloom.rgb * frame.settings.w;
-        if (frame.finish.x > 0.0) color = shouldered(color);
+        if (frame.finish.x > 0.0) color = shouldered(color, frame.area.x);
         if (frame.finish.y > 0.0) color = dithered(color, ivec2(gl_FragCoord.xy), vec3(255.0));
         result = vec4(color, 1.0);
     } else if (pass == 4) {
@@ -185,7 +186,13 @@ void main() {
         // and black for a brightness of 0.
         float brightness = frame.settings.w;
         vec3 color = texture(source, uv).rgb;
-        result = vec4(brightness > 0.0 ? pow(color, vec3(1.0 / brightness)) : vec3(0.0), 1.0);
+        color = brightness > 0.0 ? pow(max(color, 0.0), vec3(1.0 / brightness)) : vec3(0.0);
+        // For an HDR window, finish.x says what it holds (`Output` in gpu.zig), and finish.y is
+        // white: in scRGB's units for 1, extended linear sRGB, and in nits for 2, HDR10.
+        int held = int(frame.finish.x);
+        if (held != 0) color = decoded(color) * frame.finish.y;
+        if (held == 2) color = perceptuallyQuantized(toBt2020(color));
+        result = vec4(color, 1.0);
     }
 }
 
