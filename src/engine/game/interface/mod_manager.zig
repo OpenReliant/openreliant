@@ -14,7 +14,8 @@
 //! started. CANCEL CHANGES puts the mods back as they were when the screen opened. OPTIONS, in the
 //! panel, opens the page of options the chosen mod's scripts offer, where it has one
 //! (`mod_options`). GET MODS, above the list, opens the catalogue of mods on the web
-//! (`mod_catalogue`) on the chosen mod.
+//! (`mod_catalogue`) on the chosen mod. The filter button next to it limits the list to the mods
+//! that are on, the ones that are off, or the ones with an update (`Filter`).
 //!
 //! The screen says which of its mods have an update in the catalogue
 //! ([#1041](https://github.com/OpenReliant/openreliant/issues/1041)): with CHECK FOR UPDATES on, it
@@ -95,6 +96,43 @@ const empty_notes = [_][]const u8{ "NO MODS FOUND", "PUT MODS IN THE MODS FOLDER
 /// What the panel says in its middle when no mod is chosen.
 const choose_note = "CHOOSE A MOD";
 
+/// Which mods the list shows. The filter button above the list moves to the next choice on each
+/// click: all the mods, the mods that are on, the mods that are off, and the mods with an update in
+/// the catalogue. The arrows that set the load order show only with all the mods listed, the one
+/// view where the list's order is the load order.
+pub const Filter = enum {
+    all,
+    on,
+    off,
+    updates,
+
+    /// The button's label.
+    fn label(filter: Filter) []const u8 {
+        return switch (filter) {
+            .all => "SHOW ALL",
+            .on => "SHOW ON",
+            .off => "SHOW OFF",
+            .updates => "SHOW UPDATES",
+        };
+    }
+
+    /// What the list says in its middle when the filter leaves no mod in it.
+    fn emptyNote(filter: Filter) []const u8 {
+        return switch (filter) {
+            .all => empty_notes[0],
+            .on => "NO MODS ON",
+            .off => "NO MODS OFF",
+            .updates => "NO UPDATES",
+        };
+    }
+
+    /// The filter after this one, back to `all` after the last.
+    fn next(filter: Filter) Filter {
+        const values = std.enums.values(Filter);
+        return values[(@as(usize, @backingInt(filter)) + 1) % values.len];
+    }
+};
+
 /// How the panel lays out the chosen mod's manifest, from the frame's corner.
 pub const details_inside = 10;
 pub const details_lines: Canvas.Lines = .{ .width = details_frame.extent[0] - 2 * details_inside, .height = 15, .most = 1 };
@@ -144,9 +182,11 @@ const Button = enum {
 /// restart note: buttons of the settings screen's shapes, 25 by 16, with their labels to the right
 /// as the right column's buttons have theirs, and found 100 by 15 as they are. GET MODS opens the
 /// GET MODS screen (`mod_catalogue`), and shows only when the settings file names a repository
-/// (`bigfile.catalogue.Repositories`).
+/// (`bigfile.catalogue.Repositories`). The filter button (`Filter`) stands right of GET MODS,
+/// `filter_from` from the list's left edge.
 const button_height = 16;
 const options_label_from = 33;
+const filter_from = 110;
 
 /// Where the list, the panel and their controls stand in a window, and how large they are drawn.
 ///
@@ -272,6 +312,11 @@ pub const Layout = struct {
         return .{ layout.list_frame.at[0], layout.list_frame.at[1] - restart_note_above - 2 };
     }
 
+    fn filterAt(layout: Layout) [2]i32 {
+        const catalogue = layout.catalogueAt();
+        return .{ catalogue[0] + filter_from, catalogue[1] };
+    }
+
     fn optionsButton(layout: Layout) canvas_module.Button {
         return buttonAt(layout.optionsAt(), "OPTIONS");
     }
@@ -280,12 +325,20 @@ pub const Layout = struct {
         return buttonAt(layout.catalogueAt(), "GET MODS");
     }
 
+    fn filterButton(layout: Layout, filter: Filter) canvas_module.Button {
+        return buttonAt(layout.filterAt(), filter.label());
+    }
+
     fn optionsRect(layout: Layout) Rect {
         return buttonRect(layout.optionsAt());
     }
 
     fn catalogueRect(layout: Layout) Rect {
         return buttonRect(layout.catalogueAt());
+    }
+
+    fn filterRect(layout: Layout) Rect {
+        return buttonRect(layout.filterAt());
     }
 
     fn restartNote(layout: Layout) Label {
@@ -474,10 +527,12 @@ pub const Item = union(enum) {
     options,
     /// GET MODS.
     catalogue,
+    /// The filter button, which changes the mods the list shows.
+    filter,
     /// An arrow that moves the chosen mod up or down the order.
     move: Arrow,
     scroll: Arrow,
-    /// A row's check box, and a row's name, which chooses it, by the row's place in the list.
+    /// A row's check box, and a row's name, which chooses it, by the row's index in `rows`.
     check: u8,
     choose: u8,
 };
@@ -536,6 +591,16 @@ pub const ModManager = struct {
     loaded: []const Mod = &.{},
     /// The row chosen, whose manifest the panel shows.
     chosen: ?u8 = null,
+    /// Which mods the list shows. It stays the same when the screen is closed and opened again.
+    filter: Filter = .all,
+    /// The rows the list shows, by their indexes in `rows`, the first `shown_count` of them. They
+    /// are picked again when the filter changes and when the rows are made or put back, but not
+    /// when a mod is turned on or off: a mod turned off under SHOW ON stays in the list until the
+    /// filter changes, so a second click can turn it back on. Under SHOW UPDATES they are picked
+    /// again on each pass, since the catalogue can arrive while the screen is open.
+    shown: [capacity]u8 = undefined,
+    shown_count: u8 = 0,
+    /// The list's scrolling, over the rows shown.
     list: widgets.List = .of(0, shown_rows, 0),
     /// The item under the pointer, lit while its button is up.
     lit: ?Item = null,
@@ -564,11 +629,13 @@ pub const ModManager = struct {
     /// has the catalogue read where CHECK FOR UPDATES allows it.
     pub fn enter(screen: *ModManager, context: Context) void {
         screen.release();
-        screen.* = .{ .loaded = context.source.loaded.list, .thumbnails = screen.thumbnails };
+        screen.* = .{ .loaded = context.source.loaded.list, .thumbnails = screen.thumbnails, .filter = screen.filter };
         screen.fill(context.source.loaded, .{ .profile = context.settings_file.profile });
         screen.kept = screen.rows;
-        screen.list = .of(screen.count, Layout.forWindow(context.window).shown_rows, context.ticks);
-        if (screen.count > 0) screen.chosen = 0;
+        screen.catalogue = context.catalogue;
+        screen.pick();
+        screen.list = .of(screen.shown_count, Layout.forWindow(context.window).shown_rows, context.ticks);
+        screen.chosen = screen.firstShown();
         screen.has_options = screen.optionsOf(context.source) != null;
         screen.has_catalogue = bigfile.catalogue.Repositories.of(context.settings_file.profile).any();
         screen.showThumbnail(context.source);
@@ -657,25 +724,85 @@ pub const ModManager = struct {
         // The mods the rows are of now stay until the new rows are made, which find the chosen mod
         // by its name.
         var previous = screen.scanned;
-        const chosen = if (screen.chosen) |row| screen.rows[row].mod.name else null;
+        const chosen = screen.chosenName();
         screen.scanned = .{ .gpa = source.gpa, .mods = found };
         screen.thumbnails.listing +%= 1;
         screen.fill(&found, order);
         screen.kept = screen.rows;
-        screen.list = .of(screen.count, Layout.forWindow(context.window).shown_rows, context.ticks);
+        screen.pick();
+        screen.list = .of(screen.shown_count, Layout.forWindow(context.window).shown_rows, context.ticks);
         screen.chooseNamed(chosen);
         if (previous) |*old| old.mods.close(old.gpa);
     }
 
-    /// Chooses the row of the mod called `name`, ignoring case, and shows it; the first row where
-    /// there is no such mod, or no name.
+    /// Chooses the row of the mod called `name`, ignoring case, and scrolls the list to it, if the
+    /// list shows it. Otherwise it chooses the first row shown, or none.
     fn chooseNamed(screen: *ModManager, name: ?[]const u8) void {
-        screen.chosen = if (screen.count > 0) 0 else null;
+        screen.chosen = screen.firstShown();
         const wanted = name orelse return;
-        for (screen.rows[0..screen.count], 0..) |row, at| if (std.ascii.eqlIgnoreCase(row.mod.name, wanted)) {
-            screen.chosen = @intCast(at);
-            screen.show(@intCast(at));
+        for (screen.shown[0..screen.shown_count]) |at| if (std.ascii.eqlIgnoreCase(screen.rows[at].mod.name, wanted)) {
+            screen.chosen = at;
+            screen.show(at);
         };
+    }
+
+    /// Whether the filter keeps `row` in the list.
+    fn keeps(screen: ModManager, row: Row) bool {
+        return switch (screen.filter) {
+            .all => true,
+            .on => row.on,
+            .off => !row.on,
+            .updates => screen.updateFor(row) != null,
+        };
+    }
+
+    /// Picks the rows the list shows (`shown`), in the order of `rows`.
+    fn pick(screen: *ModManager) void {
+        screen.shown_count = 0;
+        for (screen.rows[0..screen.count], 0..) |row, at| if (screen.keeps(row)) {
+            screen.shown[screen.shown_count] = @intCast(at);
+            screen.shown_count += 1;
+        };
+    }
+
+    /// Picks the rows shown again and keeps the list's scrolling inside them. The mod called
+    /// `chosen` is chosen if the list still shows it; otherwise the first row shown is chosen.
+    fn repick(screen: *ModManager, chosen: ?[]const u8) void {
+        screen.pick();
+        const rows = &screen.list.rows;
+        rows.count = screen.shown_count;
+        rows.first = @min(rows.first, rows.count -| rows.shown);
+        screen.chooseNamed(chosen);
+    }
+
+    /// The filter button: on to the next filter, with the list from the top.
+    fn changeFilter(screen: *ModManager) void {
+        screen.filter = screen.filter.next();
+        screen.list.rows.first = 0;
+        screen.repick(screen.chosenName());
+    }
+
+    /// The name of the chosen mod in the `mods` folder; null when none is chosen.
+    fn chosenName(screen: ModManager) ?[]const u8 {
+        const row = screen.chosen orelse return null;
+        return screen.rows[row].mod.name;
+    }
+
+    /// The first row the list shows; null when it shows none.
+    fn firstShown(screen: ModManager) ?u8 {
+        return if (screen.shown_count > 0) screen.shown[0] else null;
+    }
+
+    /// Where the list shows `row` among the rows shown; null if the filter hides it.
+    fn placeOf(screen: ModManager, row: u8) ?u8 {
+        for (screen.shown[0..screen.shown_count], 0..) |at, place| if (at == row) return @intCast(place);
+        return null;
+    }
+
+    /// Whether the arrows that set the load order are shown: only with every mod listed, where
+    /// the list's order is the load order.
+    fn ordering(screen: ModManager) bool {
+        return screen.filter == .all;
     }
 
     /// A pass of the screen's loop: how it ends, once it does. What it can't write to the settings
@@ -703,6 +830,7 @@ pub const ModManager = struct {
         screen.has_options = screen.optionsOf(context.source) != null;
         screen.has_catalogue = bigfile.catalogue.Repositories.of(context.settings_file.profile).any();
         screen.readCatalogue(context, .go_on);
+        if (screen.filter == .updates) screen.repick(screen.chosenName());
         const under = screen.itemIn(layout, pointer.at) orelse return null;
         if (!pointer.down) {
             screen.lit = under;
@@ -718,6 +846,7 @@ pub const ModManager = struct {
             },
             .options => if (screen.optionsOf(context.source)) |mod| return .{ .options = mod },
             .catalogue => return .{ .catalogue = screen.chosenQualifier() },
+            .filter => screen.changeFilter(),
             .move => |way| try screen.move(way, context),
             .scroll => |way| {
                 screen.list.scrollHeld(way, context.ticks);
@@ -736,17 +865,19 @@ pub const ModManager = struct {
 
     /// What the pointer finds at `at` with the screen laid out as `layout`: the buttons, then the
     /// list's arrows, then the rows shown. `at` is on the full size screen, where the buttons
-    /// stand; the rest is found on the layout's canvas.
+    /// stand; the rest is found on the layout's canvas. The arrows that set the load order are
+    /// found only where they are shown (`ordering`).
     fn itemIn(screen: ModManager, layout: Layout, at: [2]i32) ?Item {
         for (std.enums.values(Button)) |button| if (button.rect().holds(at)) return .{ .button = button };
         const inside = layout.point(at);
         if (screen.has_options and layout.optionsRect().holds(inside)) return .options;
         if (screen.has_catalogue and layout.catalogueRect().holds(inside)) return .catalogue;
+        if (layout.filterRect().holds(inside)) return .filter;
         if (layout.arrows.itemAt(inside)) |arrow| return .{ .scroll = arrow };
-        if (layout.movers.itemAt(inside)) |arrow| return .{ .move = arrow };
-        for (screen.list.rows.first..screen.list.rows.end(), 0..) |row, place| {
-            if (layout.checkBox(place).rect().holds(inside)) return .{ .check = @intCast(row) };
-            if (layout.nameRect(place).holds(inside)) return .{ .choose = @intCast(row) };
+        if (screen.ordering()) if (layout.movers.itemAt(inside)) |arrow| return .{ .move = arrow };
+        for (screen.shown[screen.list.rows.first..screen.list.rows.end()], 0..) |row, place| {
+            if (layout.checkBox(place).rect().holds(inside)) return .{ .check = row };
+            if (layout.nameRect(place).holds(inside)) return .{ .choose = row };
         }
         return null;
     }
@@ -768,7 +899,9 @@ pub const ModManager = struct {
     }
 
     /// Moves the chosen mod a place up or down the order, past a mod the settings file can keep.
+    /// It does nothing while a filter hides some of the mods (`ordering`).
     fn move(screen: *ModManager, way: Arrow, context: Context) Allocator.Error!void {
+        if (!screen.ordering()) return;
         const from = screen.chosen orelse return;
         const to = switch (way) {
             .up => if (from == 0) return else from - 1,
@@ -781,16 +914,17 @@ pub const ModManager = struct {
         try screen.save(context);
     }
 
-    /// Scrolls the list to show `row`.
+    /// Scrolls the list to show `row`, if the filter keeps it.
     fn show(screen: *ModManager, row: u8) void {
-        while (screen.list.place(row) == null) screen.list.rows.scroll(if (row < screen.list.rows.first) .up else .down);
+        const place = screen.placeOf(row) orelse return;
+        while (screen.list.place(place) == null) screen.list.rows.scroll(if (place < screen.list.rows.first) .up else .down);
     }
 
-    /// CANCEL CHANGES: the mods as the screen opened.
+    /// CANCEL CHANGES: the mods as the screen opened, with the rows shown picked again.
     fn cancel(screen: *ModManager, context: Context) Allocator.Error!void {
-        const chosen = if (screen.chosen) |row| screen.rows[row].mod.name else null;
+        const chosen = screen.chosenName();
         screen.rows = screen.kept;
-        screen.chooseNamed(chosen);
+        screen.repick(chosen);
         try screen.save(context);
     }
 
@@ -829,10 +963,11 @@ pub const ModManager = struct {
         try screen.drawDetails(inner, layout);
         if (screen.has_options) try layout.optionsButton().draw(inner, art, settings.button_shapes, std.meta.eql(screen.lit, Item.options));
         if (screen.has_catalogue) try layout.catalogueButton().draw(inner, art, settings.button_shapes, std.meta.eql(screen.lit, Item.catalogue));
+        try layout.filterButton(screen.filter).draw(inner, art, settings.button_shapes, std.meta.eql(screen.lit, Item.filter));
         for (std.enums.values(Button)) |button| {
             try button.shown().draw(canvas, art, settings.button_shapes, std.meta.eql(screen.lit, Item{ .button = button }));
         }
-        try layout.movers.draw(inner, art, screen.litArrow(.move));
+        if (screen.ordering()) try layout.movers.draw(inner, art, screen.litArrow(.move));
         try canvas.drawVersion();
     }
 
@@ -850,14 +985,19 @@ pub const ModManager = struct {
 
     /// The rows shown, each a check box and the mod's name, the chosen one white, one that is on but
     /// doesn't load red, one with an update in the catalogue gold, a mod that is off dim, and the
-    /// arrows, the one under the pointer lit.
+    /// arrows, the one under the pointer lit. With mods, but none the filter keeps, the list says
+    /// so in its middle.
     fn drawList(screen: ModManager, canvas: Canvas, layout: Layout, art: *hud.Art) canvas_module.Error!void {
-        if (screen.count == 0) for (empty_notes, 0..) |note, line| {
-            const middle = layout.listMiddle();
-            try canvas.text(canvas.fonts.small, .{ middle[0], middle[1] + @as(i32, @intCast(line)) * row_spacing }, note, canvas_module.blue, .centre);
-        };
+        const middle = layout.listMiddle();
+        if (screen.count == 0) {
+            for (empty_notes, 0..) |note, line| {
+                try canvas.text(canvas.fonts.small, .{ middle[0], middle[1] + @as(i32, @intCast(line)) * row_spacing }, note, canvas_module.blue, .centre);
+            }
+        } else if (screen.shown_count == 0) {
+            try canvas.text(canvas.fonts.small, middle, screen.filter.emptyNote(), canvas_module.blue, .centre);
+        }
         const loading = screen.loads();
-        for (screen.list.rows.first..screen.list.rows.end(), 0..) |at, place| {
+        for (screen.shown[screen.list.rows.first..screen.list.rows.end()], 0..) |at, place| {
             const row = screen.rows[at];
             const box = layout.checkBox(place);
             try widgets.Box.draw(canvas.dimmedUnless(row.listable()), art, box.at, row.on);
@@ -878,7 +1018,7 @@ pub const ModManager = struct {
         return switch (screen.lit orelse return null) {
             .scroll => |arrow| if (pair == .scroll) arrow else null,
             .move => |arrow| if (pair == .move) arrow else null,
-            .button, .options, .catalogue, .check, .choose => null,
+            .button, .options, .catalogue, .filter, .check, .choose => null,
         };
     }
 
@@ -1430,6 +1570,11 @@ test "the mods screen says which mods the catalogue offers an update for" {
     try screen.refresh(fixture.context(.{}));
     try std.testing.expectEqual(0, fixture.catalogue.reading.?);
     try std.testing.expectEqual(null, screen.updateFor(screen.rows[2]));
+    // SHOW UPDATES lists nothing until the catalogue arrives.
+    screen.filter = .updates;
+    screen.repick(null);
+    try std.testing.expectEqual(0, screen.shown_count);
+    try std.testing.expectEqual(null, screen.chosen);
     _ = try bigfile.catalogue.testing.wait(&fixture.catalogue.fetch);
     try std.testing.expectEqual(null, screen.frame(fixture.context(.{})));
     try std.testing.expectEqual(null, fixture.catalogue.reading);
@@ -1438,6 +1583,10 @@ test "the mods screen says which mods the catalogue offers an update for" {
     try std.testing.expectEqualStrings("2.0", screen.updateFor(screen.rows[2]).?);
     try std.testing.expectEqual(null, screen.updateFor(screen.rows[0]));
     try std.testing.expectEqual(null, screen.updateFor(screen.rows[1]));
+    // The pass that took the catalogue in put delta in the SHOW UPDATES list, and chose it.
+    try std.testing.expectEqualSlices(u8, &.{2}, screen.shown[0..screen.shown_count]);
+    try std.testing.expectEqual(2, screen.chosen.?);
+    screen.filter = .all;
     // Entered again, the screen doesn't read the catalogue again, and the update still shows.
     screen.enter(fixture.context(.{}));
     try screen.refresh(fixture.context(.{}));
@@ -1446,6 +1595,62 @@ test "the mods screen says which mods the catalogue offers an update for" {
     // GET MODS opens on the chosen mod.
     try std.testing.expectEqual(null, fixture.click(Layout.backdrop.nameRect(2).centre()));
     try std.testing.expectEqualStrings("delta", fixture.click(catalogue_rect.centre()).?.catalogue.?);
+}
+
+test "the filter button shows all the mods, the ones on, the ones off, or the ones with an update" {
+    var fixture: Fixture = undefined;
+    try fixture.init("[OpenReliantMods]\nalpha=1\nbeta=0\ngamma=1\n");
+    defer fixture.deinit();
+    const screen = &fixture.screen;
+    const filter = Layout.backdrop.filterRect().centre();
+    // SHOW ALL lists the three mods, with the arrows that set the order.
+    try std.testing.expectEqual(Filter.all, screen.filter);
+    try std.testing.expectEqual(Item.filter, screen.itemAt(filter).?);
+    try std.testing.expectEqual(Item{ .move = .up }, screen.itemAt(movers.rect(.up).centre()).?);
+    _ = fixture.click(nameCentre(1));
+    try std.testing.expectEqual(1, screen.chosen.?);
+    // SHOW ON lists alpha and gamma. Beta, which was chosen, is hidden, so alpha is chosen. The
+    // second row shown is gamma, and the order can't be changed.
+    _ = fixture.click(filter);
+    try std.testing.expectEqual(Filter.on, screen.filter);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 2 }, screen.shown[0..screen.shown_count]);
+    try std.testing.expectEqual(0, screen.chosen.?);
+    try std.testing.expectEqual(Item{ .choose = 2 }, screen.itemAt(nameCentre(1)).?);
+    try std.testing.expectEqual(null, screen.itemAt(movers.rect(.up).centre()));
+    try screen.move(.down, fixture.context(.{}));
+    try std.testing.expectEqualStrings("alpha", screen.rows[0].mod.name);
+    // Turning gamma off keeps it in the list, so a second click turns it back on.
+    _ = fixture.click(boxCentre(1));
+    try std.testing.expect(!screen.rows[2].on);
+    try std.testing.expectEqual(2, screen.shown_count);
+    _ = fixture.click(boxCentre(1));
+    try std.testing.expect(screen.rows[2].on);
+    // SHOW OFF lists beta alone, and chooses it.
+    _ = fixture.click(filter);
+    try std.testing.expectEqual(Filter.off, screen.filter);
+    try std.testing.expectEqualSlices(u8, &.{1}, screen.shown[0..screen.shown_count]);
+    try std.testing.expectEqual(1, screen.chosen.?);
+    // Turned on, then CANCEL CHANGES: beta is off again, and still listed and chosen.
+    _ = fixture.click(boxCentre(0));
+    try std.testing.expect(screen.rows[1].on);
+    _ = fixture.click(Button.cancel_changes.rect().centre());
+    try std.testing.expect(!screen.rows[1].on);
+    try std.testing.expectEqualSlices(u8, &.{1}, screen.shown[0..screen.shown_count]);
+    try std.testing.expectEqual(1, screen.chosen.?);
+    // SHOW UPDATES lists nothing without a catalogue, and nothing is chosen.
+    _ = fixture.click(filter);
+    try std.testing.expectEqual(Filter.updates, screen.filter);
+    try std.testing.expectEqual(0, screen.shown_count);
+    try std.testing.expectEqual(null, screen.chosen);
+    try std.testing.expectEqual(null, screen.itemAt(nameCentre(0)));
+    // The filter stays when the screen is opened again, and the next click goes back to SHOW ALL.
+    _ = fixture.click(filter);
+    try std.testing.expectEqual(Filter.all, screen.filter);
+    try std.testing.expectEqual(3, screen.shown_count);
+    _ = fixture.click(filter);
+    screen.enter(fixture.context(.{}));
+    try std.testing.expectEqual(Filter.on, screen.filter);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 2 }, screen.shown[0..screen.shown_count]);
 }
 
 test "a mod the settings file can't keep stays on and in place" {
