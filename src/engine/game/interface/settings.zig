@@ -11,11 +11,13 @@
 //! of its own ([`settings/graphics.zig`](settings/graphics.zig)).
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 
 const input = @import("../../input.zig");
 const profile = @import("../../profile.zig");
 const device = @import("../../surrender/srd3d/device.zig");
+const HdrLevels = device.HdrLevels;
 const srapi = @import("../../surrender/surrenderlib/srapi.zig");
 const camera = @import("../camera.zig");
 const explode = @import("../explode.zig");
@@ -166,6 +168,8 @@ pub const Own = struct {
         chosen: Chosen = .{},
         running: Running = .{},
         most_samples: u8 = 8,
+        /// Whether HDR's brightness can be set: not on macOS, which sets white itself.
+        hdr_levels: bool = builtin.target.os.tag != .macos,
 
         pub const Chosen = struct {
             /// Whether the original's look and sound lie beneath the options, as `--original` gives
@@ -192,6 +196,9 @@ pub const Own = struct {
             volumetric_light: bool = true,
             /// Whether highlights go brighter than white on a display in HDR.
             hdr: bool = true,
+            /// How bright white and the highlights are in HDR.
+            hdr_white: HdrLevels.Nits = .system,
+            hdr_peak: HdrLevels.Nits = .system,
             dither: bool = true,
             filter: Filter = .crisp,
             /// Samples a pixel, for smooth edges: 1, 2, 4 or 8.
@@ -205,10 +212,10 @@ pub const Own = struct {
             /// Whether the mods' shaders draw.
             mod_effects: bool = true,
 
-            /// The options the presets leave as they are: the UI's scale, which is the player's
-            /// own rather than a look, and the mods' shaders, which are part of the mods, like
-            /// their textures.
-            const kept = [_][]const u8{ "ui_scale", "mod_effects" };
+            /// The options the presets leave as they are: the UI's scale and HDR's brightness, which
+            /// suit the player's display rather than make a look, and the mods' shaders, which are
+            /// part of the mods, like their textures.
+            const kept = [_][]const u8{ "ui_scale", "hdr_white", "hdr_peak", "mod_effects" };
 
             /// The preset these options match, if any, whatever the options it keeps.
             pub fn preset(chosen: Chosen) ?Preset {

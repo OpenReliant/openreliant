@@ -242,6 +242,59 @@ pub const Receives = enum(u8) {
     cockpit = 2,
 };
 
+/// How bright a window in HDR draws, as the player sets it on the VIDEO tab, HDR WHITE and HDR PEAK.
+pub const HdrLevels = struct {
+    /// White, which the display is drawn at.
+    white: Nits = .system,
+    /// The brightest a highlight goes.
+    peak: Nits = .system,
+
+    /// A brightness in nits, or the system's.
+    pub const Nits = enum(u16) {
+        system = 0,
+        _,
+
+        pub fn of(nits_: u16) Nits {
+            return @fromBackingInt(nits_);
+        }
+
+        /// The brightness, or null for the system's.
+        pub fn nits(level: Nits) ?f32 {
+            return if (level == .system) null else @floatFromInt(@backingInt(level));
+        }
+
+        /// As a setting holds it: `system`, or whole nits within `range`.
+        pub fn parse(text: []const u8, range: [2]u16) ?Nits {
+            if (std.ascii.eqlIgnoreCase(text, "system")) return .system;
+            const value = std.fmt.parseInt(u16, text, 10) catch return null;
+            return if (value >= range[0] and value <= range[1]) .of(value) else null;
+        }
+
+        pub fn format(level: Nits, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+            if (level == .system) return writer.writeAll("system");
+            try writer.print("{d}", .{@backingInt(level)});
+        }
+    };
+
+    /// The least and the most a setting may hold.
+    pub const white_range = [2]u16{ 40, 1000 };
+    pub const peak_range = [2]u16{ 100, 10_000 };
+
+    /// What HDR WHITE and HDR PEAK step through.
+    pub const white_steps = [_]Nits{ .system, .of(80), .of(100), .of(120), .of(160), .of(203), .of(250), .of(300) };
+    pub const peak_steps = [_]Nits{ .system, .of(400), .of(600), .of(800), .of(1000), .of(1500), .of(2000) };
+};
+
+test HdrLevels {
+    const Nits = HdrLevels.Nits;
+    try std.testing.expectEqual(Nits.system, Nits.parse("System", HdrLevels.white_range).?);
+    try std.testing.expectEqual(203, Nits.parse("203", HdrLevels.white_range).?.nits().?);
+    for ([_][]const u8{ "0", "39", "1001", "bright", "" }) |bad| try std.testing.expectEqual(null, Nits.parse(bad, HdrLevels.white_range));
+    try std.testing.expectEqual(null, Nits.system.nits());
+    try std.testing.expectFmt("system", "{f}", .{Nits.system});
+    try std.testing.expectFmt("203", "{f}", .{Nits.of(203)});
+}
+
 /// The frame's sun, for a device that draws its light in the space between the ships: shafts of
 /// shade behind what stands in front of it, its glare, and the glow of dust
 /// ([Sunlight](../../../../docs/port/renderer.md#sunlight)).
@@ -258,6 +311,8 @@ pub const Sun = struct {
     /// How thick the dust around the camera is, 0 for none: the share of light lost across the
     /// whole of a cloud, as an optical depth.
     dust: f32 = 0,
+    /// How far the sun's disc reaches to each side of `at`, in frame heights.
+    radius: f32 = 0,
 
     /// How far past the frame's edge the sun still throws its light in, in frame heights.
     pub const reach_past_edge: f32 = 0.25;

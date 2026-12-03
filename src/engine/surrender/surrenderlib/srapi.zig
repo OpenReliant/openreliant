@@ -199,6 +199,8 @@ pub const Context = struct {
     /// for none: what the device draws the sun's light from (`srd3d.Driver.sunOnFrame`).
     sun_ahead: bool = false,
     dust: f32 = 0,
+    /// OpenReliant's: how far the sun's disc, `sunlayer1`, reaches on the screen, in pixels.
+    sun_radius: f32 = 0,
     /// OpenReliant's: set for a frame whose device lights each pixel with the directional and point
     /// lights (`device.Device.lights`). The pipeline then leaves them out of the vertices' colours
     /// and hands the device the vertices' normals instead.

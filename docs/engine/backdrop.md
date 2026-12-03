@@ -110,7 +110,11 @@ Drawn back at the game's size, each redrawn texture keeps the original's light t
 
 **Improvement:** the sun's visibility reaches as far as `sunlayer1` does on the screen, its texture's width times its size times the view's scale over 768, rather than 10 pixels. The brightness `f` takes it as the same share of 10. `sunlayer3`'s grey is multiplied by the visibility's share of its most, where the game draws it whole above 0.5 and not at all below. The glow and the flares therefore dim as the sun's disc goes behind what hides it, however large the screen, rather than going out at once. Only solid polygons hide the sun: the canopies' glass, which is added, lets it through ([Renderer](../port/renderer.md#improvements)).
 
-`--original` draws the game's textures and keeps its visibility.
+### The sun in HDR
+
+**Improvement:** `sunlayer1` to `sunlayer3` are added to one another and reach white across most of the sun's disc, so that the disc would be flat in HDR, with a hard edge. Where the window shows more than white ([HDR output](../port/renderer.md#hdr-output)), the last pass multiplies the light past white by `1 + max(1 - (r/R)², 0)`, with `r` the distance from the sun's middle on the screen and `R` the reach of `sunlayer1`'s disc (`sunlit`, `bloom.glsl`). The middle of the disc is twice as bright past white, and the disc darkens toward its rim, as the sun's does. The sprites keep their shapes and their colours up to white, and a ship or a planet in front of the sun, which is no brighter than white, is left as it is. SDR's picture is the same as without it.
+
+`--original` draws the game's textures, keeps its visibility and shows SDR.
 
 ## Planets
 

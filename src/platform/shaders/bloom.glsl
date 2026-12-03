@@ -47,12 +47,27 @@ layout(set = 3, binding = 0) uniform Frame {
     vec4 finish;
     // For the sun's pass, the part of the frame the scene is drawn in: its left, top, right and
     // bottom, from 0 to 1. For the pass that finishes the frame, x is the level its highlights are
-    // eased toward, encoded: 1 is white.
+    // eased toward, encoded: 1 is white. Past white, y is how far the sun's disc reaches, in frame
+    // heights, or 0 for no sun, z is the frame's width over its height, and settings.yz is the sun
+    // on the frame.
     vec4 area;
 } frame;
 
 layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 result;
+
+// The encoded light in the middle of the sun's disc, which an HDR window shows at its peak.
+const float sun_light = 5.0;
+
+// The frame's colour `c` with the light the sun's sprites lose. Their textures are cut off at white
+// across the disc, where a sun is brightest in the middle. What stands past white is strengthened
+// toward the disc's middle, twice there, and stays as it is from the disc's rim on and up to white,
+// so the disc keeps the sprites' shape, and what stands in front of it isn't lit.
+vec3 sunlit(vec3 c) {
+    float away = length((uv - frame.settings.yz) * vec2(frame.area.z, 1.0)) / frame.area.y;
+    float strength = 1.0 + max(1.0 - away * away, 0.0);
+    return min(c, vec3(1.0)) + max(c - 1.0, vec3(0.0)) * strength;
+}
 
 void main() {
     int pass = int(frame.settings.x);
@@ -83,8 +98,11 @@ void main() {
         vec4 bloom = texture(source, uv);
         // Where the sun's pass ran, the bloom's alpha is the share of the frame's light it left.
         float lit = frame.finish.w > 0.0 ? bloom.a : 1.0;
-        vec3 color = texture(frame_image, uv).rgb * lit + bloom.rgb * frame.settings.w;
-        if (frame.finish.x > 0.0) color = shouldered(color, frame.area.x);
+        vec3 color = texture(frame_image, uv).rgb;
+        bool past_white = frame.area.x > 1.0;
+        if (past_white && frame.area.y > 0.0) color = sunlit(color);
+        color = color * lit + bloom.rgb * frame.settings.w;
+        if (frame.finish.x > 0.0) color = past_white ? highlighted(color, frame.area.x, sun_light) : shouldered(color);
         if (frame.finish.y > 0.0) color = dithered(color, ivec2(gl_FragCoord.xy), vec3(255.0));
         result = vec4(color, 1.0);
     } else if (pass == 4) {

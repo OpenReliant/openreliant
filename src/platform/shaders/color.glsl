@@ -37,6 +37,17 @@ vec3 shouldered(vec3 c) {
     return shouldered(c, 1.0);
 }
 
+// The same for an HDR window, whose `peak` is past white: the curve reaches the peak at `brightest`
+// (Reinhard's extended operator), where `shouldered` only nears it. A peak past `brightest` needs no
+// easing.
+vec3 highlighted(vec3 c, float peak, float brightest) {
+    const float knee = 0.8;
+    if (peak >= brightest) return min(c, vec3(peak));
+    float most = (brightest - knee) / (peak - knee);
+    vec3 over = min(max(c - knee, 0.0) / (peak - knee), vec3(most));
+    return min(c, vec3(knee)) + (peak - knee) * over * (1.0 + over / (most * most)) / (1.0 + over);
+}
+
 // A colour in linear light, in BT.709's primaries, in BT.2020's (ITU-R BT.2087).
 vec3 toBt2020(vec3 c) {
     return vec3(

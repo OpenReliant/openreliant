@@ -55,6 +55,8 @@ player doesn't launch, the launch counts as over 600 ticks, six seconds, into th
 | `--no-bloom` | Draw without the bloom around bright things |
 | `--no-volumetric-light` | Draw without the sun's light between the ships: its shafts behind hulls, its glare and the glow of dust |
 | `--no-hdr` | Keep highlights at white on a display in HDR, rather than brighter ([HDR output](../port/renderer.md#hdr-output)) |
+| `--hdr-white <nits\|system>` | How bright white is in HDR, from 40 to 1000 nits; the system's by default. Not on macOS |
+| `--hdr-peak <nits\|system>` | How bright highlights go in HDR, from 100 to 10000 nits; by default as bright as the system says the display goes, up to 1000. Not on macOS |
 | `--no-dither` | Draw 32-bit colour without dithering |
 | `--no-pixel-lighting` | Light each vertex rather than each pixel, as the original does |
 | `--gamma-space` | Light, blend and filter the encoded colours, as the original does, rather than in linear light |
@@ -190,6 +192,8 @@ Samples=8
 | `Bloom` | 1 or 0, which VIDEO's BLOOM sets | `--no-bloom` |
 | `VolumetricLight` | 1 or 0, which VIDEO's VOLUMETRIC LIGHT sets | `--no-volumetric-light` |
 | `Hdr` | 1 or 0, which VIDEO's HDR sets | `--no-hdr` |
+| `HdrWhite` | `system` or 40 to 1000 nits, which VIDEO's HDR WHITE sets: how bright white is in HDR, except on macOS. GRAPHICS' presets and `Original` leave it as it is | `--hdr-white` |
+| `HdrPeak` | `system` or 100 to 10000 nits, which VIDEO's HDR PEAK sets: how bright highlights go in HDR, except on macOS. `system` is what the display shows, up to 1000. GRAPHICS' presets and `Original` leave it as it is | `--hdr-peak` |
 | `Dither` | 1 or 0, which VIDEO's DITHER sets | `--no-dither` |
 | `PixelLighting` | 1 or 0, which VIDEO's PER-PIXEL LIGHTING sets | `--no-pixel-lighting` |
 | `LinearLight` | 1 or 0, which VIDEO's LINEAR LIGHT sets | `--gamma-space` |
