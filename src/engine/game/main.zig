@@ -2595,7 +2595,7 @@ pub const Start = struct {
     /// What the objects' orders and the mission's script act on: the world, whose pools the start
     /// empties and whose objects it makes afresh, and its clock.
     orders: aigeneric.Context,
-    /// The mission's clocks, whose frame the start resets (`frame_reset`).
+    /// The mission's clocks, which the start begins again (`Clock.start`).
     clock: *Clock,
     /// The ship types' stats, and their models, which the objects are made from: the start lets go
     /// of the models no object is of any more, and loads each type the mission places
@@ -2691,6 +2691,9 @@ pub fn startMission(gpa: Allocator, start: Start, image: []u8, number: u16) !*Lo
     orders.world.spawn = .{ .tables = start.tables, .types = types };
     const world = orders.world;
     const all = world.objects;
+    // `mission_start` zeroes `mission_ticks` first (`0x004934F0`), and `mission_run` the play time,
+    // so a restart counts from zero too.
+    start.clock.start(start.clock.timer_at);
     if (world.explosions) |explosions| explosions.reset();
     if (world.shockwaves) |waves| waves.reset();
     if (world.sparks) |thrown| thrown.reset();
@@ -3059,11 +3062,22 @@ test startMission {
     // whatever was drawn before, and another seed others.
     const started = mission.random.fingerprint();
     _ = mission.random.rand();
+    // Each start begins the mission's clocks again, as RESTART does, and the timer's runs on.
+    mission.clock.advanceTimer(250);
+    mission.clock.mission_ticks = 250;
+    mission.clock.frameBegin();
+    try std.testing.expect(mission.clock.play.seconds > 0);
+    const timer_ticks = mission.clock.timer_ticks;
     for ([_]u64{ Random.default_seed, 99 }) |seed| {
         var reseeded = start;
         reseeded.seed = seed;
         const again = try startMission(gpa, reseeded, try dte.write.write(gpa, &sections, .{}), 0);
         defer again.destroy();
+        try std.testing.expectEqual(PlayTime{}, mission.clock.play);
+        try std.testing.expectEqual(0, mission.clock.mission_ticks);
+        try std.testing.expectEqual(0, mission.clock.frame_start);
+        try std.testing.expectEqual(timer_ticks, mission.clock.timer_ticks);
+        try std.testing.expect(!mission.clock.owesTick());
         try std.testing.expectEqual(seed == Random.default_seed, mission.random.fingerprint() == started);
     }
 

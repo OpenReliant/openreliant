@@ -1658,7 +1658,6 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 if (!try movies.launch(&hangar, flight.mission)) return;
             }
             sound.closeMusic();
-            clock.start(platform.window.ticks());
             try play.start(.{ .world = world, .devices = &game_devices });
             flow.in_front_end = false;
             flow.from_front_end = true;
