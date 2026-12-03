@@ -328,8 +328,13 @@ pub const Player = struct {
     /// length. Otherwise the line would end as soon as it started.
     unheard: Unheard = .none,
     /// When the line started, on the game's clock (`Clock.game_ticks`), which its subtitles are
-    /// timed by (`elapsed`); null where the sound has no clock.
+    /// timed by (`played`); null where the sound has no clock. A pause moves it on by the time
+    /// spent paused.
     started: ?u32 = null,
+    /// When the line was paused, on the game's clock; null while it isn't.
+    paused_at: ?u32 = null,
+    /// How many of the game's ticks the line lasts (`Line.ticks`).
+    length: u32 = 0,
 
     /// A line that nobody hears.
     const Unheard = union(enum) {
@@ -352,6 +357,7 @@ pub const Player = struct {
     pub fn start(player: *Player, gpa: Allocator, sound: *hog_snd.Sound, line: Line, volume: i32, style: Style, follows: ?f32) bool {
         player.stop(gpa, sound);
         player.started = if (sound.clock) |clock| clock.game_ticks else null;
+        player.length = line.ticks();
         const driver = sound.driver orelse return player.time(sound, line);
         const handle = sound.speech orelse return player.time(sound, line);
         player.file = prepared(gpa, line, style, follows) catch |err| {
@@ -396,6 +402,14 @@ pub const Player = struct {
     /// was stopped so, going on (`AIL_resume_sample`), as the in-game options open and close over
     /// the loadout. A line nobody hears keeps the ticks it had left while it is paused.
     pub fn pause(player: *Player, sound: *hog_snd.Sound, paused: bool) void {
+        if (sound.clock) |clock| if (player.started) |started| {
+            if (paused) {
+                if (player.paused_at == null) player.paused_at = clock.game_ticks;
+            } else if (player.paused_at) |at| {
+                player.started = started +% (clock.game_ticks -% at);
+                player.paused_at = null;
+            }
+        };
         if (sound.clock) |clock| switch (player.unheard) {
             .none => {},
             .until => |until| if (paused) {
@@ -430,13 +444,18 @@ pub const Player = struct {
         };
     }
 
-    /// How long the line has played, in milliseconds, by the game's clock; null where no line
-    /// plays or the sound has no clock. A pause counts as played time.
-    pub fn elapsed(player: Player, sound: *hog_snd.Sound) ?u64 {
+    /// How long the line has played, in the game's ticks, by the game's clock; null where no line
+    /// plays or the sound has no clock. The time spent paused doesn't count.
+    pub fn played(player: Player, sound: *hog_snd.Sound) ?u32 {
         const started = player.started orelse return null;
         const clock = sound.clock orelse return null;
         if (!player.playing(sound)) return null;
-        const ticks: u32 = clock.game_ticks -% started;
+        return (player.paused_at orelse clock.game_ticks) -% started;
+    }
+
+    /// `played`, in milliseconds.
+    pub fn elapsed(player: Player, sound: *hog_snd.Sound) ?u64 {
+        const ticks = player.played(sound) orelse return null;
         return @as(u64, ticks) * std.time.ms_per_s / ticks_per_second;
     }
 
@@ -446,6 +465,8 @@ pub const Player = struct {
         player.file = &.{};
         player.unheard = .none;
         player.started = null;
+        player.paused_at = null;
+        player.length = 0;
     }
 };
 
@@ -641,14 +662,19 @@ test "a line nobody hears is timed by the game's clock" {
     defer gpa.free(file);
     const speech = Speech.parse(file).?;
     try std.testing.expect(player.start(gpa, &sound, .{ .coded = speech }, hog_snd.loudest, .{}, null));
+    try std.testing.expectEqual(100, player.length);
     clock.game_ticks +%= 99;
     try std.testing.expect(player.playing(&sound));
-    // Paused, it keeps the tick it had left, however long the pause lasts.
+    try std.testing.expectEqual(99, player.played(&sound));
+    // Paused, it keeps the tick it had left, however long the pause lasts, and the time paused
+    // doesn't count as played.
     player.pause(&sound, true);
     clock.game_ticks +%= 1000;
     try std.testing.expect(player.playing(&sound));
+    try std.testing.expectEqual(99, player.played(&sound));
     player.pause(&sound, false);
     try std.testing.expect(player.playing(&sound));
+    try std.testing.expectEqual(99, player.played(&sound));
     clock.game_ticks +%= 1;
     try std.testing.expect(!player.playing(&sound));
     // Stopped, it's over at once.

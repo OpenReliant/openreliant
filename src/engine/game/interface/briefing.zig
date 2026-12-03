@@ -799,22 +799,24 @@ pub const Briefing = struct {
         if (briefing.subtitle()) |words| try target.subtitle(words);
     }
 
-    /// The subtitle a mod gives for what Enriquez says now: the briefing movie's cue for the frame
-    /// it shows, while the movie's own sound is her narration, or the text of her last word's
-    /// speech line while she says it.
+    /// The subtitle a mod gives for what Enriquez says now. Where she speaks a line, at the
+    /// campaign's end or from the mission's plan, the line's (`rooms.lineSubtitle`); otherwise the
+    /// briefing movie's cue for the frame it shows, as the movie's own sound is her narration. In
+    /// the last word, its line's while she says it.
     ///
     /// **Improvement:** the original shows no text for what is said.
     fn subtitle(briefing: *const Briefing) ?[]const u8 {
         switch (briefing.stage) {
             .briefing => {
-                if (briefing.spoken() != null or !briefing.playing) return null;
+                if (briefing.spoken()) |words| return rooms.lineSubtitle(briefing.context, &briefing.speech, words);
+                if (!briefing.playing) return null;
                 const name = briefing.movie() orelse return null;
                 return text_files.subtitles.cue(name, briefing.film.shownAt() orelse return null);
             },
             .tag => {
-                if (!briefing.said or !briefing.speech.playing(briefing.context.sound)) return null;
+                if (!briefing.said) return null;
                 var buffer: [tag_line_size]u8 = undefined;
-                return text_files.subtitles.of(briefing.lastWordLine(&buffer) orelse return null);
+                return rooms.lineSubtitle(briefing.context, &briefing.speech, briefing.lastWordLine(&buffer) orelse return null);
             },
             else => return null,
         }

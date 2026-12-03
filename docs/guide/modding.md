@@ -928,8 +928,12 @@ enr_intro.box@0.5-3.2 = Welcome aboard the Reliant.
   - The briefing movies, along the bottom of the briefing room.
   - Enriquez's tour of the ship.
   - The news reports on the bunk room's television, above Click to Leave News Report.
-- **The briefing's last words.** What Enriquez says as she ends a briefing is a speech line,
-  named as a radio line is.
+- **Enriquez's speech lines.** Some of what Enriquez says is a speech line, named as a radio line
+  is, and its `|` pieces show one after the other in the same way: her last word after the
+  loadout (`enrbr_tag01` to `enrbr_tag28`), her speech at the campaign's end (`enddebriefing`), a
+  mission's own briefing speech, and her lesson in mission 1's loadout (`loadout`), which shows
+  above the loadout's tooltips. Where a briefing has its own speech, the movie on the room's
+  screen plays without sound, and its cues don't show.
 - **Later mods.** A later mod's cue with the same start time replaces an earlier mod's.
 
 **Improvement:** the original shows no text for what is said in its movies and scenes.

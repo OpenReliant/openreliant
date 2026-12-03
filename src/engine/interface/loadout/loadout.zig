@@ -256,6 +256,9 @@ const PanelTexture = struct {
 /// Where the tooltip is written, centred (`0x0044B279`).
 const tooltip_at: [2]i32 = .{ 320, 458 };
 
+/// Where the subtitles of mission 1's speech end, above the tooltip (`Loadout.draw`).
+const subtitle_bottom = tooltip_at[1] - 4;
+
 /// How far a button sinks from the camera while it is pressed (`0x004DC3F8`).
 const button_depth: f32 = 0.2;
 
@@ -1849,8 +1852,14 @@ pub const Loadout = struct {
 
     /// The loadout's render hook (`0x0044B200`), while the interface is not busy: the tooltip of
     /// the object under the pointer, but for the chosen ship's, written in the title's font through
-    /// the text remap, centred low on the screen.
+    /// the text remap, centred low on the screen. Above it, the subtitle a mod gives for mission
+    /// 1's speech while it plays (`rooms.lineSubtitle`).
+    ///
+    /// **Improvement:** the original shows no text for what is said.
     pub fn draw(loadout: *Loadout, target: canvas.Canvas) Allocator.Error!void {
+        if (rooms.lineSubtitle(loadout.context.rooms, &loadout.speech, speech_name)) |words| {
+            try target.subtitleAbove(words, subtitle_bottom);
+        }
         if (loadout.interface.busy) return;
         const hovered = loadout.interface.hovered orelse return;
         if (hovered == &loadout.ships[loadout.chosen].object) return;
