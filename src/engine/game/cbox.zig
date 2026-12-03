@@ -327,6 +327,9 @@ pub const Player = struct {
     /// sound: the radio's window shows the speaker's face, and a scene in the rooms runs its
     /// length. Otherwise the line would end as soon as it started.
     unheard: Unheard = .none,
+    /// When the line started, on the game's clock (`Clock.game_ticks`), which its subtitles are
+    /// timed by (`elapsed`); null where the sound has no clock.
+    started: ?u32 = null,
 
     /// A line that nobody hears.
     const Unheard = union(enum) {
@@ -348,6 +351,7 @@ pub const Player = struct {
     /// asks for.
     pub fn start(player: *Player, gpa: Allocator, sound: *hog_snd.Sound, line: Line, volume: i32, style: Style, follows: ?f32) bool {
         player.stop(gpa, sound);
+        player.started = if (sound.clock) |clock| clock.game_ticks else null;
         const driver = sound.driver orelse return player.time(sound, line);
         const handle = sound.speech orelse return player.time(sound, line);
         player.file = prepared(gpa, line, style, follows) catch |err| {
@@ -426,11 +430,22 @@ pub const Player = struct {
         };
     }
 
+    /// How long the line has played, in milliseconds, by the game's clock; null where no line
+    /// plays or the sound has no clock. A pause counts as played time.
+    pub fn elapsed(player: Player, sound: *hog_snd.Sound) ?u64 {
+        const started = player.started orelse return null;
+        const clock = sound.clock orelse return null;
+        if (!player.playing(sound)) return null;
+        const ticks: u32 = clock.game_ticks -% started;
+        return @as(u64, ticks) * std.time.ms_per_s / ticks_per_second;
+    }
+
     /// The line let go of, heard or not.
     pub fn deinit(player: *Player, gpa: Allocator) void {
         gpa.free(player.file);
         player.file = &.{};
         player.unheard = .none;
+        player.started = null;
     }
 };
 

@@ -76,4 +76,16 @@ The `Subtitles` files become one table of the lines' text by name (`Files.subtit
 ([The subtitle](../engine/hud.md#the-subtitle)). In a text, `|` parts the pieces that show one
 after the other.
 
+An entry whose name holds `@` is a cue of a movie or a scene instead: the file's name, `@`, and a
+time span in seconds, `from-to` or `from` (`Subtitles.Span`), such as `new_m01.bik@4.78-7.12`.
+The cues of each file are kept by its name in lower case, sorted by start time (`Subtitles.movies`),
+and a later mod's cue with the same start replaces an earlier one. A cue without an end shows
+until the next one starts. A span that can't be read, or that ends before it starts, is logged
+and skipped. `Subtitles.cue` gives the text for a time:
+
+- A full-screen movie is timed by the frame it shows (`Bink.shownAt`), and the briefing room's
+  movie the same way (`Film.shownAt`).
+- A scene of Enriquez's, in the induction or on the television's news, is timed by the game's
+  clock since its speech started (`cbox.Player.elapsed`).
+
 **Improvement:** the original takes its text from the two modules alone.

@@ -35,6 +35,7 @@ const gameflow = @import("../gameflow.zig");
 const hog_snd = @import("../hog_snd.zig");
 const hud = @import("../hud.zig");
 const language = @import("../language.zig");
+const text_files = @import("../language/text_files.zig");
 const radio = @import("../radio.zig");
 const recordings = @import("../recordings.zig");
 const movie = @import("../xtrabits/movie.zig");
@@ -539,6 +540,13 @@ pub const Film = struct {
         return player.bink.frame_number;
     }
 
+    /// How far into the movie the frame it shows is, in milliseconds; none where there is no
+    /// movie.
+    pub fn shownAt(film: Film) ?u64 {
+        const player = film.player orelse return null;
+        return player.bink.shownAt() / std.time.ns_per_ms;
+    }
+
     /// Back to its second frame, as a loop goes round (`BinkGoto`). The game first puts back its
     /// first frame's pictures, for the second to build on; the stand-in's `goto` decodes from the
     /// key frame before it.
@@ -582,6 +590,15 @@ pub fn speak(context: Context, speech: *cbox.Player, box: []const u8) void {
     const bytes = context.recordingSource().read(context.gpa, stem) orelse context.read(box) orelse return;
     defer context.gpa.free(bytes);
     say(context, speech, bytes, box, .screen, null);
+}
+
+/// The subtitle a mod gives for the current moment of the scene `box`, which `speech` plays,
+/// such as Enriquez's `enr_intro.box` or a news report: the scene's cue at the time it has played
+/// (`text_files.Subtitles.cue`). Null where none shows.
+///
+/// **Improvement:** the original shows no text for what is said.
+pub fn sceneSubtitle(context: Context, speech: *const cbox.Player, box: []const u8) ?[]const u8 {
+    return text_files.subtitles.cue(box, speech.elapsed(context.sound) orelse return null);
 }
 
 /// Where Enriquez speaks from, which decides where she is heard.
@@ -666,6 +683,8 @@ pub const News = struct {
 
     /// The label it shows: Click to Leave News Report.
     const label = 0x299;
+    /// Where the report's subtitles end, above its label (`canvas.label_at`).
+    const subtitle_bottom = canvas.label_at[1] - 4;
 };
 
 /// What a pass reads.
@@ -1108,6 +1127,9 @@ pub const Rooms = struct {
             installed[rooms.current().exits[place]].label
         else if (rooms.fish.over_food) .{ .string = Fish.food_label } else null;
         if (label) |words| try target.labelText(words.in(target.strings.*));
+        if (rooms.news) |news| if (sceneSubtitle(rooms.context, &rooms.speech, news.parts[news.part].scene)) |words| {
+            try target.subtitleAbove(words, News.subtitle_bottom);
+        };
         try rooms.drawFood(target, ticks);
     }
 

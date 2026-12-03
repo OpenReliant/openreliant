@@ -48,10 +48,14 @@ pub const Movies = struct {
     /// The player and menu scripts, which hear the keys the movies' and the rooms' loops read, and
     /// draw over their screens; null without them.
     scripts: ?*ScriptFrames = null,
+    /// The fonts and strings the subtitles of the movies are written with, once the game has read
+    /// them (`Subtitles`); null until then, and the movies show none.
+    subtitles: ?Subtitles = null,
     /// A co-op briefing keeps its connection running while rooms and movies own the UI loop.
     service: ?Service = null,
 
     pub const Timer = struct { clock: *game.main.Clock, sound: *hog_snd.Sound };
+    pub const Subtitles = struct { fonts: game.interface.canvas.Fonts, strings: *const game.language.Language };
     pub const Service = struct {
         context: *anyopaque,
         tick: *const fn (*anyopaque) bool,
@@ -123,7 +127,7 @@ pub const Movies = struct {
             if (end) |how| return how;
             const pixels = movies.presenter.size();
             if (movies.scripts) |scripts| scripts.screenFrame(pixels, null);
-            var shown: Shown = .{ .movies = movies, .player = player, .window = pixels };
+            var shown: Shown = .{ .movies = movies, .player = player, .name = name, .window = pixels };
             try movies.presenter.present(shown.overlay());
             movies.pace();
         }
@@ -138,6 +142,7 @@ pub const Movies = struct {
     const Shown = struct {
         movies: *Movies,
         player: *movie.Player,
+        name: []const u8,
         window: [2]u32,
 
         fn overlay(shown: *Shown) srcore.Overlay {
@@ -148,7 +153,18 @@ pub const Movies = struct {
             const shown: *Shown = @ptrCast(@alignCast(context));
             const target = shown.movies.presenter.gpu.interface();
             shown.player.draw(target, shown.window, shown.movies.size);
+            try shown.drawSubtitle(target);
             if (shown.movies.scripts) |scripts| try scripts.drawUi(target);
+        }
+
+        /// Draws the subtitle a mod gives for the movie's current frame along the bottom of the
+        /// screen (`game.language.text_files.Subtitles.cue`).
+        fn drawSubtitle(shown: *Shown, target: engine.surrender.srd3d.device.Device) Allocator.Error!void {
+            const with = shown.movies.subtitles orelse return;
+            const at = shown.player.bink.shownAt() / std.time.ns_per_ms;
+            const words = game.language.text_files.subtitles.cue(shown.name, at) orelse return;
+            const on: game.interface.canvas.Canvas = .{ .gpa = shown.movies.gpa, .target = target, .window = shown.window, .fonts = with.fonts, .strings = with.strings };
+            try on.subtitle(words);
         }
     };
 

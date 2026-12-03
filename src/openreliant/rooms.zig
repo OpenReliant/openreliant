@@ -1167,7 +1167,7 @@ const Shown = struct {
         const driver = shown.driver;
         const target = driver.canvasFor(shown.window);
         switch (shown.screen) {
-            .induction => |tour| tour.draw(target),
+            .induction => |tour| try tour.draw(target),
             .rooms => |inside| try inside.draw(target, driver.clock.game_ticks),
             .options => |menu| try menu.draw(target, &driver.front.dialog),
             .saved_games => |screen| try screen.draw(target, &driver.front.dialog, driver.pilot.call_sign.slice()),

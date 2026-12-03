@@ -623,6 +623,8 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         .strings = &strings,
         .splash = options.loading_splash,
     };
+    // The movies write their subtitles in the loading screen's fonts.
+    movies.subtitles = .{ .fonts = .{ .large = &loading.resources.large.font, .small = &loading.resources.small.font }, .strings = loading.strings };
     defer loading.close();
     try loading.show(game.xtrabits.loading.startup_first);
     try loading.show(game.xtrabits.loading.startup_step);
