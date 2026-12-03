@@ -8,6 +8,7 @@ const Allocator = std.mem.Allocator;
 
 const openreliant = @import("openreliant");
 const platform = @import("platform");
+const HdrLevels = platform.gpu.Settings.HdrLevels;
 const engine = openreliant.engine;
 const Profile = engine.profile.Profile;
 const FrameSize = engine.surrender.srd3d.device.FrameSize;
@@ -45,6 +46,11 @@ const Reader = *const fn (options: *Options, value: []const u8) error{BadValue}!
 
 const on_off = "1 or 0";
 
+/// What a brightness in HDR takes.
+fn nitsIn(comptime range: [2]u16) []const u8 {
+    return std.fmt.comptimePrint("system or {d} to {d}", .{ range[0], range[1] });
+}
+
 /// The keys, in the order they are read: `Original` first.
 const keys = [_]Key{
     .{ .name = original_key, .takes = on_off, .read = original },
@@ -60,6 +66,8 @@ const keys = [_]Key{
     .{ .name = bloom_key, .takes = on_off, .read = onOff("settings.bloom") },
     .{ .name = volumetric_light_key, .takes = on_off, .read = onOff("settings.volumetric_light") },
     .{ .name = hdr_key, .takes = on_off, .read = onOff("settings.hdr") },
+    .{ .name = hdr_white_key, .takes = nitsIn(HdrLevels.white_range), .read = byOption(.@"--hdr-white") },
+    .{ .name = hdr_peak_key, .takes = nitsIn(HdrLevels.peak_range), .read = byOption(.@"--hdr-peak") },
     .{ .name = dither_key, .takes = on_off, .read = onOff("settings.dither") },
     .{ .name = pixel_lighting_key, .takes = on_off, .read = onOff("settings.pixel_lighting") },
     .{ .name = linear_light_key, .takes = on_off, .read = onOff("settings.linear_light") },
@@ -94,6 +102,8 @@ const filter_key = "Filter";
 const bloom_key = "Bloom";
 const volumetric_light_key = "VolumetricLight";
 const hdr_key = "Hdr";
+const hdr_white_key = "HdrWhite";
+const hdr_peak_key = "HdrPeak";
 const dither_key = "Dither";
 const pixel_lighting_key = "PixelLighting";
 const linear_light_key = "LinearLight";
@@ -125,6 +135,8 @@ const graphics_keys = [_]FieldKey{
     .{ .field = "bloom", .name = bloom_key },
     .{ .field = "volumetric_light", .name = volumetric_light_key },
     .{ .field = "hdr", .name = hdr_key },
+    .{ .field = "hdr_white", .name = hdr_white_key },
+    .{ .field = "hdr_peak", .name = hdr_peak_key },
     .{ .field = "dither", .name = dither_key },
     .{ .field = "filter", .name = filter_key },
     .{ .field = "samples", .name = samples_key },
@@ -158,6 +170,7 @@ fn keyValue(arena: Allocator, value: anytype) Allocator.Error![]const u8 {
         bool => if (value) "1" else "0",
         engine.game.guns.ShotLights => if (value == .every_shot) "1" else "0",
         u8 => arena.print("{d}", .{value}),
+        HdrLevels.Nits => arena.print("{f}", .{value}),
         engine.game.hud.UiScale => arena.print("{d}", .{value.percent}),
         else => @tagName(value),
     };
@@ -315,6 +328,7 @@ pub const Own = struct {
         wanted.cockpit_shadows = chosen.cockpit_shadows;
         wanted.bloom = chosen.bloom;
         wanted.volumetric_light = chosen.volumetric_light;
+        wanted.hdr_levels = .{ .white = chosen.hdr_white, .peak = chosen.hdr_peak };
         wanted.dither = chosen.dither;
         wanted.filter = sameTag(platform.gpu.Settings.Filter, chosen.filter);
         wanted.samples = chosen.samples;
@@ -532,6 +546,8 @@ pub fn graphicsOf(options: Options, details: Details) screen.Own.Graphics {
         .bloom = gpu.bloom,
         .volumetric_light = gpu.volumetric_light,
         .hdr = gpu.hdr,
+        .hdr_white = gpu.hdr_levels.white,
+        .hdr_peak = gpu.hdr_levels.peak,
         .dither = gpu.dither,
         .filter = sameTag(screen.Own.Graphics.Filter, gpu.filter),
         .samples = gpu.samples,
@@ -601,6 +617,7 @@ test read {
     try std.testing.expect(optionsOf("").settings.volumetric_light);
     try std.testing.expect(optionsOf("").settings.hdr);
     try std.testing.expect(!optionsOf("[OpenReliant]\nHdr=0\n").settings.hdr);
+    try std.testing.expectEqual(HdrLevels{ .white = .of(203) }, optionsOf("[OpenReliant]\nHdrWhite=203\nHdrPeak=bright\n").settings.hdr_levels);
     try std.testing.expect(!optionsOf("[OpenReliant]\nVolumetricLight=0\n").settings.volumetric_light);
     try std.testing.expect(!optionsOf("[openreliant]\nbloom=0\n").settings.bloom);
 }
@@ -735,9 +752,11 @@ test "Own's graphics options" {
     own.ui_scale = &ui_scale;
     var larger = lowered;
     larger.ui_scale = .{ .percent = 100 };
+    larger.hdr_white = .of(203);
     shown.setGraphics(larger);
     try std.testing.expectEqual(100, ui_scale.percent);
     try std.testing.expectEqualStrings("100", file.profile.value(section, ui_scale_key).?);
+    try std.testing.expectEqualStrings("203", file.profile.value(section, hdr_white_key).?);
     try std.testing.expectEqual(larger.ui_scale, graphicsOf(optionsOf(file.profile.text), .{}).chosen.ui_scale);
 }
 

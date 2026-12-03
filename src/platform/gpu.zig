@@ -57,6 +57,8 @@ pub const Settings = struct {
     volumetric_light: bool = true,
     /// Whether highlights go brighter than white where the window's display can show it (`Output`).
     hdr: bool = true,
+    /// How bright white and the highlights are in HDR (`Output`).
+    hdr_levels: HdrLevels = .{},
     /// Dithers 32-bit colour as well, which keeps a dark gradient from banding.
     dither: bool = true,
     /// Waits for the display to show each frame, as DirectDraw's flip did.
@@ -84,6 +86,7 @@ pub const Settings = struct {
     size: device.FrameSize = .window,
 
     pub const Shadows = shadow.Quality;
+    pub const HdrLevels = device.HdrLevels;
 
     pub const Filter = enum {
         /// As the original: bilinear, from the nearest level.
@@ -900,26 +903,29 @@ pub const Gpu = struct {
     ///
     /// **Improvement:** the original's screen went no further than white.
     ///
-    /// Not tested on Windows and Linux, and on Windows only the display the window opened on shows
-    /// HDR
+    /// On Windows only the display the window opened on shows HDR
     /// ([#1660](https://github.com/OpenReliant/openreliant/issues/1660)).
     const Output = struct {
         composition: Composition = .sdr,
-        /// White in scRGB's units of 80 nits, as SDL gives it: 1 on Apple's systems, whose extended
-        /// range counts from white.
+        /// The system's white in scRGB's units of 80 nits, as SDL gives it.
         white: f32 = 1,
-        /// How many times as bright as white the display goes.
+        /// How many times as bright as the system's white the display goes.
         headroom: f32 = 1,
+        /// Whether SDL's levels stand for nits. Apple's systems count from white, whatever its
+        /// brightness.
+        absolute: bool = builtin.target.os.tag != .macos,
+        /// The white and the peak the player has chosen, in nits, where `absolute`.
+        levels: Settings.HdrLevels = .{},
 
         const Composition = enum(u2) { sdr, extended_linear, hdr10 };
 
         /// scRGB's unit (IEC 61966-2-2).
-        const scrgb_nits = 80;
+        const scrgb_nits: f32 = 80;
         /// HDR's reference white (ITU-R BT.2408), for a display that says nothing of its own.
-        const reference_nits = 203;
-        /// The brightest a highlight goes, in times white: 1000 nits on a display whose white is
-        /// BT.2408's, so that a sun doesn't dazzle on a display that goes further.
-        const most_headroom: f32 = 1000.0 / @as(f32, reference_nits);
+        const reference_nits: f32 = 203;
+        /// The brightest a highlight goes unless the player chooses a peak, so that a sun doesn't
+        /// dazzle on a display that goes further.
+        const most_nits: f32 = 1000;
         /// Below this, a display shows no more than SDR does.
         const least_headroom: f32 = 1.05;
 
@@ -931,34 +937,65 @@ pub const Gpu = struct {
             };
         }
 
+        /// White in nits: the player's choice or the system's. A system that counts from white has
+        /// BT.2408's, and so has an HDR10 window where SDL gives no white.
+        fn whiteNits(output: Output) f32 {
+            if (!output.absolute) return reference_nits;
+            if (output.levels.white.nits()) |chosen| return chosen;
+            if (output.composition == .hdr10 and output.white <= 1) return reference_nits;
+            return output.white * scrgb_nits;
+        }
+
+        /// The brightest a highlight goes, in nits: the player's choice, or what the display shows
+        /// up to `most_nits`.
+        fn peakNits(output: Output) f32 {
+            if (!output.absolute) return @min(output.headroom * reference_nits, most_nits);
+            if (output.levels.peak.nits()) |chosen| return chosen;
+            return @min(output.headroom * output.white * scrgb_nits, most_nits);
+        }
+
         /// White in the units the composition holds.
         fn whiteLevel(output: Output) f32 {
             return switch (output.composition) {
                 .sdr => 1,
-                .extended_linear => output.white,
-                .hdr10 => if (output.white > 1) output.white * scrgb_nits else reference_nits,
+                .extended_linear => if (output.absolute) output.whiteNits() / scrgb_nits else output.white,
+                .hdr10 => output.whiteNits(),
             };
         }
 
         /// The level highlights are eased toward, encoded in sRGB: 1 in SDR.
         fn peak(output: Output) f32 {
             if (output.composition == .sdr) return 1;
-            const level = std.math.clamp(output.headroom, 1, most_headroom);
-            return 1.055 * std.math.pow(f32, level, 1.0 / 2.4) - 0.055;
+            return 1.055 * std.math.pow(f32, @max(output.peakNits() / output.whiteNits(), 1), 1.0 / 2.4) - 0.055;
         }
     };
 
     test Output {
         // Without headroom, highlights are eased to white, as in SDR.
         try std.testing.expectEqual(1, (Output{}).peak());
-        try std.testing.expectApproxEqAbs(1, (Output{ .composition = .extended_linear, .headroom = 1 }).peak(), 1e-5);
-        const bright: Output = .{ .composition = .extended_linear, .headroom = 4 };
-        try std.testing.expect(bright.peak() > 1.5);
-        // A display far past the most is eased no further.
-        try std.testing.expectEqual((Output{ .composition = .hdr10, .headroom = 16 }).peak(), (Output{ .composition = .hdr10, .headroom = 50 }).peak());
-        try std.testing.expectEqual(200, (Output{ .composition = .hdr10, .white = 2.5 }).whiteLevel());
-        try std.testing.expectEqual(203, (Output{ .composition = .hdr10 }).whiteLevel());
-        try std.testing.expectEqual(2.5, (Output{ .composition = .extended_linear, .white = 2.5 }).whiteLevel());
+        try std.testing.expectApproxEqAbs(1, (Output{ .composition = .extended_linear, .absolute = true }).peak(), 1e-5);
+        // The peak is the display's in nits, whatever its white, and 1000 at most.
+        const dim: Output = .{ .composition = .extended_linear, .white = 1, .headroom = 13.25, .absolute = true };
+        try std.testing.expectEqual(80, dim.whiteNits());
+        try std.testing.expectEqual(1000, dim.peakNits());
+        const small: Output = .{ .composition = .extended_linear, .white = 2.5, .headroom = 3, .absolute = true };
+        try std.testing.expectEqual(600, small.peakNits());
+        try std.testing.expectEqual(2.5, small.whiteLevel());
+        // The player's levels stand in place of the system's, and leave the display's peak as it is.
+        var chosen = dim;
+        chosen.levels = .{ .white = .of(200) };
+        try std.testing.expectEqual(2.5, chosen.whiteLevel());
+        try std.testing.expectEqual(1000, chosen.peakNits());
+        chosen.levels.peak = .of(1500);
+        try std.testing.expectEqual(1500, chosen.peakNits());
+        // HDR10 counts in nits, and an unknown white doesn't raise the display's peak.
+        const hdr10: Output = .{ .composition = .hdr10, .white = 1, .headroom = 7.5, .absolute = true };
+        try std.testing.expectEqual(203, hdr10.whiteLevel());
+        try std.testing.expectEqual(600, hdr10.peakNits());
+        // Where the system counts from white, only the headroom counts.
+        const relative: Output = .{ .composition = .extended_linear, .headroom = 2, .absolute = false, .levels = .{ .white = .of(300) } };
+        try std.testing.expectEqual(1, relative.whiteLevel());
+        try std.testing.expectEqual(406, relative.peakNits());
     }
 
     /// Follows the window's display: HDR while the display has headroom, SDR otherwise. The headroom
@@ -985,6 +1022,7 @@ pub const Gpu = struct {
         const before = gpu.output;
         gpu.output.headroom = headroom;
         gpu.output.white = white;
+        gpu.output.levels = gpu.settings.hdr_levels;
         const wanted: Output.Composition = if (most < Output.least_headroom) .sdr else for ([_]Output.Composition{ .extended_linear, .hdr10 }) |each| {
             if (!gpu.refused.contains(each) and c.SDL_WindowSupportsGPUSwapchainComposition(gpu.handle, gpu.window, Output.sdlComposition(each))) break each;
         } else .sdr;
@@ -996,8 +1034,8 @@ pub const Gpu = struct {
                 gpu.refused.insert(wanted);
             }
         }
-        if (gpu.output.composition != before.composition or @abs(headroom - before.headroom) > 0.1 or white != before.white)
-            log.info("the window shows {t}, with headroom {d:.2} and white {d:.2}", .{ gpu.output.composition, headroom, white });
+        if (gpu.output.composition != before.composition or @abs(headroom - before.headroom) > 0.1 or white != before.white or !std.meta.eql(gpu.output.levels, before.levels))
+            log.info("the window shows {t}, with headroom {d:.2} and white {d:.2}: white at {d:.0} nits, highlights up to {d:.0}", .{ gpu.output.composition, headroom, white, gpu.output.whiteNits(), gpu.output.peakNits() });
     }
 
     /// How the frames go to the window: as the display shows each, with vsync; otherwise at once,
@@ -1058,6 +1096,7 @@ pub const Gpu = struct {
         gpu.settings.cockpit_shadows = wanted.cockpit_shadows;
         gpu.settings.materials = wanted.materials;
         gpu.settings.volumetric_light = wanted.volumetric_light;
+        gpu.settings.hdr_levels = wanted.hdr_levels;
         if (wanted.filter != gpu.settings.filter) gpu.setFilter(wanted.filter) catch |err| log.err("the texture filter is left as it was: {s}", .{@errorName(err)});
         if (wanted.bloom != gpu.settings.bloom) gpu.setBloom(wanted.bloom) catch |err| log.err("the bloom is left as it was: {s}", .{@errorName(err)});
         if (wanted.pixel_lighting != gpu.settings.pixel_lighting or wanted.shadows != gpu.settings.shadows) {
@@ -1249,7 +1288,9 @@ pub const Gpu = struct {
         finish: [4]f32 = @splat(0),
         /// For the sun's pass, the part of the frame the scene is drawn in, from 0 to 1: its left,
         /// top, right and bottom. The rest, such as a cutscene's bars, is left as it is. For the
-        /// last pass, the first is the level highlights are eased toward.
+        /// last pass, the first is the level highlights are eased toward, and the next two, past
+        /// white, how far the sun's disc reaches in frame heights and the frame's width over its
+        /// height. `settings` holds the sun's place on the frame for it, rather than a texel.
         area: [4]f32 = .{ 0, 0, 1, 1 },
 
         /// The uniforms of `pass`, stepping `texel` along a blur's axis, with the threshold or the
@@ -1865,6 +1906,10 @@ pub const Gpu = struct {
     fn lastPass(gpu: *const Gpu, level: f32, finishing: [4]f32) ScreenUniforms {
         var uniforms: ScreenUniforms = .of(.finish, .{ 0, 0 }, level, finishing);
         uniforms.area[0] = gpu.output.peak();
+        uniforms.area[1] = if (gpu.sun.ahead) gpu.sun.radius else 0;
+        const size = gpu.frameSize();
+        uniforms.area[2] = @as(f32, @floatFromInt(size[0])) / @as(f32, @floatFromInt(size[1]));
+        uniforms.settings[1..3].* = gpu.sun.at;
         return uniforms;
     }
 

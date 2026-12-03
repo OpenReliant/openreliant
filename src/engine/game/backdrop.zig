@@ -510,6 +510,7 @@ pub const Backdrop = struct {
         const sun2 = &backdrop.sun[SunLayer.sunlayer2.sprite()];
         const sun3 = &backdrop.sun[SunLayer.sunlayer3.sprite()];
         context.sun_ahead = toward[2] > 0;
+        context.sun_radius = backdrop.halfWidth(.sunlayer1) * projection.scale[0];
         if (toward[2] == 0) {
             context.sun_visibility = 0;
         } else {

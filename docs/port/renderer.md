@@ -283,21 +283,31 @@ gives:
 | `hdr10`, otherwise | PQ (SMPTE ST 2084, ITU-R BT.2100) in BT.2020's primaries (ITU-R BT.2087) | The system's level in nits, or the 203 nits of ITU-R BT.2408 where it gives none above 80 |
 | `sdr`, without headroom | sRGB, dithered to eight bits a channel | 1 |
 
-- The frame is finished into floats. Its last pass eases each channel past 0.8 toward the level the
-  display shows now, rather than toward 1, so the picture is SDR's where there is no headroom. The
-  most is 1000 nits over a white of 203. What is below 0.8 stays as it is in SDR.
+- The frame is finished into floats. Its last pass eases each channel past 0.8 toward the peak,
+  rather than toward 1, with the extended form of Reinhard's operator (`highlighted`,
+  `color.glsl`), which reaches the peak at an encoded 5, the light in the middle of the sun. What is
+  below 0.8 stays as it is in SDR, and so does the whole picture where there is no headroom.
+- The peak is the brightest the display shows now, in nits, up to 1000, whatever its white is: the
+  headroom counts from white, so it is multiplied by SDL's white level. HDR PEAK on the VIDEO tab
+  (`HdrPeak`, `--hdr-peak`) sets another, which can go past 1000, and HDR WHITE (`HdrWhite`,
+  `--hdr-white`) sets white. Neither is on macOS, which counts from white, whatever its brightness:
+  there the most is 1000 nits over a white of 203.
+- Where HDR shows past white, the last pass also adds the light the sun's textures lose
+  ([The sun in HDR](../engine/backdrop.md#the-sun-in-hdr)).
 - The flight display and the mods' post effects draw on that frame, with white as 1. A post effect
   can read values past 1, and one that clamps its colours flattens the highlights.
 - The last step applies the brightness, decodes sRGB and scales to the output's white
   (`bloom.glsl`, pass 3).
 - On macOS the headroom is the window's screen's own (`macos.headroom`), since it changes with the
   screen's brightness and SDL leaves a window's as it moves between displays. On Windows, a display
-  other than the one the window opened on shows SDR ([#1660](https://github.com/OpenReliant/openreliant/issues/1660)).
+  other than the one the window opened on shows SDR, and the system's SDR brightness slider is
+  followed at the next change of the display's mode
+  ([#1660](https://github.com/OpenReliant/openreliant/issues/1660)).
 - With a mod's `bloom.glsl` the window shows SDR, as the replacement doesn't encode for the others.
 - Screenshots hold SDR: what is past white is clipped ([#1661](https://github.com/OpenReliant/openreliant/issues/1661)).
 
-**Unverified:** the output on Windows and Linux, which is written from SDL's documentation and
-source ([#1660](https://github.com/OpenReliant/openreliant/issues/1660)).
+**Unverified:** the output on Linux, and `hdr10` on Windows, which are written from SDL's
+documentation and source ([#1660](https://github.com/OpenReliant/openreliant/issues/1660)).
 
 ## Post effects
 

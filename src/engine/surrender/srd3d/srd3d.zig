@@ -256,7 +256,7 @@ pub const Driver = struct {
         if (context.background) |image| driver.drawBackground(image, context.projection.viewport);
     }
 
-    /// The frame's sun as the device takes it (`device.Sun`): where the backdrop put it last frame
+    /// The frame's sun as the device takes it (`device.Sun`): where the backdrop put it this frame
     /// (`backdrop.Backdrop.frame`), and the viewport, as shares of the screen.
     fn sunOnFrame(context: *const srapi.Context) device.Sun {
         const projection = context.projection;
@@ -268,6 +268,7 @@ pub const Driver = struct {
             .ahead = context.sun_ahead,
             .viewport = .{ viewport[0] / width, viewport[1] / height, viewport[2] / width, viewport[3] / height },
             .dust = context.dust,
+            .radius = context.sun_radius / height,
         };
     }
 

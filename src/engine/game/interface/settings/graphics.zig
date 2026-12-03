@@ -1,9 +1,9 @@
 //! The VIDEO tab's graphics (`Graphics`): the game's own details and OpenReliant's graphics
 //! options, and their presets. GRAPHICS, a row of the video's at the tab's top, sets every option at
-//! once but UI SCALE and MOD EFFECTS, which it leaves as they are: its arrows flip between ORIGINAL,
-//! the original's look, and MODERN, OpenReliant's, and it shows CUSTOM once an option differs from
-//! both. Below it, the options stand a row each in a pane that shows three of them and scrolls as
-//! the controls' list does (`widgets.Pane`).
+//! once but UI SCALE, HDR WHITE, HDR PEAK and MOD EFFECTS, which it leaves as they are: its arrows
+//! flip between ORIGINAL, the original's look, and MODERN, OpenReliant's, and it shows CUSTOM once
+//! an option differs from both. Below it, the options stand a row each in a pane that shows three of
+//! them and scrolls as the controls' list does (`widgets.Pane`).
 //!
 //! A change is applied and written at once, as the driver keeps it (`settings.Own`), but for the
 //! options that take effect at the next start (`Own.Graphics.Running`): the original's look beneath
@@ -17,6 +17,7 @@ const std = @import("std");
 
 const input = @import("../../../input.zig");
 const profile = @import("../../../profile.zig");
+const HdrLevels = @import("../../../surrender/srd3d/device.zig").HdrLevels;
 const hud = @import("../../hud.zig");
 const explode = @import("../../explode.zig");
 const guns = @import("../../guns.zig");
@@ -53,6 +54,8 @@ pub const Row = enum {
     bloom,
     volumetric_light,
     hdr,
+    hdr_white,
+    hdr_peak,
     dither,
     filter,
     anti_aliasing,
@@ -79,6 +82,8 @@ pub const Row = enum {
             .bloom => .{ .words = "BLOOM" },
             .volumetric_light => .{ .words = "VOLUMETRIC LIGHT" },
             .hdr => .{ .words = "HDR" },
+            .hdr_white => .{ .words = "HDR WHITE" },
+            .hdr_peak => .{ .words = "HDR PEAK" },
             .dither => .{ .words = "DITHER" },
             .filter => .{ .words = "TEXTURE FILTER" },
             .anti_aliasing => .{ .words = "ANTI-ALIASING" },
@@ -92,14 +97,17 @@ pub const Row = enum {
 
     /// Whether it can be changed, else it is dimmed: the shadows and the material maps are drawn
     /// only where each pixel is lit, the cockpit's shadows only with the shadows, the volumetric
-    /// light only with the bloom, whose passes it is part of, HDR only in linear light, and 16-bit
-    /// colour keeps the original's light (`platform.gpu.Settings`).
-    fn usable(row: Row, chosen: Chosen) bool {
+    /// light only with the bloom, whose passes it is part of, HDR only in linear light, its brightness
+    /// only with HDR and where the system leaves it to the player, and 16-bit colour keeps the
+    /// original's light (`platform.gpu.Settings`).
+    fn usable(row: Row, graphics: Own.Graphics) bool {
+        const chosen = graphics.chosen;
         return switch (row) {
             .shadows, .materials => chosen.pixel_lighting,
             .cockpit_shadows => chosen.pixel_lighting and chosen.shadows != .off,
             .linear_light => !chosen.sixteen_bit,
             .hdr => chosen.linear_light and !chosen.sixteen_bit,
+            .hdr_white, .hdr_peak => graphics.hdr_levels and chosen.hdr and Row.hdr.usable(graphics),
             .volumetric_light => chosen.bloom,
             .texture_detail, .graphic_detail, .light_maps, .pixel_lighting, .shot_lights, .real_lights, .bloom, .dither, .filter, .anti_aliasing, .color_depth, .smooth_motion, .outline_fonts, .ui_scale, .mod_effects => true,
         };
@@ -149,6 +157,8 @@ pub const Choice = enum {
     graphic_detail,
     shadows,
     shot_lights,
+    hdr_white,
+    hdr_peak,
     filter,
     anti_aliasing,
     color_depth,
@@ -163,6 +173,8 @@ pub const Choice = enum {
             .graphic_detail => chosen.graphic_detail = steppedChoice(explode.Detail, chosen.graphic_detail, by),
             .shadows => chosen.shadows = steppedChoice(Own.Graphics.Shadows, chosen.shadows, by),
             .shot_lights => chosen.shot_lights = steppedChoice(guns.ShotLights, chosen.shot_lights, by),
+            .hdr_white => chosen.hdr_white = steppedNits(&HdrLevels.white_steps, chosen.hdr_white, by),
+            .hdr_peak => chosen.hdr_peak = steppedNits(&HdrLevels.peak_steps, chosen.hdr_peak, by),
             .filter => chosen.filter = steppedChoice(Own.Graphics.Filter, chosen.filter, by),
             .anti_aliasing => chosen.samples = steppedSamples(graphics.*, by),
             .color_depth => chosen.sixteen_bit = !chosen.sixteen_bit,
@@ -184,6 +196,8 @@ pub const Choice = enum {
                 .every_shot => "EVERY SHOT",
                 .latest_two => "LATEST TWO",
             } },
+            .hdr_white => .{ .words = nitsWords(&HdrLevels.white_steps, chosen.hdr_white) },
+            .hdr_peak => .{ .words = nitsWords(&HdrLevels.peak_steps, chosen.hdr_peak) },
             .filter => .{ .words = switch (chosen.filter) {
                 .original => "ORIGINAL",
                 .trilinear => "TRILINEAR",
@@ -195,6 +209,19 @@ pub const Choice = enum {
         };
     }
 };
+
+/// A brightness a step from `level`, through `steps`; from one between them, on to the first or
+/// back to the last.
+fn steppedNits(steps: []const HdrLevels.Nits, level: HdrLevels.Nits, step: Step) HdrLevels.Nits {
+    return steps[steppedIndex(std.mem.findScalar(HdrLevels.Nits, steps, level), steps.len, step)];
+}
+
+/// A brightness as its row shows it: SYSTEM, its nits, or CUSTOM for one the row doesn't step to,
+/// which a setting may hold.
+fn nitsWords(comptime steps: []const HdrLevels.Nits, level: HdrLevels.Nits) []const u8 {
+    inline for (steps) |each| if (level == each) return comptime if (each.nits()) |_| std.fmt.comptimePrint("{d} NITS", .{@backingInt(each)}) else "SYSTEM";
+    return "CUSTOM";
+}
 
 /// UI SCALE's value: its percentage, as a setting may hold it.
 fn percentWords(scale: hud.UiScale) []const u8 {
@@ -338,7 +365,7 @@ fn shownRows(graphics: Own.Graphics) [rows.len]Line.Shown {
             .check => |check| .{ .check = check.flag(&chosen).* },
             .choice => |choice| .{ .choice = choice.value(graphics) },
         },
-        .usable = row.usable(graphics.chosen),
+        .usable = row.usable(graphics),
     };
     return shown;
 }
@@ -407,14 +434,14 @@ pub const Graphics = struct {
                 },
                 .slide, .text => return false,
                 .check => |row| {
-                    if (!rows[row].usable(chosen.*)) return false;
+                    if (!rows[row].usable(tab.graphics)) return false;
                     switch (rows[row].kind()) {
                         .check => |check| check.flag(chosen).* = !check.flag(chosen).*,
                         .choice => return false,
                     }
                 },
                 .step => |stepped| {
-                    if (!rows[stepped.row].usable(chosen.*)) return false;
+                    if (!rows[stepped.row].usable(tab.graphics)) return false;
                     switch (rows[stepped.row].kind()) {
                         .choice => |choice| choice.step(&tab.graphics, stepped.step),
                         .check => return false,
@@ -473,14 +500,16 @@ test "the rows stand in the pane, three shown" {
     try std.testing.expectEqual(rows.len - shown_rows, tab.list.rows.first);
 }
 
-test "the presets leave UI SCALE and MOD EFFECTS as they are" {
+test "the presets leave UI SCALE, HDR's brightness and MOD EFFECTS as they are" {
     var chosen = Preset.modern.chosen();
     chosen.mod_effects = false;
     chosen.ui_scale = .{ .percent = 100 };
+    chosen.hdr_white = .of(203);
     try std.testing.expectEqual(Preset.modern, chosen.preset().?);
     const applied = chosen.withPreset(.original);
     try std.testing.expect(!applied.mod_effects and applied.original);
     try std.testing.expectEqual(100, applied.ui_scale.percent);
+    try std.testing.expectEqual(HdrLevels.Nits.of(203), applied.hdr_white);
     try std.testing.expectEqual(Preset.original, applied.preset().?);
 }
 
@@ -495,6 +524,16 @@ test steppedScale {
     try std.testing.expectEqualStrings("80%", percentWords(.{}));
     try std.testing.expectEqualStrings("100%", percentWords(.{ .percent = 100 }));
     try std.testing.expectEqualStrings("75%", percentWords(.{ .percent = 75 }));
+}
+
+test steppedNits {
+    const steps = &HdrLevels.white_steps;
+    try std.testing.expectEqual(HdrLevels.Nits.of(80), steppedNits(steps, .system, .on));
+    try std.testing.expectEqual(HdrLevels.Nits.of(300), steppedNits(steps, .system, .back));
+    try std.testing.expectEqual(HdrLevels.Nits.system, steppedNits(steps, .of(90), .on));
+    try std.testing.expectEqualStrings("SYSTEM", nitsWords(steps, .system));
+    try std.testing.expectEqualStrings("203 NITS", nitsWords(steps, .of(203)));
+    try std.testing.expectEqualStrings("CUSTOM", nitsWords(steps, .of(90)));
 }
 
 test steppedPreset {
@@ -537,14 +576,18 @@ test "the presets set every option, and the rows change them" {
     try std.testing.expect(recorder.graphics.chosen.bloom);
     try std.testing.expectEqual(null, tab.graphics.chosen.preset());
     // VOLUMETRIC LIGHT can be changed only with the bloom, whose passes it is part of.
-    try std.testing.expect(Row.volumetric_light.usable(recorder.graphics.chosen));
+    try std.testing.expect(Row.volumetric_light.usable(recorder.graphics));
     var unbloomed = recorder.graphics.chosen;
     unbloomed.bloom = false;
-    try std.testing.expect(!Row.volumetric_light.usable(unbloomed));
+    try std.testing.expect(!Row.volumetric_light.usable(.{ .chosen = unbloomed }));
     // HDR needs linear light, which 16-bit colour has none of.
     try std.testing.expect(Row.hdr.usable(.{}));
-    try std.testing.expect(!Row.hdr.usable(.{ .linear_light = false }));
-    try std.testing.expect(!Row.hdr.usable(.{ .sixteen_bit = true }));
+    try std.testing.expect(!Row.hdr.usable(.{ .chosen = .{ .linear_light = false } }));
+    try std.testing.expect(!Row.hdr.usable(.{ .chosen = .{ .sixteen_bit = true } }));
+    // Its brightness needs HDR, and a system that leaves it to the player.
+    try std.testing.expect(Row.hdr_white.usable(.{ .hdr_levels = true }));
+    try std.testing.expect(!Row.hdr_white.usable(.{ .hdr_levels = false }));
+    try std.testing.expect(!Row.hdr_peak.usable(.{ .hdr_levels = true, .chosen = .{ .hdr = false } }));
     // From CUSTOM, GRAPHICS' arrow back sets MODERN.
     _ = tab.choose(.{ .preset = .back }, context);
     try std.testing.expectEqual(Chosen{}, recorder.graphics.chosen);

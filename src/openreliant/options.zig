@@ -5,6 +5,7 @@ const std = @import("std");
 
 const openreliant = @import("openreliant");
 const platform = @import("platform");
+const HdrLevels = platform.gpu.Settings.HdrLevels;
 const engine = openreliant.engine;
 const game = engine.game;
 const camera = game.camera;
@@ -37,6 +38,8 @@ pub const Arg = enum {
     @"--no-bloom",
     @"--no-volumetric-light",
     @"--no-hdr",
+    @"--hdr-white",
+    @"--hdr-peak",
     @"--no-dither",
     @"--no-pixel-lighting",
     @"--gamma-space",
@@ -129,6 +132,8 @@ const docs: std.enums.EnumArray(Arg, Doc) = .init(.{
     .@"--no-bloom" = .{ .section = .graphics, .text = "draw without the bloom around bright things" },
     .@"--no-volumetric-light" = .{ .section = .graphics, .text = "draw without the sun's light between the ships: its shafts behind hulls, its glare and the glow of dust" },
     .@"--no-hdr" = .{ .section = .graphics, .text = "keep highlights at white on a display in HDR, rather than brighter" },
+    .@"--hdr-white" = .{ .section = .graphics, .value = "<nits>|system", .text = std.fmt.comptimePrint("how bright white is in HDR, from {d} to {d} nits, or the system's, the default; not on macOS", .{ HdrLevels.white_range[0], HdrLevels.white_range[1] }) },
+    .@"--hdr-peak" = .{ .section = .graphics, .value = "<nits>|system", .text = std.fmt.comptimePrint("how bright highlights go in HDR, from {d} to {d} nits, or by default as bright as the system says the display goes, up to 1000; not on macOS", .{ HdrLevels.peak_range[0], HdrLevels.peak_range[1] }) },
     .@"--no-dither" = .{ .section = .graphics, .text = "draw 32-bit colour without dithering" },
     .@"--no-pixel-lighting" = .{ .section = .graphics, .text = "light each vertex rather than each pixel, as the original does" },
     .@"--gamma-space" = .{ .section = .graphics, .text = "light, blend and filter the encoded colours, as the original does, rather than in linear light" },
@@ -566,6 +571,8 @@ pub const Options = struct {
             .@"--no-bloom" => options.settings.bloom = false,
             .@"--no-volumetric-light" => options.settings.volumetric_light = false,
             .@"--no-hdr" => options.settings.hdr = false,
+            .@"--hdr-white" => options.settings.hdr_levels.white = HdrLevels.Nits.parse(value, HdrLevels.white_range) orelse return error.BadValue,
+            .@"--hdr-peak" => options.settings.hdr_levels.peak = HdrLevels.Nits.parse(value, HdrLevels.peak_range) orelse return error.BadValue,
             .@"--no-dither" => options.settings.dither = false,
             .@"--no-pixel-lighting" => options.settings.pixel_lighting = false,
             .@"--gamma-space" => options.settings.linear_light = false,
@@ -745,6 +752,8 @@ test Options {
     try std.testing.expect(!(try parsed(&.{"--original"})).settings.volumetric_light);
     try std.testing.expect((try parsed(&.{})).settings.hdr);
     try std.testing.expect(!(try parsed(&.{"--no-hdr"})).settings.hdr);
+    try std.testing.expectEqual(HdrLevels{ .white = .of(203), .peak = .of(800) }, (try parsed(&.{ "--hdr-white", "203", "--hdr-peak", "800" })).settings.hdr_levels);
+    try std.testing.expectError(error.Usage, parsed(&.{ "--hdr-white", "5" }));
     try std.testing.expect(!(try parsed(&.{"--original"})).settings.hdr);
     try std.testing.expect(!(try parsed(&.{"--gamma-space"})).settings.linear_light);
     try std.testing.expect(plain.settings.materials);
