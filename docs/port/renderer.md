@@ -297,6 +297,13 @@ gives:
   there highlights go as far as the headroom.
 - Where HDR shows past white, the last pass also adds the light the sun's textures lose
   ([The sun in HDR](../engine/backdrop.md#the-sun-in-hdr)).
+- What glows is drawn brighter than its texture, which is cut off at white: shots, engines,
+  explosions, the ships' lit windows and other surfaces and sprites that the world layer adds, and
+  the stars. A channel's light past half white strengthens the colour, by up to 1.6 times at white,
+  and the hue stays (`effectPastWhite`, `device.glsl`). What lies below half white stays as it is, as
+  do the lens flares.
+- The highlights of material maps and the light of emissive maps are kept past white rather than
+  cut off at it, up to 5 times white, which is less than the sun.
 - The flight display and the mods' post effects draw on that frame, with white as 1. A post effect
   can read values past 1, and one that clamps its colours flattens the highlights.
 - The last step applies the brightness, decodes sRGB and scales to the output's white

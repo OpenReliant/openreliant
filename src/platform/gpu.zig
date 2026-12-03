@@ -142,8 +142,9 @@ const Vertex = extern struct {
 /// one after that, whether it is drawn as a hologram in the one after that, whether its
 /// texture's emissive map is shaded in the one after that, whether a mod's surface function makes
 /// it see-through in the one after that, how it keeps the light that mustn't bloom in the two
-/// after that, whether it multiplies its colour by its alpha itself in the one after that, and
-/// whether it adds its light to what lies behind in linear light in the one after that.
+/// after that, whether it multiplies its colour by its alpha itself in the one after that, whether
+/// it adds its light to what lies behind in linear light in the one after that, and whether it is a
+/// glow in the one after that.
 const Shading = packed struct(u32) {
     receives: device.Receives,
     magnify: srtexture.Image.Magnify,
@@ -165,7 +166,20 @@ const Shading = packed struct(u32) {
     premultiplies: bool = false,
     /// It adds its light to what lies behind it in linear light (`Run.adds_linearly`).
     adds_linearly: bool = false,
-    _unused: u11 = 0,
+    /// It is a glow of the world's, such as a shot, an engine's glow, a fireball or a lit window, or a
+    /// star, which HDR draws brighter (`isEffect`).
+    effect: bool = false,
+    _unused: u10 = 0,
+
+    /// Whether a draw into the scene, whose vertices are lit or not, is a glow of the world's or a
+    /// star: added to the scene, unlit, and, but for the stars' points and streaks, behind what stands
+    /// nearer. Of what tests no depth, the sun is left as it is, whose light the last pass adds, and so
+    /// are the lens flares, which are dimmer than what makes them.
+    fn isEffect(state: device.State, primitive: device.Primitive, lit: bool) bool {
+        const factors = state.blend orelse return false;
+        const star = primitive == .points or primitive == .lines;
+        return factors.adds() and (state.depth.testing or star) and !lit and !state.hologram and !state.adds_linearly and state.receives != .cockpit;
+    }
 
     /// A draw's shading, its texture's maps shaded where `materials` (`Gpu.shadesMaterials`).
     fn of(state: device.State, materials: bool) Shading {
@@ -1442,6 +1456,7 @@ pub const Gpu = struct {
         shading.premultiplies = key.held_bloom == .added and state.blend.?.source == .source_alpha;
         const adds = if (state.blend) |factors| factors.adds() else false;
         shading.adds_linearly = into == .scene and state.adds_linearly and adds;
+        shading.effect = into == .scene and Shading.isEffect(state, primitive, lit);
         const base: u32 = @intCast(gpu.vertices.items.len);
         try gpu.vertices.ensureUnusedCapacity(gpu.gpa, vertices.len);
         for (vertices) |v| gpu.vertices.appendAssumeCapacity(.{
@@ -2044,7 +2059,8 @@ pub const Gpu = struct {
         reflection_levels: f32,
         height: f32,
         width: f32,
-        _unused: f32 = 0,
+        /// 1 to keep the light past white that the window shows.
+        past_white: f32,
 
         comptime {
             std.debug.assert(@sizeOf(FrameSettings) == 2 * 4 * @sizeOf(f32));
@@ -2071,6 +2087,7 @@ pub const Gpu = struct {
             .reflection_levels = if (reflecting) reflection_levels else 0,
             .height = target_size[1],
             .width = target_size[0],
+            .past_white = @floatFromInt(@intFromBool((into == .scene or into == .behind) and gpu.output.peak() > 1)),
         };
         c.SDL_PushGPUFragmentUniformData(commands, 0, &frame_settings, @sizeOf(@TypeOf(frame_settings)));
         c.SDL_PushGPUFragmentUniformData(commands, 1, &gpu.lighting, @sizeOf(Lighting));
@@ -2699,6 +2716,27 @@ test Shading {
     var added: Shading = .of(state, false);
     added.adds_linearly = true;
     try std.testing.expectEqual(0x100001, @as(u32, @bitCast(added)));
+    // Whether it is a glow of the world's in the bit after that.
+    var effect: Shading = .of(state, false);
+    effect.effect = true;
+    try std.testing.expectEqual(0x200001, @as(u32, @bitCast(effect)));
+}
+
+test "glows of the world" {
+    const shot: device.State = .{ .texture = null, .depth = srd3d.depth(.world, .add), .blend = srd3d.factors(.add) };
+    try std.testing.expect(Shading.isEffect(shot, .fan, false));
+    try std.testing.expect(!Shading.isEffect(shot, .fan, true));
+    // The stars, but not the sun and the flares, what doesn't add, or the cockpit's glass.
+    var other = shot;
+    other.depth = srd3d.depth(.background, .add);
+    try std.testing.expect(Shading.isEffect(other, .points, false));
+    try std.testing.expect(!Shading.isEffect(other, .fan, false));
+    other = shot;
+    other.blend = null;
+    try std.testing.expect(!Shading.isEffect(other, .fan, false));
+    other = shot;
+    other.receives = .cockpit;
+    try std.testing.expect(!Shading.isEffect(other, .fan, false));
 }
 
 test depthKey {

@@ -99,7 +99,7 @@ layout(set = 3, binding = 0) uniform Frame {
     // linear light: the colours are decoded, lit, and encoded again as they are written.
     vec4 settings;
     // x: the reflections' levels, where they were drawn this frame, and 0 otherwise. y and z: the
-    // frame's height and width in pixels.
+    // frame's height and width in pixels. w: 1 where the window shows more than white.
     vec4 reflection;
 } frame;
 
@@ -219,6 +219,7 @@ const uint shadeSeeThrough = 0x10000u;
 const uint shadeHeldBloom = 0x60000u;
 const uint shadePremultiplies = 0x80000u;
 const uint shadeAddsLinearly = 0x100000u;
+const uint shadeEffect = 0x200000u;
 
 // A map's box along the sun (srshadow.zig): where a point of the camera's frame falls in the map,
 // each row dotted with the point and 1, across and up from -1 to 1 and its depth from the sun's
@@ -828,6 +829,26 @@ vec3 addedLinearly(vec3 c, float alpha) {
     return max(encodedPastWhite(decoded(back) + decoded(c) * alpha) - back, vec3(0.0));
 }
 
+// How much brighter the brightest part of a glow is drawn where the window shows more than white.
+const float effectStrength = 0.6;
+
+// The colour `c` of a glow, such as a shot or a fireball, whose texture is cut off at white, as a
+// window that shows more draws it: the nearer white its brightest channel is, the stronger. Its hue
+// and what is less than half as bright as white stay as they are.
+vec3 effectPastWhite(vec3 c) {
+    return c * (1.0 + effectStrength * smoothstep(0.5, 1.0, max(c.r, max(c.g, c.b))));
+}
+
+// The brightest a surface's highlight is drawn, in times white. The sun stays brighter than its
+// reflections.
+const float brightestHighlight = 5.0;
+
+// The colour `c` with the light `light`, in linear light, kept past white where the window shows
+// more than white: a surface's highlights, or the light it gives off.
+vec3 keptPastWhite(vec3 c, vec3 light) {
+    return max(c, encodedPastWhite(min(light, vec3(brightestHighlight))));
+}
+
 // mod_functions
 
 #ifdef MOD_SURFACE
@@ -891,6 +912,8 @@ void main() {
 #ifdef MOD_SURFACE
     modSurface(texel, s, glow);
 #endif
+    // Whether the window shows more than white.
+    bool pastWhite = frame.reflection.w > 0.0;
     vec3 highlights;
     vec3 added = lights(s, highlights);
     if (s.material) highlights += surroundings(s);
@@ -904,6 +927,7 @@ void main() {
         // the lights' colours were chosen against, as much of it as reaches the surface. A material
         // adds its highlights to its lights.
         c.rgb = min(encoded(diffuse * min(added, vec3(1.0)) + highlights) + encoded(texel.rgb) * color.rgb * s.ambient, vec3(1.0));
+        if (pastWhite) c.rgb = keptPastWhite(c.rgb, highlights);
     } else if (!s.material) {
         // Direct3D 7's stages: the texture times the colour, or the colour alone, the lights added
         // for the pixel and each channel held to 1.
@@ -915,7 +939,10 @@ void main() {
     // The sunlight the surface function scatters toward the eye, added as light adds.
     if (any(greaterThan(modScattered, vec3(0.0)))) c.rgb = encoded(decoded(c.rgb) + modScattered);
 #endif
-    c.rgb = min(c.rgb + glow, vec3(1.0));
+    vec3 lit = c.rgb;
+    c.rgb = min(lit + glow, vec3(1.0));
+    if (pastWhite) c.rgb = keptPastWhite(c.rgb, decoded(lit) + decoded(glow));
+    if (pastWhite && (shade & shadeEffect) != 0u) c.rgb = effectPastWhite(c.rgb);
     if ((shade & shadeHologram) != 0u) c = hologram(c, texel.a);
     if ((shade & shadeSeeThrough) != 0u) c.a = texel.a;
     // A draw that adds its light linearly adds the difference at full strength.
