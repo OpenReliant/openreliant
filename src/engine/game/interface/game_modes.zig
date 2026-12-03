@@ -24,6 +24,7 @@ const Arrow = canvas_module.Arrow;
 const settings = @import("settings.zig");
 const widgets = settings.widgets;
 const mod_manager = @import("mod_manager.zig");
+const language = @import("../language.zig");
 const Layout = mod_manager.Layout;
 
 /// The movie that leads into the screen from the main menu and the background it shows: the
@@ -242,8 +243,10 @@ pub const GameModes = struct {
         var buffer: [mod_manager.name_buffer]u8 = undefined;
         try canvas.wrapped(font, .{ x, y }, mode.label, canvas_module.white, .left, lines);
         y += lines.height;
+        // The mod's name comes from its manifest, in UTF-8.
+        var encoded: [mod_manager.name_buffer]u8 = undefined;
         const from = std.mem.print(&buffer, "FROM {s}", .{mode.mod}) catch mode.mod;
-        try canvas.wrapped(font, .{ x, y }, from, canvas_module.blue, .left, lines);
+        try canvas.wrapped(font, .{ x, y }, language.encodeOrKeep(&encoded, from), canvas_module.blue, .left, lines);
         y += lines.height;
         try canvas.wrapped(font, .{ x, y }, mode.missionsText(&buffer), canvas_module.blue, .left, lines);
         y += lines.height;

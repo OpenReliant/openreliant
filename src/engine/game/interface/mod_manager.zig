@@ -1039,8 +1039,15 @@ const Conflicts = struct {
 /// How long a name on the screen can be, in bytes.
 pub const name_buffer = 256;
 
-/// How long a description on the screen can be, in bytes: more than its lines can show.
-pub const description_buffer = 1024;
+/// How long a description on the screen can be, in bytes. Every character is at least a pixel
+/// wide, so a buffer of one byte per pixel of the description's lines holds more than they can
+/// show, even on a large window, where they are the most and the widest.
+pub const description_buffer = 8192;
+
+test description_buffer {
+    const lines = Layout.forWindow(.{ 7680, 4320 }).description_lines;
+    try std.testing.expect(lines.most * @as(usize, @intCast(lines.width)) <= description_buffer);
+}
 
 /// A row's name and, after it, its version, written in `buffer`.
 fn nameOf(buffer: *[name_buffer]u8, row: Row) []const u8 {
