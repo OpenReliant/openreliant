@@ -22,10 +22,17 @@ list: ui.Rect,
 details: ui.Rect,
 field: ui.Rect,
 
-pub fn init(window: [2]u32) Layout {
+/// How large the browser's text and controls are drawn in a window of `window`, as a share of the
+/// size that fits the window (`ui.Canvas.share`). On a large window they grow more slowly than the
+/// window, so the panels hold more. The mods screens use the same share.
+pub fn shareFor(window: [2]u32) f32 {
     const scale = @max(0.01, ui.scaleFor(window));
     const control_scale = std.math.clamp(scale * 480 / 760, 0.83, 1.22);
-    const share = std.math.clamp(control_scale * text_scale / scale, 0.5, 1);
+    return std.math.clamp(control_scale * text_scale / scale, 0.5, 1);
+}
+
+pub fn init(window: [2]u32) Layout {
+    const share = shareFor(window);
     const left = axis(48, 320, share);
     const right = axis(592, 320, share);
     const split = axis(432, 320, share);

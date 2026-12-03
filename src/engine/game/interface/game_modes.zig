@@ -24,6 +24,7 @@ const Arrow = canvas_module.Arrow;
 const settings = @import("settings.zig");
 const widgets = settings.widgets;
 const mod_manager = @import("mod_manager.zig");
+const Layout = mod_manager.Layout;
 
 /// The movie that leads into the screen from the main menu and the background it shows: the
 /// mods screen's.
@@ -68,8 +69,8 @@ pub const Mode = struct {
 const title: Label = .{ .text = .{ .words = "GAME MODES" }, .at = .{ 320, settings.title_y }, .alignment = .centre };
 
 /// What the panel says when no mode is chosen, and what the list says when there are none.
-const choose_note: Label = .{ .text = .{ .words = "CHOOSE A GAME MODE" }, .at = mod_manager.details_middle, .alignment = .centre };
-const empty_note: Label = .{ .text = .{ .words = "NO GAME MODES" }, .at = mod_manager.list_middle, .alignment = .centre };
+const choose_note = "CHOOSE A GAME MODE";
+const empty_note = "NO GAME MODES";
 
 /// The buttons, which are the settings screen's, PLAY standing where its OK does.
 pub const Button = enum {
@@ -110,6 +111,8 @@ pub const Context = struct {
     /// The timer's ticks (`game_ticks`), which a held arrow scrolls the list by.
     ticks: u32,
     modes: []const Mode,
+    /// The window's size in pixels, which the screen is laid out for (`Layout.forWindow`).
+    window: [2]u32 = canvas_module.size,
 };
 
 /// How the screen ends.
@@ -137,7 +140,7 @@ pub const GameModes = struct {
     /// Opens the screen, the first mode chosen.
     pub fn enter(screen: *GameModes, context: Context) void {
         screen.* = .{ .modes = context.modes, .count = @intCast(@min(context.modes.len, capacity)) };
-        screen.list = .of(screen.count, mod_manager.shown_rows, context.ticks);
+        screen.list = .of(screen.count, Layout.forWindow(context.window).shown_rows, context.ticks);
         if (screen.count > 0) screen.chosen = 0;
     }
 
@@ -149,8 +152,10 @@ pub const GameModes = struct {
         var pointer = context.pointer;
         if (pointer.down and screen.held) pointer.down = false else screen.held = false;
         screen.lit = null;
+        const layout: Layout = .forWindow(context.window);
+        layout.fit(&screen.list);
         screen.list.scrollBy(pointer.wheel, context.keyboard, context.ticks);
-        const under = screen.itemAt(pointer.at) orelse return null;
+        const under = screen.itemIn(layout, pointer.at) orelse return null;
         if (!pointer.down) {
             screen.lit = under;
             return null;
@@ -170,12 +175,20 @@ pub const GameModes = struct {
         return null;
     }
 
-    /// What the pointer finds at `at`: the buttons, then the list's arrows, then the rows shown.
+    /// What the pointer finds at `at` on the full size screen (`Layout.backdrop`).
     pub fn itemAt(screen: GameModes, at: [2]i32) ?Item {
+        return screen.itemIn(.backdrop, at);
+    }
+
+    /// What the pointer finds at `at` with the screen laid out as `layout`: the buttons, then the
+    /// list's arrows, then the rows shown. `at` is on the full size screen, where the buttons
+    /// stand; the list is found on the layout's canvas.
+    fn itemIn(screen: GameModes, layout: Layout, at: [2]i32) ?Item {
         for (std.enums.values(Button)) |button| if (button.rect().holds(at)) return .{ .button = button };
-        if (mod_manager.arrows.itemAt(at)) |arrow| return .{ .scroll = arrow };
+        const inside = layout.point(at);
+        if (layout.arrows.itemAt(inside)) |arrow| return .{ .scroll = arrow };
         for (screen.list.rows.first..screen.list.rows.end(), 0..) |row, place| {
-            if (nameRect(place).holds(at)) return .{ .choose = @intCast(row) };
+            if (nameRect(layout, place).holds(inside)) return .{ .choose = @intCast(row) };
         }
         return null;
     }
@@ -185,11 +198,13 @@ pub const GameModes = struct {
     /// after what scripts draw (`canvas.Canvas.drawPointer`).
     pub fn draw(screen: GameModes, canvas: Canvas, art: *hud.Art) canvas_module.Error!void {
         const modes = screen.modes;
+        const layout: Layout = .forWindow(canvas.window);
+        const inner = layout.inner(canvas);
         try title.write(canvas, canvas.fonts.large, canvas_module.white);
-        mod_manager.list_frame.draw(canvas);
-        mod_manager.details_frame.draw(canvas);
-        try screen.drawList(canvas, art, modes);
-        try screen.drawDetails(canvas, modes);
+        layout.list_frame.draw(inner);
+        layout.details_frame.draw(inner);
+        try screen.drawList(inner, layout, art, modes);
+        try screen.drawDetails(inner, layout, modes);
         for (std.enums.values(Button)) |button| {
             const shown = button.shown();
             const playable = button != .play or screen.chosen != null;
@@ -200,29 +215,30 @@ pub const GameModes = struct {
 
     /// The rows shown, each a mode's label, the chosen one white, and the arrows, the one under the
     /// pointer lit.
-    fn drawList(screen: GameModes, canvas: Canvas, art: *hud.Art, modes: []const Mode) canvas_module.Error!void {
-        if (screen.count == 0) try empty_note.write(canvas, canvas.fonts.small, canvas_module.blue);
+    fn drawList(screen: GameModes, canvas: Canvas, layout: Layout, art: *hud.Art, modes: []const Mode) canvas_module.Error!void {
+        if (screen.count == 0) try canvas.text(canvas.fonts.small, layout.listMiddle(), empty_note, canvas_module.blue, .centre);
         for (screen.list.rows.first..screen.list.rows.end(), 0..) |at, place| {
             const is_chosen = if (screen.chosen) |chosen| chosen == at else false;
             const colour = if (is_chosen) canvas_module.white else canvas_module.blue;
-            const rect = nameRect(place);
-            try canvas.wrapped(canvas.fonts.small, .{ rect.x + name_inside, rect.y }, modes[at].label, colour, .left, .{ .width = name_width, .height = mod_manager.row_spacing, .most = 1 });
+            const rect = nameRect(layout, place);
+            try canvas.wrapped(canvas.fonts.small, .{ rect.x + name_inside, rect.y }, modes[at].label, colour, .left, .{ .width = nameWidth(layout), .height = mod_manager.row_spacing, .most = 1 });
         }
         const lit_arrow: ?Arrow = if (screen.lit) |lit| switch (lit) {
             .scroll => |arrow| arrow,
             .button, .choose => null,
         } else null;
-        try mod_manager.arrows.draw(canvas, art, lit_arrow);
+        try layout.arrows.draw(canvas, art, lit_arrow);
     }
 
     /// The chosen mode: its label, the mod it comes from, how many missions it runs, and what it
     /// says of itself.
-    fn drawDetails(screen: GameModes, canvas: Canvas, modes: []const Mode) canvas_module.Error!void {
-        const mode = modes[screen.chosen orelse return choose_note.write(canvas, canvas.fonts.small, canvas_module.blue)];
+    fn drawDetails(screen: GameModes, canvas: Canvas, layout: Layout, modes: []const Mode) canvas_module.Error!void {
+        const chosen = screen.chosen orelse return canvas.text(canvas.fonts.small, layout.detailsMiddle(), choose_note, canvas_module.blue, .centre);
+        const mode = modes[chosen];
         const font = canvas.fonts.small;
-        const lines = mod_manager.details_lines;
-        const x = mod_manager.details_frame.at[0] + mod_manager.details_inside;
-        var y = mod_manager.details_frame.at[1] + mod_manager.details_inside;
+        const lines = layout.details_lines;
+        const x = layout.details_frame.at[0] + mod_manager.details_inside;
+        var y = layout.details_frame.at[1] + mod_manager.details_inside;
         var buffer: [mod_manager.name_buffer]u8 = undefined;
         try canvas.wrapped(font, .{ x, y }, mode.label, canvas_module.white, .left, lines);
         y += lines.height;
@@ -231,22 +247,26 @@ pub const GameModes = struct {
         y += lines.height;
         try canvas.wrapped(font, .{ x, y }, mode.missionsText(&buffer), canvas_module.blue, .left, lines);
         y += lines.height;
-        if (mode.description.len > 0) try canvas.wrapped(font, .{ x, y }, mode.description, canvas_module.blue, .left, mod_manager.description_lines);
+        if (mode.description.len > 0) try canvas.wrapped(font, .{ x, y }, mode.description, canvas_module.blue, .left, layout.description_lines);
     }
 };
 
-/// How far right of the list's left edge a row's name starts, and how wide it can be before the
-/// list's arrows: where the mods screen's names start, past their check boxes.
-const name_x = mod_manager.box_x;
+/// How far left of a row's name the pointer finds it, and how far before the list's arrows the
+/// name ends. Names start where the mods screen's do, past their check boxes.
 const name_inside = 2;
-const name_width = mod_manager.list_frame.at[0] + mod_manager.list_frame.extent[0] - name_x - 8;
+const name_margin = 8;
+
+/// How wide a row's name can be before the list's arrows.
+fn nameWidth(layout: Layout) i32 {
+    return Layout.right(layout.list_frame) - layout.boxX() - name_margin;
+}
 
 /// Where the pointer finds the name of the row shown `place`th from the top.
-fn nameRect(place: usize) Rect {
+fn nameRect(layout: Layout, place: usize) Rect {
     return .{
-        .x = name_x - name_inside,
-        .y = @intCast(mod_manager.first_row + @as(i32, @intCast(place)) * mod_manager.row_spacing),
-        .width = name_width + 2 * name_inside,
+        .x = @intCast(layout.boxX() - name_inside),
+        .y = @intCast(layout.rowTop(place)),
+        .width = @intCast(nameWidth(layout) + 2 * name_inside),
         .height = widgets.Box.size,
     };
 }
@@ -262,7 +282,7 @@ test "a mode is chosen, played, and the screen left" {
     screen.enter(context);
     try std.testing.expectEqual(0, screen.chosen.?);
     // The second row chosen, then PLAY.
-    const second = nameRect(1);
+    const second = nameRect(.backdrop, 1);
     var pressed = context;
     pressed.pointer = .{ .at = .{ second.x + 4, second.y + 2 }, .down = true };
     try std.testing.expectEqual(null, screen.frame(pressed));
