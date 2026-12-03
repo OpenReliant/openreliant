@@ -937,19 +937,17 @@ pub const Gpu = struct {
             };
         }
 
-        /// White in nits: the player's choice or the system's. A system that counts from white has
-        /// BT.2408's, and so has an HDR10 window where SDL gives no white.
+        /// White in nits, where `absolute`: the player's choice or the system's, or BT.2408's for an
+        /// HDR10 window where SDL gives no white.
         fn whiteNits(output: Output) f32 {
-            if (!output.absolute) return reference_nits;
             if (output.levels.white.nits()) |chosen| return chosen;
             if (output.composition == .hdr10 and output.white <= 1) return reference_nits;
             return output.white * scrgb_nits;
         }
 
-        /// The brightest a highlight goes, in nits: the player's choice, or what the display shows
-        /// up to `most_nits`.
+        /// The brightest a highlight goes, in nits, where `absolute`: the player's choice, or what the
+        /// display shows up to `most_nits`.
         fn peakNits(output: Output) f32 {
-            if (!output.absolute) return @min(output.headroom * reference_nits, most_nits);
             if (output.levels.peak.nits()) |chosen| return chosen;
             return @min(output.headroom * output.white * scrgb_nits, most_nits);
         }
@@ -963,17 +961,24 @@ pub const Gpu = struct {
             };
         }
 
+        /// The brightest a highlight goes, in times white. A system that counts from white gives no
+        /// nits, so there highlights go as far as its headroom.
+        fn peakOverWhite(output: Output) f32 {
+            return if (output.absolute) output.peakNits() / output.whiteNits() else output.headroom;
+        }
+
         /// The level highlights are eased toward, encoded in sRGB: 1 in SDR.
         fn peak(output: Output) f32 {
-            if (output.composition == .sdr) return 1;
-            return 1.055 * std.math.pow(f32, @max(output.peakNits() / output.whiteNits(), 1), 1.0 / 2.4) - 0.055;
+            const over = output.peakOverWhite();
+            if (output.composition == .sdr or over <= 1) return 1;
+            return 1.055 * std.math.pow(f32, over, 1.0 / 2.4) - 0.055;
         }
     };
 
     test Output {
         // Without headroom, highlights are eased to white, as in SDR.
         try std.testing.expectEqual(1, (Output{}).peak());
-        try std.testing.expectApproxEqAbs(1, (Output{ .composition = .extended_linear, .absolute = true }).peak(), 1e-5);
+        try std.testing.expectEqual(1, (Output{ .composition = .extended_linear, .absolute = true }).peak());
         // The peak is the display's in nits, whatever its white, and 1000 at most.
         const dim: Output = .{ .composition = .extended_linear, .white = 1, .headroom = 13.25, .absolute = true };
         try std.testing.expectEqual(80, dim.whiteNits());
@@ -992,10 +997,10 @@ pub const Gpu = struct {
         const hdr10: Output = .{ .composition = .hdr10, .white = 1, .headroom = 7.5, .absolute = true };
         try std.testing.expectEqual(203, hdr10.whiteLevel());
         try std.testing.expectEqual(600, hdr10.peakNits());
-        // Where the system counts from white, only the headroom counts.
-        const relative: Output = .{ .composition = .extended_linear, .headroom = 2, .absolute = false, .levels = .{ .white = .of(300) } };
+        // Where the system counts from white, only the headroom counts, and all of it.
+        const relative: Output = .{ .composition = .extended_linear, .headroom = 16, .absolute = false, .levels = .{ .white = .of(300) } };
         try std.testing.expectEqual(1, relative.whiteLevel());
-        try std.testing.expectEqual(406, relative.peakNits());
+        try std.testing.expectEqual(16, relative.peakOverWhite());
     }
 
     /// Follows the window's display: HDR while the display has headroom, SDR otherwise. The headroom
@@ -1034,8 +1039,12 @@ pub const Gpu = struct {
                 gpu.refused.insert(wanted);
             }
         }
-        if (gpu.output.composition != before.composition or @abs(headroom - before.headroom) > 0.1 or white != before.white or !std.meta.eql(gpu.output.levels, before.levels))
-            log.info("the window shows {t}, with headroom {d:.2} and white {d:.2}: white at {d:.0} nits, highlights up to {d:.0}", .{ gpu.output.composition, headroom, white, gpu.output.whiteNits(), gpu.output.peakNits() });
+        if (gpu.output.composition != before.composition or @abs(headroom - before.headroom) > 0.1 or white != before.white or !std.meta.eql(gpu.output.levels, before.levels)) {
+            if (gpu.output.absolute)
+                log.info("the window shows {t}, with headroom {d:.2} and white {d:.2}: white at {d:.0} nits, highlights up to {d:.0}", .{ gpu.output.composition, headroom, white, gpu.output.whiteNits(), gpu.output.peakNits() })
+            else
+                log.info("the window shows {t}, with headroom {d:.2}", .{ gpu.output.composition, headroom });
+        }
     }
 
     /// How the frames go to the window: as the display shows each, with vsync; otherwise at once,
