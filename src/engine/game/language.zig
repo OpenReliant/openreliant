@@ -349,6 +349,20 @@ pub fn encode(buffer: []u8, text: []const u8) []u8 {
     return buffer[0..length];
 }
 
+/// `text` in the game's code page (`encode`) where it is UTF-8, as much of it as `buffer` holds.
+/// Text that isn't UTF-8 is returned as it is, since it may already be in the game's code page,
+/// such as an older mod manifest.
+pub fn encodeOrKeep(buffer: []u8, text: []const u8) []const u8 {
+    if (!std.unicode.utf8ValidateSlice(text)) return text;
+    return encode(buffer, text);
+}
+
+test encodeOrKeep {
+    var buffer: [16]u8 = undefined;
+    try std.testing.expectEqualStrings("Sous-titres (fran\xE7ais)"[0..16], encodeOrKeep(&buffer, "Sous-titres (fran\u{E7}ais)"));
+    try std.testing.expectEqualStrings("fran\xE7ais", encodeOrKeep(&buffer, "fran\xE7ais"));
+}
+
 /// `text`, in the game's code page, as UTF-8 (`toUnicode`), as many whole characters of it as
 /// `buffer` holds.
 pub fn decode(buffer: []u8, text: []const u8) []u8 {

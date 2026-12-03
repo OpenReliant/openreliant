@@ -36,6 +36,7 @@ const hud = @import("../hud.zig");
 const png = @import("../../../formats/png.zig");
 const srtexture = @import("../../surrender/surrenderlib/srtexture.zig");
 const canvas_module = @import("canvas.zig");
+const language = @import("../language.zig");
 const Canvas = canvas_module.Canvas;
 const Pointer = canvas_module.Pointer;
 const Rect = canvas_module.Rect;
@@ -861,11 +862,12 @@ pub const ModManager = struct {
             const box = layout.checkBox(place);
             try widgets.Box.draw(canvas.dimmedUnless(row.listable()), art, box.at, row.on);
             var named: [name_buffer]u8 = undefined;
+            var encoded_name: [name_buffer]u8 = undefined;
             const is_chosen = if (screen.chosen) |chosen| chosen == at else false;
             const fails = row.damaged() or (row.on and !loading.isSet(at));
             const updatable = screen.updateFor(row) != null;
             const colour = if (fails) canvas_module.red else if (is_chosen) canvas_module.white else if (updatable) canvas_module.gold else canvas_module.blue;
-            try canvas.dimmedUnless(row.on).wrapped(canvas.fonts.small, box.label(.{ .words = "" }).at, nameOf(&named, row), colour, .left, .{ .width = layout.nameWidth(), .height = row_spacing, .most = 1 });
+            try canvas.dimmedUnless(row.on).wrapped(canvas.fonts.small, box.label(.{ .words = "" }).at, language.encodeOrKeep(&encoded_name, nameOf(&named, row)), colour, .left, .{ .width = layout.nameWidth(), .height = row_spacing, .most = 1 });
         }
         try layout.arrows.draw(canvas, art, screen.litArrow(.scroll));
     }
@@ -896,12 +898,13 @@ pub const ModManager = struct {
             y += size[1] + thumbnail_gap;
         }
         var buffer: [name_buffer]u8 = undefined;
-        try canvas.wrapped(font, .{ x, y }, row.title(), canvas_module.white, .left, layout.details_lines);
+        try canvas.wrapped(font, .{ x, y }, language.encodeOrKeep(&buffer, row.title()), canvas_module.white, .left, layout.details_lines);
         y += layout.details_lines.height;
         const facts = [_]struct { []const u8, ?[]const u8 }{ .{ "VERSION ", row.mod.about(.version) }, .{ "BY ", row.mod.about(.author) } };
         for (facts) |fact| if (fact[1]) |value| {
+            var encoded: [name_buffer]u8 = undefined;
             const line = std.mem.print(&buffer, "{s}{s}", .{ fact[0], value }) catch value;
-            try canvas.wrapped(font, .{ x, y }, line, canvas_module.blue, .left, layout.details_lines);
+            try canvas.wrapped(font, .{ x, y }, language.encodeOrKeep(&encoded, line), canvas_module.blue, .left, layout.details_lines);
             y += layout.details_lines.height;
         };
         // The update the catalogue offers, in gold like RESTART TO APPLY, so that it stands out.
@@ -912,6 +915,7 @@ pub const ModManager = struct {
         }
         // What goes below the description: its page, its conflicts and why it doesn't load.
         var texts: [4][name_buffer]u8 = undefined;
+        var encoded: [4][name_buffer]u8 = undefined;
         var notes: [4]Note = undefined;
         var count: usize = 0;
         if (row.mod.about(.url)) |url| {
@@ -920,16 +924,18 @@ pub const ModManager = struct {
         }
         const conflicts = [_]struct { []const u8, *const Rows }{ .{ "REPLACES FILES OF ", &screen.conflicts.before }, .{ "FILES REPLACED BY ", &screen.conflicts.after } };
         for (conflicts) |conflict| if (conflict[1].count() > 0) {
-            notes[count] = .{ .text = screen.listOf(&texts[count], conflict[0], conflict[1].*), .colour = canvas_module.blue };
+            notes[count] = .{ .text = language.encodeOrKeep(&encoded[count], screen.listOf(&texts[count], conflict[0], conflict[1].*)), .colour = canvas_module.blue };
             count += 1;
         };
         if (screen.failure(&texts[count], chosen)) |why| {
-            notes[count] = .{ .text = why, .colour = canvas_module.red };
+            notes[count] = .{ .text = language.encodeOrKeep(&encoded[count], why), .colour = canvas_module.red };
             count += 1;
         }
         var lines_below: i32 = 0;
         for (notes[0..count]) |note| lines_below += @intCast(layout.note_lines.count(font, note.text));
-        if (row.mod.about(.description)) |description| {
+        if (row.mod.about(.description)) |text| {
+            var described: [description_buffer]u8 = undefined;
+            const description = language.encodeOrKeep(&described, text);
             // As many lines as fit above the notes below it and the OPTIONS button.
             const bottom = layout.descriptionBottom(screen.has_options);
             const room = @divTrunc(bottom - y, layout.details_lines.height) - lines_below;
@@ -1032,6 +1038,9 @@ const Conflicts = struct {
 
 /// How long a name on the screen can be, in bytes.
 pub const name_buffer = 256;
+
+/// How long a description on the screen can be, in bytes: more than its lines can show.
+pub const description_buffer = 1024;
 
 /// A row's name and, after it, its version, written in `buffer`.
 fn nameOf(buffer: *[name_buffer]u8, row: Row) []const u8 {

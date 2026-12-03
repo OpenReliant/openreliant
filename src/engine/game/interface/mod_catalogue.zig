@@ -39,6 +39,7 @@ const Order = bigfile.mods.Order;
 const hog = @import("../../../formats/hog.zig");
 const hud = @import("../hud.zig");
 const canvas_module = @import("canvas.zig");
+const language = @import("../language.zig");
 const Canvas = canvas_module.Canvas;
 const Pointer = canvas_module.Pointer;
 const Rect = canvas_module.Rect;
@@ -835,9 +836,10 @@ pub const ModCatalogue = struct {
         }
         for (screen.list.rows.first..screen.list.rows.end(), 0..) |row, place| {
             var named: [name_buffer]u8 = undefined;
+            var encoded: [name_buffer]u8 = undefined;
             const lines: Canvas.Lines = .{ .width = nameWidth(layout), .height = row_spacing, .most = 1 };
             switch (screen.rows[row]) {
-                .heading => |group| try canvas.wrapped(canvas.fonts.large, nameAt(layout, place), screen.headingOf(&named, group), canvas_module.blue, .left, lines),
+                .heading => |group| try canvas.wrapped(canvas.fonts.large, nameAt(layout, place), language.encodeOrKeep(&encoded, screen.headingOf(&named, group)), canvas_module.blue, .left, lines),
                 .mod => |index| {
                     const entry = screen.entries()[index];
                     const is_chosen = screen.chosen == index;
@@ -846,7 +848,7 @@ pub const ModCatalogue = struct {
                     const colour = if (too_new) canvas_module.red else if (is_chosen) canvas_module.white else if (updatable) canvas_module.gold else canvas_module.blue;
                     const bright = is_chosen or too_new or updatable or screen.statusOf(entry) == .absent;
                     const at = nameAt(layout, place);
-                    try canvas.dimmedUnless(bright).wrapped(font, .{ at[0] + indent, at[1] }, nameOf(&named, entry), colour, .left, lines);
+                    try canvas.dimmedUnless(bright).wrapped(font, .{ at[0] + indent, at[1] }, language.encodeOrKeep(&encoded, nameOf(&named, entry)), colour, .left, lines);
                 },
             }
         }
@@ -873,7 +875,8 @@ pub const ModCatalogue = struct {
             canvas.imageOver(picture, .{ x + @divTrunc(layout.details_lines.width - size[0], 2), y }, size);
             y += size[1] + thumbnail_gap;
         };
-        try canvas.wrapped(font, .{ x, y }, entry.title(), canvas_module.white, .left, layout.details_lines);
+        var title_buffer: [name_buffer]u8 = undefined;
+        try canvas.wrapped(font, .{ x, y }, language.encodeOrKeep(&title_buffer, entry.title()), canvas_module.white, .left, layout.details_lines);
         y += layout.details_lines.height;
         var status_buffer: [name_buffer]u8 = undefined;
         if (screen.statusLine(&status_buffer, chosen)) |line| {
@@ -893,15 +896,18 @@ pub const ModCatalogue = struct {
         };
         for (facts) |fact| if (fact.value) |value| {
             var line_buffer: [name_buffer]u8 = undefined;
+            var encoded: [name_buffer]u8 = undefined;
             const line = std.mem.print(&line_buffer, "{s}{s}", .{ fact.prefix, value }) catch value;
-            try canvas.wrapped(font, .{ x, y }, line, fact.colour, .left, layout.details_lines);
+            try canvas.wrapped(font, .{ x, y }, language.encodeOrKeep(&encoded, line), fact.colour, .left, layout.details_lines);
             y += layout.details_lines.height;
         };
         // The description takes the lines left above the bottom, or above the progress bar during
         // a download.
         const downloading = screen.installing == chosen;
         const bottom = if (downloading) barAt(layout)[1] - thumbnail_gap else layout.details_frame.at[1] + layout.details_frame.extent[1] - details_inside;
-        if (entry.description) |description| {
+        if (entry.description) |text| {
+            var described: [mod_manager.description_buffer]u8 = undefined;
+            const description = language.encodeOrKeep(&described, text);
             const room = @divTrunc(bottom - y, layout.details_lines.height);
             var shown = layout.description_lines;
             shown.most = @min(layout.description_lines.most, @as(usize, @intCast(@max(room, 1))));
