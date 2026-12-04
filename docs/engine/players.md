@@ -263,8 +263,10 @@ by itself has no lobby: a pilot who joins it before enough others have sees WAIT
 how many have joined in place of the server list, and MAIN MENU leaves.
 
 The host drops a pilot it hasn't heard from for 5 seconds. A pilot who has just joined a match
-in progress, or whose co-op briefing has just opened, gets 60 seconds instead, since the client
-loads the mission or the briefing before it reads the network again.
+in progress gets 60 seconds instead, and so does the whole co-op crew when its briefing opens
+and again when it ends and the mission starts. The client loads the mission or the briefing
+before it reads the network again. A client that has loaded the arena says so, and the 5 seconds
+apply again.
 
 The lobby shows system lines in its chat log. The [multiplayer pause screen](pause-menu.md#multiplayer-9)
 keeps recent flight chat and pilot notices, including messages sent during a shared pause.
