@@ -615,6 +615,12 @@ pub const Bink = struct {
         return now < start + bink.due(bink.frame_number - 1);
     }
 
+    /// How far into the movie the last frame shown is, in nanoseconds. A player calls
+    /// `nextFrame` after showing a frame, so the frame shown is the one before `frame_number`.
+    pub fn shownAt(bink: Bink) u64 {
+        return bink.due(bink.frame_number -| 2);
+    }
+
     /// When frame `number`, from 0, is due after the first, in nanoseconds: by the rate set in
     /// place of its own, or else as its file has it (`Source.due`).
     fn due(bink: Bink, number: u32) u64 {

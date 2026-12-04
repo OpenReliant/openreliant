@@ -35,6 +35,7 @@ const gameflow = @import("../gameflow.zig");
 const hog_snd = @import("../hog_snd.zig");
 const hud = @import("../hud.zig");
 const language = @import("../language.zig");
+const text_files = @import("../language/text_files.zig");
 const radio = @import("../radio.zig");
 const recordings = @import("../recordings.zig");
 const movie = @import("../xtrabits/movie.zig");
@@ -539,6 +540,13 @@ pub const Film = struct {
         return player.bink.frame_number;
     }
 
+    /// How far into the movie the frame it shows is, in milliseconds; none where there is no
+    /// movie.
+    pub fn shownAt(film: Film) ?u64 {
+        const player = film.player orelse return null;
+        return player.bink.shownAt() / std.time.ns_per_ms;
+    }
+
     /// Back to its second frame, as a loop goes round (`BinkGoto`). The game first puts back its
     /// first frame's pictures, for the second to build on; the stand-in's `goto` decodes from the
     /// key frame before it.
@@ -582,6 +590,28 @@ pub fn speak(context: Context, speech: *cbox.Player, box: []const u8) void {
     const bytes = context.recordingSource().read(context.gpa, stem) orelse context.read(box) orelse return;
     defer context.gpa.free(bytes);
     say(context, speech, bytes, box, .screen, null);
+}
+
+/// The subtitle a mod gives for the current moment of the scene `box`, which `speech` plays,
+/// such as Enriquez's `enr_intro.box` or a news report: the scene's cue at the time it has played
+/// (`text_files.Subtitles.cue`). Null where none shows.
+///
+/// **Improvement:** the original shows no text for what is said.
+pub fn sceneSubtitle(context: Context, speech: *const cbox.Player, box: []const u8) ?[]const u8 {
+    return text_files.subtitles.cue(box, speech.elapsed(context.sound) orelse return null);
+}
+
+/// The subtitle a mod gives for the speech line `name`, which `speech` plays, such as Enriquez's
+/// `enddebriefing.ut`: its text, named as a radio line's is (`text_files.Subtitles.of`), and of a
+/// text in pieces the piece for the time the line has played (`text_files.Subtitles.part`). Null
+/// where none shows.
+///
+/// **Improvement:** the original shows no text for what is said.
+pub fn lineSubtitle(context: Context, speech: *const cbox.Player, name: []const u8) ?[]const u8 {
+    const played = speech.played(context.sound) orelse return null;
+    const text = text_files.subtitles.of(name) orelse return null;
+    const shown = text_files.Subtitles.part(text, @intCast(@min(played, std.math.maxInt(i32))), @intCast(@min(speech.length, std.math.maxInt(i32))));
+    return if (shown.len > 0) shown else null;
 }
 
 /// Where Enriquez speaks from, which decides where she is heard.
@@ -666,6 +696,8 @@ pub const News = struct {
 
     /// The label it shows: Click to Leave News Report.
     const label = 0x299;
+    /// Where the report's subtitles end, above its label (`canvas.label_at`).
+    const subtitle_bottom = canvas.label_at[1] - 4;
 };
 
 /// What a pass reads.
@@ -1108,6 +1140,9 @@ pub const Rooms = struct {
             installed[rooms.current().exits[place]].label
         else if (rooms.fish.over_food) .{ .string = Fish.food_label } else null;
         if (label) |words| try target.labelText(words.in(target.strings.*));
+        if (rooms.news) |news| if (sceneSubtitle(rooms.context, &rooms.speech, news.parts[news.part].scene)) |words| {
+            try target.subtitleAbove(words, News.subtitle_bottom);
+        };
         try rooms.drawFood(target, ticks);
     }
 
@@ -1186,6 +1221,37 @@ test Voice {
     try std.testing.expectEqual(.scene, Voice.in_person.room(.cabin));
     try std.testing.expectEqual(.dry, Voice.screen.room(.dry));
     try std.testing.expectEqual(.dry, Voice.in_person.room(.dry));
+}
+
+test lineSubtitle {
+    const gpa = std.testing.allocator;
+    // Without a driver, the game's clock times the line: a second of speech, 100 ticks.
+    var clock: @import("../main.zig").Clock = .{};
+    var silent: hog_snd.Sound = .{ .clock = &clock };
+    var context: Context = undefined;
+    context.sound = &silent;
+    const file = try cbox.testFile(gpa, cbox.rate, 40);
+    defer gpa.free(file);
+    var speech: cbox.Player = .{};
+    defer speech.deinit(gpa);
+
+    defer text_files.subtitles = .none;
+    var lines: std.StringHashMapUnmanaged([]const u8) = .empty;
+    defer lines.deinit(gpa);
+    try lines.put(gpa, "enddebriefing", "Now. | Break right.");
+    text_files.subtitles = .{ .lines = lines };
+
+    // Nothing shows before the line plays.
+    try std.testing.expectEqual(null, lineSubtitle(context, &speech, "enddebriefing.ut"));
+    try std.testing.expect(speech.start(gpa, &silent, .{ .coded = cbox.Speech.parse(file).? }, hog_snd.loudest, .{}, null));
+    // Its pieces show one after the other, without the `|`, by their share of the letters.
+    try std.testing.expectEqualStrings("Now.", lineSubtitle(context, &speech, "enddebriefing.ut").?);
+    clock.game_ticks = 30;
+    try std.testing.expectEqualStrings("Break right.", lineSubtitle(context, &speech, "enddebriefing.ut").?);
+    // A line no mod gives a text shows none, and nor does a line that has ended.
+    try std.testing.expectEqual(null, lineSubtitle(context, &speech, "loadout.ut"));
+    clock.game_ticks = 100;
+    try std.testing.expectEqual(null, lineSubtitle(context, &speech, "enddebriefing.ut"));
 }
 
 test "the rooms' decls" {

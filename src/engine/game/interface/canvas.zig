@@ -279,6 +279,24 @@ pub const Canvas = struct {
         try canvas.text(canvas.fonts.large, label_at, words, white, .centre);
     }
 
+    /// Draws the subtitle `words` centred along the foot of the front end's screen, in the large
+    /// font, in at most `subtitle_lines` lines. The briefing room and the movies show what is said
+    /// in them this way (`text_files.Subtitles.cue`).
+    ///
+    /// **Improvement:** the original shows no text for what is said.
+    pub fn subtitle(canvas: Canvas, words: []const u8) Allocator.Error!void {
+        try canvas.subtitleAbove(words, subtitle_bottom);
+    }
+
+    /// `subtitle`, with its last line ending at `bottom` on the front end's screen, as above a
+    /// label the screen shows.
+    pub fn subtitleAbove(canvas: Canvas, words: []const u8, bottom: i32) Allocator.Error!void {
+        const font = canvas.fonts.large;
+        const lines: Lines = .{ .width = subtitle_width, .height = @intCast(font.font.header.height), .most = subtitle_lines };
+        const shown: i32 = @intCast(lines.count(font, words));
+        try canvas.wrapped(font, .{ label_at[0], bottom - shown * lines.height }, words, white, .centre, lines);
+    }
+
     /// `labelText` of the string of `id`; one the game doesn't have writes nothing.
     pub fn label(canvas: Canvas, id: u32) Allocator.Error!void {
         const words = canvas.strings.string(id) orelse return;
@@ -302,6 +320,12 @@ pub const dimmed = 0.5;
 /// (`0x0044F9B3`), the locker (`0x00436FAE`) and the CD player (`0x00438CD1`); and the briefing's
 /// AWAITING CLEARANCE (`0x00437D30`).
 pub const label_at: [2]i32 = .{ 0x140, 0x1B8 };
+
+/// How subtitles lie along the foot of the front end's screen (`Canvas.subtitle`): the widest a
+/// line is, in the front end's pixels, the most lines, and where the last line ends.
+const subtitle_width = 600;
+const subtitle_lines = 3;
+const subtitle_bottom = 476;
 
 /// `interface_box`'s colours at a brightness of 1 (`0x004DC6D0`, `0x004DC6CC`; `0x004DC6C8`,
 /// `0x004DC6C4`; `0x004DC6C0`, `0x004DC6BC`), in 255ths: no red, and green and blue.

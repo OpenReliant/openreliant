@@ -44,6 +44,7 @@ const canvas = @import("canvas.zig");
 const rooms = @import("rooms.zig");
 const loadout = @import("../../interface/loadout/loadout.zig");
 const in_game_options = @import("in_game_options.zig");
+const text_files = @import("../language/text_files.zig");
 
 const log = std.log.scoped(.briefing);
 
@@ -791,9 +792,34 @@ pub const Briefing = struct {
             try target.shape(art, room_shape, .{ 0, 0 });
             try target.shape(art, briefing.shown, briefing.room.enriquez_at);
         }
-        if (briefing.stage != .briefing or briefing.film.player == null) return;
-        briefing.film.drawAt(target, briefing.room.screen_at);
-        if (shapes) |art| try target.shape(art, briefing.room.frame_shape, briefing.room.frame_at);
+        if (briefing.stage == .briefing and briefing.film.player != null) {
+            briefing.film.drawAt(target, briefing.room.screen_at);
+            if (shapes) |art| try target.shape(art, briefing.room.frame_shape, briefing.room.frame_at);
+        }
+        if (briefing.subtitle()) |words| try target.subtitle(words);
+    }
+
+    /// The subtitle a mod gives for what Enriquez says now. Where she speaks a line, at the
+    /// campaign's end or from the mission's plan, the line's (`rooms.lineSubtitle`); otherwise the
+    /// briefing movie's cue for the frame it shows, as the movie's own sound is her narration. In
+    /// the last word, its line's while she says it.
+    ///
+    /// **Improvement:** the original shows no text for what is said.
+    fn subtitle(briefing: *const Briefing) ?[]const u8 {
+        switch (briefing.stage) {
+            .briefing => {
+                if (briefing.spoken()) |words| return rooms.lineSubtitle(briefing.context, &briefing.speech, words);
+                if (!briefing.playing) return null;
+                const name = briefing.movie() orelse return null;
+                return text_files.subtitles.cue(name, briefing.film.shownAt() orelse return null);
+            },
+            .tag => {
+                if (!briefing.said) return null;
+                var buffer: [tag_line_size]u8 = undefined;
+                return rooms.lineSubtitle(briefing.context, &briefing.speech, briefing.lastWordLine(&buffer) orelse return null);
+            },
+            else => return null,
+        }
     }
 
     /// `briefing_door_draw` (`0x00437D30`): the door, with AWAITING CLEARANCE across its foot.

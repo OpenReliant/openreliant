@@ -108,8 +108,12 @@ pub const Files = struct {
     /// The text of the speech lines the files give (`mods.Text.subtitles`), in the page `in`, made
     /// in `arena`. A later mod's line replaces an earlier mod's. A line that isn't an entry is
     /// passed over, and so is a text with a letter the page lacks, as `apply` does both.
+    ///
+    /// An entry whose name holds `Subtitles.cue_mark` is a cue of a movie's instead
+    /// (`Subtitles.movies`): the movie's file name, the mark, and when its text shows.
     pub fn subtitles(files: Files, arena: Allocator, in: language.Page) Allocator.Error!Subtitles {
         var made: Subtitles = .none;
+        var cues: std.StringHashMapUnmanaged(std.ArrayList(Subtitles.Cue)) = .empty;
         for (files.list) |file| {
             if (file.kind != .subtitles) continue;
             var given: usize = 0;
@@ -121,10 +125,32 @@ pub const Files = struct {
                 } orelse break;
                 const encoded = encode(in, try entry.textAlloc(arena));
                 if (encoded.lost > 0) log.warn("{s}: {s}:{d}: the {t} code page lacks {d} of the text's letters, which show as ?", .{ file.mod.name, file.name, entry.line, in, encoded.lost });
-                try made.lines.put(arena, try std.ascii.allocLowerString(arena, entry.key), encoded.text);
+                const key = try std.ascii.allocLowerString(arena, entry.key);
+                if (std.mem.findScalar(u8, key, Subtitles.cue_mark)) |mark| {
+                    const span = Subtitles.Span.parse(key[mark + 1 ..]) orelse {
+                        log.warn("{s}: {s}:{d}: expected a time in seconds after the {c}, such as 4.5 or 4.5-7", .{ file.mod.name, file.name, entry.line, Subtitles.cue_mark });
+                        continue;
+                    };
+                    const listed = try cues.getOrPut(arena, key[0..mark]);
+                    if (!listed.found_existing) listed.value_ptr.* = .empty;
+                    // A later mod's cue at the same time replaces an earlier mod's.
+                    for (listed.value_ptr.items) |*cue| {
+                        if (cue.span.from == span.from) {
+                            cue.* = .{ .span = span, .text = encoded.text };
+                            break;
+                        }
+                    } else try listed.value_ptr.append(arena, .{ .span = span, .text = encoded.text });
+                } else {
+                    try made.lines.put(arena, key, encoded.text);
+                }
                 given += 1;
             }
-            log.info("{s}: {s} gives the text of {d} speech lines", .{ file.mod.name, file.name, given });
+            log.info("{s}: {s} gives the text of {d} speech lines and movie cues", .{ file.mod.name, file.name, given });
+        }
+        var listed = cues.iterator();
+        while (listed.next()) |movie| {
+            std.mem.sortUnstable(Subtitles.Cue, movie.value_ptr.items, {}, Subtitles.Cue.before);
+            try made.movies.put(arena, movie.key_ptr.*, movie.value_ptr.items);
         }
         return made;
     }
@@ -142,8 +168,66 @@ pub const Subtitles = struct {
     /// Each line's text in the game's page, by the name of its member of the speech archive in
     /// lower case.
     lines: std.StringHashMapUnmanaged([]const u8) = .empty,
+    /// The cues of the movies, each movie's in the order they show, by the movie's file name in
+    /// lower case, such as `new_m01.bik`. A mod gives one as an entry named after the movie, then
+    /// `cue_mark`, then its `Span`: `new_m01.bik@4.78-7.12 = From now on...`.
+    movies: std.StringHashMapUnmanaged([]const Cue) = .empty,
 
     pub const none: Subtitles = .{};
+
+    /// What parts a movie's name from the time of its cue, in an entry's name.
+    pub const cue_mark = '@';
+
+    /// When a movie's cue shows, in milliseconds from the movie's first frame: from `from`, up to
+    /// `to`, or up to the next cue where it gives no end.
+    pub const Span = struct {
+        from: u32,
+        to: ?u32 = null,
+
+        /// The span `text` writes in seconds, such as `4.78` or `4.78-7.12`; null for one that
+        /// isn't, or that ends before it starts.
+        pub fn parse(text: []const u8) ?Span {
+            const dash = std.mem.findScalar(u8, text, '-');
+            const from = milliseconds(text[0 .. dash orelse text.len]) orelse return null;
+            const to = if (dash) |at| milliseconds(text[at + 1 ..]) orelse return null else null;
+            if (to) |end| if (end < from) return null;
+            return .{ .from = from, .to = to };
+        }
+
+        fn milliseconds(text: []const u8) ?u32 {
+            const seconds = std.fmt.parseFloat(f64, std.mem.trim(u8, text, " \t")) catch return null;
+            if (!(seconds >= 0 and seconds < 1e6)) return null;
+            return @intFromFloat(@round(seconds * 1000));
+        }
+    };
+
+    /// A movie's cue: what shows, when.
+    pub const Cue = struct {
+        span: Span,
+        text: []const u8,
+
+        fn before(_: void, a: Cue, b: Cue) bool {
+            return a.span.from < b.span.from;
+        }
+    };
+
+    /// The text the movie `name`, such as `new_m01.bik`, shows `at` milliseconds from its first
+    /// frame: its last cue that has started and not ended; null where none shows, or no mod gives
+    /// the movie cues. A path before the name doesn't count, nor its case.
+    pub fn cue(held: Subtitles, name: []const u8, at: u64) ?[]const u8 {
+        if (held.movies.count() == 0) return null;
+        const file = if (std.mem.findScalarLast(u8, name, '\\')) |slash| name[slash + 1 ..] else name;
+        var lowered: [bigfile.member_name_room]u8 = undefined;
+        if (file.len > lowered.len) return null;
+        const cues = held.movies.get(std.ascii.lowerString(&lowered, file)) orelse return null;
+        var shown: ?[]const u8 = null;
+        for (cues, 0..) |each, index| {
+            if (each.span.from > at) break;
+            const to: u64 = each.span.to orelse if (index + 1 < cues.len) cues[index + 1].span.from else std.math.maxInt(u64);
+            shown = if (at < to and each.text.len > 0) each.text else null;
+        }
+        return shown;
+    }
 
     /// What parts a line's text into the pieces shown one after the other (`part`).
     pub const part_separator = '|';
@@ -304,6 +388,53 @@ test Subtitles {
     try std.testing.expectEqual(null, held.of("ms_open_003.ut"));
     try std.testing.expectEqual(null, held.of("ms_other_001.ut"));
     try std.testing.expectEqual(null, Subtitles.none.of("ms_dice22_001.ut"));
+}
+
+test "Subtitles.cue" {
+    const io = std.testing.io;
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "mods/a-english");
+    try tmp.dir.writeFile(io, .{ .sub_path = "mods/a-english/mod.ini", .data = "[Text]\nSubtitles=subtitles.txt\n" });
+    // Cues in any order, one without an end, and one with a bad time.
+    try tmp.dir.writeFile(io, .{
+        .sub_path = "mods/a-english/subtitles.txt",
+        .data = "New_M01.bik@4.5-7 = Second.\nnew_m01.bik@0 = First.\nnew_m01.bik@9 =\nnew_m01.bik@x = Bad.\nms_moo_002 = Line.\n",
+    });
+    try tmp.dir.createDirPath(io, "mods/b-later");
+    try tmp.dir.writeFile(io, .{ .sub_path = "mods/b-later/mod.ini", .data = "[Text]\nSubtitles=subtitles.txt\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "mods/b-later/subtitles.txt", .data = "new_m01.bik@4.5-8 = Replaced.\n" });
+
+    var loaded: mods.Mods = try .open(arena, io, tmp.dir, null);
+    defer loaded.close(arena);
+    const files: Files = try .read(arena, loaded.list);
+    const held = try files.subtitles(arena, files.page());
+
+    // A cue without an end shows up to the next cue.
+    try std.testing.expectEqualStrings("First.", held.cue("new_m01.bik", 0).?);
+    try std.testing.expectEqualStrings("First.", held.cue("NEW_M01.BIK", 4499).?);
+    // A later mod's cue at the same time wins, up to its own end.
+    try std.testing.expectEqualStrings("Replaced.", held.cue("movies\\new_m01.bik", 4500).?);
+    try std.testing.expectEqualStrings("Replaced.", held.cue("new_m01.bik", 7999).?);
+    try std.testing.expectEqual(null, held.cue("new_m01.bik", 8000));
+    try std.testing.expectEqual(null, held.cue("new_m01.bik", 60000));
+    try std.testing.expectEqual(null, held.cue("new_m02.bik", 0));
+    // Cues aren't speech lines, and speech lines aren't cues.
+    try std.testing.expectEqual(null, held.of("new_m01.bik"));
+    try std.testing.expectEqualStrings("Line.", held.of("ms_moo_002.ut").?);
+    try std.testing.expectEqual(null, Subtitles.none.cue("new_m01.bik", 0));
+}
+
+test "Subtitles.Span.parse" {
+    try std.testing.expectEqual(Subtitles.Span{ .from = 4780 }, Subtitles.Span.parse("4.78").?);
+    try std.testing.expectEqual(Subtitles.Span{ .from = 4780, .to = 7120 }, Subtitles.Span.parse("4.78-7.12").?);
+    try std.testing.expectEqual(null, Subtitles.Span.parse("7-4"));
+    try std.testing.expectEqual(null, Subtitles.Span.parse("4.78-"));
+    try std.testing.expectEqual(null, Subtitles.Span.parse(""));
+    try std.testing.expectEqual(null, Subtitles.Span.parse("nan"));
 }
 
 test "Subtitles.part" {

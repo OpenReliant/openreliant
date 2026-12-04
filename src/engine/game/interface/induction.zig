@@ -157,9 +157,12 @@ pub const Induction = struct {
         if (induction.film.advance(now)) induction.film.loopBack(now);
     }
 
-    /// `induction_draw` (`0x00439330`), the induction's drawing: its movie alone.
-    pub fn draw(induction: *Induction, target: canvas.Canvas) void {
+    /// `induction_draw` (`0x00439330`), the induction's drawing: its movie, and the subtitle of
+    /// Enriquez's scene where a mod gives one (`rooms.sceneSubtitle`).
+    pub fn draw(induction: *Induction, target: canvas.Canvas) canvas.Error!void {
         induction.film.draw(target);
+        const scene = stops.get(induction.place).scene;
+        if (rooms.sceneSubtitle(induction.context, &induction.speech, scene)) |words| try target.subtitle(words);
     }
 };
 

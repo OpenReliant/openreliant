@@ -906,10 +906,39 @@ MS1_MOO_001 = All fighters, launch when ready. | Good hunting.
       end,
   })
   ```
-- **What has none yet.** Briefings, Enriquez's scenes and the movies show no text
-  ([#1593](https://github.com/OpenReliant/openreliant/issues/1593)).
 
 **Improvement:** the original shows no text for a radio line.
+
+#### Movies and scenes
+
+The same file can give subtitles for the movies and for Enriquez's scenes, which have no line
+names. An entry's name is then the movie's or the scene's file name, `@`, and when the text
+shows, in seconds from the start:
+
+```text
+New_m01.bik@4.78-7.12 = From now on, you fly with the 45th.
+enr_intro.box@0.5-3.2 = Welcome aboard the Reliant.
+```
+
+- **Times.** `4.78-7.12` shows the text from 4.78 s to 7.12 s. A single time, such as `4.78`,
+  shows it until the next cue starts. Each cue needs a text: an entry without one is skipped.
+- **Names.** The name is the file's, in any case, without its folder. `sltool hog ls` lists the
+  movies (`.bik`) and the scenes (`.box`) of the game's archives.
+- **Where they show.**
+  - The full-screen movies: the intro, the chapters, the news threads, the medals and funerals,
+    the hangar's announcements.
+  - The briefing movies, along the bottom of the briefing room.
+  - Enriquez's tour of the ship.
+  - The news reports on the bunk room's television, above Click to Leave News Report.
+- **Enriquez's speech lines.** Some of what Enriquez says is a speech line, named as a radio line
+  is, and its `|` pieces show one after the other in the same way: her last word after the
+  loadout (`enrbr_tag01` to `enrbr_tag28`), her speech at the campaign's end (`enddebriefing`), a
+  mission's own briefing speech, and her lesson in mission 1's loadout (`loadout`), which shows
+  above the loadout's tooltips. Where a briefing has its own speech, the movie on the room's
+  screen plays without sound, and its cues don't show.
+- **Later mods.** A later mod's cue with the same start time replaces an earlier mod's.
+
+**Improvement:** the original shows no text for what is said in its movies and scenes.
 
 ## New ships, guns, missiles and pilots
 
