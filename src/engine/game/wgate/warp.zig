@@ -335,7 +335,9 @@ fn advance(state: *State, step: anytype, record: ?*wgate.Record) void {
 }
 
 /// `order_warp_out` (`0x0041E710`): aligns the ship, opens and extends its tunnel, moves the
-/// ship through the portal, then queues Warp In with the same sequence number.
+/// ship through the portal, then queues Warp In with the same sequence number. Like the player's
+/// ship, a pilot's ship turns to its target at once and marks the objects in its way as jumping
+/// (`create.Objects.flownByPlayer`). Only the player's ship switches the view.
 pub fn outUpdate(ctx: aigeneric.Context, index: u16) void {
     const world = ctx.world;
     const all = world.objects;
@@ -349,7 +351,7 @@ pub fn outUpdate(ctx: aigeneric.Context, index: u16) void {
     const record = recordFor(ctx, index);
     switch (@as(OutStep, @fromBackingInt(state.step))) {
         .aligning => {
-            if (index == all.player) {
+            if (all.flownByPlayer(index)) {
                 if (slot.object.flags.cloaked) return;
                 objects.setPlace(&slot.object, &slot.drawn, .{ .position = slot.drawn.position, .orientation = math.lookAt(all.slots[target].drawn.position - slot.drawn.position) });
                 const end = slot.drawn.ahead(clearing_reach);
@@ -396,12 +398,7 @@ pub fn outUpdate(ctx: aigeneric.Context, index: u16) void {
                 standPortal(held, world.clock.frame_start);
                 if (slot.model) |*model| xtrabits.clipTree(model, &held.portal);
                 sound3d.playIn(world, null, null, index, .warpout, 1, sound3d.fxClass(all, index));
-                if (index == all.player) {
-                    const viewing = &world.player.viewing;
-                    const switched = viewing.switched;
-                    _ = camera.switchView(world, .warp_depart, index, true, true);
-                    viewing.switched = switched;
-                }
+                if (index == all.player) departView(world, index);
                 return advance(state, OutStep.enter, held);
             }
             showExtending(held, slot.object.flags.components, delta);
@@ -437,6 +434,15 @@ pub fn outUpdate(ctx: aigeneric.Context, index: u16) void {
     }
 }
 
+/// Switches the player's view to warp_depart as the ship enters its tunnel (`order_warp_out`).
+/// The time the view last changed (`camera_switched`, `0x00539AA4`) stays as it was.
+fn departView(world: gameobj.World, index: u16) void {
+    const viewing = &world.player.viewing;
+    const switched = viewing.switched;
+    _ = camera.switchView(world, .warp_depart, index, true, true);
+    viewing.switched = switched;
+}
+
 /// `order_warp_out` step 5 stretches a fighter's drawn frame along Z while it enters: its own
 /// orientation, scaled, as the game copies the object's orientation into its frame and stretches
 /// that each frame (`0x0041F129`, `0x0041F13F`). Building it from the drawn frame instead would
@@ -453,7 +459,9 @@ pub fn frame(slot: *create.Slot, record: ?*const wgate.Record) void {
 }
 
 /// `order_warp_in` (`0x0041F260`): opens the arrival tunnel, reveals the ship during its
-/// emergence, then removes the tunnel, restores its flags and posts JumpedIn.
+/// emergence, then removes the tunnel, restores its flags and posts JumpedIn. When a pilot's ship
+/// arrives, like the player's, it clears the jumping marks and updates the environment that the
+/// script set up (`create.Objects.flownByPlayer`). Only the player's ship switches the view.
 pub fn inUpdate(ctx: aigeneric.Context, index: u16) void {
     const world = ctx.world;
     const all = world.objects;
@@ -471,7 +479,7 @@ pub fn inUpdate(ctx: aigeneric.Context, index: u16) void {
                 state.position = arrival(all.slots[target].drawn, slot.orders[0].sequence);
             }
             if (index == all.player) _ = camera.switchView(world, .warp_arrive, index, true, true);
-            if (index == all.player) {
+            if (all.flownByPlayer(index)) {
                 for (all.slots[0..all.count]) |*other| other.object.flags.jumping = false;
                 if (world.environment) |environment| environment.update(world);
             }
@@ -656,6 +664,37 @@ pub fn mirror(world: gameobj.World, record: *wgate.Record, taken: Shown, delta: 
     }
     const slot = &world.objects.slots[record.slot];
     if (slot.object.created) if (slot.model) |*model| xtrabits.clipTree(model, if (cut) &record.portal else null);
+    if (record.slot == world.objects.player) switchOwnView(world, record.slot, before, taken);
+}
+
+/// OpenReliant's: on a pilot's machine, switches the view when the pilot's own ship moves to a new
+/// step of its warp, as `outUpdate` and `inUpdate` do for the player's ship on the host. `before`
+/// is what the tunnel showed in the last frame. The host only makes the tunnel after the ship has
+/// turned toward its target, so the warp_prepare view starts when the tunnel first appears.
+fn switchOwnView(world: gameobj.World, index: u16, before: ?Mirrored, taken: Shown) void {
+    // The step in the last frame, or null if the tunnel is new or has just switched from the
+    // departure to the arrival.
+    const was: ?i32 = if (before) |held| if (held.order == taken.order) held.step else null else null;
+    switch (taken.order) {
+        .out => if (@as(OutStep, @fromBackingInt(taken.step)) == .enter) {
+            if (was != taken.step) departView(world, index);
+        } else if (was == null) {
+            _ = camera.switchView(world, .warp_prepare, index, true, true);
+        },
+        .in => if (was == null) {
+            _ = camera.switchView(world, .warp_arrive, index, true, true);
+        },
+    }
+}
+
+/// OpenReliant's: on a pilot's machine, runs when the host has removed the warp tunnel of
+/// `record`. If it was the arrival tunnel of the pilot's own ship, the view goes back to the
+/// cockpit, as the last step of Warp In does (`inUpdate`).
+pub fn mirrorEnds(world: gameobj.World, record: *const wgate.Record) void {
+    const mirrored = record.mirrored orelse return;
+    if (record.slot == world.objects.player and mirrored.order == .in) {
+        _ = camera.switchView(world, .cockpit, record.slot, false, true);
+    }
 }
 
 /// **Fix:** allocation failure or a removed tunnel must not leave the order frozen forever.
@@ -998,4 +1037,44 @@ test "a machine that only draws the game shows a warp tunnel as the orders shape
     try std.testing.expect(orders.contains(.out) and orders.contains(.in));
     try std.testing.expect(compared > 50);
     try std.testing.expectEqual(null, viewer.built.gates.of(ship));
+}
+
+test "a pilot's machine switches its views as the host's warp of its ship moves on" {
+    const gpa = std.testing.allocator;
+    var host: wgate.testing.Run = undefined;
+    try host.init(gpa);
+    defer host.deinit(gpa);
+    var viewer: wgate.testing.Run = undefined;
+    try viewer.init(gpa);
+    defer viewer.deinit(gpa);
+    var ship: u16 = undefined;
+    var target: u16 = undefined;
+    for ([_]*wgate.testing.Run{ &host, &viewer }) |run| {
+        ship = try run.mission.add(.of(.predator), @splat(0));
+        target = try run.mission.addOther(.{ 0, 0, 100000 });
+    }
+    try std.testing.expectEqual(viewer.mission.objects.player, ship);
+    const ctx = host.orders();
+    _ = try aigeneric.pushShip(ctx, ship, .warp_out, target, null);
+
+    var switched: [8]camera.View = undefined;
+    var count: usize = 0;
+    var last = viewer.mission.player.viewing.view;
+    var room: [4]wgate.Shown = undefined;
+    for (0..1000) |_| {
+        host.mission.clock.frame_start += 4;
+        host.mission.clock.frame_duration = 4;
+        viewer.mission.clock.frame_start = host.mission.clock.frame_start;
+        aigeneric.objectOrders(ctx, ship);
+        viewer.built.gates.beginFrame();
+        try viewer.built.gates.show(viewer.mission.world(), host.built.gates.capture(host.mission.objects, &room));
+        const now = viewer.mission.player.viewing.view;
+        if (now != last and count < switched.len) {
+            switched[count] = now;
+            count += 1;
+        }
+        last = now;
+        if (host.mission.slot(ship).object.order_count == 0) break;
+    }
+    try std.testing.expectEqualSlices(camera.View, &.{ .warp_prepare, .warp_depart, .warp_arrive, .cockpit }, switched[0..count]);
 }

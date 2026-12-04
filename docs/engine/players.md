@@ -84,7 +84,10 @@ they show with each view of a mission (`GatesPage`), and a client shows it throu
 - A warping ship's tunnel (`wgate.warp.shownOf`, `wgate.warp.mirror`): the order the ship runs,
   its step and how far through it, and where the tunnel stands. The client shapes its own tunnel
   from those with what the orders themselves call at each step, so the beams, the particles they
-  stream and the fighter's stretch come with it.
+  stream and the fighter's stretch come with it. For the pilot's own ship, the client also
+  switches the view as the single-player game does: `warp_prepare` when the tunnel appears,
+  `warp_depart` when the ship enters it, `warp_arrive` when the arrival tunnel appears, and the
+  cockpit when that tunnel is removed (`wgate.warp.mirrorEnds`).
 - The worm ride (`wgate.Gates.riders`, `wgate.Gates.showRide`): which pilots' ships are between
   two gates. A pilot's own machine shows the worm, the flashes and the rumbles for its own ship.
 - The Rippers' beams (`airipper.Rippers.capture`, `airipper.Rippers.show`): each set's Ripper, the
@@ -93,9 +96,8 @@ they show with each view of a mission (`GatesPage`), and a client shows it throu
 **Fix:** the host had no Rippers' tables, so in a co-op mission a Ripper's orders gave up before
 it carried anything.
 
-Not ported: the views a pilot's own warp switches to, and the rules Jump In and Jump Out keep for
-the player's ship alone, which the host applies to none of the joined pilots
-([#1646](https://github.com/OpenReliant/openreliant/issues/1646)).
+The rules the warp's and the gates' orders keep for the player's ship, the host gives to every
+pilot's ship ([Gates](gates.md#in-openreliant)).
 
 A network flight's view goes through `main.viewFrame` too, which runs the camera and turns the
 controller's motors. The view follows the pilot's ship or the pilot a spectator watches

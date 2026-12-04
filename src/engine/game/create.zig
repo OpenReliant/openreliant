@@ -1134,6 +1134,15 @@ pub const Objects = struct {
         return if (state.command) |*command| command else null;
     }
 
+    /// Whether a person flies the ship in slot `index`: the player's ship, or a joined pilot's
+    /// ship on the host. Some orders have special rules for the local player's ship
+    /// (`player_index`), such as where it comes out of a gate's tunnel (`wgate.jumpInInit`). In
+    /// the original's network games, each machine applied them to its own pilot's ship.
+    /// OpenReliant's host runs the orders of every ship, so it applies them to every pilot's ship.
+    pub fn flownByPlayer(all: *const Objects, index: u16) bool {
+        return index == all.player or all.playerBinding(index) != null;
+    }
+
     /// Identifies the current recipient for this ship. It remains valid during an explosion
     /// until the ship leaves its slot, so the final hit can still reach the pilot.
     pub fn playerBinding(all: *const Objects, index: u16) ?players.ControlRef {
