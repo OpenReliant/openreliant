@@ -22,7 +22,7 @@ pub const Debrief = campaign.Debrief;
 pub const DebriefChoice = campaign.DebriefChoice;
 pub const NextMission = campaign.NextMission;
 pub const CampaignCheckpoint = campaign.Checkpoint;
-pub const revision: u16 = 46;
+pub const revision: u16 = 47;
 pub const Team = engine.game.players.ArenaTeam;
 
 fn readTeam(reader: *std.Io.Reader) !Team {
@@ -1132,6 +1132,10 @@ fn writeCombat(w: *std.Io.Writer, combat: *const Combat) !void {
                     try w.writeInt(i32, shot.fired_at, .little);
                 } else try w.writeByte(guns.max_bullets);
             },
+            .knock => |knock| {
+                try writeObject(w, knock.target);
+                try writePosition(w, knock.at);
+            },
         }
     }
 }
@@ -1198,6 +1202,11 @@ fn readCombat(r: *std.Io.Reader) !Combat {
                 };
                 if (shot) |value| if (value.fired_at < 0) return error.InvalidCombat;
                 break :wall .{ .wall = .{ .at = at, .inward = inward, .started = started, .flare = flare, .shot = shot } };
+            },
+            .knock => knock: {
+                const target = try readObject(r);
+                if (target.slot >= slots) return error.InvalidCombat;
+                break :knock .{ .knock = .{ .target = target, .at = try readPosition(r) } };
             },
         };
     }
@@ -1884,12 +1893,13 @@ test "held primary input names one ship and adds no bytes when released" {
 
 test "combat batches carry visual effects with bounded counts and pool indices" {
     var buffer: [capacity]u8 = undefined;
-    var effects: Combat = .{ .count = 4 };
-    effects.entries[0..4].* = .{
+    var effects: Combat = .{ .count = 5 };
+    effects.entries[0..5].* = .{
         .{ .shot = .{ .index = 4, .owner = slots, .kind = .turret_lasers, .fired_at = 84, .dies_at = 124, .origin = .{ 1, 2, 3 }, .velocity = .{ 0, 0, 1 } } },
         .{ .impact = .{ .shot = 4, .fired_at = 84, .target = .{ .slot = 2, .reuse = 7 }, .at = .{ 1, 2, 20 }, .kind = .shield } },
         .{ .nova = .{ .owner = .{ .slot = 2, .reuse = 7 }, .charge = 0.75, .fired_at = 85 } },
         .{ .wall = .{ .at = .{ 100, 200, 300 }, .inward = .{ 1, 0, 0 }, .started = 86, .flare = true, .shot = .{ .index = 8, .fired_at = 82 } } },
+        .{ .knock = .{ .target = .{ .slot = 3, .reuse = 9 }, .at = .{ 5, 6, 7 } } },
     };
     const content = try (Message{ .combat = effects }).encode(&buffer);
     const decoded = (try Message.decode(content)).combat;

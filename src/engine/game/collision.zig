@@ -329,9 +329,16 @@ fn knockDamage(world: gameobj.World, index: u16, struck: Quadrant, value: f32, d
         if (state.shield_reserves.spare(struck, drain)) return;
     }
     if (object.shields.get(struck) < 0) return armorDamage(world, index, struck, value, attacker, .collision);
-    if (flare == .before) shield.flare(world, index, contact);
+    if (flare == .before) knockFlare(world, index, contact);
     damage(world, index, struck, value, 1, attacker, .collision);
-    if (flare == .after) shield.flare(world, index, contact);
+    if (flare == .after) knockFlare(world, index, contact);
+}
+
+/// The shield of the object in slot `index` flares at `contact` (`shield.flare`), and a network
+/// game's host sends the flare to its clients, which don't test collisions.
+fn knockFlare(world: gameobj.World, index: u16, contact: Vector) void {
+    shield.flare(world, index, contact);
+    if (world.gun_effects != null) @as(guns.FlightEffect, .{ .knock = .{ .target = .of(world.objects, index), .at = contact } }).emit(world);
 }
 
 /// The game's difficulty (`0x00562F14`), which SET GAME DIFFICULTY starts at medium and steps
@@ -1463,7 +1470,17 @@ test knockDamage {
     var mission: gameobj.testing.Mission = undefined;
     try mission.init(gpa);
     defer mission.deinit();
-    const world = mission.world();
+    // A host sends each flare to its clients.
+    const Sent = struct {
+        knocks: usize = 0,
+        fn send(context: *anyopaque, effect: guns.FlightEffect) void {
+            const sent: *@This() = @ptrCast(@alignCast(context));
+            if (effect == .knock) sent.knocks += 1;
+        }
+    };
+    var sent: Sent = .{};
+    var world = mission.world();
+    world.gun_effects = .{ .context = &sent, .send = Sent.send };
     const player = try testing.ship(&mission, @splat(0), 100);
     const other = try testing.ship(&mission, .{ 0, 0, 1000 }, 100);
     const object = &mission.slot(player).object;
@@ -1482,12 +1499,14 @@ test knockDamage {
     try std.testing.expectEqual(0, mission.objects.player_states[mission.objects.player].shield_reserves.fore);
     try std.testing.expectEqual(35, object.shields.fore);
     try std.testing.expectEqual(mission.clock.frame_start, bubble.struck);
+    try std.testing.expectEqual(1, sent.knocks);
     // With the shield down the armour takes it, twice halved, and nothing flares.
     bubble.struck = null;
     object.shields.aft = -1;
     knockDamage(world, player, .aft, 40, 40, other, .{ 0, 0, -100 }, .after);
     try std.testing.expectEqual(40, object.armor.aft);
     try std.testing.expectEqual(null, bubble.struck);
+    try std.testing.expectEqual(1, sent.knocks);
 }
 
 test armorDamage {

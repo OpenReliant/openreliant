@@ -1031,6 +1031,7 @@ pub fn presentCombat(frame: *FlightFrame, effects: []const game.guns.FlightEffec
             wall.present(scene);
             if (wall.flare) frame.wall.add(wall);
         },
+        .knock => |knock| if (frame.remoteShip(knock.target)) |index| game.shield.flare(scene, index, knock.at),
     };
     game.guns.frameReplicas(scene);
 }

@@ -1322,6 +1322,7 @@ pub const FlightEffect = union(enum(u8)) {
     impact: Impact,
     nova: Nova,
     wall: @import("deathmatch.zig").Boundary.Impact,
+    knock: Knock,
 
     pub const Shot = struct {
         index: u8,
@@ -1346,6 +1347,9 @@ pub const FlightEffect = union(enum(u8)) {
     };
 
     pub const Nova = struct { owner: gameobj.ObjectRef, charge: f32, fired_at: i32 };
+
+    /// A shield that flared where its ship knocked into something (`collision.knockDamage`).
+    pub const Knock = struct { target: gameobj.ObjectRef, at: Vector };
 
     pub const Sink = struct {
         context: *anyopaque,

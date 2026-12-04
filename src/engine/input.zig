@@ -2182,13 +2182,18 @@ fn fireGuns(world: gameobj.World, index: u16, held: bool, source: WeaponSource) 
 /// The client's held trigger for its own ship, fired through the same gun path single player
 /// fires with: the bolt, its flash and its sound leave the muzzle at once, while the host alone
 /// decides what the shot does and what firing costs (Overwatch GDC 2017). The cloak rule stays
-/// out: that outcome is the host's word.
+/// out: that outcome is the host's word. Letting go spends the Nova Cannon's charge, as the host's
+/// release does (`guns.nova.release`), so the display's charge arc fills again from nothing. The
+/// host's beam shows through its own effect.
 pub fn predictOwnGuns(world: gameobj.World, index: u16, held: bool) void {
     const all = world.objects;
     const slot = &all.slots[index];
     const object = &slot.object;
     if (object.flags.stand_in or object.flags.disabled or object.flags.outOfFrame() or object.flags.jumping) return;
-    if (!held) return;
+    if (!held) {
+        object.nova_charge = 0;
+        return;
+    }
     if (index == all.player) if (world.display) |display| {
         _ = display.windows.open(.gunnery, false);
     };
@@ -3484,6 +3489,17 @@ test "the burns last while their keys are held, and stop without fuel" {
     playerControls(&player, &state, &reserves, &devices, &object, &testing_combat, &stick, .cockpit, 16, .frame);
     try std.testing.expect(!object.afterburner);
     try std.testing.expect(!object.reverse_thrust);
+}
+
+test "letting go of the trigger spends the client's Nova Cannon charge" {
+    const gpa = std.testing.allocator;
+    var stage: cloak.testing.Cloaked = undefined;
+    try stage.init(gpa);
+    defer stage.deinit(gpa);
+    const object = &stage.slot().object;
+    object.nova_charge = 1;
+    predictOwnGuns(stage.mission.world(), stage.index, false);
+    try std.testing.expectEqual(0, object.nova_charge);
 }
 
 test "the player's cloak" {

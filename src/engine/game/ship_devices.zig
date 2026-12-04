@@ -94,6 +94,33 @@ test {
     std.testing.refAllDecls(@This());
 }
 
+test "an arena's cloak spends none of the cloak device's charge" {
+    const gpa = std.testing.allocator;
+    var stage: cloak.testing.Cloaked = undefined;
+    try stage.init(gpa);
+    defer stage.deinit(gpa);
+    const slot = stage.slot();
+    const charges = &stage.mission.objects.player_states[stage.index].charges;
+    charges.getPtr(.cloak).setting = .off;
+    var world = stage.mission.world();
+    cloak.beginPowerUp(world, stage.index);
+
+    // Out of an arena, the host counts the cloak as the device's, and it runs dry.
+    charges.getPtr(.cloak).ticks = 1;
+    advance(world, stage.index, 10, .host);
+    try std.testing.expect(slot.cloak.?.going);
+
+    // In an arena, it is the power-up's or the Shadow's, and stays on.
+    slot.cloak = null;
+    slot.object.flags.cloaked = false;
+    cloak.beginPowerUp(world, stage.index);
+    world.damage_rules = .{ .arena = null };
+    charges.getPtr(.cloak).* = .{ .setting = .off, .ticks = 1 };
+    advance(world, stage.index, 10, .host);
+    try std.testing.expect(!slot.cloak.?.going);
+    try std.testing.expectEqual(.off, charges.get(.cloak).setting);
+}
+
 /// Local input keeps the existing charge rules. The host also checks each submitted activation.
 pub const Control = enum { local, host };
 
@@ -143,9 +170,13 @@ pub fn advance(world: gameobj.World, index: u16, elapsed: i32, control: Control)
     const charges = &all.player_states[index].charges;
     if (charges.getPtr(.ecm).run(.ecm, elapsed)) input.setEcm(charges, object, false);
 
+    // The host reads the device's setting from the ship's cloak. In an arena the device never
+    // turns on (`toggle`), so a cloak there is the power-up's or the Shadow's and spends none of
+    // the device's charge, as the original's charge runs only while CLOAK SHIP has it on.
     const cloaking = charges.getPtr(.cloak);
     if (control == .host and cloaking.setting != .absent) {
-        cloaking.setting = if (slot.cloak) |active| (if (active.going) .off else .on) else .off;
+        const device_on = if (slot.cloak) |active| !active.going else false;
+        cloaking.setting = if (device_on and world.damage_rules != .arena) .on else .off;
     }
     if (cloaking.run(.cloak, elapsed)) switch (control) {
         .local => cloak.set(world, index, false),

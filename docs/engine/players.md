@@ -328,6 +328,10 @@ The host runs a pilot's command in each frame's pass and again in each step's pa
 trigger fires in both. Every press, including the gun and power keys and the devices, acts
 once, in the step's pass that uses it up.
 
+A client also fires its own guns from the held trigger, so the shot leaves the muzzle at once,
+and charges its own Nova Cannon, so the display's charge arc fills. Letting go spends the charge
+on the client too, as the host's release does, and the host's beam then shows (`predictOwnGuns`).
+
 Submitted commands advance locks on the game frame, including on a headless host. Local
 single-player controls keep the existing camera and wormhole checks, button latches and input
 order.
@@ -345,7 +349,8 @@ The host follows the original's rules for a multiplayer mission, an arena: CLOAK
 there (`player_cloak_set`, `0x004153EA`), where the cloak is a power-up's, and SPECTRAL SHIELDS is
 passed over (`0x00414E92`). ECM has no such test and works in every game. In a co-op mission all
 three work, and the views carry whether each pilot's ship is cloaked, as they do in an arena with
-power-ups.
+power-ups. The host treats a ship's cloak as its cloak device's only outside an arena, so the
+power-up's cloak and the Shadow's never use up the device's charge, and never end when it runs out.
 
 The HUD and scripting instruments read the displayed participant's charges from the snapshot.
 Local input keeps its existing device timing and presentation. The rules and original addresses
@@ -382,6 +387,10 @@ of an object that lists them, such as a station, a capital ship or a rock. The c
 copy of the shot there and shows what single player shows: the shield's flare, the hull's sparks,
 or a component's sparks, or a Huge Gun's fireball (`guns.showImpact`). The client doesn't know the
 face a shot crossed, so a component's sparks fly back along the shot's path.
+
+A client doesn't test collisions either. When a pilot's ship knocks into something and its
+shield takes the knock, the host sends the shield's flare to every client, which shows it as
+single player does (`collision.knockFlare`).
 
 Co-op taunts, missile warnings, kill remarks and friendly-fire warnings follow the affected
 pilot's binding. The host keeps each warning's state and runs the `radio_say` hook. The receiving
