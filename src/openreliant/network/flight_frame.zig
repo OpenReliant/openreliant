@@ -9,8 +9,9 @@ const stock = @import("stock_arena.zig");
 const Projectiles = @import("projectiles.zig");
 const FlightFrame = @This();
 
-/// One predict-and-correct lane per pilot slot, then one per arena rock.
-const lanes = wire.slots + wire.Rocks.max;
+/// One predict-and-correct lane per object slot: pilots' ships, an arena's rocks and a mission's
+/// objects all take their lane by their slot.
+const lanes = game.gameobj.max_objects;
 const powerups = game.deathmatch.powerups;
 
 drawn: game.main.Drawn,
@@ -43,8 +44,8 @@ flown: ?Flown = null,
 /// Whether the local simulation has started its clock.
 running: bool = false,
 /// Where the local simulation carried each ship, step by step, which each snapshot is matched
-/// against at the same moment (`correct`); rocks share the lanes (Rocket League GDC 2018
-/// predicts every object; Fiedler, "Snapshot Interpolation").
+/// against at the same moment (`correct`); rocks and a mission's objects share the lanes (Rocket
+/// League GDC 2018 predicts every object; Fiedler, "Snapshot Interpolation").
 tracks: [lanes]Track = @splat(.{}),
 /// What each tracked object still has to take in of its last correction, a share every step (`ease`).
 easing: [lanes]Ease = @splat(.{}),
@@ -91,6 +92,8 @@ lead: ?f32 = null,
 /// The real time of the last frame, in microseconds.
 frame_us: i64 = 0,
 scene_replica: wire.ScenePage.Replica = .{},
+/// The mission clock of the last scene page taken up of each number.
+scene_clocks: [wire.ScenePage.count]?i32 = @splat(null),
 lead_announced: bool = false,
 script_aim: u32 = 0,
 scanner_command: u32 = 0,
@@ -657,13 +660,42 @@ pub fn presentGuide(frame: *FlightFrame, guide: wire.MissionView.Guide) void {
     frame.landing_camera = game.camera.reliantLanding(landing.tube, carrier.drawn.orientation, ship.drawn.position, view);
 }
 
+/// Takes up the host's scene pages once the client's views reach them. A page makes and removes
+/// the mission's objects (`ScenePage.Replica`), and each object the client already has is
+/// corrected as another pilot's ship is (`correctLane`): the client's simulation carries it by
+/// the velocity and turn the host last sent, and the host's place is eased in, so it moves every
+/// frame rather than only when its page comes round again.
 pub fn presentScene(frame: *FlightFrame, pages: *const [wire.ScenePage.count]?wire.ScenePage, types: game.create.Types) !void {
     const tick = frame.tick orelse return;
     var scene = frame.world();
     scene.spawn = .{ .tables = &frame.tables, .types = types };
-    for (pages) |entry| {
+    for (pages, &frame.scene_clocks) |entry, *last| {
         const page = entry orelse continue;
-        if (page.tick <= tick) try frame.scene_replica.apply(scene, &page);
+        if (page.tick > tick) continue;
+        const made = try frame.scene_replica.apply(scene, &page) orelse continue;
+        const between: f32 = if (last.*) |clock| @floatFromInt(@divTrunc(@max(page.clock -% clock, 0), game.gameobj.ticks_per_step)) else 0;
+        last.* = page.clock;
+        frame.correctScene(&page, made, between);
+    }
+}
+
+/// Corrects the objects of `page` that it didn't make (`made`), each by its lane, and gives them
+/// the turn the host's step gave them.
+fn correctScene(frame: *FlightFrame, page: *const wire.ScenePage, made: wire.ScenePage.Mask, between: f32) void {
+    const all = frame.drawn.objects;
+    for (page.objects, page.first().., 0..) |entry, index, place| {
+        const seen = entry orelse continue;
+        if (index >= lanes or made >> @intCast(place) & 1 != 0) continue;
+        const slot = &all.slots[index];
+        if (!slot.object.created) continue;
+        // The turn is taken at once. The velocity is eased in with the place.
+        slot.object.rotation = seen.rotation();
+        frame.correctLane(@intCast(index), .{
+            .position = seen.position,
+            .orientation = wire.unpackFacing(seen.angles),
+            .velocity = seen.velocity,
+            .clock = page.clock,
+        }, between);
     }
 }
 
@@ -705,15 +737,14 @@ fn presentRocks(frame: *FlightFrame, rocks: *const wire.Rocks, tick: i32) !void 
     const all = frame.drawn.objects;
     if (rocks.count != frame.rocks.count) return error.ArenaRockCountMismatch;
     for (rocks.angles[0..rocks.count], 0..) |entry, at| {
-        const lane = wire.slots + at;
         const index: u16 = @intCast(frame.rocks.entries[at].resolve(all) orelse continue);
         const slot = &all.slots[index];
         slot.object.flags.disabled = entry == null;
         const facing = entry orelse {
             frame.rock_seen[at] = null;
             frame.rock_spin[at] = null;
-            frame.tracks[lane] = .{};
-            frame.easing[lane] = .{};
+            frame.tracks[index] = .{};
+            frame.easing[index] = .{};
             continue;
         };
         const angles = math.angles(wire.unpackFacing(facing));
@@ -722,12 +753,12 @@ fn presentRocks(frame: *FlightFrame, rocks: *const wire.Rocks, tick: i32) !void 
         if (prior == null or !slot.object.created) {
             game.objects.setPlace(&slot.object, &slot.drawn, .{ .position = slot.drawn.position, .orientation = wire.unpackFacing(facing) });
             if (slot.model) |*model| model.place(slot.drawn.position, slot.drawn.orientation);
-            frame.tracks[lane] = .{};
-            frame.easing[lane] = .{};
+            frame.tracks[index] = .{};
+            frame.easing[index] = .{};
             continue;
         }
         frame.spinRock(at, index, prior.?, tick, angles);
-        frame.correctRock(lane, index, facing, tick);
+        frame.correctRock(index, facing, tick);
     }
 }
 
@@ -759,21 +790,21 @@ fn spinRock(frame: *FlightFrame, at: usize, index: u16, prior: RockPrior, tick: 
 
 /// Measures the simulated rock against the host's facing at the same tick and eases the
 /// difference in like a ship's correction; a torn-off rock is placed exactly and starts over.
-fn correctRock(frame: *FlightFrame, lane: usize, index: u16, facing: wire.Facing, tick: i32) void {
+fn correctRock(frame: *FlightFrame, index: u16, facing: wire.Facing, tick: i32) void {
     const math = engine.surrender.math;
     const all = frame.drawn.objects;
-    const track = &frame.tracks[lane];
+    const track = &frame.tracks[index];
     const entry = track.byTick(tick) orelse track.byTick(tick - game.gameobj.ticks_per_step) orelse return;
     const turn = math.angles(math.product(math.transpose(entry.orientation), wire.unpackFacing(facing)));
     if (@reduce(.Max, @abs(turn)) > std.math.pi * 0.5) {
         const slot = &all.slots[index];
         game.objects.setPlace(&slot.object, &slot.drawn, .{ .position = slot.drawn.position, .orientation = wire.unpackFacing(facing) });
         if (slot.model) |*model| model.place(slot.drawn.position, slot.drawn.orientation);
-        frame.tracks[lane] = .{};
-        frame.easing[lane] = .{};
+        frame.tracks[index] = .{};
+        frame.easing[index] = .{};
         return;
     }
-    frame.easing[lane] = .{ .angles = turn };
+    frame.easing[index] = .{ .angles = turn };
 }
 
 fn presentWeapons(frame: *FlightFrame, status: ?wire.ordnance.Status) void {
@@ -1255,30 +1286,17 @@ pub const Flown = struct { tick: i32, command: engine.input.flight.Command, step
 /// A rock's last two sceneries measure the turn it carried between them.
 const RockPrior = struct { tick: i32, angles: Vector };
 
-/// The object slot a lane tracks: a pilot's slot, or the rock at that place in the arena's list.
-fn laneSlot(frame: *const FlightFrame, lane: usize) ?u16 {
-    if (lane < wire.slots) return @intCast(lane);
-    const rock = lane - wire.slots;
-    if (rock >= frame.rocks.count) return null;
-    return @intCast(frame.rocks.entries[rock].resolve(frame.drawn.objects) orelse return null);
-}
-
 fn record(frame: *FlightFrame) void {
     const all = frame.drawn.objects;
     var step = frame.pending;
     step.fire = frame.own_trigger;
     frame.flown = .{ .tick = frame.drawn.clock.mission_ticks, .command = frame.command, .step = step };
-    for (0..lanes) |lane| {
-        const index = frame.laneSlot(lane) orelse {
-            frame.tracks[lane] = .{};
-            continue;
-        };
-        const slot = &all.slots[index];
+    for (all.slots[0..lanes], &frame.tracks) |*slot, *track| {
         if (!slot.object.created) {
-            frame.tracks[lane] = .{};
+            track.* = .{};
             continue;
         }
-        frame.tracks[lane].push(.{
+        track.push(.{
             .tick = frame.drawn.clock.mission_ticks,
             .position = slot.object.root.next_position.vector(),
             .orientation = slot.object.root.next_orientation,
@@ -1328,7 +1346,6 @@ fn correct(frame: *FlightFrame, index: u16, ship: wire.Ship, own: bool, snapshot
     if (own) return;
     const math = engine.surrender.math;
     const slot = &frame.drawn.objects.slots[index];
-    const track = &frame.tracks[index];
     const orientation = ship.orientationMatrix();
     const velocity: Vector = ship.velocity;
     // With the host's echoed commands the ship is flown on from the host's place at every
@@ -1343,24 +1360,43 @@ fn correct(frame: *FlightFrame, index: u16, ship: wire.Ship, own: bool, snapshot
         if (math.length(frame.offsets[index].position) > reach) frame.offsets[index] = .{};
         return;
     }
-    const found = track.byTick(snapshot.clock);
-    if (found) |entry| {
+    frame.correctLane(index, .{ .position = ship.position, .orientation = orientation, .velocity = velocity, .clock = snapshot.clock }, 0);
+}
+
+/// Where the host had an object at a step of its mission clock.
+const Seen = struct {
+    position: Vector,
+    orientation: engine.surrender.math.Matrix,
+    velocity: Vector,
+    clock: i32,
+};
+
+/// Matches where the host had the object in slot `index` against where the client's simulation
+/// carried it at the same step, and leaves the difference to `ease` over the steps that follow.
+/// `between` is how many steps lie between two places the host sends of it. A difference larger
+/// than the object travels in those steps and `reach_steps` more moves it at once, as a ship put
+/// back at a spawn point does.
+fn correctLane(frame: *FlightFrame, index: u16, seen: Seen, between: f32) void {
+    const math = engine.surrender.math;
+    const slot = &frame.drawn.objects.slots[index];
+    const track = &frame.tracks[index];
+    if (track.byTick(seen.clock)) |entry| {
         const travel = math.length(entry.velocity);
-        const reach = travel * reach_steps + reach_slack;
-        const apart = ship.position - entry.position;
+        const reach = travel * (between + reach_steps) + reach_slack;
+        const apart = seen.position - entry.position;
         if (math.dot(apart, apart) <= reach * reach) {
             frame.easing[index] = .{
                 .position = apart,
-                .angles = math.angles(math.product(math.transpose(entry.orientation), orientation)),
-                .velocity = velocity - entry.velocity,
+                .angles = math.angles(math.product(math.transpose(entry.orientation), seen.orientation)),
+                .velocity = seen.velocity - entry.velocity,
             };
             return;
         }
     } else if (track.count < Track.length) return;
     const clock = &frame.drawn.clock;
-    const steps: f32 = @floatFromInt(@divTrunc((clock.mission_ticks - @as(i32, @intCast(clock.simulation_counter))) -% snapshot.clock, game.gameobj.ticks_per_step));
-    game.objects.setPlace(&slot.object, &slot.drawn, .{ .position = ship.position + velocity * @as(Vector, @splat(steps)), .orientation = orientation });
-    slot.object.velocity = .of(velocity);
+    const steps: f32 = @floatFromInt(@divTrunc((clock.mission_ticks - @as(i32, @intCast(clock.simulation_counter))) -% seen.clock, game.gameobj.ticks_per_step));
+    game.objects.setPlace(&slot.object, &slot.drawn, .{ .position = seen.position + seen.velocity * @as(Vector, @splat(steps)), .orientation = seen.orientation });
+    slot.object.velocity = .of(seen.velocity);
     track.* = .{};
     frame.easing[index] = .{};
 }
@@ -1477,16 +1513,12 @@ fn drawOffsets(frame: *FlightFrame, seconds: f32) void {
 fn ease(frame: *FlightFrame) void {
     const math = engine.surrender.math;
     const share: Vector = @splat(ease_share);
-    for (&frame.easing, &frame.tracks, 0..) |*left, *track, lane| {
-        const index = frame.laneSlot(lane) orelse {
-            left.* = .{};
-            continue;
-        };
-        const slot = &frame.drawn.objects.slots[index];
+    for (frame.drawn.objects.slots[0..lanes], &frame.easing, &frame.tracks) |*slot, *left, *track| {
         if (!slot.object.created) {
             left.* = .{};
             continue;
         }
+        if (std.meta.eql(left.*, Ease{})) continue;
         const position = left.position * share;
         const velocity = left.velocity * share;
         const turn = math.fromAngleVector(left.angles * share);
@@ -1966,6 +1998,73 @@ test "the pilot's own ship flies the held command and takes up the host's state 
         try frame.present(&snapshot, admission, local, no_models, now);
     }
     try std.testing.expect(math.length(frame.offsets[0].position) < owed / 10);
+}
+
+test "a mission's object moves every step between its pages and takes up the next without a jump" {
+    const gpa = std.testing.allocator;
+    const math = engine.surrender.math;
+    var random: engine.random.Random = .{};
+    const local = try game.create.Objects.create(gpa, &random);
+    defer local.destroy();
+    const tables = game.create.testing.tables();
+    const frame = try create(gpa, local, &tables);
+    defer frame.destroy();
+    const all = frame.drawn.objects;
+    const no_models = game.create.testing.no_models;
+    const admission: wire.Admission = .{ .slot = 0, .generation = 1 };
+    var snapshot: wire.Snapshot = .{ .tick = 1, .ships = @splat(null) };
+    snapshot.ships[0] = .{ .generation = 1, .position = @splat(0) };
+    var now: i64 = 0;
+    try frame.present(&snapshot, admission, local, no_models, now);
+
+    // The host's object flies along x.
+    const index = wire.slots + 2;
+    var pages: [wire.ScenePage.count]?wire.ScenePage = @splat(null);
+    var page: wire.ScenePage = .{ .tick = 1, .clock = snapshot.clock, .number = 0 };
+    page.objects[index] = .{
+        .reuse = 1,
+        .kind = .of(.predator),
+        .position = .{ 0, 0, 0 },
+        .angles = wire.packFacing(math.identity),
+        .velocity = .{ 100, 0, 0 },
+        .flags = .{ .targetable = true, .exploding = false },
+    };
+    pages[0] = page;
+    try frame.presentScene(&pages, no_models);
+    const slot = &all.slots[index];
+    try std.testing.expect(slot.object.created);
+
+    // Between pages, the client's simulation carries it on every step.
+    var steps: usize = 0;
+    var last = slot.object.root.next_position.vector()[0];
+    for (0..20) |_| {
+        now += 5 * tick_us;
+        try frame.present(&snapshot, admission, local, no_models, now);
+        const x = slot.object.root.next_position.vector()[0];
+        if (x > last) steps += 1;
+        last = x;
+    }
+    try std.testing.expect(steps > 10);
+
+    // The next page has it a little off where the client carried it. It doesn't jump there: the
+    // difference is taken in over the steps that follow.
+    const clock = frame.drawn.clock.mission_ticks - 2 * game.gameobj.ticks_per_step;
+    const carried = frame.tracks[index].byTick(clock).?.position;
+    snapshot.tick = 2;
+    snapshot.clock = clock;
+    try frame.present(&snapshot, admission, local, no_models, now);
+    page.tick = 2;
+    page.clock = clock;
+    page.objects[index].?.position = carried + Vector{ 0, 30, 0 };
+    pages[0] = page;
+    const before = slot.object.root.next_position.vector();
+    try frame.presentScene(&pages, no_models);
+    try std.testing.expectEqual(before, slot.object.root.next_position.vector());
+    for (0..40) |_| {
+        now += 5 * tick_us;
+        try frame.present(&snapshot, admission, local, no_models, now);
+    }
+    try std.testing.expectApproxEqAbs(30, slot.object.root.next_position.vector()[1], 1);
 }
 
 test "a remote ship sweeps smoothly under the client's own simulation" {

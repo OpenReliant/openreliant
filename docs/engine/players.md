@@ -217,6 +217,17 @@ of a second, so a ship never jumps, however far ahead the clock runs. Only a dif
 the ship's flight over that lead and three steps more, such as a ship back at a spawn point,
 moves the drawn ship at once.
 
+A co-op mission's other objects, such as its AI fighters and capital ships, travel in scene pages
+(`wire.ScenePage`). A page covers 16 of the 400 object slots, and the host sends three pages with
+each view, so each object comes round a few times a second. A page gives each object its place,
+its velocity and its turn for one step, with the host's mission clock. The client gives the
+object no orders and moves it by that velocity and turn every step (`motion.move`), so it flies on
+between its pages, and the lead aim box has a velocity to lead. The client matches each page
+against where it carried the object at the page's clock, and the difference fades as a ship's
+does (`FlightFrame.correctLane`). Only a difference beyond the object's flight between two of its
+pages and three steps more moves it at once. Every object slot has a lane of its own, so pilots'
+ships, an arena's rocks and a mission's objects are corrected by the same code.
+
 A view is one datagram (`wire.capacity`). A dying ship's spin-out adds nine bytes to its ship, so
 a full arena with most of its pilots dying at once can be more than a datagram holds. Such a view
 goes without the pilot's private readings, the weapons and the power-up held
