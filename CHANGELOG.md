@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.1.0-rc.8](https://github.com/OpenReliant/openreliant/compare/v1.1.0-rc.7...v1.1.0-rc.8) (2026-12-04)
+
+
+### Features
+
+* glows and highlights go past white in HDR ([#1679](https://github.com/OpenReliant/openreliant/issues/1679)) ([5e6435a](https://github.com/OpenReliant/openreliant/commit/5e6435af56af97f039ad1cb7b22244f414b74282)), closes [#1678](https://github.com/OpenReliant/openreliant/issues/1678)
+* HDR highlights reach the display's peak, and the sun is brightest in its middle ([#1677](https://github.com/OpenReliant/openreliant/issues/1677)) ([cf6d618](https://github.com/OpenReliant/openreliant/commit/cf6d61870ae97e0b78b182893f5370c176bad8d8)), closes [#1676](https://github.com/OpenReliant/openreliant/issues/1676)
+* screenshots of an HDR frame ease highlights toward white ([#1685](https://github.com/OpenReliant/openreliant/issues/1685)) ([931d0eb](https://github.com/OpenReliant/openreliant/commit/931d0eb89a2cd3809149522a25fde4a8227eacf9)), closes [#1661](https://github.com/OpenReliant/openreliant/issues/1661)
+* subtitles for the movies, the briefings and Enriquez's scenes ([#1675](https://github.com/OpenReliant/openreliant/issues/1675)) ([6934460](https://github.com/OpenReliant/openreliant/commit/6934460410310f18392e79742877d58131b156ef)), closes [#1593](https://github.com/OpenReliant/openreliant/issues/1593)
+* the game starts in full screen when Alt+Enter left it there ([#1683](https://github.com/OpenReliant/openreliant/issues/1683)) ([6a52271](https://github.com/OpenReliant/openreliant/commit/6a522717aff59c69994d07564972ab5fd9367e64)), closes [#1670](https://github.com/OpenReliant/openreliant/issues/1670)
+* the mods screens show more rows and longer lines on a large window ([#1666](https://github.com/OpenReliant/openreliant/issues/1666)) ([5890a73](https://github.com/OpenReliant/openreliant/commit/5890a73f6b00135b4b5c704233e89b6f94aa3972)), closes [#1665](https://github.com/OpenReliant/openreliant/issues/1665)
+
+
+### Fixes
+
+* a client's shots end at a station's or a rock's hull and show the hit ([#1697](https://github.com/OpenReliant/openreliant/issues/1697)) ([9f7e12d](https://github.com/OpenReliant/openreliant/commit/9f7e12d164276b12e59ed325cc5928a874d31db2))
+* a co-op crew has time to load the mission after the briefing ([#1695](https://github.com/OpenReliant/openreliant/issues/1695)) ([2d7149a](https://github.com/OpenReliant/openreliant/commit/2d7149a4ec12b31889fb05a52ee9a8aa9d6e8e85))
+* a co-op mission's objects fly smoothly between the host's pages ([#1696](https://github.com/OpenReliant/openreliant/issues/1696)) ([069c574](https://github.com/OpenReliant/openreliant/commit/069c5743a67f453b8a86ad8a675b397d1d9ddb7a))
+* a joined pilot's jump drive follows the player's rules and views ([#1688](https://github.com/OpenReliant/openreliant/issues/1688)) ([7cffc0f](https://github.com/OpenReliant/openreliant/commit/7cffc0f5dfaceac8e489dc6b6c7265996f12cacd)), closes [#1687](https://github.com/OpenReliant/openreliant/issues/1687)
+* a joined pilot's warp and gate jump follow the player's rules and views ([#1686](https://github.com/OpenReliant/openreliant/issues/1686)) ([decb993](https://github.com/OpenReliant/openreliant/commit/decb99394941f9a55a4b20b28bdb0b74eaad4543)), closes [#1646](https://github.com/OpenReliant/openreliant/issues/1646)
+* other pilots see the escort marker where a script placed it ([#1684](https://github.com/OpenReliant/openreliant/issues/1684)) ([2223c79](https://github.com/OpenReliant/openreliant/commit/2223c790485c979eac93c6eed6b712c916764389)), closes [#1582](https://github.com/OpenReliant/openreliant/issues/1582)
+* the host applies four more of the player's rules to every pilot ([#1694](https://github.com/OpenReliant/openreliant/issues/1694)) ([25bcb5c](https://github.com/OpenReliant/openreliant/commit/25bcb5c4c5e5281c26cfee3b170909e1d5fbae55)), closes [#955](https://github.com/OpenReliant/openreliant/issues/955)
+* the mission clock starts at 0:00 after a restart ([#1671](https://github.com/OpenReliant/openreliant/issues/1671)) ([7298c78](https://github.com/OpenReliant/openreliant/commit/7298c78fcdd7e905ace0b6d9b35e19897a45fd05)), closes [#1669](https://github.com/OpenReliant/openreliant/issues/1669)
+* the mods screens show a manifest's accented letters ([#1674](https://github.com/OpenReliant/openreliant/issues/1674)) ([94a567e](https://github.com/OpenReliant/openreliant/commit/94a567e35ca8adf8eba0636fc95e60e47acaf0ef)), closes [#1673](https://github.com/OpenReliant/openreliant/issues/1673)
+* the Shadow stays cloaked, knocks flare shields on clients, and the Nova arc refills ([#1698](https://github.com/OpenReliant/openreliant/issues/1698)) ([7f70de6](https://github.com/OpenReliant/openreliant/commit/7f70de6f5a237f0e069cd3f5565c22b0bd555c19))
+
+
+### Documentation
+
+* add an AI disclosure to the README ([#1691](https://github.com/OpenReliant/openreliant/issues/1691)) ([db141f1](https://github.com/OpenReliant/openreliant/commit/db141f1dcc1f7f31bbf81b4d64df7b3bbb98df77))
+* pull requests that change what players see include screenshots ([#1681](https://github.com/OpenReliant/openreliant/issues/1681)) ([36188f8](https://github.com/OpenReliant/openreliant/commit/36188f8e1fcab463aeabdef5785175b6e13066a8))
+* rewrite the docs in plain English ([#1690](https://github.com/OpenReliant/openreliant/issues/1690)) ([ca36995](https://github.com/OpenReliant/openreliant/commit/ca36995094a53bca6f7326774b9e9135028fc781))
+* the multiplayer screens' movies, left out by design ([#1693](https://github.com/OpenReliant/openreliant/issues/1693)) ([ec9161b](https://github.com/OpenReliant/openreliant/commit/ec9161b823874cb979b0f2cb09f2d3276ea3013e)), closes [#1689](https://github.com/OpenReliant/openreliant/issues/1689)
+
 ## [1.1.0-rc.7](https://github.com/OpenReliant/openreliant/compare/v1.1.0-rc.6...v1.1.0-rc.7) (2026-12-02)
 
 
