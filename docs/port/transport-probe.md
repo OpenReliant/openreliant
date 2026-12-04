@@ -106,6 +106,13 @@ so for 200 to 399 ticks. Each pilot has to see a spin-out count down to the same
 views its link lost, see its end, and see the ship gone soon after. A pilot who joins while a
 fighter spins has to see the rest of the same spin-out. `--only deaths` runs this alone.
 
+With `--game-dir`, the check also flies Mission 1 with two pilots until its script readies the
+first jump. The lead asks for it, and the host jumps the crew. The terminal client prints each
+jump step that the host's jump page shows it as `jump <tick> <slot> <out|in> <step>`, and
+`jump-end <tick> <slot>` once the page no longer shows the jump. Both pilots have to be shown both
+ships jump out and then in, each step after the last, through charging, gone and flying in.
+`--only coop-jump` runs this alone.
+
 The check also joins a host with two clients that misbehave on purpose (`faulty.zig`), while two
 pilots fly:
 

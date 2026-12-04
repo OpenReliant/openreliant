@@ -753,6 +753,24 @@ pub fn run(client: *Client, io: Io, address: [:0]const u8, controls: Controls, l
     try client.drive(io, controls, leave_after);
 }
 
+/// For the co-op checks: prints each ship's jump step that `page` shows and `last` didn't, as
+/// `jump <tick> <slot> <out|in> <step>`, and `jump-end <tick> <slot>` for a jump that `page` no
+/// longer shows.
+fn reportJumps(last: *const wire.JumpPage, page: *const wire.JumpPage) void {
+    for (page.items()) |jump| {
+        const before = for (last.items()) |held| {
+            if (held.slot == jump.slot) break held;
+        } else null;
+        if (before) |held| if (held.way == jump.way and held.step == jump.step) continue;
+        std.debug.print("jump {d} {d} {t} {d}\n", .{ page.tick, jump.slot, jump.way, jump.step });
+    }
+    for (last.items()) |held| {
+        for (page.items()) |jump| {
+            if (jump.slot == held.slot) break;
+        } else std.debug.print("jump-end {d} {d}\n", .{ page.tick, held.slot });
+    }
+}
+
 pub fn drive(client: *Client, io: Io, controls: Controls, leave_after: ?u32) !void {
     if (client.call_sign == null) client.call_sign = wire.lobbyName("Rook");
     var steering: Steering = switch (controls) {
@@ -767,6 +785,7 @@ pub fn drive(client: *Client, io: Io, controls: Controls, leave_after: ?u32) !vo
     var mission_view: ?wire.MissionView = null;
     var arena_floor: ?u32 = null;
     var ready_floor: ?u32 = null;
+    var jumps_seen: wire.JumpPage = .{ .tick = 0 };
     while (true) {
         if (controls == .keyboard and client.joined != null and !client.leaving) switch (net.session_key()) {
             'a', 'A' => steering = .left,
@@ -792,6 +811,10 @@ pub fn drive(client: *Client, io: Io, controls: Controls, leave_after: ?u32) !vo
         client.fire_primary = firing;
         client.setFlight(steering.command());
         const event = try client.poll(io);
+        if (client.jumps) |*page| if (page.tick != jumps_seen.tick) {
+            reportJumps(&jumps_seen, page);
+            jumps_seen = page.*;
+        };
         switch (event) {
             .combat => std.debug.print("combat page\n", .{}),
             .projectiles => std.debug.print("projectiles page\n", .{}),

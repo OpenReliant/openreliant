@@ -180,7 +180,7 @@ does nothing.
 
 **Improvement:** the flare casts a point light while it shows, in `jflare`'s own colour, as bright
 as the share of it that shows, reaching ten times the ship's width, two and a half times the
-flare's length as a muzzle flash's light does ([Guns](guns.md)); a ship lights up as it flashes in,
+flare's length as a muzzle flash's light does ([Guns](guns.md)). A ship lights up as it flashes in,
 and so does whatever stands by. `--original` leaves it out.
 
 In OpenReliant ([`jump/effect.zig`](../../src/engine/game/jump/effect.zig)), the meshes the records
@@ -199,10 +199,14 @@ network game, a pilot whose ship was sent off watches the next player (`camera_w
 
 OpenReliant's host runs every ship's jump and applies these rules to every pilot's ship
 (`create.Objects.flownByPlayer`), except the ship of a recalled pilot. With each view of a mission,
-the host sends each jumping ship's order, step, progress and a place (`JumpPage`, `jump.capture`):
-for Jump In, where the ship starts; for Jump Out, where the ship is drawn. The page holds 32 jumps,
-the pilots' ships first. A pilot's machine shows each jump with the same calls to its effect record
-that the orders make at each step (`jump.mirror`): the trails, the lights, the burst and the flare,
-and the sounds `jumponline`, `jumpout` and `jumpin`. For the pilot's own ship it also switches the
-views and shakes the view as the orders do for the player's ship: the jump view as Jump Out begins,
-one of the three arrival views as Jump In begins, and the cockpit when the host's Jump In ends.
+the host sends each jumping ship's order, step, progress and a place (`JumpPage`, `jump.capture`).
+For Jump In, the place is where the ship starts. For Jump Out, it is where the ship is drawn. The
+page holds 32 jumps, the pilots' ships first.
+
+A pilot's machine shows each jump with the same calls to its effect record that the orders make at
+each step (`jump.mirror`): the trails, the lights, the burst and the flare, and the sounds
+`jumponline`, `jumpout` and `jumpin`. For the pilot's own ship, it also switches the views and
+shakes the view as the orders do for the player's ship: the jump view as Jump Out begins, one of the
+three arrival views as Jump In begins, and the cockpit when the host's Jump In ends. The session
+check's co-op jump checks this over the network
+([Multiplayer transport probe](../port/transport-probe.md#start-the-six-beacons-headless-host)).
