@@ -490,8 +490,9 @@ pub const Gates = struct {
                 if (entry.slot == record.slot and entry.kind == record.kind) break;
             } else {
                 record.cutShips(all, &@splat(null));
-                if (record.kind == .warp and all.slots[record.slot].object.created) {
-                    if (all.slots[record.slot].model) |*model| xtrabits.clipTree(model, null);
+                if (record.kind == .warp) {
+                    if (all.slots[record.slot].object.created) if (all.slots[record.slot].model) |*model| xtrabits.clipTree(model, null);
+                    warp_orders.mirrorEnds(world, record);
                 }
                 gates.free(index);
             }
@@ -838,7 +839,8 @@ const Aimed = struct { gate: u16, record: *Record };
 /// sets it to 0. It faces the way it goes, its lights' sprites hidden, untargetable, unpowered
 /// and frozen, colliding with nothing where it lists no components; it goes in a straight line,
 /// and the portal is set up (`Record.portalSetUp`). A Krasny in missions 16 and 66 comes out
-/// straight ahead, and leaves the spread as it is.
+/// straight ahead, and leaves the spread as it is. A pilot's ship comes in like the player's
+/// (`create.Objects.flownByPlayer`).
 ///
 /// **Fix:** the game asserts where the order names nothing, and reads the record before the first
 /// where the object has no tunnel; OpenReliant logs either, and the order takes the `stranded`
@@ -855,7 +857,7 @@ pub fn jumpInInit(ctx: aigeneric.Context, index: u16) void {
     }).record;
     state.let_go = false;
     if (slot.model) |*model| xtrabits.clipTree(model, &record.portal);
-    const player = index == all.player;
+    const player = all.flownByPlayer(index);
     state.from = .of(inTunnel(record, all, if (player) start_player else start_other));
     const friendly = if (slot.combat) |combat| combat.side == .friendly else false;
     const beyond: Vector = .{ 0, 0, if (friendly) end_friendly else end_other };
@@ -908,11 +910,12 @@ const krasny_missions = [2]u16{ 0x10, 0x42 };
 
 /// `order_fixed_gate_jump_in` (`0x00420FD0`): Jump In's update, a step at a time (`InStep`).
 ///
-/// It waits while another ship comes through the tunnel (`Record.busy`), save the player's ship,
-/// which does not. Then it holds the tunnel, the flashes stand at the throat, and it starts where
-/// it comes from, heard (`warpin`); for the player's ship the mission's space takes on what its
-/// script asked of it (`environfx.Environment.update`). It goes to where it goes in 5 seconds
-/// (`in_rate`), in a straight line (or easing in and out), letting the tunnel go half way.
+/// It waits while another ship comes through the tunnel (`Record.busy`), but the player's ship
+/// and every pilot's never wait (`create.Objects.flownByPlayer`). Then it holds the tunnel, the
+/// flashes stand at the throat, and it starts where it comes from, heard (`warpin`). For a pilot's
+/// ship, the environment changes that the script set up are applied
+/// (`environfx.Environment.update`). It goes to where it goes in 5 seconds (`in_rate`), in a straight line (or easing in and out),
+/// letting the tunnel go half way.
 /// Over the first `flash_share` of the way, while the player's ship is not riding the worm, the
 /// flashes show, `flash_pace` times as far through as the ship: the first shrinking from
 /// `square_most` as it brightens, the second growing to it as it dims, each by the square of how
@@ -949,13 +952,13 @@ pub fn jumpIn(ctx: aigeneric.Context, index: u16) void {
     const record = found.record;
     switch (state.step.in) {
         .waiting => {
-            if (record.busy and index != all.player) return;
+            if (record.busy and !all.flownByPlayer(index)) return;
             record.busy = true;
             for (&record.squares) |*square| square.depth = record.tunnel.throat()[2];
             state.next(.{ .in = .coming });
             objects.setPosition(&slot.object, &slot.drawn, state.from.vector());
             sound3d.playIn(world, null, null, index, .warpin, 1, .not_reserved);
-            if (index == all.player) if (world.environment) |environment| environment.update(world);
+            if (all.flownByPlayer(index)) if (world.environment) |environment| environment.update(world);
         },
         .coming => {
             state.progress += elapsed * (if (krasnyRun(all, index)) krasny_rate else in_rate);
@@ -1110,7 +1113,8 @@ fn showLightSprites(model: *objects.Model, shown: bool) void {
 /// `order_fixed_gate_jump_out_init` (`0x00420DD0`): the ship in slot `index` goes out through the
 /// nearest gate's tunnel, whatever its order names: its inputs, its rates and its speed at nothing,
 /// colliding with nothing, frozen and unpowered, the portal cutting it, and where it goes
-/// `exit_player` or `exit_other` down the tunnel. The portal is set up (`Record.portalSetUp`), the
+/// `exit_player` or `exit_other` down the tunnel. A pilot's ship goes `exit_player`, like the
+/// player's (`create.Objects.flownByPlayer`). The portal is set up (`Record.portalSetUp`), the
 /// player's ship's worm made (`worm.Worm`), and it can no longer be targeted.
 ///
 /// **Fix:** the game takes the record its order names for the portal that cuts the ship, and the
@@ -1134,7 +1138,7 @@ pub fn jumpOutInit(ctx: aigeneric.Context, index: u16) void {
     object.flags.frozen = true;
     object.flags.unpowered = true;
     if (slot.model) |*model| xtrabits.clipTree(model, &record.portal);
-    state.to = .of(inTunnel(record, all, .{ 0, 0, if (index == all.player) exit_player else exit_other }));
+    state.to = .of(inTunnel(record, all, .{ 0, 0, if (all.flownByPlayer(index)) exit_player else exit_other }));
     record.portalSetUp();
     if (index == all.player) gates.makeWorm();
     state.progress = 0;
@@ -1991,6 +1995,44 @@ test "the player's ship goes out through the nearest gate and rides the worm" {
     try std.testing.expect(!built.gates.riding and !built.gates.exiting);
     try std.testing.expectEqual(@import("ai/orders.zig").Order.fixed_gate_jump_in, slot.orders[0].order);
     try std.testing.expectEqual(@as(i16, @intCast(far)), slot.orders[0].target.resolve(mission.objects).index);
+}
+
+test "the host gives a joined pilot's ship the player's ship's way through a gate" {
+    const gpa = std.testing.allocator;
+    var run: testing.Run = undefined;
+    try run.init(gpa);
+    defer run.deinit(gpa);
+    const mission = &run.mission;
+    const all = mission.objects;
+    _ = try mission.add(.of(.predator), .{ 0, 100000, 0 });
+    const pilot = try mission.add(.of(.predator), .{ 0, 0, 30000 });
+    const other = try mission.add(.of(.predator), .{ 0, 0, 30000 });
+    const gate = try mission.add(.of(.proto_gate), @splat(0));
+    all.players = 2;
+    _ = all.bindParticipant(all.joinParticipant(pilot).?, .of(all, pilot)).?;
+    try std.testing.expect(all.flownByPlayer(pilot) and !all.flownByPlayer(other));
+    const ctx = run.orders();
+    const record = (try run.built.gates.make(ctx.world, gate, .proto, @splat(0))).?;
+
+    // It goes out as far down the tunnel as the player's ship, but rides no worm on the host.
+    _ = try aigeneric.pushShip(ctx, pilot, .fixed_gate_jump_out, gate, null);
+    aigeneric.objectOrders(ctx, pilot);
+    try std.testing.expectApproxEqAbs(-exit_player, mission.slot(pilot).state.gate.to.vector()[2], 1e-2);
+    try std.testing.expectEqual(null, run.built.gates.worm);
+    aigeneric.end(ctx, pilot);
+
+    // It comes in from where the player's ship does, and doesn't wait for a busy tunnel.
+    record.busy = true;
+    for ([_]u16{ pilot, other }) |ship| {
+        _ = try aigeneric.pushShip(ctx, ship, .fixed_gate_jump_in, gate, null);
+        aigeneric.objectOrders(ctx, ship);
+    }
+    try std.testing.expectEqual(inTunnel(record, all, start_player), mission.slot(pilot).state.gate.from.vector());
+    try std.testing.expectEqual(inTunnel(record, all, start_other), mission.slot(other).state.gate.from.vector());
+    mission.clock.frame_start += 4;
+    for ([_]u16{ pilot, other }) |ship| aigeneric.objectOrders(ctx, ship);
+    try std.testing.expectEqual(InStep.coming, mission.slot(pilot).state.gate.step.in);
+    try std.testing.expectEqual(InStep.waiting, mission.slot(other).state.gate.step.in);
 }
 
 /// Runs the collapse of the gate in slot `gate` a tick at a time to its end, and how many ticks

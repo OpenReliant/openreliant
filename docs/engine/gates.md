@@ -21,6 +21,22 @@ with their independent tunnels, projector beams and particles, and
 [`game/wgate/projection.zig`](../../src/engine/game/wgate/projection.zig) the Boridin breakaway's
 projection.
 
+Some of these orders have special rules for the local player's ship (`player_index`). In the
+original's network games, each machine applied them to its own pilot's ship. In OpenReliant the
+host runs the orders of every ship, so it applies them to every pilot's ship
+(`create.Objects.flownByPlayer`):
+
+- Warp Out turns the ship to face its target at once, and marks the objects in its way as jumping.
+  Warp In clears those marks.
+- Jump In brings the ship in from where the player's ship comes, and never makes it wait for a
+  busy tunnel. Jump Out sends it as far down the tunnel as the player's ship.
+- When the ship arrives through a warp or a gate, the environment changes that the script set up
+  are applied (`environfx.Environment.update`). The first pilot to arrive applies them, and later
+  arrivals have nothing left to apply.
+
+Each pilot's own machine shows the view changes, the worm ride and the screen's flashes for its
+own ship ([Players](players.md)).
+
 **Improvements**, which `--original` turns off:
 
 - A tunnel is built four times as finely round and along, its rings a quarter as far apart so that
