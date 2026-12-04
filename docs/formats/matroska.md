@@ -12,10 +12,10 @@ A file is a tree of EBML elements (RFC 8794). Each element is an ID, the size of
 data, which holds a value or more elements. The ID and the size are numbers of variable length:
 the zero bits at the start of the first byte, plus one, give the number's length in bytes, and the
 set bit after them marks where the length ends. An ID keeps that bit as part of its value, as the
-specifications write the IDs, and has at most 4 bytes. A size drops it, and has at most 8 bytes; a
+specifications write the IDs, and has at most 4 bytes. A size drops it, and has at most 8 bytes. A
 size whose value has every bit set is unknown, as a file written as a stream leaves its segment's
 and its clusters' sizes. Integers are big-endian, in up to 8 bytes, floats are 4 or 8 bytes,
-big-endian, and strings may end in zero bytes.
+big-endian, and strings can end in zero bytes.
 
 A file is an EBML header, `1A45DFA3`, whose `DocType` (`4282`) is `matroska` or `webm`, then a
 segment, `18538067`, which holds the rest (RFC 9559):
@@ -51,7 +51,7 @@ A cluster holds the tracks' frames in blocks: each in a `SimpleBlock` (`A3`), or
 |---|---|---|
 | 0 | 1 to 8 | The track's number, as a size |
 | then | 2 | The time, in ticks after the cluster's timestamp, signed |
-| then | 1 | Flags: `0x80` a key frame (in a simple block), `0x08` a frame not shown, `0x06` the lacing, `0x01` a frame that may be dropped |
+| then | 1 | Flags: `0x80` a key frame (in a simple block), `0x08` a frame not shown, `0x06` the lacing, `0x01` a frame that can be dropped |
 
 The frame follows. A block in a group leaves the key frame flag clear: it is a key frame unless the
 group also holds a `ReferenceBlock` (`FB`), which names a frame it depends on.

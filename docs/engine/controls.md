@@ -4,7 +4,7 @@
 separately from the generated original catalogue. `Devices.bindingActive` supplies the same
 activation logic for both. The controls screen includes live registrations and saves their
 qualified-name bindings in `OpenReliantActionKeys`, `OpenReliantActionJoystick` and
-`OpenReliantActionGamepad`. Registrations follow their script context; bindings survive reload.
+`OpenReliantActionGamepad`. Registrations follow their script context. Bindings survive reload.
 
 How the payload reads the player's keyboard, joystick and mouse, and turns them into the inputs of the [flight model](objects.md#motion). The names below are those `make ghidra-annotate` gives the Ghidra project; [`src/engine/input.zig`](../../src/engine/input.zig) defines the structures.
 
@@ -16,9 +16,9 @@ Bindings, inversion and mouse accumulation stay on the input side.
 
 `input_init` (`0x004BCD90`) creates DirectInput 7 and three devices:
 
-- the keyboard, shared with other programs and read only while the game is in the foreground;
-- the mouse, held exclusively while the game is in the foreground;
-- a joystick. `input_init` first enumerates the attached joysticks that have force feedback, and `joystick_found` (`0x004BD190`) opens each it is handed. With none, `input_init` enumerates any attached joystick and clears `force_feedback` (`0x50E1A4`); otherwise, while that flag is set, `load_force_effects` (`0x004BD800`) loads the effects from `forces\*.frc` ([Force feedback](#force-feedback)). As a joystick opens, OpenReliant's log names it, says whether it is a joystick or a gamepad, and gives its button and hat counts and the buttons down at that moment, which shows a button or a switch that stays down.
+- the keyboard, shared with other programs and read only while the game is in the foreground
+- the mouse, held exclusively while the game is in the foreground
+- a joystick. `input_init` first enumerates the attached joysticks that have force feedback, and `joystick_found` (`0x004BD190`) opens each it is handed. With none, `input_init` enumerates any attached joystick and clears `force_feedback` (`0x50E1A4`). Otherwise, while that flag is set, `load_force_effects` (`0x004BD800`) loads the effects from `forces\*.frc` ([Force feedback](#force-feedback)). As a joystick opens, OpenReliant's log names it, says whether it is a joystick or a gamepad, and gives its button and hat counts and the buttons down at that moment, which shows a button or a switch that stays down.
 
 For the joystick, `joystick_object_found` (`0x004BD050`) sets the range of each axis the game uses and records that the device has it in `joystick_axes` (`0x5DDC4C`), a `JoystickAxes` with a flag for each axis in the order of `DIJOYSTATE`:
 
@@ -73,7 +73,7 @@ ticks sooner.
 `control_bindings` (`0x4E2380`) holds a `ControlBinding` for each action: a scan code, a modifier
 (none, Shift, Ctrl or Alt, either key of the pair), the name the game shows, and a joystick button
 or -1. [`src/engine/input/controls.zig`](../../src/engine/input/controls.zig) lists the actions,
-numbered as the game numbers them, with the bindings the game starts with; `make control-tables`
+numbered as the game numbers them, with the bindings the game starts with. `make control-tables`
 transcribes it from the executable.
 
 `load_key_config` (`0x0042C800`) reads the input settings and the bindings from the `KeyConfig`
@@ -90,7 +90,7 @@ and `JoyConfig` sections of `starlancer.ini` in the game's directory. The settin
 
 Each action also has an entry in each section, named after the action. In `KeyConfig` the value is
 a scan code in decimal, optionally after `SHIFT `, `CONTROL ` or `ALT ` for a modifier, or
-`JOY BUTTON ` and a button number; in `JoyConfig` it is `JOY BUTTON ` and a button number. Button
+`JOY BUTTON ` and a button number. In `JoyConfig` it is `JOY BUTTON ` and a button number. Button
 numbers start at 0. A missing entry keeps the default binding: `load_key_config` formats the current
 binding the way it writes it, and passes that as the default to `GetPrivateProfileStringA` for both
 sections.
@@ -175,16 +175,16 @@ them once, as it starts.
 ## Whether an action is active
 
 `control_active` (`0x00412630`) takes an action and a flag, `once`. Without `once` an action counts
-for as long as its button or key is down; with it, only once for each press.
+for as long as its button or key is down. With it, only once for each press.
 
 1. **The joystick button**, if the action has one and it is down. With `once` it counts only while
-   the button is not latched, and latches it; `read_joystick` clears the latch in
+   the button is not latched, and latches it. `read_joystick` clears the latch in
    `button_latched` (`0x5DDC98`) once the button is up.
 2. **The key.** The keys 1 to 8, scan codes 2 to 9, never count while the word at `0x501EE8` is
    3: that is the phase of the display's window 11, the communications menu, open, whose number
    keys call the units in range ([`hud.md`](hud.md#the-windows)). OpenReliant looks at the phase
    before each tick of the game frames (`hud.State.commsOpen`). Otherwise, without `once`, a key
-   bound with no modifier counts while it is down and neither Shift nor Ctrl is; a key with a
+   bound with no modifier counts while it is down and neither Shift nor Ctrl is. A key with a
    modifier counts while it and either key of the modifier are down. With `once`,
    `control_active` asks `key_pressed`.
 
@@ -202,7 +202,7 @@ latch once the key is up, and a modifier's once both its keys are up.
 
 `WaitForKey` (`cmd_WaitForKey`, `0x00459AE0`), which a mission's script waits on, checks an action
 its own way and latches nothing: its key counts while it is down, with either key of its modifier
-where it has one, and whatever modifier keys are down where it has none; otherwise its joystick
+where it has one, and whatever modifier keys are down where it has none. Otherwise its joystick
 button counts while it is down. **Fix:** the game never takes a key bound with Alt, so that a
 script waiting for one waits for ever unless the action has a button. OpenReliant takes Alt as it
 takes Shift and Control (`input.Keyboard.heldWith`).
@@ -211,7 +211,7 @@ takes Shift and Control (`input.Keyboard.heldWith`).
 
 `frame_controls` reads the joystick's first hat while `hat_enabled` is set and the joystick has a
 hat. Held straight forward, left, right or back, the hat switches to the cockpit's front, left,
-right or rear view, every frame while it is held; diagonals do nothing. `hat_glancing`
+right or rear view, every frame while it is held. Diagonals do nothing. `hat_glancing`
 (`0x51CF8C`) records that the hat is in use, so that the view returns to the front once it is
 released. Camera keys pressed in the same frame take priority.
 
@@ -231,7 +231,7 @@ values are scaled by 0.001, so the stick's travel spans -1 to 1.
   axis, Z or else the first slider, sets the throttle to `1 - value * 0.001`, so 0 is full
   throttle and 1000 none. Without either, the keys set it (see below).
 - **Keyboard** (1). Each run while ROTATE CLOCKWISE or ROTATE ANTI-CLOCKWISE is held steps yaw by
-  -0.3 or 0.3, and NOSE UP or NOSE DOWN steps pitch by 0.3 or -0.3; with neither key of a pair
+  -0.3 or 0.3, and NOSE UP or NOSE DOWN steps pitch by 0.3 or -0.3. With neither key of a pair
   held, that input is zero. The flight model clamps each input to between -1 and 1, so a held key
   reaches full deflection on the fourth run. The roll keys roll as with the joystick. While the
   word at `0x539A34` is 6 or 12, yaw and pitch stay zero.
@@ -239,7 +239,7 @@ values are scaled by 0.001, so the stick's travel spans -1 to 1.
   keeps as two 16-bit counts, each held to within `mouse_range` (`0x4E2378`), 800, of the centre.
   As a fraction `v` of 800, each axis gives 0 while `|v|` is under `mouse_dead_band`
   (`0x4E237C`), 0.3, and `1.3 * v - 0.3` above it or `1.3 * v + 0.3` below it. X yaws, and Y
-  pitches reversed, so that moving the mouse forward raises the nose; the roll keys roll and the
+  pitches reversed, so that moving the mouse forward raises the nose. The roll keys roll and the
   throttle keys set the throttle. The left button fires the lasers as FIRE LASERS does, and the
   right launches a missile as LAUNCH MISSILE does, once for each press, which
   `mouse_missile_latched` (`0x51CEFA`) records.
@@ -272,7 +272,7 @@ With the keyboard or the mouse, or a joystick without a throttle axis, `player_c
 `player_throttle_keys` (`0x004132C0`). It steps `throttle_setting` (`0x51CF7C`) and the ship's
 throttle by 0.02 each run while ACCELERATE or DECELERATE is held, fifty runs from none to full,
 and ZERO THROTTLE and FULL THROTTLE, once for each press, set them to 0 or 1 and stop MATCH
-SPEED. Then it sets the ship's throttle to `throttle_setting`; its check of `afterburner` first
+SPEED. Then it sets the ship's throttle to `throttle_setting`. Its check of `afterburner` first
 always passes there, since `object_orders` has cleared the flag. `player_controls` keeps the
 throttle between 0 and 1, and at most 0.5 while the player holds the `half_throttle` deathmatch
 power-up (7).
@@ -281,12 +281,12 @@ MATCH SPEED, once for each press, flips `matching_speed` (`0x579984`), putting b
 `throttle_before_match` (`0x566794`) as it turns off and matching at once as it turns on. While it
 is set, `match_target_speed` (`0x00412C10`) runs each update: it sets the throttle to the player's
 target's speed over the player's cruise speed, at most 1, while the target is within 330000 units
-and not exploding, keeping the throttle it found in `throttle_before_match`; a cloaked target
+and not exploding, keeping the throttle it found in `throttle_before_match`. A cloaked target
 leaves the throttle as it is. Past that range it puts back `throttle_before_match` and stops
 matching, as it does with no target at all, then without putting anything back. Since it keeps
 the throttle each time, what it puts back is the throttle of its last match. OpenReliant runs this
 part of `player_controls` after the rest (`input.matchSpeed`), where the game runs it among the
-keys after the throttle's and the strafe keys; nothing between reads the throttle.
+keys after the throttle's and the strafe keys. Nothing between reads the throttle.
 
 ## Afterburner and reverse thrust
 
@@ -302,7 +302,7 @@ Phoenix carry such a retro thruster, which matches the reverse thrust the loadou
 them.
 
 While the player asks for either, a warning sounds when fewer than 20 seconds of fuel are left and
-another when it is out, each at most once every 1000 ticks, ten seconds; `fuel_warning_tick`
+another when it is out, each at most once every 1000 ticks, ten seconds. `fuel_warning_tick`
 (`0x5799C0`) holds the tick before which neither sounds again.
 
 `frame_controls` reads ATTACK MY TARGET, BACK OFF and HELP ME once for each press, outside a
@@ -403,12 +403,12 @@ does (`load`), whatever the controller, and plays them as rumble. Each frame it 
 every effect playing pushes at that moment: a waveform slower than 10 Hz swings
 the controller's low-frequency motor as it swings, a faster one buzzes the high-frequency motor at
 its strength, and envelopes and gains scale both. A file of several effects plays whole, a
-sequence one member after the other and a superimposition all at once; the game starts only the
+sequence one member after the other and a superimposition all at once. The game starts only the
 first of the effects the SDK made of it. The platform sends the motors' speeds to SDL at most every
 40 ms. Rumble cannot show which way an effect or a push pushes, which a force-feedback joystick
 would ([#244](https://github.com/OpenReliant/openreliant/issues/244)). The game reports a file it
 can't read through a debug message that the retail build leaves out (`0x004BFF10`), so it says
-nothing; OpenReliant logs each missing or unreadable file with the reason.
+nothing. OpenReliant logs each missing or unreadable file with the reason.
 
 The game frames start and stop the effects, the shake from hits among them, which they start as
 they run the game's part of the camera's frame (`camera.gameFrame`). Each drawn frame works out how
@@ -452,7 +452,7 @@ balance: `reach`, `shares`, `distribute`, `choose` for the power keys, `move` an
 `balanceShields`.
 `camera.Viewing.frameControls` ports the hat. `load_key_config` is ported in
 [`game/interface.zig`](../../src/engine/game/interface.zig), with the fixes above, and with it
-`save_key_config`, `control_binding_find` and `key_config_defaults`; the controls screen that sets
+`save_key_config`, `control_binding_find` and `key_config_defaults`. The controls screen that sets
 them is the settings screen ([Front end](front-end.md#controls));
 [`profile.zig`](../../src/engine/profile.zig) reads the file as `GetPrivateProfileIntA` and
 `GetPrivateProfileStringA` do.
@@ -460,7 +460,7 @@ them is the settings screen ([Front end](front-end.md#controls));
 **Improvement:** OpenReliant reads `starlancer.ini` again whenever a controller is connected or
 disconnected, since the settings and bindings depend on the controller. A gamepad gets its own
 default bindings, and keeps its buttons in a section of its own, `GamepadConfig`, since
-OpenReliant numbers them otherwise than a joystick's; its right stick, the twist, always rolls
+OpenReliant numbers them otherwise than a joystick's. Its right stick, the twist, always rolls
 (`input.Devices.twistRolls`). `DeadZone` in `JoyConfig` sets the dead zone, which the original
 fixes at a tenth. A joystick that is disconnected is closed and reads as centered, where the
 original tries to acquire it again.
@@ -468,13 +468,13 @@ original tries to acquire it again.
 **Fix:** with no joystick attached, the game makes `Controller` 1 itself, which its controls screen
 then writes, so that a game started once without the joystick steers with the keyboard ever after.
 OpenReliant keeps the joystick as the choice and steers with the keyboard while none is attached
-(`input.Devices.controlMode`); and its settings screen writes the controls as it is left only
+(`input.Devices.controlMode`). Its settings screen writes the controls as it is left only
 where they are not what the file gives already ([Front end](front-end.md#controls)).
 
 `object_orders` (`aigeneric.objectOrders`) clears the two burns before each order update and, after
 it, stops them where the ship is out of fuel or its engines are disabled. The special cases
 `player_controls` reads besides the controls are all accounted for: the chat line's byte at
-`0x529FB8`, which holds the pilot's actions while they type; the player's deathmatch power-up,
-which reverses the steering or halves the throttle (`flight.apply`, `flight.limitArenaThrottle`);
-the flags at `0x51CEF8` and `0x51CEFC` for POWERBALL WINDOW and SHIELD BALANCING; and the flag at
+`0x529FB8`, which holds the pilot's actions while they type. The player's deathmatch power-up,
+which reverses the steering or halves the throttle (`flight.apply`, `flight.limitArenaThrottle`).
+The flags at `0x51CEF8` and `0x51CEFC` for POWERBALL WINDOW and SHIELD BALANCING. The flag at
 `0x51CF04`, which nothing in the game sets.

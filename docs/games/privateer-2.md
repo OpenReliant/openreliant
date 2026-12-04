@@ -48,7 +48,7 @@ Despite the extension, they aren't StarLancer's `.SHP` files. StarLancer kept th
 sprites under the name `.SPR`, and used `.SHP` for its 3D models, a format of its own
 ([`.SHP` models](../formats/shp.md)). Privateer 2's models are BRender's, in IFF files ([New in
 StarLancer](#new-in-starlancer)). So a Privateer 2 picture renamed to `.SPR` reads as a StarLancer
-sprite, as `sltool spr` shows, and a mod could use one. A picture without a palette is drawn with
+sprite, as `sltool spr` shows, and a mod can use one. A picture without a palette is drawn with
 whichever palette StarLancer has loaded, so its colours come out wrong unless it's given one.
 
 ### Sound banks

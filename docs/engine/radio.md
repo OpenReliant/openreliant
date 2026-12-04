@@ -18,9 +18,9 @@ mode, the string that names the speaker, the film's flags, whose line it is (`co
 how long it keeps, outside a multiplayer mission:
 
 - Mode 0, at once: window 0 opens held unless it is open, with its full time and without the
-  display's sound, from however far it had closed; the line playing stops; the window keeps the
+  display's sound, from however far it had closed. The line playing stops. The window keeps the
   speaker's name (`radio_name`, `0x0057BC4C`), whose the line is and their side (`radio_side`,
-  `0x0056993C`: the ship's, the pilot's face's, or friendly for nobody); the speech is read from
+  `0x0056993C`: the ship's, the pilot's face's, or friendly for nobody). The speech is read from
   `msspeech.hog` (`radio_speech`, `0x005883CC`) and the film plays (`hudmovie_play`).
 - Mode 1, queued. Mode 2, queued unless a line plays or waits (`radio_busy`, `0x004561A0`).
 
@@ -58,7 +58,7 @@ pilots of `pilot_stats`, which `object_set_pilot` points an object at as its pil
 string that names the pilot, a halfword (**Unknown:** `0x53` in every record), the side, the voice
 the pilot speaks in flying a hostile ship ([Remarks](#remarks)), and a film for each of four head
 movements: talking, laughing, the 45th's own pilot (the same film for every pilot), and dying. `radio_say_pilot`
-(`0x00456250`) says a line for a pilot of the table, as `0xFFFF` and its number; `radio_say_ship`
+(`0x00456250`) says a line for a pilot of the table, as `0xFFFF` and its number. `radio_say_ship`
 (`0x004561C0`) for a ship, with its pilot's face, unless the ship is a stand-in, exploding, or
 without a pilot record. Each names the film `pilots\<film>.fm8` for the head movement the line
 asks for. OpenReliant generates the table from the payload (`make face-tables`). **Fix:** for a
@@ -69,9 +69,9 @@ the dead channel's film, with no name.
 can change each face's name and films (`records.faces`, [The records](../guide/scripting.md#the-records)).
 The pilots mods add follow the game's 194.
 
-`radio_reset` (`0x004560F0`), as `hud_init` readies a mission, empties the queue and names nobody;
-it also clears the remarks' state and the script's switches over them. **Fix:** the game leaves a
-film playing into the next mission, whose first line then starts before its window has opened;
+`radio_reset` (`0x004560F0`), as `hud_init` readies a mission, empties the queue and names nobody.
+It also clears the remarks' state and the script's switches over them. **Fix:** the game leaves a
+film playing into the next mission, whose first line then starts before its window has opened.
 OpenReliant stops it. The line playing has already stopped as the mission before ended
 ([Speech](sound.md#speech)).
 
@@ -93,8 +93,8 @@ meanwhile. Its flags:
 | 3 | the film starts no line: the dead channel's |
 
 The script's `CommsFromShip` and `CommsFromPilot`, and the radio's own reports, play with 5, the
-film looping while the line plays; the `Once` forms with 6, once and then the dead channel's film;
-the dead channel's film plays with 13 (`0xD`).
+film looping while the line plays. The `Once` forms with 6, once and then the dead channel's film.
+The dead channel's film plays with 13 (`0xD`).
 
 The film's timer (`hudmovie_timer`, `0x0048D460`) turns 15 times a second and decodes the film's
 next chunk at each turn, which the window then draws. OpenReliant's game frame turns the timer
@@ -132,9 +132,9 @@ lines without the window's films.
 ## The script's commands
 
 - `PlaySpeech` (`0x06`) plays a speech file at once, without the window or a film, ending the line
-  playing; the game reads it into a buffer of its own (`0x005883D0`), which leaves a line waiting
+  playing. The game reads it into a buffer of its own (`0x005883D0`), which leaves a line waiting
   for the window its own.
-- `WaitForSpeech` (`0x07`) waits while a line plays; `WaitForMovie` (`0x09`) while a film plays
+- `WaitForSpeech` (`0x07`) waits while a line plays. `WaitForMovie` (`0x09`) while a film plays
   (`hudmovie_playing`, `0x0057C3A8`). The missions wait for the film before each line they say.
 - `PlayCommsMovie` (`0x08`) plays the film `pilots\<film>` with a speech file, at once, looping,
   under the string its third argument numbers, the line nobody's. It also sets `0x005373EA`, which
@@ -163,7 +163,7 @@ each):
 `0x004560D0` finds the first free one, or -1, which stops whatever would queue one. `0x00456050`,
 each frame after `radio_frame`, lets each whose tick has passed go, and queues it (`radio_say`,
 mode 1, flags 5, no expiry) where it is of kind 1 and neither nobody's, object `0x3E9`'s, nor an
-exploding ship's; a ship's is named by its pilot's record, a pilot's by the report. `radio_reset`
+exploding ship's. A ship's is named by its pilot's record, a pilot's by the report. `radio_reset`
 empties them.
 
 `0x004566C0` plays the pilot's own line at once through the speech sample, without the window,
@@ -181,7 +181,7 @@ answer 300 ticks on:
   `pilots\Rel_Brdge_Off.fm8` otherwise, ending in a suffix `0x00453A50` picks at random by `rand`:
   clearing the ship, from `_lnd_001` to `_lnd_009` for a mission the script rates a success or
   better (`mission_success`), from `_lnd_010` to `_lnd_016` for a partial failure or success, and
-  from `_lnd_017` to `_lnd_024` for any other; refusing it, from `_lnd_den_01` to `_lnd_den_04`.
+  from `_lnd_017` to `_lnd_024` for any other. Refusing it, from `_lnd_den_01` to `_lnd_den_04`.
   It also writes "DEBUG: Mission is flagged as a" and the rating's name into a line nothing shows.
 
 **Improvement:** outside training, OpenReliant asks only where the player's carrier offers a
@@ -193,13 +193,13 @@ mod's carrier too ([#1340](https://github.com/OpenReliant/openreliant/issues/134
 
 ATTACK MY TARGET (`0x00454C20`), BACK OFF (`0x00454FA0`) and HELP ME (`0x00455330`) go to the
 wingman `0x00529596` names: -1, as the keys give them ([Controls](controls.md)), for one the game
-picks; a slot, as the radio's menu names one; or -2 and -3, which send the command to another
+picks. A slot, as the radio's menu names one, or -2 and -3, which send the command to another
 player of a multiplayer game. The pilot asks first, `hud_001`, `hud_002` and `hud_003`.
 
 ATTACK MY TARGET and BACK OFF are about the player's target (`player_control_entry`), and do
 nothing without one. HELP ME is about its attackers: the hostile ships that can be aimed at whose
 current order is Fight aimed at the player's ship, or with none, the player's target where it is a
-hostile ship that can be aimed at; without either it does nothing.
+hostile ship that can be aimed at. Without either it does nothing.
 
 How a wingman stands to a command:
 
@@ -210,14 +210,14 @@ How a wingman stands to a command:
 | HELP ME (`0x00455280`) | not to be disturbed, or its current order has a priority | its current order Fight aimed at an attacker | otherwise |
 
 The game picks from the ships of the player's wing but the player, not exploding and free: for
-BACK OFF one at random (`rand` over their number); for the others one the likelier the farther it
+BACK OFF one at random (`rand` over their number). For the others one the likelier the farther it
 is from the player's ship, a `rand` over 32767 times the sum of their distances falling among the
 running sums. A wingman free, or the one picked, takes the command: it fights the player's target
-(Fight, order 105); it pops its current order and leaves the player's target be for 3000 game
-ticks, which Find New Target then passes over (`+0x6AC`, `+0x6B0`); or it fights one of the
+(Fight, order 105). It pops its current order and leaves the player's target be for 3000 game
+ticks, which Find New Target then passes over (`+0x6AC`, `+0x6B0`), or it fights one of the
 attackers at random. Before it, the game draws a number it does nothing with for a pilot whose
-third value (`pilot_stats`, `+0x20`) is 0, 1 or 2. A wingman named that is busy only answers so;
-one that has it in hand only answers, BACK OFF's leaving the target be all the same.
+third value (`pilot_stats`, `+0x20`) is 0, 1 or 2. A wingman named that is busy only answers so.
+One that has it in hand only answers, BACK OFF's leaving the target be all the same.
 
 The answer is a report, from the wingman to the player, 300 ticks on, its line in the pilot's voice
 (`ship_line`) and the film of its face talking. Bandit, Diceman, Viper, Enriquez and Hawkeye have a
@@ -229,7 +229,7 @@ fuller set of replies (`0x004539A0`, by the table at `0x004539D0`):
 | BACK OFF | `_bkoff_001` to `_bkoff_004` | `_bkoff_005` to `_bkoff_009` | `_bkoff_001` to `_bkoff_006` | `_bkoff_007` to `_bkoff_015` |
 | HELP ME | `_hlpme_001` to `_hlpme_004` | `_hlpme_005` to `_hlpme_008` | `_hlpme_001` to `_hlpme_006` | `_hlpme_007` to `_hlpme_014` |
 
-**Fix:** the game copies the reply of a pilot with no voice from nowhere, and stops; OpenReliant
+**Fix:** the game copies the reply of a pilot with no voice from nowhere, and stops. OpenReliant
 leaves it out.
 
 In a network game the original also sends a command to the other players. OpenReliant's host runs the wingmen for every pilot.
@@ -238,7 +238,7 @@ In a network game the original also sends a command to the other players. OpenRe
 
 The display's window 11, which COMMS WINDOW opens held ([Controls](controls.md)), and the script's
 `OpenInstrument` too, shows the radio's menu (`comms_menu_run`, `0x00455D40`): a page of numbered
-items. Opening the window starts the menu at its top page and runs it at once; while the window is
+items. Opening the window starts the menu at its top page and runs it at once. While the window is
 open, `hud_target_keys` runs it each frame before its own keys. A run makes the page's items, ten
 at most (`0x00529540`, `0x00529CBC` of them), or does what the page is for and closes the window,
 held no more, still showing the page before. A page left with no items goes back to the top, which
@@ -292,21 +292,21 @@ quadrants together over six times its type's armour class, the fraction dropped,
 | 2 | `_status_009` to `_status_011` | `_status_019` to `_status_024` |
 
 The scolding and the praise: the pilot says `hud_005` or `hud_006`, and the ship answers 300 ticks
-on, `_cmon_001` to `_cmon_004` or, in the fuller set, to `_cmon_012`; `_iou_001` to `_iou_004` or,
+on, `_cmon_001` to `_cmon_004` or, in the fuller set, to `_cmon_012`. `_iou_001` to `_iou_004` or,
 in the fuller set, to `_iou_008`.
 
 REQUEST BACKUP: the pilot says `hud_013`. Where the script has set `backup_available` (variable 3,
 [The game's variables](script-vm.md#the-games-variables)) and the request has not brought backup
 yet this mission (`0x00529CB0`, which a mission's start clears), the player's ship has its
 PlayerWantsBackup, on which the script sends the backup, and the bridge of the carrier the ship
-launched from answers 300 ticks on that it comes, `_reqbk_001` to `_reqbk_007`; otherwise it
+launched from answers 300 ticks on that it comes, `_reqbk_001` to `_reqbk_007`. Otherwise it
 refuses, `_reqbk_008` to `_reqbk_014`. The officer and the lines are PERMISSION TO LAND's.
 
-**Fix:** where the top page itself has no items, the game makes it again and again, and hangs;
+**Fix:** where the top page itself has no items, the game makes it again and again, and hangs.
 OpenReliant leaves the menu empty. The game reads the name of a wingman with no pilot through a null
-pointer; OpenReliant names it by its call sign alone. It reads the armour class of a ship with no
+pointer. OpenReliant names it by its call sign alone. It reads the armour class of a ship with no
 type's stats through a null pointer for What's your status?, and the carrier for REQUEST BACKUP
-where the ship launched from none; OpenReliant makes no report.
+where the ship launched from none. OpenReliant makes no report.
 
 In multiplayer, open COMMS and select Multiplayer (0x16D), a pilot or All players (0x16E),
 then Type message (0x176). The player list comes from `comms_menu_multiplayer` (0x004545D0).
@@ -316,25 +316,24 @@ flight (0x00492935) and in the pause menu (0x004920A9). OpenReliant also lets Es
 the flight draft.
 
 The host relays a direct message to the selected pilot and echoes it to the sender. The
-original sends direct chat through `net_send_chat` (0x004B9F60). Multiplayer radio requests
-and wing orders are tracked in [#1368](https://github.com/OpenReliant/openreliant/issues/1368).
+original sends direct chat through `net_send_chat` (0x004B9F60).
 
 ## Remarks
 
 The game has the pilots speak by themselves on the radio. Moose makes the squadron's remarks: pilot
 2 of the pilots' table, the 45th Tigers' Moose, after mission 13, and pilot 4, the 45th Volunteers',
 through it ([Rules by mission number](missions.md#rules-by-mission-number)). `0x00453A50` picks a line of a table at random by `rand`. Unless it says otherwise
-below, each is said talking, the film looping (flags 5), queued (mode 1) and kept for good; mode 2
+below, each is said talking, the film looping (flags 5), queued (mode 1) and kept for good. Mode 2
 queues it only while the radio is free.
 
 A ship's pilot speaks in its voice. `ship_line` (`0x00453710`) names the line into `0x00529CC0`:
 for a friendly ship, the pilot's number up to `0xB9` indexes a byte table (`0x004538E0`) whose
 cases start the line with one of 22 voices, `ban`, `dic`, `fre`, `vip`, `enq`, `sil`, `tak`, `jor`,
 `vix`, `cut`, `cla`, `ski`, `jui`, `fac`, `haw`, `arr`, `ner`, `rhi`, `sta`, `fla`, `wor` and
-`ego`, or with none; for a hostile ship, the face's halfword at `+0x06` does, 5 `rus`, 6 `chn` and
+`ego`, or with none. For a hostile ship, the face's halfword at `+0x06` does, 5 `rus`, 6 `chn` and
 7 `arb`, any other none. Every pilot of the table is `rus` but a few, of 4 or 0. A pilot with no
 voice has no line, which `radio_say` then leaves out. **Fix:** for a ship of any other side the
-game leaves the name as it was, the line it made last; OpenReliant has no line.
+game leaves the name as it was, the line it made last. OpenReliant has no line.
 
 `DisableGenericComms` leaves the remarks unsaid (`0x00529538`), but for the reminders to jump, the
 flight instructor's reminder to land and the ejection's words, and `DisableTaunts` the taunts
@@ -343,16 +342,16 @@ flight instructor's reminder to land and the ejection's words, and `DisableTaunt
 `radio_remarks_frame` (`0x00456B90`), each frame after the reports, runs four:
 
 - `radio_landing_reminder` (`0x00456710`): unless the player's ship is landing, while the script's
-  `landing_cleared` is set and the mission goes on, the reminder runs (`0x00529878`); otherwise it
+  `landing_cleared` is set and the mission goes on, the reminder runs (`0x00529878`). Otherwise it
   is over. As it begins, in a training mission, the flight instructor, pilot `0x52`, says
   `trnprm_001` once. In any other, 4500 ticks of `frame_start` on and every 4500 after
   (`0x00529D40`), Moose says one of `moolnd_001` to `moolnd_003`.
 - `radio_jump_reminder` (`0x00456860`): while the mission has a jump or a warp ready (`jump_ready`,
   `warp_ready`) and goes on, the reminder runs (`0x00529874`). As it begins, the flight instructor
-  says `trnjmp_001` in training; Moose otherwise says one of `jmp_001` to `jmp_004` for a jump, or
+  says `trnjmp_001` in training. Moose otherwise says one of `jmp_001` to `jmp_004` for a jump, or
   of `wrp_001` to `wrp_004` for a warp alone. Outside training Moose then calls the pilot to jump
   every 2000 game ticks (`0x00529D44`), four times (`0x00529598`), from `moo_w1001` to `moo_w1004`
-  the first time to `moo_w4001` to `moo_w4004` the fourth; 300 ticks after the fourth, the player's
+  the first time to `moo_w4001` to `moo_w4004` the fourth. 300 ticks after the fourth, the player's
   ship jumps (`player_jump`).
 - `radio_missile_warning` (`0x00456A80`): Moose warns a pilot whose ship is in action and has an
   incoming homing missile. The radio must be idle, and more than 1000 ticks must have passed since
@@ -361,7 +360,7 @@ flight instructor's reminder to land and the ejection's words, and `DisableTaunt
 - `radio_rescue` (`0x00456B10`): 1000 ticks of `frame_start` after a wingman's pilot ejects
   (`0x00529880`), unless the pilot's pod is exploding, the pilot of the ship in the last place of
   the player's wing (`0x00515D92`) says `res_001` to `res_003` in its voice, mode 2. **Fix:** the
-  game reads before its objects where the wing has no ship there; OpenReliant says nothing.
+  game reads before its objects where the wing has no ship there. OpenReliant says nothing.
 
 The others answer what happens:
 
@@ -373,7 +372,7 @@ The others answer what happens:
 | `radio_enemy_taunt` (`0x00456DD0`) | A shot, missile or Screamer hits the player's ship (`object_damage`, `object_armor_damage`) | A hostile ship that does not list components says `tnt_001` to `tnt_013` in its own voice if the radio is idle. The next taunt requires more than 2000 ticks (`taunt_next`, `0x005297EC`). Both mission flags can suppress the line |
 | `radio_launch_line` (`0x00456E50`) | The player's launch goes (`order_launch`) | The flight instructor in training, `trnlch_001`; otherwise the Reliant's bridge officer, pilot `0x3C`, `relbdg_001` to `relbdg_006`, or the Yamato's, `0x54`, `yambdg_001` to `yambdg_005`, mode 2; from anything else none |
 
-`explode_kill_credit` clears the ship's exploding flag while it runs, so that the dying pilot may
+`explode_kill_credit` clears the ship's exploding flag while it runs, so that the dying pilot can
 speak (`radio_say_ship` passes over an exploding ship), and puts back the flags it found.
 
 In hosted co-op, the host keeps the taunt cooldown for each pilot and runs the `radio_say` hook

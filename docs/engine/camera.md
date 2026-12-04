@@ -10,7 +10,7 @@ The views the game shows and where each puts the camera: `camera.cpp`, with the 
 (width / 2 + x / z * (width - 0.1) * across, height / 2 + y / z * (height - 0.1) * down)
 ```
 
-whatever the viewport; the viewport only bounds what is drawn. Every view but one uses the factors 0.6 and 0.8: the screen spans 5/6 of a view unit either side of the middle across and 5/8 up and down, about 80 by 64 degrees, with square pixels on a 4:3 screen. View 0x20, a launch's bay, uses 0.35 and 0.467, about 110 degrees across, over the whole screen whatever the bars.
+whatever the viewport. The viewport only bounds what is drawn. Every view but one uses the factors 0.6 and 0.8: the screen spans 5/6 of a view unit either side of the middle across and 5/8 up and down, about 80 by 64 degrees, with square pixels on a 4:3 screen. View 0x20, a launch's bay, uses 0.35 and 0.467, about 110 degrees across, over the whole screen whatever the bars.
 
 The game runs in the display modes the device lists, which it keeps in `dmodes.bin`, and starts at 640x480.
 
@@ -20,19 +20,19 @@ OpenReliant keeps the factor down and chooses the factor across that keeps pixel
 
 ## Views
 
-`camera_view` (`0x539A34`) holds the view and `camera_object` (`0x539A8C`) the object it shows. `camera_set_view` (`0x0045F1B0`) switches view and places the camera at once; `camera_frame` (`0x0045FC90`) places it once a frame. Views from 7 on are the game's cutaways, of launches, landings, jumps and deaths among others.
+`camera_view` (`0x539A34`) holds the view and `camera_object` (`0x539A8C`) the object it shows. `camera_set_view` (`0x0045F1B0`) switches view and places the camera at once. `camera_frame` (`0x0045FC90`) places it once a frame. Views from 7 on are the game's cutaways, of launches, landings, jumps and deaths among others.
 
 **Fix:** explicit camera switches keep the subject's `ObjectRef`, including switches waiting for
 the next game frame. A removed subject cannot become the next object in its slot. A cinematic
-view holds its last position and orientation when its subject disappears; its lock, elapsed time
+view holds its last position and orientation when its subject disappears. Its lock, elapsed time
 and mission end rules keep running. Chase and spectator views keep their existing cockpit
 fallback. The missile view checks the selected missile's record generation and keeps its existing
 linger time after that missile ends. It only selects missiles launched by the original object.
 Custom script cameras use the same subject check.
 
 The cockpit selected at mission startup follows the player's mission slot, which is filled after
-the camera is set up. Director paths, tracked ships and pacing ships name mission ship records;
-they keep that meaning, including shots queued before a ship appears. A shot's hold captures the
+the camera is set up. Director paths, tracked ships and pacing ships name mission ship records.
+They keep that meaning, including shots queued before a ship appears. A shot's hold captures the
 particular ships it finds when it starts. **Fix:** ending or starting that hold cannot change a
 replacement ship's jumping flag. Curve events and shot durations stay unchanged.
 
@@ -45,7 +45,7 @@ cockpit. Locks, gate checks and request order still apply during replay.
 using the same `ObjectSelection` rule as order targets. If the ship appears before the next
 camera game frame, the view follows it. If it is still absent, the original no-stats fallback
 applies. Removal or a mission reset expires the selection. Moving from a pending selection to
-that first ship keeps the chase distance; explicitly selecting a later replacement resets it.
+that first ship keeps the chase distance. Explicitly selecting a later replacement resets it.
 
 | View | Key | Camera | Named |
 |---|---|---|---|
@@ -91,7 +91,7 @@ The view table (`camera_view_table`, `0x4F72A8`) holds four bytes a view, for vi
 
 The options' cockpit setting (`cockpit_mode_setting`, `0x5D5A78`), which `WinMain` reads from the ini's `[Device] View` as the game starts (`0x004A9064`), 0 where the ini has none, picks the mode: 0 for mode 1, 1 for mode 2 and any other for mode 0. A mission's start sets the mode it picks (`mission_start`, `0x0049359E`). The Reliant's launch holds the camera in view 0 in mode 1 from its start, shows one of three cutaways, views `0x20` to `0x22`, and at its last step sets the mode the setting picks and switches from a cutaway to view 0, no longer held ([Launches](launch.md#the-reliants-launch)). Resuming from the pause (`game_pause`, `0x00491E20`) switches to view 0 again when the setting changed while paused.
 
-OpenReliant keeps the setting and the mode with what the camera views (`camera.Viewing`), which `--view` sets. A ship that does not launch starts in view 0; one too large for the chase mode's distance starts in the external view instead, as OpenReliant flies ships the game never gives the player.
+OpenReliant keeps the setting and the mode with what the camera views (`camera.Viewing`), which `--view` sets. A ship that does not launch starts in view 0. One too large for the chase mode's distance starts in the external view instead, as OpenReliant flies ships the game never gives the player.
 
 ### What the game keeps
 
@@ -99,11 +99,11 @@ The game reads the camera's view as well as the camera does: the mission ends by
 
 The game's effects go by where the camera stands too: fewer particles go out behind it, the flames spread across the view, some sparks are thrown and a Turret Flak shell bursts in full only near it, an Uber's burning bits fly at it, and the view flashes as a ship near it breaks apart ([Effects](effects.md)). OpenReliant's game frames go by where the camera stood as the last frame was drawn (`Viewing.seen_from`). Drawing hands it to the game with each frame it draws, as input, like what the player aims at ([Display](hud.md#the-targeting-cluster)), and the game takes it up before it next runs (`main.Handed`). A world that draws nothing has no such place, and leaves those effects out.
 
-Where the game changes the camera at once as it switches the view, OpenReliant's game frames leave the camera alone, since drawing keeps it. They record the change with the view instead (`Viewing.changes`), and as the camera next frames, it takes up the changes it hasn't taken up yet, in order (`Camera.notice`). The changes are a cut's bars and chase (`Camera.cutTo`), with the subtarget following the cut (`Camera.Subtarget.follow`), where a cutaway, a launch, the Yamato's exterior or a jump puts the camera at once; and the chase's start distance, as the cockpit key turns on the chase mode. The drawn frame takes them up before it copies the objects, since a cut picks the subtarget's parts out of them.
+Where the game changes the camera at once as it switches the view, OpenReliant's game frames leave the camera alone, since drawing keeps it. They record the change with the view instead (`Viewing.changes`), and as the camera next frames, it takes up the changes it hasn't taken up yet, in order (`Camera.notice`). The changes are a cut's bars and chase (`Camera.cutTo`), with the subtarget following the cut (`Camera.Subtarget.follow`), where a cutaway, a launch, the Yamato's exterior or a jump puts the camera at once. The chase's start distance is a change too, as the cockpit key turns on the chase mode. The drawn frame takes them up before it copies the objects, since a cut picks the subtarget's parts out of them.
 
 The drawn frame reads a copy of the view, with its copy of the player's record (`main.Drawn.player`). A switch of view made on the drawing side, by a mod's script as the frame is drawn or by `--watch`, switches that copy at once, without holding or letting go of the director's ships (`Viewing.turn`), and asks the game for the same switch (`Camera.ask`, `Camera.requests`). The game makes the switches asked for at the start of the next pass and before the next mission starts, in order and at the ticks they were asked at, so its view ends up as it would have if drawing had switched it (`Viewing.takeUp`). A script can read its switch back straight away, so the camera cuts to it at once. The subtarget follows the switch when the game makes it, and the game's switch then leaves the camera no change to take up. The camera cuts to `--watch`'s switch as it next frames, as for the game's own. More than 16 switches between two passes are refused.
 
-The original's camera keeps the orbit's distance in range as it places the camera each frame; OpenReliant's camera places it at a distance kept in range without writing into the orbit, so the camera keys keep the orbit in range as they steer it, before and after (`Viewing.frameControls`, `Orbit.keep`). `mission_frame` keeps the view it ends with as the last frame's (`camera_view_last`, `0x0049346C`), which the missile lock and the display go by, and `mission_start` puts the view back in the player's cockpit (`0x00493522`).
+The original's camera keeps the orbit's distance in range as it places the camera each frame. OpenReliant's camera places it at a distance kept in range without writing into the orbit, so the camera keys keep the orbit in range as they steer it, before and after (`Viewing.frameControls`, `Orbit.keep`). `mission_frame` keeps the view it ends with as the last frame's (`camera_view_last`, `0x0049346C`), which the missile lock and the display go by, and `mission_start` puts the view back in the player's cockpit (`0x00493522`).
 
 The game's part of `camera_frame` runs once a game frame (`camera.gameFrame`): a view that can't go on goes back to the cockpit, forced. That is the chase or spectator view of an object with no stats, the target view with no target, and the missile view 150 ticks after its missile is gone (`0x00460C90`). Until the ship drops out of the bay, the bay view holds its time at nothing, and the launch's view aside shows the whole scene (`main.Showing`). The drawn frame only places the camera (`Camera.frame`), and holds it still where the view can't go on.
 
@@ -124,7 +124,7 @@ machine. A pilot whose ship jumps out of a network game watches the others too (
 The multiplayer client watches in the same way after the pilot's ship's end. The host decides when
 the mission ends, so with nobody left to watch, the camera stays on the ship's end. **Fix:** the game
 keeps watching once its pilot flies again, such as after an arena's respawn, so COCKPIT CAMERA keeps
-leaving the cockpit, and it keeps the camera on a pilot who has left the game; OpenReliant stops
+leaving the cockpit, and it keeps the camera on a pilot who has left the game. OpenReliant stops
 watching, and moves on to the next pilot. Not covered: the pod's pickup and the pod shot down, which
 the client shows as the mission's ending scene.
 
@@ -135,7 +135,7 @@ The camera's orientation is the ship's turned by the view's angle, and its posit
 In view 0 outside the chase mode, `camera_frame` also moves the cockpit's model ([`rendering.md`](rendering.md#the-cockpit)), whose root hangs from the camera's frame. With each of the ship's rates of turn taken over its flight model's full rate, and its speed over its cruise speed, each held between -1 and 1:
 
 - The root turns by the pitch rate times -0.1, the yaw rate times -0.15 and the roll rate times -0.1, so the cockpit sways against a turn, and stands at 50 times the speed along `Z` less the cockpit model's own eye point, so that the eye is at the camera and the cockpit slides back as the ship speeds up.
-- The hands, the model's second part, turn by the pitch rate times 0.15 in pitch and the roll and yaw rates together times 0.2 in roll, about their part's mount point; they stand at their part's position less the object's centre, less 30 along `Z` times the guns' kick (`0x005636E0`), which the player's guns set to 1 as they fire (`0x0047BE3A`) and which loses a twentieth each frame.
+- The hands, the model's second part, turn by the pitch rate times 0.15 in pitch and the roll and yaw rates together times 0.2 in roll, about their part's mount point. They stand at their part's position less the object's centre, less 30 along `Z` times the guns' kick (`0x005636E0`), which the player's guns set to 1 as they fire (`0x0047BE3A`) and which loses a twentieth each frame.
 
 Each frame, `camera_frame` first caps `hit_shake` (`0x00588724`) at 2, takes a tenth of it as the shake, and lowers `hit_shake` by 0.02 a tick. The root then jitters in yaw and roll by a random amount of up to half the shake either way, from two `rand` numbers drawn every frame, the first for the roll. While the shake is above zero, the camera also turns by a random amount of up to half of 0.03 times the remaining `hit_shake`, in the world's frame. Blows to the player's ship raise `hit_shake` (`damage_feedback`), and so does `object_move` while the player's ship flies faster than its cruise speed (see [Motion](objects.md#motion)). Before any of that, while `hit_shake` is above 0.1 and the joystick has force feedback, `camera_frame` plays the `Shake` effect on it ([Controls](controls.md#force-feedback)).
 
@@ -153,23 +153,23 @@ OpenReliant keeps `hit_shake` in the game (`gameobj.World.shake`), which the cam
 | 0x2D, Kamov | -1000 | 3400 |
 | Others | -750 | 1800 |
 
-`d` moves a tenth of the way to `-(400t + distance)` each frame, with `t` the throttle, 1.5 on the afterburner; switching to the view starts it at 1500, ahead of the ship. The camera swings against the ship's rates of turn, in radians per update: toward `-5.7` times the pitch rate, within a sixteenth of a turn and then halved when negative and one and a half times when positive, `-5` times the yaw rate and `-3` times the roll rate, within a tenth of a turn, each 5% of the way a frame, the roll adding 5% of the yaw's target too. The offset is turned by the ship's orientation, then the pitch about `X`, then the yaw about `Y`; the camera's orientation is the ship's turned by the roll about `Z`. Objects whose type is 0x100 or more have no chase view and fall back to the cockpit.
+`d` moves a tenth of the way to `-(400t + distance)` each frame, with `t` the throttle, 1.5 on the afterburner. Switching to the view starts it at 1500, ahead of the ship. The camera swings against the ship's rates of turn, in radians per update: toward `-5.7` times the pitch rate, within a sixteenth of a turn and then halved when negative and one and a half times when positive, `-5` times the yaw rate and `-3` times the roll rate, within a tenth of a turn, each 5% of the way a frame, the roll adding 5% of the yaw's target too. The offset is turned by the ship's orientation, then the pitch about `X`, then the yaw about `Y`. The camera's orientation is the ship's turned by the roll about `Z`. Objects whose type is 0x100 or more have no chase view and fall back to the cockpit.
 
 ## Orbits
 
-The target and external views put the camera at `(0, 0, d)` turned by the yaw about `Y` and then the pitch about `X`, in the world's axes, from the object, and look at it. `d` is kept between 1.8 radii of the object and 5.8 for the target or 3.8 for the player's ship; switching to either view zeroes the yaw, the pitch, their speeds and `d`.
+The target and external views put the camera at `(0, 0, d)` turned by the yaw about `Y` and then the pitch about `X`, in the world's axes, from the object, and look at it. `d` is kept between 1.8 radii of the object and 5.8 for the target or 3.8 for the player's ship. Switching to either view zeroes the yaw, the pitch, their speeds and `d`.
 
 `frame_controls` steers them from the arrow keys, fixed, whatever the bindings, in ticks of a hundredth of a second:
 
-- Left and right change the yaw's speed by 0.1 degrees a tick, within 5 degrees a tick; then it slows by 0.05 toward 0. The yaw moves by the speed and wraps into 0 to 360.
+- Left and right change the yaw's speed by 0.1 degrees a tick, within 5 degrees a tick. Then it slows by 0.05 toward 0. The yaw moves by the speed and wraps into 0 to 360.
 - Shift with up or down moves the camera in or out by 60 a tick.
 - Up and down change the pitch's speed likewise, which slows likewise and then keeps within 5. The pitch keeps within 89.5 degrees either way, and stops there.
 
-The target view needs the player to have a target; without one it switches to the cockpit.
+The target view needs the player to have a target. Without one it switches to the cockpit.
 
 ## Flyby
 
-The flyby view starts a radius below the player's ship and four ahead, in its frame, and stays there, looking at the ship, until the ship is more than 23000 away; then it moves there again. It keeps at least a radius from the ship.
+The flyby view starts a radius below the player's ship and four ahead, in its frame, and stays there, looking at the ship, until the ship is more than 23000 away. Then it moves there again. It keeps at least a radius from the ship.
 
 An object's radius is its farthest vertex from its origin, over its parts' finest levels (`object_bounds`, `0x00476680`).
 
@@ -188,15 +188,15 @@ the ticks since:
   point the offset marks along its own axis ahead by `10000 - 2t`, no nearer than 1000.
 - View `0x1D`, as a Sabre shoots the pod down: the way from the pod to the object, the Sabre. The
   camera stands behind the pod the other way, 1000 off, and looks at the Sabre. While the pod has
-  not begun to explode the view's time holds at 0 (`camera_switched` moves on); then it pulls back
+  not begun to explode the view's time holds at 0 (`camera_switched` moves on). Then it pulls back
   by 20 a tick.
 
 **Improvement:** with smooth motion, views 7, 8, `0x1C` and `0x1D` go on by the share of a tick
 the frame is drawn past its tick as well (`objects.pastTick`), so they move every frame, as the
-objects they watch do; the game moves them a tick at a time, which a display's frames fall between
+objects they watch do. The game moves them a tick at a time, which a display's frames fall between
 unevenly. `--no-smooth-motion` and `--original` move them on ticks.
 
-**Improvement:** view `0x1C`'s quarter turn is exact; the game's is 0.785398.
+**Improvement:** view `0x1C`'s quarter turn is exact. The game's is 0.785398.
 
 ## The jumps' views
 
@@ -208,7 +208,7 @@ object. `camera_set_view` places the camera, and `camera_frame` moves it, with `
 - View `0x17`, one of Jump In's three: the camera stands 200 to the right of the ship, 500 above it
   and ahead of it by 1200, from 50 ticks on by `1200 + 10 (t - 50)`, and from 70 on by 1400
   (`0x00460EC5`), looking at it, in the ship's frame each frame. While hits shake the cockpit
-  (`hit_shake`), the camera shakes with them as it does in view 0; Jump In's flight sets the shake.
+  (`hit_shake`), the camera shakes with them as it does in view 0. Jump In's flight sets the shake.
   `camera_set_view` first places it 50000 ahead of the ship and 500 above it, which `camera_frame`
   replaces at once.
 - View `0x18`: the camera stands 27000 ahead of the ship and 300 below it as the ship stands placed
@@ -256,7 +256,7 @@ The Yamato's landing picks one of two views at random in the same way:
   along it, sliding over 1100 ticks from the landing's due tick, eased by a cosine. It is turned
   level to face the ship.
 - View `0x25` (`landing_ship`): for its first 700 ticks, 1600 above the player's ship and rising by
-  2.5 a tick, 500 behind it, looking down at it; then, until tick 1500, 1000 to its left, 470 above
+  2.5 a tick, 500 behind it, looking down at it. Then, until tick 1500, 1000 to its left, 470 above
   and 3000 ahead and on by a unit a tick, looking back at it. After that the camera stays where it
   was. The display names this view.
 

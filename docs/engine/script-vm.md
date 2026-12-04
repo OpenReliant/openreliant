@@ -38,7 +38,7 @@ clock has ticked since, runs the timers and checks the proximity conditions (`0x
 `mission_bind_tables` (`0x00453050`) fills the part tables as the mission is bound: section 8's
 parts, whose blocks lie in the script, then section 17's, whose blocks lie in `script_b`. A part
 whose offset is `0xFFFF` has no block. `mission_script_start` (`0x0045CBC0`) runs each part flagged
-to run at the start, at once, before any trigger is armed; then it arms every object's triggers, and
+to run at the start, at once, before any trigger is armed. Then it arms every object's triggers, and
 marks each ship not destroyed and all its components intact, making the ships of the first curve
 that starts at it where the start part has not ([The director's camera](director.md#the-curves-ships)).
 
@@ -54,7 +54,7 @@ uint __fastcall handler(byte **ip, uint **frame, uint previous);
 `ip` points at the thread's instruction pointer and `frame` at its frame pointer. `previous` is what
 the last handler returned, 1 for the first. A handler returns `previous` to carry on, and the loop
 ends when one returns zero. The thread has then finished if a `return` ran at call depth zero,
-which sets `vm_finished`; otherwise it has yielded, and resumes at its instruction pointer on its
+which sets `vm_finished`. Otherwise it has yielded, and resumes at its instruction pointer on its
 next run.
 
 `jump` (`0x0045C2B0`) and `branch_if_zero` (`0x0045C270`) move the instruction pointer forward by
@@ -76,7 +76,7 @@ exact one rounded to a float. `push_percent n` pushes the top value times `n` ti
 (`0x004DC730`), each product rounded.
 
 `select_array`, `select_global` and `select_argument` make a place the store target
-(`vm_store_target`) and push its value; `assign` and the compound stores write it and pop both. The
+(`vm_store_target`) and push its value. `assign` and the compound stores write it and pop both. The
 array is the game's variables ([The game's variables](#the-games-variables)).
 
 The loop also serves the original's mission editor and script debugger, over the editor link
@@ -88,7 +88,7 @@ section 10, one flag per script byte, marks, reports the position, and steps fro
 The array `push_array` and `select_array` reach is a block of 64 of the game's variables, from
 `jump_ready` (`0x0052A3F0`) up to the next global (`0x0052A4F0`), which scripts use by number. The
 engine and the shipped missions use the first 38. A number past the block reaches the globals after
-it in the game; OpenReliant gives every number a byte names a variable of its own
+it in the game. OpenReliant gives every number a byte names a variable of its own
 ([`vm.Variables`](../../src/engine/vm.zig)). Mods' scripts name a variable by its name in the
 table below, or by its number (`GameVariable`).
 
@@ -164,8 +164,7 @@ again for a replay or a restart (`restart_save`, `0x00475D20`; `restart_load`, `
 that every attempt starts from the variables the first had. OpenReliant keeps a campaign's
 variables in `gameflow.Campaign`: each attempt at a mission starts from those the last mission the
 pilot came through left, and a mission outside a campaign from a new campaign's
-(`gameflow.restartPoint`). **Unknown:** what the campaign's other flags stand for
-([#381](https://github.com/OpenReliant/openreliant/issues/381)).
+(`gameflow.restartPoint`).
 
 ## Calls
 
@@ -184,7 +183,7 @@ record, then the arguments.
 
 The part table and the command table share one `0x74`-byte record: the part's block or the command's
 implementation at `0x00`, and the argument count in the byte at `0x04`. The command catalogue also
-fills the name, parameters and description that follow; the loader fills only those two fields of a
+fills the name, parameters and description that follow. The loader fills only those two fields of a
 part's entry.
 
 ## Commands
@@ -223,7 +222,7 @@ their arguments after the first, and it walks the entity (`0x0045D480`):
 - A squad runs it for each of its members in turn, from its first in `squad_members`, until a record
   of another squad: a member that is a ship for the ship, with the component the member names
   tagged on the first argument (`vm_tag_component`) and untagged after (`vm_tag_pop`,
-  `0x0045D8E0`); a flight group for each of its ships, as above; and a squad for each of its own, a
+  `0x0045D8E0`). A flight group for each of its ships, as above. A squad for each of its own, a
   squad down.
 
 Before the routine runs for a ship, its object's `+0x698` becomes a reference (`dte.Reference`) to
@@ -238,13 +237,11 @@ read the number, a ship's place among its group's.
 
 A command that waits runs again when its thread runs next: it moves the thread's instruction pointer
 back over itself and returns zero. `WaitForSpeech`, `WaitForMovie` and `WaitForDirectorCam` move it
-back 2 bytes, over the command alone; `WaitForJumpOrLaunch` and `WaitForKey` 4, over the push of
+back 2 bytes, over the command alone. `WaitForJumpOrLaunch` and `WaitForKey` 4, over the push of
 the argument too, which then pushes it afresh.
 
 Every command, by the number `command` takes, with what it does and whether OpenReliant runs it.
-The one OpenReliant does not run yet, `ResetToSpawnPositions`, which only the multiplayer arenas'
-missions use ([#554](https://github.com/OpenReliant/openreliant/issues/554)), does nothing and lets
-the script go on. Its description is the developers' own, from the catalogue.
+Its description is the developers' own, from the catalogue.
 
 | Number | Command | What it does | Ported |
 |---|---|---|---|
@@ -383,14 +380,14 @@ of the ship's live object (`object_component_index`, `0x0045ADE0`), or `0xFF` fo
   order, each group only where its slice holds triggers.
 
 Whether a trigger would answer is the matcher's test (`event_would_fire`, `0x0045B4E0`, below),
-whatever the trigger's thread; like the matcher, the test has the object keep the event, and gives
+whatever the trigger's thread. Like the matcher, the test has the object keep the event, and gives
 the event's values to the first free thread's locals for each trigger that answers. With a thousand
 events waiting, the game lists them and stops with the assertion "Trigger List exceeded"
 (`0x0045B330`).
 
 `events_flush` (`0x0045B840`), which `mission_frame` calls once a frame before `process_mission`,
 raises each event in turn on its ship's object (`trigger_raise_event`, `0x0045CE70`) and, where it
-was posted for them, on the ship's groups (`condition_raise`, below); then the queue is empty. An
+was posted for them, on the ship's groups (`condition_raise`, below). Then the queue is empty. An
 event that a trigger's thread posts as it runs at once waits its turn in the same pass.
 
 | Condition | Posted by | Values |
@@ -414,7 +411,7 @@ event that a trigger's thread posts as it runs at once waits its turn in the sam
 A hit by an object that stands for no mission's ship posts no ShotAt: an object stands for the
 mission's ship of its slot's index (`object_ship`, `0x0045A970`). `0x00545860` is set while
 `objects_collide` tests a ship against a hull again after a first hit, up to nine times, so that
-those knocks post no ShotAt; a shot at an object listing components, whose armour takes nothing of
+those knocks post no ShotAt. A shot at an object listing components, whose armour takes nothing of
 it, posts the ship's from `object_armor_damage` at once, whatever the flag. The component whose ShotAt a hit posts is
 the one the part struck counts against: the first component among the parts of its model of the
 part's group (SHP part `+0x108`, [SHP](../formats/shp.md)) where it has one, else of its assembly.
@@ -427,7 +424,7 @@ JUMP DRIVE (`player_jump`), while the mission goes on and the mission has a jump
 (`jump_ready`, `warp_ready`), notes the script's clock at `0x005373F4`, which `WhenPlayerLastJumped`
 counts from, and posts PlayerReadyToJump for each jump and PlayerReadyToWarp for each warp it takes,
 clearing it. **Unverified:** it first closes the target display's large form, or else its small one,
-where the words at `0x0057BEA8` and `0x0057BE44` hold 1 or 3; nothing writes them.
+where the words at `0x0057BEA8` and `0x0057BE44` hold 1 or 3. Nothing writes them.
 
 In a network game, the original gives jump and warp control to the first eligible pilot in
 slot order. The check in `mission_frame` (`0x004924E5`) skips ships that are exploding, ejected
@@ -504,7 +501,7 @@ names, each ship of a flight group whole, and a squad's own members in turn. The
 - **ShotAt** (`shot_at_group_begin`, `0x00452BB0`; `shot_at_group_add`, `0x00452BD0`;
   `shot_at_group_verdict`, `0x00452C00`): the handlers add up the members' damage values twice over
   (`shot_at_shield_total`, `0x005294E6`; `shot_at_hull_total`, `0x0052950A`), and the group's event
-  carries their average, over the members counted, for both of its damage values; they never veto.
+  carries their average, over the members counted, for both of its damage values. They never veto.
 - **Destroyed** (`destroyed_group_begin`, `0x00452C40`; `destroyed_group_add`, `0x00452C50`;
   `destroyed_group_verdict`, `0x00452CA0`): the verdict holds only once every member is destroyed,
   or the component a squad names of it (`destroyed_group_all`, `0x00525F7C`). Until then the event
@@ -550,12 +547,12 @@ object's watches.
 - `SetTriggerState` (`0x0045D300`, command `0x0F`) arms each trigger of the condition its second
   argument names, in the slice of the object its first names, where the third is set, and disarms
   it otherwise. Only the triggers of a component `push_component` named for the command answer, or
-  those of the object itself (`0x0045D910`); arming one gives it its count again, from `+0x1A`
+  those of the object itself (`0x0045D910`). Arming one gives it its count again, from `+0x1A`
   (`trigger_set_armed`, `0x0045D390`). Its watches follow it.
 - `SetAnyTriggerState` (`0x0045D3A0`, command `0x4F`) does the same for the one trigger of that
   condition the fourth argument numbers among the slice's, from 0, its count left as it stands.
 - `WhenPlayerLastJumped` (`0x00458580`, command `0x1E`) gives the seconds of the script's clock since
-  JUMP DRIVE last took a jump or a warp, at least 1; `0xFFFF` before the first, as the script's start
+  JUMP DRIVE last took a jump or a warp, at least 1. `0xFFFF` before the first, as the script's start
   sets the time.
 
 ### Conditions
@@ -577,16 +574,16 @@ Every trigger in the shipped missions belongs to a kind of object its condition 
 An event value is 12 bytes: a label pointer, a kind mask of the kind the commands' parameters use, a
 byte that is `0xFF` except `0x09` for ShotAt's weapon, and a byte saying whether a trigger's operand
 is checked against the value. ShotAt carries the attacker, the shield damage, the hull damage, the
-victim and the weapon; Destroyed the killer and the victim. The damage values set kind bit `0x1000`,
+victim and the weapon. Destroyed the killer and the victim. The damage values set kind bit `0x1000`,
 a percentage, which no command parameter uses. The shipped scripts push a number compared with one
 of them with `push_byte_alt` ([Statements](../formats/dte.md#statements)).
 
 Events pass ships as the addresses of their records, and the matcher turns a trigger's operands into
 the same form (`trigger_operand_value`, `0x004530A0`): the [mission format](../formats/dte.md#operands)
 gives the encoding. `trigger_check_operand` (`0x0045D810`) passes an operand for any ship on the
-players' ships alone, the records of the first `player_slots` ships; it compares a number operand of
+players' ships alone, the records of the first `player_slots` ships. It compares a number operand of
 the proximity conditions as an upper bound rather than for equality, but their distance value is not
-marked as checked, so the matcher never compares it; and anything else must equal the value. An
+marked as checked, so the matcher never compares it. Anything else must equal the value. An
 operand naming no ship, flight group or squad stops the game ("NULL entity referenced in script").
 The catalogue is also generated into [`src/engine/vm/conditions.zig`](../../src/engine/vm/conditions.zig).
 
@@ -608,14 +605,14 @@ machine, which the game reaches through its globals. A command not ported yet do
 
 [`vm/triggers.zig`](../../src/engine/vm/triggers.zig) matches the events to the triggers, raises
 them on the groups with the conditions' handlers, and holds `SetTriggerState` and
-`SetAnyTriggerState`; [`game/mission/events.zig`](../../src/engine/game/mission/events.zig) holds
+`SetAnyTriggerState`. [`game/mission/events.zig`](../../src/engine/game/mission/events.zig) holds
 the queue, what posts each event, and the watches. The game's code posts its events through the
 world (`gameobj.World.events`).
 
 Where the game holds an address on a thread's stack, OpenReliant holds where the place lies in the
 mission image, which holds the script, its strings and every record a script names. The
 instruction pointer and a block's end are such places, and a frame is a place on the thread's own
-stack; an event names a ship, a flight group or a squad so too.
+stack. An event names a ship, a flight group or a squad so too.
 
 **Improvement:** the clock ticks from the game's own clock, once every 100 ticks the pause does not
 hold, in the place of a timer of its own.
@@ -656,5 +653,4 @@ writes them into tables of a fixed size without looking. An event on a squad who
 can't be read is raised on none of its triggers, and logged once.
 
 Not ported: the editor link's live changes to the mission
-([#1057](https://github.com/OpenReliant/openreliant/issues/1057)); and the events that code
-OpenReliant does not run yet posts ([#307](https://github.com/OpenReliant/openreliant/issues/307)).
+([#1057](https://github.com/OpenReliant/openreliant/issues/1057)).

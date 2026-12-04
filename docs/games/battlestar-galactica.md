@@ -99,7 +99,7 @@ that points at these sections, StarLancer's mission reader reads the missions' p
 routines. One trigger, for example, plays the comms film `AD_01_06.wmv` with its line, waits three
 seconds and ends the mission. `sltool bsg` reads them that way, and names the commands from the
 catalogue in the game's executable. **Unknown:** two routines reach a `0x55` followed by a byte
-that isn't a StarLancer opcode, so the game may have changed `0x55` or added an instruction.
+that isn't a StarLancer opcode, so perhaps the game changed `0x55` or added an instruction.
 
 ## Commands
 
@@ -401,7 +401,7 @@ level
 ```
 
 `acount` is the count of attributes. Each attribute has a name, `const` or `amend`, a type
-(`number`, `string` or `vector`) and its value; strings are in braces. **Unknown:** what `amend`
+(`number`, `string` or `vector`) and its value. Strings are in braces. **Unknown:** what `amend`
 changes, and what `pcount`, `scount` and `tcount` count: they are 0 in every file. A particle
 effect's file has `ocount` blocks after its attributes, such as an `EmitterClass` block of the
 emitter's directions, colours and sizes.
@@ -409,18 +409,18 @@ emitter's directions, colours and sizes.
 A ship's attributes give:
 
 - its flight model, as `ship.txt` does (`MaxSpeed` to `YawInertia`, `Acceleration`, `TurnAccel`),
-  and a second set for the player (`PlayerMaxSpeed` and so on);
-- what it is: `ShipType` (`FIGHTER`, `STATIC`), `FlightModel`, `FriendOrFoe` and `Targetable`;
+  and a second set for the player (`PlayerMaxSpeed` and so on)
+- what it is: `ShipType` (`FIGHTER`, `STATIC`), `FlightModel`, `FriendOrFoe` and `Targetable`
 - its weapons by name, as `bullet.txt` and `missile.txt` name them: `PrimaryWeaponType`
-  (`COL_LASERMK1`), `SubPrimaryWeaponType`, `SecondaryWeaponType` and `SubSecondaryWeaponType`;
+  (`COL_LASERMK1`), `SubPrimaryWeaponType`, `SecondaryWeaponType` and `SubSecondaryWeaponType`
 - where its guns' muzzles are (`Gun1`, `Gun2`) and its engines' glows (`Jet1` to `Jet3`, with
-  `Jet1Size` and so on), as positions in the model's space;
+  `Jet1Size` and so on), as positions in the model's space
 - its hardpoints, each a type, an ID and a matrix as four vectors, such as `Secondary00_type`,
   `Secondary00_ID` and `Secondary00_xform0` to `Secondary00_xform3`, the last being the position.
   The types are `SECONDARY` and `SUBSECONDARY`, for the two kinds of missile, `TURRET` and
-  `PLAYERTURRET`, `LAUNCHTUBE`, `SUBOBJECT`, `LEECHPOINT` and `LEECHBEAM`;
-- where the cockpit and the chase camera are (`CockpitOffset`, `CameraOffset`);
-- the distances at which it changes to a coarser model (`LODDist1` to `LODDist5`);
+  `PLAYERTURRET`, `LAUNCHTUBE`, `SUBOBJECT`, `LEECHPOINT` and `LEECHBEAM`
+- where the cockpit and the chase camera are (`CockpitOffset`, `CameraOffset`)
+- the distances at which it changes to a coarser model (`LODDist1` to `LODDist5`)
 - its engine's sounds (`EngineSound`, `EngineAfterburnSound`), and its blast when it explodes.
 
 They hold what StarLancer splits between a model's attachment points
@@ -464,8 +464,8 @@ The positions are in Direct3D's left-handed frame: X to the right, Y up and Z fo
 nose is at +Z and its canopy at +Y. Seen from its front, a triangle's corners go clockwise. The
 executable shows it. The routine at `0x000CE060`, which sets Direct3D's render states for what is
 drawn next, sets render state `0x93`, the cull mode, to `0x901`, `D3DCULL_CCW`, which culls the
-triangles whose corners go counter-clockwise on the screen; to `0x900`, `D3DCULL_CW`, where a flag
-at `0x0044DE10` is set; and to 0, `D3DCULL_NONE`, for what is drawn from both sides
+triangles whose corners go counter-clockwise on the screen. It sets it to `0x900`, `D3DCULL_CW`,
+where a flag at `0x0044DE10` is set, and to 0, `D3DCULL_NONE`, for what is drawn from both sides
 (`0x000CF177` on).
 
 ### To glTF

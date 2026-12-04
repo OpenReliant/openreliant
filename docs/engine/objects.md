@@ -27,7 +27,7 @@ cutaway slot (`0x57E04E`), which the mission's start sets to 399, the last, read
 at every slot. The loops pass over objects by their flags: the simulation's updates and
 `objects_update` skip `stand_in` and `disabled` ones, and `mission_frame`'s framing and drawing
 `jumping` ones as well. **Improvement:** with every slot handed out, the cutaway slot comes round
-again and again, and the game's loops never end; OpenReliant walks it once.
+again and again, and the game's loops never end. OpenReliant walks it once.
 
 | Offset | Size | Field |
 |---|---|---|
@@ -83,7 +83,7 @@ OpenReliant's `gameobj.ObjectRef` identifies an object by its slot and the slot'
 (`create.Objects.reuses`). `ObjectRef.of` captures both, and `resolve` returns the slot only while
 the count still matches. Resetting or retiring an object changes its count, as does creating an
 object in that slot. A mission reset changes every slot's count. An optional reference represents
-an object that may be absent.
+an object that can be absent.
 
 This is an **Improvement:** the original keeps slot numbers alone. Script object handles, the
 missile launcher's identity exposed to scripts and the highlighted subtarget use the checked
@@ -93,7 +93,7 @@ layouts stay unchanged. Damage sources and last attackers also keep their origin
 Radio speakers, camera subjects, the player's carrier, attached sounds, NOVA beams and per-object
 shaders also use it. Camera shot holds capture each ship separately. Projectile collision
 candidates and blast victims keep checked references too, from the initial search until impact
-or blast completion. These lists keep their original limits and order; later spawns do not enter
+or blast completion. These lists keep their original limits and order. Later spawns do not enter
 an existing shot's or blast's search.
 
 **Fix:** launch and landing attachments, rays, shields and other effects that hang from a model
@@ -105,11 +105,8 @@ before its slot can be reused.
 
 Orders and camera subjects share `gameobj.ObjectSelection` when a mission can select a ship
 before it appears. It captures either the current object or the first creation expected in a
-stand-in slot. While waiting, it keeps the slot's meaning; after creation, only that object can
+stand-in slot. While waiting, it keeps the slot's meaning. After creation, only that object can
 resolve. Resetting the slot or starting a mission expires the selection.
-
-The implementation and its follow-ups are recorded in
-[#946](https://github.com/OpenReliant/openreliant/issues/946).
 
 ## Creating an object
 
@@ -130,20 +127,20 @@ The object points at its type's stats and takes the type's side from them. The t
 loaded with its first object (`ship_type_load`, `0x00466740`), with the type's schematic as its
 data. OpenReliant's [`create/library.zig`](../../src/engine/game/create/library.zig) reads each
 type's model and the models its attachment points mount once, and lets a type's go once no object is
-of it. Each part of the model gets a node that plays its `startup` track from the start at 4 a step;
-a part of class 6 gives the object `shield_generator`, one of class 5 counts as an engine, and an
+of it. Each part of the model gets a node that plays its `startup` track from the start at 4 a step.
+A part of class 6 gives the object `shield_generator`, one of class 5 counts as an engine, and an
 attachment of kind 6 sets flag `0x2000000`. The parts are then linked, each posed as its track has
 it at the start, and the object's origin moves to their centre of mass (`object_link_parts`). A
 piece of debris takes a tenth of its mass, and a mine a radius of 2000.
 
-Then come the pilot, record 66 of `pilotstats.bin` for the Coalition's types and 0 for the rest;
-each quadrant's shields and armor full, `6 * shield_power - 1` and `6 * armor_class - 1`, and the
+Then come the pilot, record 66 of `pilotstats.bin` for the Coalition's types and 0 for the rest.
+Each quadrant's shields and armor full, `6 * shield_power - 1` and `6 * armor_class - 1`, and the
 conditions that armor gives ([Shields](#shields)); for a model that lists no components the
 shield's effect and, in every slot past the players', the `ecm` flag, and for one that does, the
-`components` and `attached` flags; the afterburner's fuel, `100 * afterburner_fuel`, and 29
-countermeasures; the power shared evenly. The gun and component counts are cleared, then the
+`components` and `attached` flags. The afterburner's fuel, `100 * afterburner_fuel`, and 29
+countermeasures. The power shared evenly. The gun and component counts are cleared, then the
 components are listed and the [guns fitted](guns.md) from the model's muzzles, which sets the gun
-count again; then come the guns' charge and rounds, their groups and the gun mode, the loadout, and
+count again. Then come the guns' charge and rounds, their groups and the gun mode, the loadout, and
 `targetable`, where the type allows it. Capital ships, planets, gates,
 asteroids and a few other types get more set up for their kind.
 
@@ -157,7 +154,7 @@ offset from the root (`+0x3C`) cleared, so that it stands at the object's origin
 **Improvement:** OpenReliant sets the mask to `0x7F`, which keeps out all six of the backdrop's
 lights and takes the planets' own light ([Lights](backdrop.md#lights)). Each of its
 levels is moved to stand on the middle of its vertices, their sum over their count, and its
-polygons' planes, its vertices' normals and its bounds are worked out again; the node takes the
+polygons' planes, its vertices' normals and its bounds are worked out again. The node takes the
 radius of its last level. A planet's part stands off its model's origin, Neptune's some 218000 back
 along Z, and none has a mass to move the origin to, so it is this that brings each sphere to its
 object's place. Titan, `0x63` and `0xCD`, also has the last of its parts drawn with the Planet
@@ -196,9 +193,9 @@ beside it where the record holds the original's pointers. It fits the guns and t
 ([Guns](guns.md)), and the racks from the player's loadout or by the loadout tier
 ([Missiles](missiles.md#the-loadout)). The switch on single types (`0x004677A2`) makes asteroids
 fully invulnerable and attached, so that a knock leaves them where they are and a ship that bumps
-one takes a fiftieth of the damage; gives the Victorious, the Kurgan and the Washington a shield
-generator whatever their parts; draws the Rogue base's meshes with their first texture pass alone;
-loops the Saladin's `middle spin` track; and has the Dark Reign take the mass of its `Dark Low Body`,
+one takes a fiftieth of the damage. Gives the Victorious, the Kurgan and the Washington a shield
+generator whatever their parts. Draws the Rogue base's meshes with their first texture pass alone.
+Loops the Saladin's `middle spin` track. Has the Dark Reign take the mass of its `Dark Low Body`,
 and of the turrets mounted on it, a second time (`node_mass_add`, `0x004764A0`), which stands until
 the next recentring sums its mass again (`typeMade`). The wrecks, the gates, the planets and the
 Dark Reign's hat ([Effects](effects.md#the-dark-reigns-hat)) are set up once the mission has made
@@ -211,7 +208,7 @@ other multiplayer cases are the arena's (`deathmatch/powerups.zig`,
 ## Flags
 
 The word at `0x008` is a `GameObject.Flags`. Many of its bits are what the script's `Disable`
-commands and their like set; the names in quotes are the developers' labels for their arguments.
+commands and their like set. The names in quotes are the developers' labels for their arguments.
 
 | Bit | Name | Meaning |
 |---|---|---|
@@ -291,7 +288,7 @@ work that origin out again in the new frame, which `node_place` (`0x0049A140`) d
 [Animation](#animation)). `object_link_part` (`0x00476180`) runs it through `node_animate`
 (`0x00499F40`) at time zero, which poses it as the part's first track has it at its start, and
 copies the place, but not the pose, into the node and its frame. With no pose the sums cancel and
-the part stands where it stood; a part whose first track starts it posed, such as a gun barrel
+the part stands where it stood. A part whose first track starts it posed, such as a gun barrel
 drawn back, stands so from the start.
 
 The centre of mass:
@@ -345,7 +342,7 @@ from the start.
 animating, not hidden and not flagged `0x80`, as the nodes of lights, engine glows and muzzle
 flashes are. It keeps them on a stack of 500: a node pushes those of its children, in order, and the
 last pushed is visited next. The root's children are every part of the model, whatever part each is
-linked to, so a part is visited while its parent part is hidden; a part's own children are the roots
+linked to, so a part is visited while its parent part is hidden. A part's own children are the roots
 of the models it carries. A node it visits commits its pending place. One that plays no track, or
 plays at no speed, loses its mark, which it keeps while it pushes a child that has one. One that
 plays moves its time on by its speed and, for a track of some length:
@@ -361,7 +358,7 @@ for a looping track that went round, from the old time to the end and from zero 
 Going back and forth sets off none. An event of kind 0 fires a shot from each of the part's
 muzzles, its nodes of kind 4 (`clip_event_muzzles`, `0x0047C7B0`), which is how an aimed
 [turret](guns.md#turrets) fires; one of kind 2 puffs particles from its attachments of kind 7
-(`0x0047C800`); the update knows no others. A track of no length, or a mode past 3, sets off the
+(`0x0047C800`). The update knows no others. A track of no length, or a mode past 3, sets off the
 events of whatever span the last node visited left.
 
 `node_animate` takes the pose between the keyframes either side of the time, in a straight line,
@@ -374,10 +371,10 @@ angles. The part turns in its own frame, and with no angles stays unturned.
 
 `node_turn` (`0x0049B520`) turns a node by angles of its own, as a [turret](guns.md#turrets) turns:
 it adds them to `+0xDC` and marks the node animating. About each axis whose limits the part holds
-(`+0xD8` to `+0xEC`, in degrees) the angle then stays within them; about one whose two limits are
+(`+0xD8` to `+0xEC`, in degrees) the angle then stays within them. About one whose two limits are
 equal it comes round to within a half turn either way. `node_place` places the node by them.
 **Improvement:** the game turns the degrees to radians by a rounded 0.0174533 and a half turn by
-3.14159; OpenReliant by the exact values.
+3.14159. OpenReliant uses the exact values.
 
 ## Drawing between steps
 
@@ -421,7 +418,7 @@ Each node has a kind, which `node_draw` (`0x0049A8C0`) draws it by: 1 a model pa
 (`node_add_part`), 2 an engine glow (`node_mount_glow`, `0x00499540`), 3 a light's two sprites and
 5 the point light a blinking light casts (`node_mount_light`), 4 a muzzle's flash
 (`node_mount_muzzle`, `0x00499680`), and 6 what a hit leaves where it struck (`node_add_effect`,
-`0x004992D0`; [Effects](effects.md)).
+`0x004992D0`. [Effects](effects.md)).
 
 A mounted object is built the way any other is: a node for each part of its model, then
 `object_link_parts`, which also moves its origin to its own centre of mass. Its root then hangs
@@ -473,7 +470,7 @@ object's orientation. The same object's orientation at `0x7A4`, which a multipla
 other players' ships by, is orthonormalized too.
 
 `create_object` gives every object `motion_forward` (`0x004744C0`), which runs the flight model,
-`object_fly` (`0x004742E0`), with a thrust of 1; `motion_backward` runs it with -1. The orders
+`object_fly` (`0x004742E0`), with a thrust of 1. `motion_backward` runs it with -1. The orders
 select the others (see [The orders' motion functions](#the-orders-motion-functions)).
 
 | Offset | Size | Field |
@@ -516,7 +513,7 @@ moves toward a target through an inertia from the ship's [flight stats](../forma
    1, so the ship turns slower at low throttle. The three rates then make the rotation.
 3. **Speed.** The velocity is turned into the ship's frame. Along Z, `v * |v|` moves toward
    `u * |u| * target * target`, where `u` is the thrust times the throttle and `target` the cruise
-   speed, or `max_speed` under afterburner or reverse thrust; the square root, with its sign, is
+   speed, or `max_speed` under afterburner or reverse thrust. The square root, with its sign, is
    the new forward speed. Along X, the speed moves toward a quarter of the target times the lateral
    input. Along Y it only decays. All three use the ship's `inertia`, and the velocity is turned
    back.
@@ -533,7 +530,7 @@ the world point it acts at. It adds the force to the impulse (`0x530`), adds for
 angular impulse (`0x53C`), where the lever runs from the object's position to the point, and counts
 the knock (`0x51C`). The engine takes the cross product in that order, which gives the opposite of
 the torque. `object_knock_local` (`0x00476430`) does the same with the force in the object's own
-frame and the lever given directly; the Disrupted order pushes a ship with it, with no lever.
+frame and the lever given directly. The Disrupted order pushes a ship with it, with no lever.
 
 The next `object_move` applies the knocks with `object_apply_knocks` (`0x00476270`) instead of
 running the motion function:
@@ -636,21 +633,21 @@ existing cooldown across missions.
 **Fix:** `gameobj.DamageSource` keeps a damage source's object identity and fallback side, type
 and player classification. Bullets, missiles and shockwaves carry it until impact. A projectile
 still deals damage after its shooter leaves, but never reads or credits a replacement in that
-slot. Live allegiance and type changes still apply where the original reads them; after removal,
+slot. Live allegiance and type changes still apply where the original reads them. After removal,
 the captured values supply the data a delayed effect needs. A split's shockwave therefore keeps
 its original blast strength after its owner disappears.
 
 `create.Slot.last_attacker` keeps the checked reference beside the original
 `GameObject.last_attacker` slot field. Retaliation, kill credit and script fields resolve that
 reference before naming a live attacker. Lua event handlers receive the original handle, which
-may have expired. Mission events still name the original mission ship record: those records
+can have expired. Mission events still name the original mission ship record: those records
 persist after their physical objects leave, so delayed hits keep their original mission meaning.
 The damage calculations, invulnerability rules and event order remain unchanged.
 
 What gets through a shield wears the quadrant's armour (`object_armor_damage`, `0x004641F0`). An
 invulnerable object takes it only while it leaves armour to spare: one fully invulnerable from
 anything, one that only a player can hit from anyone else. One in the last state, 4, takes none.
-Armour below zero destroys the object (`object_destroyed`, `0x00401F30`), telling it that it may
+Armour below zero destroys the object (`object_destroyed`, `0x00401F30`), telling it that it can
 spin out, and that a player's pilot has no time to eject where the blow was over 1000.
 
 Outside multiplayer the game's difficulty (`0x00562F14`: 0 easy, 1 medium, 2 hard, 0 as the game
@@ -676,7 +673,7 @@ the damage before the scaling. `object_armor_damage` scales its damage twice, on
 medium a hit on the player's ship takes half off its shield and a quarter of what gets through off
 its armour. The game tells a shot by comparing the damage's kind with the player's slot, which is
 0, a shot's kind, in a single-player game. OpenReliant flies a mission the front end starts at the
-difficulty the pilot roster set, and one `--mission` names at medium; `--difficulty` sets either.
+difficulty the pilot roster set, and one `--mission` names at medium. `--difficulty` sets either.
 
 - An AI ship's pilot ejects where the ship is in the player's wing, `0x74C` 0, and its roll at
   `0x70C` is below 40, or where the ship was told to eject before exploding. The ship spins on under
@@ -692,11 +689,11 @@ Explode's `init` (`order_explode_init`, `0x00408610`) picks a mode by what the o
 `init` and an `update` for each in `explode_modes` (`0x004E1798`): a ship, a ship that lists
 components going as a whole, one of its components, an asteroid, and the limpet car. A ship
 (`explode_ship_init`, `0x004086F0`) is heard at once within 20000 of the camera, sound 11 on a sure
-voice, and goes in one of three styles, by `object_random15` over 3; the torpedoes always halt:
+voice, and goes in one of three styles, by `object_random15` over 3. The torpedoes always halt:
 
 | Style | Init | What it does |
 |---|---|---|
-| 0, spin out | `explode_spin_out_init` (`0x00408BC0`) | Unpowered, it drifts on, turning by a random spin a step, up to ±0.025 about its first two axes and ±0.15 about its third, which shrinks to nothing as its end comes: 200 to 399 ticks on. Near its end it trails burning bits. A torpedo, or a ship that may not spin, stops dead instead and blows up at once. |
+| 0, spin out | `explode_spin_out_init` (`0x00408BC0`) | Unpowered, it drifts on, turning by a random spin a step, up to ±0.025 about its first two axes and ±0.15 about its third, which shrinks to nothing as its end comes: 200 to 399 ticks on. Near its end it trails burning bits. A torpedo, or a ship that cannot spin, stops dead instead and blows up at once. |
 | 1, burst | `explode_burst_init` (`0x004090F0`) | Unpowered, no longer turning, it bursts at once. |
 | 2, halt | `explode_halt_init` (`0x00408D20`) | It stops dead and blows up at once. A torpedo sets off a chain of fireballs about where it is drawn, and a shockwave that harms the player from where its next step takes it (`root.next_position`). |
 
@@ -709,7 +706,7 @@ number](missions.md#rules-by-mission-number)), and a wingman remarks on it. It d
 ([The menu](radio.md#the-menu)).
 
 Past its end, a burst blows up in its own way (`explode_burst`, `0x00471DB0`), a torpedo not at all,
-having gone up as it stopped, and anything else in a blast (`explode_blast`, `0x0046C980`); both
+having gone up as it stopped, and anything else in a blast (`explode_blast`, `0x0046C980`). Both
 play sound 11 again. `object_retire` (`0x004688E0`) then leaves a stand-in, of type 1001, flagged as
 one and exploding, not targetable and with no orders, which nothing moves, draws or collides with.
 
@@ -731,12 +728,12 @@ The other modes:
   three times 1.88496 about the X axis, the next twice and the last once, and each stands 3 of its
   own radii along its nose from where the rock was, still and colliding with nothing. A whole rock
   so leaves three of 0.4, and each of those three of 0.16. **Improvement:** 1.88496 is three fifths
-  of a half turn, rounded; OpenReliant computes it.
+  of a half turn, rounded. OpenReliant computes it.
 - The limpet car, type `0x1D` (`explode_limpet_car_init`, `0x004094D0`): it stops dead, unpowered,
   with a random turn up to ±0.025 about its first two axes and ±0.15 about its third, and goes up in
   a fireball as wide as its radius. Its update (`explode_limpet_car`, `0x004095F0`), the same step,
   hides its first part, blows it up (`explode_blast`), and replaces it in its slot with a limpet
-  pod, type `0xBC`, where that part was going; a car whose first part is already hidden blows up and
+  pod, type `0xBC`, where that part was going. A car whose first part is already hidden blows up and
   is retired.
 
 The player's ship has the camera watch its end, locked: a spin-out slower than 100 from behind,
@@ -780,12 +777,12 @@ As the campaign moves on from a mission, before the autosave (`mission_end_recor
 mission 5, Diceman and the 45th Volunteers' Bandit to mission 13, Diceman and the 45th Tigers'
 Bandit to mission 22, and Hawkeye and the 45th Tigers' Diceman to mission 28 (**Improvement:** in
 OpenReliant, each mission's settings name them, [Each mission of the campaign](../guide/scripting.md#each-mission-of-the-campaign)). Each other place left empty takes the first free pilot of the pool, which is then in
-the wing; with none free, the game stops (**Fix:** OpenReliant logs it and leaves the place empty).
+the wing. With none free, the game stops (**Fix:** OpenReliant logs it and leaves the place empty).
 Then, in missions 1 to 28 out of the simulator, the start gives each of the player's wingmen its
 place's pilot (`object_set_pilot`, `0x00493DD1` to `0x00493E0A`), in place of the one the mission's
 records name, such as 45TH VOLUNTEERS. The radio's window and the target display then name it.
 **Fix:** for a place of the wing no ship fills, the game gives the pilot to the object before the
-first, writing through the pointer in front of the objects' table; OpenReliant gives none.
+first, writing through the pointer in front of the objects' table. OpenReliant gives none.
 
 As a ship is destroyed (`explode_ship_init`, from `0x004088D5`), a pilot of the wing leaves an empty
 place for the next mission to fill, and is dead in the pool.
@@ -815,14 +812,14 @@ A component's entry holds its node, the slot of the parent's child list that hol
 the invulnerability `SetInvulnerability` gives the component, a halfword that `component_damage`
 compares as it reads an object's invulnerability, for the part that takes the hit: the assembly's
 first part with armour where the part struck has an assembly. 2 keeps off every hit that would take
-the armour below zero, and 1 every such hit but a player's ship's; any other value keeps off none. A
+the armour below zero, and 1 every such hit but a player's ship's. Any other value keeps off none. A
 hit that leaves armour to spare still wears it, and its ShotAt events still come.
 
 A component's armour comes from its part's record (`0x104`), and `component_damage`
 (`0x004645C0`) wears it down: the damage goes to the first part of the component's assembly whose
 record gives it armour, a part with more than 2499 takes only a hit of 500 or more, and only a
 torpedo's unless its record's flags have bit `0x200` (`0x00464798`), as the Latov's shaft and the
-Czar's core cover do, which a Jack Hammer breaks; an object with a shield generator keeps three
+Czar's core cover do, which a Jack Hammer breaks. An object with a shield generator keeps three
 quarters of a hit below 1000, and a component whose armour runs out
 marks its root as destroyed (node flag `0x40`). A collision does none of this. Every part node
 stays in its root's child list, whatever part `object_link_part` links it to, so the node holding
@@ -855,7 +852,7 @@ that has no flag `0x10`, in part order:
 Highlighted subtarget parts are restored before the pass. **Fix:** OpenReliant captures their
 object identity before clearing the highlight, then highlights surviving parts again if the same
 object still exists. The original tests the cleared state and waits until the next mission frame
-to restore the highlight. Copies that a drawn frame may still use stay alive until it finishes
+to restore the highlight. Copies that a drawn frame can still use stay alive until it finishes
 ([The subtarget in red](hud.md#the-subtarget-in-red)). The model's destruction flag is then cleared.
 
 `node_forget` (`0x00499BB0`), as a node is destroyed, stops for good each of the owner's turrets
@@ -865,7 +862,7 @@ table at `+0x518`.
 `create_object` gives most capital ships, bases and stations `explode_capship_component`
 (`0x0046F820`) at `+0x614`, by the type whose stats they take, and type `0x16`
 `explode_ulysses_component` (`0x0046EA50`). The first answers true for any part but one of class
-hull; for that one, it marks the ship unpowered and exploding, hides its force fields, splits it in
+hull. For that one, it marks the ship unpowered and exploding, hides its force fields, splits it in
 two ([Effects](effects.md#splits)), credits the kill as above and ends it with `object_hull_lost`.
 The second throws off the Ulysses' fin and its top ([Effects](effects.md#the-ulysses-end)), and
 answers false for every part.
@@ -885,7 +882,7 @@ rest unlisted, where the game stops with a fatal error.
 mounted models beside it, and `sltool dte triggers` and `sltool dte script` name the components
 missions refer to. Every component a trigger names in the shipped missions is on its ship's list,
 and nearly every one a squad member or `push_component` names. The rest point past the end of the
-list, mostly by one; the missions do not always agree among themselves, as when one squad of the
+list, mostly by one. The missions do not always agree among themselves, as when one squad of the
 Kiev Morzov in `mission19` holds its turrets as components 3 to 9 and others hold them one by one as
 4 to 10.
 
@@ -896,7 +893,7 @@ component `n` clears bit `n & 31` of the mission ship's word at `0x30`.
 Commands act on a component through its assembly: the nodes beside it whose parts share its part's
 link id, such as a turret and its barrels. The assembly can hold a damaged model too, parts whose
 part flag `0x04` is set, which stay hidden (node flag `0x20`) while the component is intact.
-`DisableObject` hides the intact parts and shows the damaged ones, and enabling does the reverse; on
+`DisableObject` hides the intact parts and shows the damaged ones, and enabling does the reverse. On
 a whole ship it sets the object's `disabled` flag instead. `DestroySubObject` destroys the assembly,
 keeping and showing its damaged parts when its second argument asks for them. Destroying an engine
 lowers the owner's share of engines left, and destroying a shield generator clears its
@@ -921,5 +918,5 @@ and the collisions go through it.
 For an object that lists components, `create_object` numbers its part nodes, its model's and those
 of the models mounted on it, from the root down, depth first (`object_number_parts`, `0x00466BA0`):
 each node's number goes at `+0xFC`, the count at `+0x154`, and a table of the nodes by number at
-`+0x518`. A shot's candidates name its parts by these numbers; OpenReliant names a part by its model
+`+0x518`. A shot's candidates name its parts by these numbers. OpenReliant names a part by its model
 and its index there (`objects.PartRef`), and walks the models mounted on a part after it.

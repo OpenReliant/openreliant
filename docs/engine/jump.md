@@ -48,7 +48,7 @@ names the same target by its index, the ship goes with it, in formation: it coll
 and the target, or 100000 ahead of the player's ship where the order names nothing or the player's
 ship, is where it goes. It is turned to face it from the player's ship, and stands in row `r` of the
 formation, `r` times 3000 behind the player's ship, which holds `r` ships abreast, 6000 apart and
-centred on the player's line; the order's number counts through the rows from the first, which holds
+centred on the player's line. The order's number counts through the rows from the first, which holds
 one ship, up to nine rows. It is stopped, and set flying 150 ahead, its throttle what that is of its
 cruise speed. The player's ship takes its place so too, by its own number: the first, 3000 back from
 where it was. Each object the ship's way crosses within 500000 ahead of it (`segment_meets_box`),
@@ -77,7 +77,7 @@ In step 1 the Boridin breakaway (`boridin_breakaway`) lets go of its core's glow
 
 While the player's ship jumps out (`jump_player_going`, `0x0051D0B0`), `order_jump_out` counts
 `jump_countdown` (`0x0051D0B4`) down from 15 every 10 game ticks (`jump_countdown_next`,
-`0x0051CFA0`), which nothing reads; `order_jump_out_init` sets it, with 1/15 at
+`0x0051CFA0`), which nothing reads. `order_jump_out_init` sets it, with 1/15 at
 `jump_countdown_step` (`0x0051D0A4`). OpenReliant leaves the countdown out.
 
 ## Jump In
@@ -102,7 +102,7 @@ where the jump began, since the camera moves to the arrival only after (`0x00416
 longer than the sound reaches (250,000), such as the jumps between mission 1's nav points, the
 player doesn't hear their own ship arrive. **Improvement:** OpenReliant measures the player's own
 `jumpin` from the ship as it arrives (`jump.ArrivalSound`), and from then on hears it from the camera
-as it watches the arrival; `--original` keeps the original's silence.
+as it watches the arrival. `--original` keeps the original's silence.
 
 ## The motions
 
@@ -119,11 +119,11 @@ Each takes the order's state ([Objects](objects.md#the-orders-motion-functions))
 
 Each jump keeps a record (`jump_effects`, `0x0051CFA4`, 64 of them, `0x94` bytes each), which Jump
 Out takes as it is held still and Jump In as it is placed (`jump_effect_alloc`, `0x00418900`), and
-which each lets go as it ends (`jump_effect_free`, `0x004189A0`); the game stops with "Jump has
+which each lets go as it ends (`jump_effect_free`, `0x004189A0`). The game stops with "Jump has
 overrun array." when all are taken. It holds up to five trails at `+0x00`, up to twenty lights at
 `+0x14`, Jump Out's burst at `+0x64`, Jump In's at `+0x68`, the flare at `+0x6C`, and how Jump In's
 flare is turned at `+0x70`. The updates add them to the world's layer each frame, as each step says
-below; all but the flare hang from the ship's root frame.
+below. All but the flare hang from the ship's root frame.
 
 `jump_init` (`0x00416490`), as a mission loads, makes the flare's mesh (`jump_flare_mesh`,
 `0x0051D0A8`): a square 4 by 2 facing along Z (`mesh_build_square`, `0x0044F000`) over the whole of
@@ -154,12 +154,12 @@ nothing uses, then six rings `k` of twelve points, each `k` times 180 behind the
 `sin(0.1 pi k)` times 300 plus 30 across for Jump In, `k` times 1620 and 1080 plus 30 for Jump Out,
 Jump In's first ring closing to its centre. Triangles band each ring to the next, over
 `shield128` by where each corner stands, `u` its Z over 108000 and `v` its Y over 10800, all but
-the first, which the game leaves at the texture's corner; coloured by their colours and added by
+the first, which the game leaves at the texture's corner. Coloured by their colours and added by
 their alpha. `jump_burst_fade` (`0x00418150`) greys the colours from the first twelve on, a ring's
 worth at a time, by 0.5 of the share down to nothing in steps of 0.1 of it, opaque, which puts them a
 place ahead of the rings. `jump_burst_glow` (`0x004181C0`) colours them so too, the first twelve
 `(0.5, 0.21, 0)` times the share squared and as opaque as the share, each twelve after them a step
-of 0.04 of the share less from four steps, red; under the software renderer (`sr + 0x1AC` clear)
+of 0.04 of the share less from four steps, red. Under the software renderer (`sr + 0x1AC` clear)
 grey instead.
 
 `jump_flare_object` (`0x00418120`, "Jump flare mesh") makes the flare, scaled to a width: the

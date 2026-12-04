@@ -22,14 +22,14 @@ The table is indexed by character code. A glyph is a `u32` width, then `width x 
 pixels, row by row. Glyphs follow the table in code order, and a glyph of width 0 is four bytes.
 
 Some fonts end with 768 more bytes: 256 RGB triples of 6-bit levels. In some it is a grey ramp, in
-others unrelated colours. **Unknown:** what reads it; neither WinVFX nor the payload's font setup
+others unrelated colours. **Unknown:** what reads it. Neither WinVFX nor the payload's font setup
 does.
 
 ## Pixels
 
 A pixel is a coverage level, `0` for none up to `16` for fully inked, so glyphs are anti-aliased.
 WinVFX's `VFX_character_draw` either writes the levels as they are or looks each up in a remap
-table the caller supplies, with `0xFF` meaning transparent; the remap table is what gives text its
+table the caller supplies, with `0xFF` meaning transparent. The remap table is what gives text its
 colour. `sltool fnt render` shows the levels as grey, with 0 transparent.
 
 ## Characters
@@ -48,8 +48,8 @@ renders the glyphs ([Platform](../port/platform.md#fonts)).
   it: `optfnt.ttf` or `optfnt.otf` for `interface\optfnt.fnt`, with the TrueType font tried first
   ([Modding](../guide/modding.md#fonts)). Otherwise Newtown, which is built into OpenReliant
   ([`deps/newtown`](../../deps/newtown/README.md)), replaces the original Handel Gothic fonts:
-  `optfnt.fnt` and `smlfnt2.fnt`, the large and small menu fonts; `itacbig.fnt` and `itacsml.fnt`,
-  the ITAC fonts; `blufont.fnt`, the flight display font; and `ld_handel.fnt` and `handels.fnt`, the
+  `optfnt.fnt` and `smlfnt2.fnt`, the large and small menu fonts. `itacbig.fnt` and `itacsml.fnt`,
+  the ITAC fonts. `blufont.fnt`, the flight display font. `ld_handel.fnt` and `handels.fnt`, the
   loadout's fonts. A `.fnt` file in a mod is drawn from its bitmaps.
 - **Palette fonts.** The flight display font and the loadout's fonts are drawn through a
   palette, with each pixel of a glyph in its own colour. For these fonts, the ink is the brightest
@@ -94,8 +94,8 @@ renders the glyphs ([Platform](../port/platform.md#fonts)).
   pixels, so the text is as sharp as the window's resolution allows. FreeType's light hinting fits
   the glyphs' heights to the pixel grid.
 - **Sizes.** A font keeps four sizes from frame to frame, the least recently drawn giving way to a
-  new one. A frame that draws a font at more sizes, as a mod's display may, keeps every size it
-  draws until it is done, up to 16; past them, the text is drawn in the bitmap font.
+  new one. A frame that draws a font at more sizes, as a mod's display can, keeps every size it
+  draws until it is done, up to 16. Past them, the text is drawn in the bitmap font.
 
 Newtown has only the Western code page's letters. For a game whose strings are in the Cyrillic
 page, such as the [Russian release](russian-release.md#the-text), OpenReliant uses its second
@@ -128,6 +128,6 @@ pixels as VFX draws them.
 ## Prior art
 
 [DMJC's StarLanceDecomp](https://github.com/DMJC/StarLanceDecomp) read the header, the glyph
-records and the two drawing modes from `WINVFX8.DLL`. It gives the offset table a fixed 256 entries;
-the table's length is the count at `0x04`, which in several fonts exceeds 256. The trailing palette
+records and the two drawing modes from `WINVFX8.DLL`. It gives the offset table a fixed 256 entries.
+The table's length is the count at `0x04`, which in several fonts exceeds 256. The trailing palette
 and the coverage levels are additions.

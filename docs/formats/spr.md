@@ -90,7 +90,7 @@ transparent everywhere else
 A palette is 256 RGB triples at 6 bits per channel, the VGA convention. Expanding to 8 bits by
 repeating the top bits into the bottom keeps full scale full: `(v << 2) | (v >> 4)`.
 
-A file may carry several, and a shape uses the nearest one at or before it, so a set can hold
+A file can carry several, and a shape uses the nearest one at or before it, so a set can hold
 groups that each have their own. `CAPSHIPS.SPR` is a run of such groups, each a palette and two
 ships, so a pair of ships shares a national colour scheme.
 
@@ -118,6 +118,6 @@ The models' textures are in the [texture caches](tcache.md).
 The RLE encoding and the shape header were decoded by
 [DMJC's StarLanceDecomp](https://github.com/DMJC/StarLanceDecomp) from
 `VFX_shape_blit_unclipped` in `WINVFX8.DLL`, which also identified the palette blocks and the
-nearest-preceding-palette rule. Everything above was re-derived against the 269 shipped files; the
+nearest-preceding-palette rule. Everything above was re-derived against the 269 shipped files. The
 remap tables, the placeholders, the palette content test that separates blocks whose sizes collide,
 and the texture findings are additions.

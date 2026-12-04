@@ -1,6 +1,6 @@
 # Pause menu
 
-While a mission is paused, the game draws a configuration menu in place of the head-up display. The menu has a main screen and screens for audio, video and control settings; multiplayer has its own screen. The mouse drives the menu, and Escape backs out of it.
+While a mission is paused, the game draws a configuration menu in place of the head-up display. The menu has a main screen and screens for audio, video and control settings. Multiplayer has its own screen. The mouse drives the menu, and Escape backs out of it.
 
 **Unverified:** the source file's name. The menu's code (`0x0048D820` to `0x004906F0`) and its data lie between `hudmovie.cpp`'s and `language.cpp`'s in link order ([Source files](../binary/sources.md)), and no assertion names the file. OpenReliant calls it `hudoptions.cpp`: it sorts between those two, and the menu draws through the display's pane in `hud_draw`'s place. `game_pause` and `mission_paused_frame` lie between `language.cpp` and `main.cpp`'s first placed function, and `paused` among `main.cpp`'s variables, so they are taken to be `main.cpp`'s.
 
@@ -38,7 +38,7 @@ W and H below are the screen's size in pixels (`sr + 0x1666`, `sr + 0x166A`). Th
 No key pauses without the menu: the Pause key has no check, and P is POWERBALL WINDOW.
 `hud_target_keys` (`0x0048B6B0`) also sets `paused` for an in-mission video (flag `0x00566630`),
 without the menu. In single player the window going inactive pauses only the sound (see
-[Sound](sound.md)); `paused` stays clear.
+[Sound](sound.md)). `paused` stays clear.
 
 `game_pause` (`0x00491E20`, `bool pause, bool quiet`) does, pausing, if the game isn't paused yet:
 
@@ -89,7 +89,7 @@ in place of `mission_frame`:
 ## Screens
 
 `pause_menu_draw` (`0x004906F0`) is the overlay. Like `hud_draw`, it points the VFX window at
-`sr + 0x15FE` and calls `sr + 0x80` when `sr + 0x1AC` is 1; on the hardware renderers it loads
+`sr + 0x15FE` and calls `sr + 0x80` when `sr + 0x1AC` is 1. On the hardware renderers it loads
 palette block `0x77` of `hud_shapes` at brightness 1. Then:
 
 1. If `pause_screen` (`0x0057DAA4`) differs from `pause_screen_entered` (`0x0057DABC`), the new
@@ -135,7 +135,7 @@ Buttons (see [Buttons](#buttons)): LEAVE MISSION (`0x32B`, 7) where the others h
 OpenReliant shows its settings screen in this one's place ([The settings screen](front-end.md#the-settings-screen)). The game's:
 
 Entering keeps the four volumes for CANCEL CHANGES (`audio_saved_speech`, `_effects`, `_music`,
-`_master`) and ends any drag. Title `0x2ED` SOUND CONFIGURATION; the items are the table at
+`_master`) and ends any drag. Title `0x2ED` SOUND CONFIGURATION. The items are the table at
 `0x00502940` (13 items).
 
 Four sliders, from the top, each at 0.5 H plus an offset:
@@ -147,17 +147,17 @@ Four sliders, from the top, each at 0.5 H plus an offset:
 | Music | `0x2EF` MUSIC VOLUME | +30 |
 | Master | `0x577` MASTER VOLUME | +90 |
 
-The track is shape `0x187` (189 by 13), placed `0x12` at (0.5 W + 16, 0.5 H + offset); its label is
+The track is shape `0x187` (189 by 13), placed `0x12` at (0.5 W + 16, 0.5 H + offset). Its label is
 right-aligned at (-32, -6). The knob is shape `0x188` (18 by 31), centred, at an x offset of
 round(v / 127 × 171 + 24) for volume v.
 
 - Clicking a knob starts its drag. While a button is held, v = round((cursor x - round(0.5 W) - 24)
-  / 171 × 127), clamped to 0-127, and `sound_volumes_apply`. Clicks count only while no drag is on;
-  the check leaves out the master volume's, which a press always finds clear anyway.
+  / 171 × 127), clamped to 0-127, and `sound_volumes_apply`. Clicks count only while no drag is on.
+  The check leaves out the master volume's, which a press always finds clear anyway.
 - With no button down, a drag ends. An effects drag that was on in the last frame plays sound 14
   of `stdsmp` once, at the volume the pointer's place works out to, unclamped, pan 64
   (`drag_effects_last`), so a click too short to drag plays nothing.
-- A drag goes on at the start of the frame, before the items are drawn; a knob clicked is dragged
+- A drag goes on at the start of the frame, before the items are drawn. A knob clicked is dragged
   from the next frame.
 - RESET DEFAULTS: speech 127, effects 80, music 80, master 127. CANCEL CHANGES: the kept volumes.
 - OK: 1. Escape: 1, before the clicks, which a leaving click overrides. Leaving saves the
@@ -169,10 +169,10 @@ round(v / 127 × 171 + 24) for volume v.
 OpenReliant shows its settings screen in this one's place ([The settings screen](front-end.md#the-settings-screen)). The game's:
 
 Entering keeps `cockpit_mode_setting` and the brightness (`sr + 0x15FA`) for CANCEL CHANGES. Title
-`0x10D` GRAPHICS CONFIGURATION; the items are the table at `0x00502BB0` (11 items).
+`0x10D` GRAPHICS CONFIGURATION. The items are the table at `0x00502BB0` (11 items).
 
 - BRIGHTNESS (`0x113`), a slider at -30 like the audio's, shown only while bit 0 of `sr + 0x38` is
-  set. The knob's x offset is round((b - 0.5) × 114 + 24); a drag sets b = (x - round(0.5 W) - 24) /
+  set. The knob's x offset is round((b - 0.5) × 114 + 24). A drag sets b = (x - round(0.5 W) - 24) /
   171 × 1.5 + 0.5, clamped to 0.5-2.0. It shares the effects' drag flag.
 - DEFAULT VIEW (`0x28A`): the arrow box, shape `0x178`, placed `0x13` at (0.5 W - 16, 0.5 H + 30),
   its label right-aligned at (-41, -6). Its halves are hover-only items: `0x179` at x offset -33
@@ -194,7 +194,7 @@ Entering makes three panes: the actions' (W/2 - 274 to W/2 + 46), the bindings' 
 W/2 + 275), each from y = 0.2 H + 32 down in whole 15-pixel rows above H - 152, and the dialog's.
 It reloads the bindings (`key_config_defaults`, `0x0042CAA0`, from `default.txt`, then
 `load_key_config`), numbers `controls_list`, and keeps the settings and all 74 bindings for CANCEL
-CHANGES. Title `0x17A` CONTROL CONFIGURATION; the items are the table at `0x00502E20` (15 items).
+CHANGES. Title `0x17A` CONTROL CONFIGURATION. The items are the table at `0x00502E20` (15 items).
 
 - PRIMARY CONTROLLER (`0x234`): radio buttons JOYSTICK (`0x235`) and KEYBOARD ONLY (`0x237`) at
   0.5 W - 276. MOUSE (`0x236`) is in the strings but unused.
@@ -208,7 +208,7 @@ CHANGES. Title `0x17A` CONTROL CONFIGURATION; the items are the table at `0x0050
   and its binding: SHIFT + K, CONTROL + K or K, with AND JOY n for a button. Alt is never shown. An
   empty binding shows ! NOT ASSIGNED ! (`0x5B1`) in yellow.
 - The scroll widget `0x17B` at (0.5 W + 63, 0.2 H + 36), with hover-only halves `0x17C` up and
-  `0x17D` down. Holding one scrolls by `frame_duration` a frame; the list then settles on whole
+  `0x17D` down. Holding one scrolls by `frame_duration` a frame. The list then settles on whole
   rows.
 - Clicking a row keeps its binding, clears it and waits for a key: each of the 89 keys of
   `key_names` (`0x004E5CD0`, a DirectInput code and a name in 0x24 bytes) with no modifier, Shift
@@ -216,7 +216,7 @@ CHANGES. Title `0x17A` CONTROL CONFIGURATION; the items are the table at `0x0050
 - A key or button another action holds (`control_binding_find`, `0x0042C5F0`) opens a dialog
   (`pause_controls_conflict`, `0x0048FD60`): "KEY" / This Key is already assigned to (`0x5AF`) /
   the action / Redefine Anyway? (`0x5B0`), built with `"%s"\n%s %s\n%s`, `"%s + %s"` for a
-  modifier and `"%s %d"` with JOY for a button. YES (`0x28F`) takes it from the other action; NO
+  modifier and `"%s %d"` with JOY for a button. YES (`0x28F`) takes it from the other action. NO
   (`0x290`) keeps waiting. Its buttons are the table at `0x00502DC0`.
 - RESET DEFAULTS: `key_config_defaults` and `save_key_config` (`0x0042C630`). CANCEL CHANGES:
   everything kept. OK: 1. Escape: 1.
@@ -256,9 +256,9 @@ and Page Down move a page at a time. The list keeps its place as pilots come and
 #### Original behaviour
 
 Entering clears the scoreboard's rows and lag flags, sets no player to drop, and makes the dialog's
-pane; leaving destroys it. Title `0xA9` PAUSED.
+pane. Leaving destroys it. Title `0xA9` PAUSED.
 
-- LEAVE MISSION at (+16, -32), 7; CONTINUE at (-16, -32), 6. Escape: 6.
+- LEAVE MISSION at (+16, -32), 7. CONTINUE at (-16, -32), 6. Escape: 6.
 - The deathmatch scores (`0x004AF650`), with a drop button (shape `0x176`) at (0.5 W + 282, the
   row's y + 7) beside each player whose lag has passed 100 since the screen opened. Clicking one
   sets `drop_player_slot` at 0x0048E6A8. `mission_paused_frame` sends the drop with
@@ -276,14 +276,14 @@ pane; leaving destroys it. Title `0xA9` PAUSED.
 
 Nothing sets `pause_screen` to 0. Its four QUIT buttons (`0xBC`) at (0.5 W - 100, 0.3 H + 0, 40, 80
 and 120) go to 1, 6, 5 and 7. Screen 8 would be item 6 of a six-item menu or item 2 of a two-item
-one; it lists the ships, their sync states and the mission's globals in the display's font and
+one. It lists the ships, their sync states and the mission's globals in the display's font and
 appends them to `c:\mission.txt` each frame.
 
 ## Menu items
 
 `menu_draw` (`0x0048DB00`, `int count` in ECX, `shapes` in EDX, then `items`, `title` and `mouse`
 on the stack) draws a screen's title and items and returns the item under the cursor, or -1. The
-screens act on it when `menu_mouse_pressed` is set; dialogs on `menu_mouse_released`.
+screens act on it when `menu_mouse_pressed` is set. Dialogs on `menu_mouse_released`.
 
 An item, 0x30 bytes:
 
@@ -312,14 +312,14 @@ The shapes, item by item:
 3. x = round(W × across) + origin x + offset x, y = round(H × down) + offset y + origin y, then
    placed by the placement nibbles.
 4. With `mouse` set and the cursor within [x, x + w) by [y, y + h), the item is the one under the
-   cursor; with a shape for that, it is also the highlighted item, drawn with that shape.
+   cursor. With a shape for that, it is also the highlighted item, drawn with that shape.
 5. `VFX_shape_draw(hud_pane, shapes, shape, x, y)`.
 
 The text, item by item, at (round(W × across) + offset x + text x, round(H × down) + offset y +
 text y), leaving out the shape's placement and origin: `palette_ramp_brightness` (`0x005202F0`) 0.5
 or 1, `hud_palette_ramp` white `0xFFFFFF` for the highlighted item and orange `0xFE851A` for the
 rest, then `hud_text` through `menu_text_remap` with the item's alignment. The ramp sets VFX's
-palette entries 1 to 15 to the colour times i / 15 times the brightness; on an 8-bit pane it writes
+palette entries 1 to 15 to the colour times i / 15 times the brightness. On an 8-bit pane it writes
 6-6-6 cube indices into the remap table instead.
 
 ### Buttons
@@ -399,10 +399,10 @@ The mouse (`menu_mouse_update`, `0x0048D9F0`): DirectInput's relative motion mov
 and `menu_cursor_y` (`0x00502780`, `0x00502784`), which start at (320, 240), are kept between
 pauses, and stay on the screen. After a move the system cursor is put back at the window's corner
 plus (320, 200) (**Unverified:** through three imports, taken to be `GetWindowRect` and
-`SetCursorPos`). Either button sets `menu_mouse_down`; its going down sets `menu_mouse_pressed`, and
+`SetCursorPos`). Either button sets `menu_mouse_down`. Its going down sets `menu_mouse_pressed`, and
 its coming up `menu_mouse_released`, each for that frame. The cursor is drawn last, shape `0x17E` at
-the point; its pixels start at (+2, +2), so the arrow's tip is at the point. The keyboard and the
-joystick are read only for a binding; no key moves between items.
+the point. Its pixels start at (+2, +2), so the arrow's tip is at the point. The keyboard and the
+joystick are read only for a binding. No key moves between items.
 
 ## Quirks
 
@@ -411,6 +411,6 @@ joystick are read only for a binding; no key moves between items.
   it so. **Unverified:** inferred from the order of the code.
 - Coverage level 16 reads `menu_text_remap[16]`, the low byte of `audio_saved_effects`
   (`0x0057DAE8`). Few pixels of the two fonts use that level.
-- The audio screen's click guard leaves out the master knob's drag flag; every drag flag is clear
+- The audio screen's click guard leaves out the master knob's drag flag. Every drag flag is clear
   on a press anyway.
 - The effects test sound's volume isn't clamped.

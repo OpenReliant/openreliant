@@ -1,8 +1,7 @@
 # Multiplayer transport probe
 
 The [headless probe](../../examples/transport-probe) exercises the standalone
-GameNetworkingSockets library over encrypted UDP. It is a separate executable for evaluating the
-[host-owned network model](https://github.com/OpenReliant/openreliant/issues/954). The release build has no dependency on it.
+GameNetworkingSockets library over encrypted UDP. It is a separate executable that tests the transport for the host-owned network model. The release build has no dependency on it.
 
 A host and two pilots run as separate processes. The pilots send opposite controls and acknowledge
 the latest snapshot they applied. The host advances two positions at 25 ticks per second and sends
@@ -29,8 +28,6 @@ GameNetworkingSockets limits each incoming message to the workload's packet buff
 accepted connection can queue up to 128 messages and 64 KiB of received data, for a total of
 512 messages and 256 KiB across the four slots. These limits cover receive queues on accepted
 connections. The library processes initial packets before it calls the listener.
-Public-server traffic limits and isolation of errors from playing pilots remain in
-[#1432](https://github.com/OpenReliant/openreliant/issues/1432).
 
 The host reports the time between sending a snapshot and receiving a pilot's acknowledgement
 that it applied it. This includes the return trip and the wait for the next input message. All
@@ -89,8 +86,7 @@ transport headers. At 25 updates per second in both directions that is up to 3,6
 per second per pilot for those messages. A Six Beacons snapshot takes at most 198 bytes and
 contains all six locations or carriers. A carried beacon
 names a slot from the same snapshot, so it refers to the ship and admission in that view. The host
-encodes each snapshot once and sends those bytes to each pilot. Routed latency and sustained
-throughput measurements are tracked in [#1405](https://github.com/OpenReliant/openreliant/issues/1405).
+encodes each snapshot once and sends those bytes to each pilot.
 
 ### Start the Six Beacons headless host
 
@@ -103,20 +99,20 @@ starts the host with managed identity files and verifies that both active pilots
 pilot see the beacon in the same position after a carrier leaves.
 
 With `--game-dir`, the check also flies a long Tag Bomb round, in whose rocks the pilots' fighters
-die of collisions ([#1501](https://github.com/OpenReliant/openreliant/issues/1501)). The terminal
+die of collisions. The terminal
 client prints each view of a dying ship as `dying <view tick> <slot> <generation> <ticks of
-spin-out left, or -1>`, and `death over` for the view it is gone in. A fighter that may spin does
+spin-out left, or -1>`, and `death over` for the view it is gone in. A fighter that can spin does
 so for 200 to 399 ticks. Each pilot has to see a spin-out count down to the same tick, whichever
 views its link lost, see its end, and see the ship gone soon after. A pilot who joins while a
 fighter spins has to see the rest of the same spin-out. `--only deaths` runs this alone.
 
 The check also joins a host with two clients that misbehave on purpose (`faulty.zig`), while two
-pilots fly ([#1432](https://github.com/OpenReliant/openreliant/issues/1432)):
+pilots fly:
 
 - `openreliant session join <ip:port> stall <seconds>` connects, never asks to join, and closes
   after that long, as a client that stalls or leaves during admission does.
 - `openreliant session join <ip-address|invite> intrude` joins and flies, then sends a message
-  only a host may send.
+  only a host can send.
 
 The host has to remove the intruding pilot alone, admit none of the stalled connections, and
 keep stepping and sending views to the two pilots up to the last step, with their ships as they
@@ -155,17 +151,15 @@ connection, and the directory's rendezvous carries its signals between them
 Run `python3 scripts/check-rendezvous.py <openreliant> <openreliant-directory>` to check it with a
 directory on this machine. Two pilots join a host for invited players and fly a round on after
 the directory stops, and two join a listed host from its listing. A stranger's guessed session
-and token, rubbish and oversized signals, more offers than one address may make, an invite for
+and token, rubbish and oversized signals, more offers than one address can make, an invite for
 another session and a directory that isn't there all have to get nowhere, and a host for invited
 players has to stay unlisted and without an invite where the directory offers no rendezvous.
 
-**Unverified:** a connection between two real home networks
-([#1404](https://github.com/OpenReliant/openreliant/issues/1404)). A network whose router gives
+A network whose router gives
 each connection another port needs a TURN relay, which the game doesn't ask for yet
 ([#1540](https://github.com/OpenReliant/openreliant/issues/1540)).
 
-The training session is the first game-executable path under
-[#954](https://github.com/OpenReliant/openreliant/issues/954). The release build prepares the
+The release build prepares the
 transport prefix automatically. Test identities are generated separately and stay outside the
 package. The dedicated server must manage its identity and renewal through its normal setup.
 Players must be able to join a public server by reachable IP address or from the server list.
@@ -174,7 +168,7 @@ rotation. A long-running server can also use a hostname and an external identity
 renews its credentials. A Certbot or Let's Encrypt certificate can secure that provider's HTTPS
 endpoint. The provider still issues
 [GameNetworkingSockets identities](https://github.com/ValveSoftware/GameNetworkingSockets/blob/v1.6.1/include/steam/isteamnetworkingsockets.h)
-for game traffic. Dedicated server setup is tracked in [#364](https://github.com/OpenReliant/openreliant/issues/364).
+for game traffic.
 The probe below still exercises ICE, TURN and directed events.
 
 ## Run it
@@ -199,9 +193,7 @@ macOS 15. Its `--help` lists the target names. Reuse the scratch directory to sh
 sources and native Protobuf compiler across targets. The script builds Protobuf 36.2 (C++ 7.36.2)
 and Abseil 20260817.0 for the host compiler and the target runtime. It builds
 GameNetworkingSockets 1.6.1 with OpenSSL 4.1.0 on Linux and macOS. Windows uses BCrypt.
-The OpenSSL build uses portable C with assembly disabled. Production dependency versions,
-CPU throughput and reproducible release packaging are tracked in
-[#1405](https://github.com/OpenReliant/openreliant/issues/1405).
+The OpenSSL build uses portable C with assembly disabled.
 
 Each build trusts the public key in the scratch directory's `identities/root.pub`. The three
 `.cert` files contain separate private keys and signed identities that expire after one day.
@@ -214,8 +206,7 @@ different host before running the workload.
 
 ## Run the headless arena
 
-The same workload can drive the engine's arena simulation for
-[#954](https://github.com/OpenReliant/openreliant/issues/954). Use the same scratch directory
+The same workload can drive the engine's arena simulation. Use the same scratch directory
 and target as above.
 
 ```sh
@@ -230,9 +221,7 @@ the host's snapshots and confirms receipt. The ships accelerate and turn in oppo
 The clients also check the directed test event and background transfer under the same packet loss.
 
 The probe format carries the two positions in full each step. It is private and intended for this
-test. Arena setup from game files, new or replaced ship bindings and full session snapshots belong
-to [#954](https://github.com/OpenReliant/openreliant/issues/954). Six Beacons state and notices
-have their own check in [#1416](https://github.com/OpenReliant/openreliant/issues/1416).
+test.
 
 ## Check a late join in Six Beacons
 
@@ -268,7 +257,6 @@ arena mode before resetting the ship slot. In Six Beacons the host drops the dep
 pilot's cargo and sends the new counts (`six_beacons_pilot_left`, 0x004B30A0). The headless
 arena follows this order and creates a fresh ship when another pilot takes the slot. The
 [LAN lobby](../engine/front-end.md#session-lobby) shows the shared roster before launch.
-The remaining in-flight notices are tracked in [#1442](https://github.com/OpenReliant/openreliant/issues/1442).
 
 The replacement reports a different OpenReliant release with the same protocol revision. Its
 first snapshot includes all six beacons, their positions and the carrier's participant and ship
@@ -277,11 +265,8 @@ same beacon is loose at its drop position.
 
 The protocol revision is separate from the OpenReliant version. Bump it when the wire format
 or message semantics become incompatible. The workload uses short-lived test identities.
-Public server admission and traffic limits are tracked in
-[#1432](https://github.com/OpenReliant/openreliant/issues/1432), content compatibility in
-[#956](https://github.com/OpenReliant/openreliant/issues/956), and playable client delivery in
-[#954](https://github.com/OpenReliant/openreliant/issues/954) and
-[#1416](https://github.com/OpenReliant/openreliant/issues/1416).
+Content compatibility between servers and clients is tracked in
+[#956](https://github.com/OpenReliant/openreliant/issues/956).
 
 ## Try a routed connection
 
@@ -349,5 +334,3 @@ prints the candidate counts even when no route connects.
 The pinned native ICE library sends a mapped-address attribute in a STUN binding request.
 Some services reject it with error 420. The probe omits the attribute from discovery and
 keepalive requests. Both default services returned mappings that the peers advertised.
-Cross-network route results are tracked in
-[#1404](https://github.com/OpenReliant/openreliant/issues/1404).

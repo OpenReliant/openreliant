@@ -25,11 +25,11 @@ A client uses the original's messages wherever they can do the job.
 `editor_link_open` (`0x00457630`) opens the link on the first check. It makes the block,
 `CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 0xD4A08, "FileMappingObject")`
 (`editor_link_create`, `0x00457B90`, the name at `0x004F0F3C`), which opens the editor's block where
-the editor made it first; maps a view of it (`MapViewOfFile` with `FILE_MAP_ALL_ACCESS`,
-`0x00457BB0`); zeroes both message counts, so that the messages either side posted before are lost;
-and flushes the counts (`FlushViewOfFile`, `0x00457BE0`). A view that can't be mapped stops the game
+the editor made it first. Maps a view of it (`MapViewOfFile` with `FILE_MAP_ALL_ACCESS`,
+`0x00457BB0`). Zeroes both message counts, so that the messages either side posted before are lost.
+Flushes the counts (`FlushViewOfFile`, `0x00457BE0`). A view that can't be mapped stops the game
 ("file map creation error"). Each check maps a view of its own, as `mission_script_start` gives it
-none, and never lets it go, nor does `editor_link_open` let go of its own; a check that can't map
+none, and never lets it go, nor does `editor_link_open` let go of its own. A check that can't map
 one reads through a null pointer. `editor_link_send` lets go of the view it maps
 (`editor_link_unmap`, `0x00457BD0`).
 
@@ -47,8 +47,8 @@ one reads through a null pointer. `editor_link_send` lets go of the view it maps
 A message is 8 bytes: its tag (`u16`), its payload's size (`u16`) and its payload's offset (`u32`),
 counted from the start of the payloads. `editor_link_post` (`0x00457A80`) posts a message after the
 last one waiting, its payload after the last payload, and flushes the view after the count, the
-message and the payload. With its sixth argument set, it leaves out a tag that is waiting already;
-the game's own messages leave it clear, so each is posted.
+message and the payload. With its sixth argument set, it leaves out a tag that is waiting already.
+The game's own messages leave it clear, so each is posted.
 
 ### When the game reads it
 
@@ -59,7 +59,7 @@ is kept, so a hold set later in the mission is never released.
 A check that finds messages takes them one by one and acts on each (`editor_link_read`,
 `0x00457730`), counting the editor's count down to 0, and takes the editor as there
 (`editor_absent`, `0x004F634C`, cleared) with no misses counted. A check that finds none counts a
-miss (`editor_link_misses`, `0x0052A1D4`); on the 513th in a row it takes the editor as gone and
+miss (`editor_link_misses`, `0x0052A1D4`). On the 513th in a row it takes the editor as gone and
 forgets the ship it picked. While the editor is there, a check where `vm_clock` is a multiple of 5
 and the script is neither held nor released (`vm_hold` 0) sends tag `0x1B`. `WinMain` sets
 `editor_absent` as the game starts, and `mission_script_start` before its first check, so with no
@@ -72,7 +72,7 @@ editor the game sends nothing and its script never stops.
 ship and the misses, and sets `editor_absent`. Then:
 
 1. it checks the link, waits a fifth of a second (`Sleep(200)`), and checks it again
-   (`0x0045CC95`);
+   (`0x0045CC95`)
 2. it runs each start part (`0x0045CCCD`): the part runs at once on a new thread (`part_run`), then
    the game checks the link and waits a millisecond, and while the script is held or released
    (`vm_hold` not 0) it does all three again, the part running again from its start on yet another
@@ -244,14 +244,14 @@ another game on the engine can link its own editor:
 - `vm/editor.zig`: what the script VM keeps for the editor, which `vm/machine.zig` stops and steps
   by.
 - `game/mission/editor.zig`: StarLancer's tags, as a table of each tag's name, its case in the
-  original, and what OpenReliant does with it; and the session that works on each mission.
+  original, and what OpenReliant does with it, and the session that works on each mission.
 - `platform/link.zig`: the transport.
 
 ### The connection
 
 With `--editor-link`, OpenReliant listens on this computer's own address, 127.0.0.1, at port 22539,
 or the port `--editor-link-port` gives ([Configuration](../guide/configuration.md)). It takes one
-editor at a time; another that connects waits until the first goes. An editor is there for as long
+editor at a time. Another that connects waits until the first goes. An editor is there for as long
 as it stays connected.
 
 Each message is an 8-byte header, little-endian, then its payload:
@@ -279,7 +279,7 @@ takes none.
 - The script's start waits on the editor as the original's does, drawing nothing until the editor
   releases the start part.
 - The hold and the pause stop what they stop in the original. OpenReliant counts the game's ticks
-  for the script's clock, and leaves out a hold's ticks; and while the editor pauses the mission,
+  for the script's clock, and leaves out a hold's ticks. While the editor pauses the mission,
   the timer's ticks pass unrun, the sound's fades stopping with them. The game's ticks count from
   the end of the mission's start, as `mission_run` counts them (`0x00494148`), so that the time a
   held start part took isn't run as game ticks.
@@ -360,8 +360,8 @@ position and heading from its object into its record, as the original does
 
 `Console line` runs its line in the game's console, as if typed there
 ([The console](../guide/scripting.md#the-console)): one of the console's commands, such as
-`reload`, or Luau. The console exists only with `--developer-mode` and a mod with scripts;
-otherwise the game logs that it ignores the line. The console's answers go to the game's log,
+`reload`, or Luau. The console exists only with `--developer-mode` and a mod with scripts.
+Otherwise the game logs that it ignores the line. The console's answers go to the game's log,
 `openreliant.log` in the game's folder, under `console`, next to what the scripts print
 ([Log messages](../guide/modding.md#log-messages)).
 
@@ -422,7 +422,7 @@ It works the way `openreliant debug` does:
    `vm_starts_statement` gives (above), which a step stops before.
 3. On tag `0x1A` (the original's), the script is held before the byte at the offset it gives: send
    tag `0x15` (the original's) with 1 to run on, 2 to step into the next statement, or 3 to step
-   over it; or with 0 and 1 to pause the mission, and 0 and 0 to let it go on.
+   over it, or with 0 and 1 to pause the mission, and 0 and 0 to let it go on.
 4. Send `Get state` (OpenReliant's own) for the script's threads, globals and variables, the ships'
    orders, and what the script did since the last state.
 5. Send `Console line` (OpenReliant's own) to run a line in the game's console, and read what it

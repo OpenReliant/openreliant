@@ -10,7 +10,7 @@ How a ship fights. The [order](orders.md) Fight (105) runs one maneuver after an
 
 | Offset | Size | Field |
 |---|---|---|
-| `0x00` | 1 | The inputs it may mirror: bit 0 yaw, bit 1 pitch, bit 2 roll. Each time it starts, a random choice among them is mirrored. |
+| `0x00` | 1 | The inputs it can mirror: bit 0 yaw, bit 1 pitch, bit 2 roll. Each time it starts, a random choice among them is mirrored. |
 | `0x04` | 4 | Its script |
 | `0x08` | 4 | Its name |
 | `0x0C` | 2 | The fewest ticks it runs |
@@ -48,7 +48,7 @@ loop:
 ## The language
 
 Each line is one command: a word, then for some commands arguments in parentheses, separated by
-commas. A word is letters, digits and `_ . : -`; spaces and tabs around words are skipped. Commands
+commas. A word is letters, digits and `_ . : -`. Spaces and tabs around words are skipped. Commands
 compare without regard to case. A line whose first word ends in `:` is a label.
 
 `maneuver_compile_line` (`0x00405010`) compiles a line into `maneuver_code` (`0x515DA4`) at
@@ -83,7 +83,7 @@ label no line holds ("Invalid goto"), and an `If` or `Else` with no `Endif` ("no
 ## Running a maneuver
 
 `maneuver_handlers` (`0x4E0CC0`) holds a start and a run routine for each opcode, either of which
-may be null. `maneuver_run` (`0x004069B0`) runs the Fight order's maneuver for an update, keeping
+can be null. `maneuver_run` (`0x004069B0`) runs the Fight order's maneuver for an update, keeping
 the line it is on and whether that line waits in the order's state, a `FightState`:
 
 1. While no line waits, it moves to the next line, compiles it if it has not been, and calls its
@@ -138,7 +138,7 @@ maneuver's time is up.
 - For a ship outside the action sphere whose target is not a player's and is either within 200000
   units of it or outside the sphere as well, with no player's ship within 100000 units: "out of
   action sphere", for 500 ticks. The AI's first setup (`ai_first_setup`, `0x0040C9B0`) puts the
-  sphere around slot 0 with a radius of 220000 units; a mission's `SetActionCentre` (command
+  sphere around slot 0 with a radius of 220000 units. A mission's `SetActionCentre` (command
   `0x25`) moves it (`action_sphere_center`, `0x515D78`, and `action_sphere_radius`, `0x515D74`),
   back to 220000 for a radius of 0.
 - Otherwise, `fight_choose_by_position` (`0x0040A000`):
@@ -178,9 +178,9 @@ chooses a new maneuver when the last one's time is up and starts one chosen, and
    (`0x00401180`) leads it along its heading by its speed times the time the gun's shot takes to
    reach it, where that is within a quarter of the gun's lifetime, three times its lifetime for a
    Turret Flak. **Fix:** the game reads each gun's turret kind as its type, so it leads every ship's
-   shots as a Laser Cannon's; OpenReliant leads by the fastest gun's own type. **Fix:** for the
+   shots as a Laser Cannon's. OpenReliant leads by the fastest gun's own type. **Fix:** for the
    Turret Flak the game takes the Laser Cannon's lifetime, the table's first gun's, which leads flak
-   past the life of its own shells; OpenReliant the flak's own. The aim point's velocity is a
+   past the life of its own shells. OpenReliant takes the flak's own. The aim point's velocity is a
    quarter of the target's, turned by the target's per-update turn half `aim_interval` times. Each
    update the aim point moves by that velocity times `frame_duration`.
 2. **Fires** (`fight_fire`, `0x004096B0`), unless the ship is cloaked, or its target is cloaked
@@ -198,7 +198,7 @@ chooses a new maneuver when the last one's time is up and starts one chosen, and
    its armor values is below 3 times its armor class, about half what it starts with, it zeroes
    `recent_damage` and pushes Fight, aimed at the player, on the nearest ship of its side with
    combat class 1 whose order is Fight or Mill. The first milling ship in the slots takes over
-   from any fighting ship found before it, however near; from there the nearest wins.
+   from any fighting ship found before it, however near. From there the nearest wins.
 4. **Cloaks** (`fight_update_cloak`, `0x00409EC0`) as the maneuver's `Cloak` asked.
 5. Runs the maneuver.
 
@@ -212,7 +212,7 @@ The Fight order and its maneuvers read the ship's pilot, a record of `pilot_stat
 | `turn_limit` | C, first float | The most of each turning input `ai_steer` gives, and the scale of the inputs the `Set` commands give |
 | `turn_ease` | C, second float | How far `ai_steer` lets a turn swing |
 | `aim_interval` | C, the word | The ticks between aims |
-| `fire_spread` | B | How far off the nose line the aim point may be, in the target's radii, to fire |
+| `fire_spread` | B | How far off the nose line the aim point can be, in the target's radii, to fire |
 | `timings` | A | `burst` and `pause` for the guns, then the ranges for missiles and countermeasures |
 | `values[3]` | | Its skill, 0 to 2: how far off it pursues, the berth `If Goingtocrash` gives, and whether `Attack` lights the afterburner |
 
@@ -221,7 +221,7 @@ The Fight order and its maneuvers read the ship's pilot, a record of `pilot_stat
 ## In OpenReliant
 
 The Fight order and every command run as described. In a network game the original's host
-chooses the maneuvers and tells the other machines; OpenReliant's host is the one place the order
+chooses the maneuvers and tells the other machines. OpenReliant's host is the one place the order
 runs.
 
 **Improvement:** the game's maneuvers are built into its executable. In OpenReliant, mods' load
@@ -238,9 +238,9 @@ The choice above never picks a maneuver that a mod adds. A handler of the hook
 `fight_choose_maneuver` can, and `maneuver_run` lets a handler fly the ship itself. Where a handler
 chooses the maneuver:
 
-- its length is drawn from its range;
+- its length is drawn from its range
 - "run to ship" runs to the ship `fight_find_ship_to_run_to` finds, or where the ship is when it
-  finds none;
+  finds none
 - a number with no maneuver runs nothing, and Fight chooses again on its next update, as it does
   where a handler stops the choice without making one.
 

@@ -31,7 +31,7 @@ group 2 one empty record, order 200. Each record is an `OrderRecord`:
 
 | Flag | Name | Meaning |
 |---|---|---|
-| `0x1` | `players` | The order may be given to a player's ship. A player's ship refuses the other orders numbered below 100. |
+| `0x1` | `players` | The order can be given to a player's ship. A player's ship refuses the other orders numbered below 100. |
 | `0x2` to `0x10` | | **Unknown.** Set on some orders; nothing in the payload tests them. |
 | `0x20` | `one_shot` | The order runs its update once and pops itself, and the order below carries on without starting again. Its `init` never runs. |
 | `0x40` | `retaliate` | While it runs, the ship can turn on its attacker (see [Retaliation](#retaliation)). |
@@ -39,7 +39,7 @@ group 2 one empty record, order 200. Each record is an `OrderRecord`:
 | `0x400` | `send_flight` | While it runs, a multiplayer game sends the ship's steering inputs, throttle, rates and velocity. |
 
 Most orders have priority 0. Warp In, Warp Out, Land, Jump In, Jump Out, the fixed gate jumps,
-Launch, Dock and Friendly Fire have 1; Eject Player 97, Eject and Eject Spin 98, and Explode 99.
+Launch, Dock and Friendly Fire have 1. Eject Player 97, Eject and Eject Spin 98, and Explode 99.
 
 ## The stack
 
@@ -90,11 +90,11 @@ Ripper holding nothing.
 
 1. fails if the ship refuses the order (`order_refused`, `0x0040CA00`): the ship is a player's,
    its slot being below `player_slots` (`0x58832C`), which is 1 in a single-player game and the
-   player count or 8 in multiplayer, and the order is numbered below 100 without `players`;
-2. succeeds at once if the current order is the same order with the same target;
-3. fails unless the current order gives way (`order_give_way`, `0x0040CA50`);
-4. removes any equal order, with the same target, from deeper in the stack;
-5. fails if the stack holds 20 orders;
+   player count or 8 in multiplayer, and the order is numbered below 100 without `players`
+2. succeeds at once if the current order is the same order with the same target
+3. fails unless the current order gives way (`order_give_way`, `0x0040CA50`)
+4. removes any equal order, with the same target, from deeper in the stack
+5. fails if the stack holds 20 orders
 6. pushes the order with its data zeroed. Unless the order is one-shot, it marks the order as
    starting (`order_starting`, `0x688`), sets the word at `0x620` to -1 and zeroes the state.
 
@@ -120,8 +120,8 @@ each ship it applies to, and `ClearAI` clears the orders of each ship that is no
 ### Targets that name several ships
 
 `order_target_walk` (`0x00401CB0`) hands each ship an order's target names to a routine, until the
-routine says to stop: the ship itself, as the target names it; each ship of a flight group, whole;
-and each ship of a squad (`squad_walk`, `0x00401D80`): its members in turn from its first, while
+routine says to stop: the ship itself, as the target names it. Each ship of a flight group, whole.
+Each ship of a squad (`squad_walk`, `0x00401D80`): its members in turn from its first, while
 they are its own, a ship as the member names its component, a flight group's ships whole, and a
 squad's own walk. Dock, Escort, the search for a new target, the search for a pod to scoop up,
 [Dark Reign shoot](ion-cannon.md#picking-a-ship) and [Launch](launch.md#the-order) walk their
@@ -199,9 +199,9 @@ stays if it is due no sooner, and is replaced otherwise.
 than the current order's, pushes it with its data, and removes it from the queue. It removes a due
 order without pushing it while the object has not been created.
 
-**Fixes:** a full queue is a fatal error in the game; OpenReliant logs it and leaves the order
+**Fixes:** a full queue is a fatal error in the game. OpenReliant logs it and leaves the order
 out. The game writes the queued order's data over the order on top of the stack even where the
-push did not take; OpenReliant writes it to the order pushed alone.
+push did not take. OpenReliant writes it to the order pushed alone.
 
 [`aigeneric.zig`](../../src/engine/game/aigeneric.zig) ports the queue (`queue`, `startQueued`).
 In a network game the original also sends orders to and from the other machines, which
@@ -214,7 +214,7 @@ a limit, an ease and flags. It sets the pitch, yaw and roll inputs from the poin
 the ship's frame, through `ai_steer_angles` (`0x00401710`), or `ai_steer_axes` (`0x00401690`) when
 the word at `+0x24` of the ship's flight stats is nonzero. It takes `(1 - ease) * 6` times each turn
 rate off its input and multiplies the result by 11.46, the degrees in a radian over five, so an
-input fills at five degrees off; then it holds each input within the limit, at most 1. While frames
+input fills at five degrees off. Then it holds each input within the limit, at most 1. While frames
 take more than 10 ticks, turns of less than a sixteenth of a turn (22.5 degrees) are halved first,
 along with the limit.
 
@@ -225,7 +225,7 @@ radians of where it wants it. A ship flying backwards turns toward the other way
 `ai_steer_axes` turns the ship flat: it pitches and yaws at the point together and never rolls, and
 with the point behind it, it yaws hard to the side the point lies on. No file sets the word: the
 executable's `ship_flight_stats` (`0x004F9E70`) holds it for each ship type, and `stats_load_ships`
-leaves it. The capital ships and most other types turn flat; the fighters bank, as do some
+leaves it. The capital ships and most other types turn flat. The fighters bank, as do some
 support ships, the Nanny and the limpet car among them. The missiles' own flight stats
 (`missile_flight_stats`) turn every missile flat but the fuel pod.
 [`create/flight.zig`](../../src/engine/game/create/flight.zig) lists the types.
@@ -242,7 +242,7 @@ When avoidance moves the point, `ai_steer` steers with a limit of 1, no ease and
 `no_avoidance` avoids nothing.
 
 **Fix:** the game follows a null pointer for a ship with no flight stats, a stand-in, that steers,
-arrives or avoids what lies ahead, and for a collision course with such a ship on either side;
+arrives or avoids what lies ahead, and for a collision course with such a ship on either side.
 OpenReliant leaves the ship's inputs as they are, counts it as not arrived, avoids nothing for it,
 and takes it for no collision course.
 
@@ -260,7 +260,7 @@ arrived: its throttle is the least it was given and its turning inputs nothing. 
 - Otherwise it steers with `ai_steer`, flags `0x3`, round the circle through it that meets the
   orientation's line at the point, in the plane of that line and the ship: aiming half a radian
   round the circle ahead of itself, or at the point once within the circle's last half radian.
-  The circle's radius is at least twice `speed_per_pitch_rate` (flight stats `+0x20`); standing
+  The circle's radius is at least twice `speed_per_pitch_rate` (flight stats `+0x20`). Standing
   ahead of the point, the ship aims across the far side of the smallest.
 
 Either way its throttle is the way left, straight or round the circle, over 4 times its cruise
@@ -277,7 +277,7 @@ planets, not the ship itself or what it fights, and where neither names the othe
 pass-through slot:
 
 - an object that lists components goes on the first list while its sphere, 10000 wider than the two
-  radii, overlaps the ship's where the step takes them both;
+  radii, overlaps the ship's where the step takes them both
 - any other goes on the second, where the ship lists no components, while the ship is on course to
   hit it within 50 steps by 2000 (`ai_collision_course`, `0x00401980`).
 
@@ -442,12 +442,12 @@ The path's routine, each update of the motion, gives the curve's point as far al
 have gone by `mission_ticks`, which runs on through a frame's simulation steps (`curve_point`),
 carried with the carrying ship. Forward, past a place a point marks, the
 point has ShipReached, with the ship (`event_post_ship_reached`, `0x0045AC10`), one place an update.
-At the curve's end the ship it ends at has ShipReached too, and the next curve begins; with none, the
+At the curve's end the ship it ends at has ShipReached too, and the next curve begins. With none, the
 step moves on. Backwards, past the curve's start, the curve before it begins, found by walking the
 path again from the order's curve, or at that curve the step moves on.
 
 **Fix:** the game divides by nothing for a path of no length and for a curve given no ticks, and
-follows a path that comes round on itself for ever as it walks it; OpenReliant gives a curve of a
+follows a path that comes round on itself for ever as it walks it. OpenReliant gives a curve of a
 path of no length all the order's ticks, takes a curve given no ticks to its end going forward and
 past its start going backwards, as the game's endless share does, and stops measuring such a path,
 and walking it for the curve before one, after as many curves as the mission has
@@ -456,11 +456,11 @@ bytes of its state the game's follow orders leave alone, and the path ends once 
 many as the mission has. Walking the path backwards, the game
 takes a curve's end for a ship unless its whole reference, kind and all, is `0x0000FFFF`
 (`0x0040359E`), and so walks on from a curve that ends at no ship to one that starts or ends at
-none; OpenReliant stops at an end whose index is `0xFFFF`. It holds a curve's ticks at 65535, where
+none. OpenReliant stops at an end whose index is `0xFFFF`. It holds a curve's ticks at 65535, where
 the game takes them round from nothing. The game moves the step on, and forward posts the end's
 ShipReached, at every move past the path's end, so that a second move before the order's update, a
 collision's or that of a second step in the same pass, leaves the order running, to fly the path
-again once the step comes round; OpenReliant moves it on once.
+again once the step comes round. OpenReliant moves it on once.
 
 ### Formations
 
@@ -477,9 +477,9 @@ Both set the throttle by a pace (`formation_set_pace`, `0x00404210`): a pace of 
 `200p`, over the ship's top speed. They turn a ship toward a point in one of two ways
 (`formation_face`, `0x004044D0`): with `ai_steer` eased by 0.1 and held within a limit, or on the
 level (`object_turn_level`, `0x00404750`). On the level, its yaw input is five degrees, in radians,
-toward the side the point lies on, or the angle to it off the nose on the level where that is less;
-its pitch input the angle up or down to it, less 6 times its pitch rate, times 0.05 over its flight
-stats' pitch rate; and its roll input nothing. Either way the point is ahead once the cosine of its
+toward the side the point lies on, or the angle to it off the nose on the level where that is less.
+Its pitch input the angle up or down to it, less 6 times its pitch rate, times 0.05 over its flight
+stats' pitch rate. Its roll input nothing. Either way the point is ahead once the cosine of its
 angle off the nose is 0.9 or more.
 
 **Formation Regroup** gathers the group at its places about its middle: the middle of the box round
@@ -506,7 +506,7 @@ middle, 10000 back along Z, and its throttle goes to nothing. Its state:
 | 3 | It lets go of the turns and the order pops |
 
 Once the group has been ready for 15 of the leader's updates in a row, each ship is ready no more
-and goes on to its next step; while any is not ready, the count starts again. Setting off for its
+and goes on to its next step. While any is not ready, the count starts again. Setting off for its
 meeting point, a ship flies along a curve where the point lies from 20000 to 400000 away, and
 otherwise straight, at a pace of 0.3. The curve runs from where the ship stands to its meeting point
 and names no ships, its leaving tangent half the way across, turned a right angle about Y, so that
@@ -514,7 +514,7 @@ the ship swings out to the side (`regroup_lay_curve`, `0x00403F20`). The ship fi
 curve's start at a pace of 0.3, with `ai_steer` at a limit of 0.5, then toward the curve's point at
 each 32nd of the way in turn, the next once within two of its radii of one, its nose turned straight
 at the point each update (`curve_path_follow`, `0x00404BE0`). Past the curve's end the order pops,
-its throttle and its turns nothing; the ship is at its meeting point and ready before that.
+its throttle and its turns nothing. The ship is at its meeting point and ready before that.
 
 A ship in no formation, or in no flight group or an empty one, takes none of this: its state stays
 empty, so that it turns toward the world's origin, its throttle as it was.
@@ -553,7 +553,7 @@ In formation, each ship's place is its point's place, turned as the leader is, a
 leader stands, and it turns on the level toward that place 8 of the leader's radii on ahead of the
 leader. Turned to it and within 3.2 of its radii of its place, it slides 0.005 of the way there each
 update. Until it is in place, it flies at 3 of the leader's paces while its place lies ahead of it,
-and at a twentieth of the leader's pace while its place lies behind it; within two of its radii of
+and at a twentieth of the leader's pace while its place lies behind it. Within two of its radii of
 its place and turned to it, it is in place, and flies at the leader's pace and a tenth more. The
 leader is always in place, flies at its own pace, and has come to its waypoint within half its
 formation's size of it. It turns on the level toward its mark.
@@ -564,7 +564,7 @@ aims at its waypoint again: it turns toward it, takes its mark 8 of its radii al
 by its yaw input, at the waypoint's height, and its pace by how far it must turn: 0.5 under 12
 degrees, 0.25 under 60, and otherwise 0.15. Each ship reads whether the leader has come to its
 waypoint in turn, and the leader setting off clears it, so that the ships after the leader in the
-group's list aim again rather than set off; they keep their places about the leader all the same.
+group's list aim again rather than set off. They keep their places about the leader all the same.
 
 **Fix:** the game slides a ship toward its place by placing it (`object_place`), which drops the
 move its step has left to make, so that the ship moves by the slide alone, 0.005 of the way each
@@ -576,32 +576,32 @@ its place.
 
 **Fix:** the leader reads and writes the order state of each ship of its group, whatever order the
 ship follows, so that a ship given another order since has that order's state taken for the
-formation's and changed; OpenReliant counts and moves only the ships that follow the leader's order,
+formation's and changed. OpenReliant counts and moves only the ships that follow the leader's order,
 and a ship whose leader follows another takes its pace as nothing. The game looks for the leader,
 and measures a formation's size, among the points from the formation's first to the mission's last,
 so that a later formation's point nearer its origin can take the lead, which no ship of the group
-stands at; OpenReliant looks among the formation's own points. Where no ship stands at the lead,
+stands at. OpenReliant looks among the formation's own points. Where no ship stands at the lead,
 Patrol Route follows a null pointer, as Formation Regroup does for a ship in a formation but no
-flight group; OpenReliant has the ship fly the route alone, and leaves Formation Regroup's state
+flight group. OpenReliant has the ship fly the route alone, and leaves Formation Regroup's state
 empty. The game takes the group's spread from its first ship, and where that ship is no longer in
-the mission, from whatever its stack holds; OpenReliant takes it from the first it counts.
+the mission, from whatever its stack holds. OpenReliant takes it from the first it counts.
 
 **Fix:** Formation Regroup's state runs past the 0x90 bytes the game allocates for it: the curve's
 next marker lies at `+0x94`. The game looks for the points that mark places on that curve by its
 address's place among the mission's curves, which it isn't one of, and so takes the points of
-whatever curve that happens to give; OpenReliant keeps no marker, and takes it that none does. Where
+whatever curve that happens to give. OpenReliant keeps no marker, and takes it that none does. Where
 the curve ends the order, the game goes on to check the meeting point in the state of the order
-below; OpenReliant stops there.
+below. OpenReliant stops there.
 
 **Fix:** the game takes a Patrol Route's waypoint wherever the order's target points, past the
 mission's waypoints or before them, and reads past the table's ends for the waypoint after the last
-and before the first; OpenReliant ends an order whose target is past the waypoints, and stays within
+and before the first. OpenReliant ends an order whose target is past the waypoints, and stays within
 them. The game follows a null pointer for a ship with no flight stats, a stand-in, whose pace or
-level turn the orders set; OpenReliant leaves its throttle and its inputs as they are.
+level turn the orders set. OpenReliant leaves its throttle and its inputs as they are.
 
 **Improvement:** the points along a curve are computed rather than taken from the table of the
 curves' weights, as for the curves' lengths ([Curves](director.md#curves)); the five degrees and the
-turns by which the leader picks its pace are exact; and the angle up or down comes from
+turns by which the leader picks its pace are exact. The angle up or down comes from
 `std.math.atan2` rather than the engine's table (`sr_atan2`).
 
 ### Docking
@@ -613,7 +613,7 @@ init (`order_dock_init`, `0x00406B80`) takes the first free port of the ships it
 it walks them: the first port at which no other object's current order is Dock
 (`0x00406A90`). It then picks a style by what the ship is and what it docks at, from a table of an
 init, an update and an exit each (`0x004E1618`): the limpet car's (2), or at the Czar docked its
-own (3); the limpet pod's (4); at a Nanny, the Nanny's (1); and otherwise the station's (0). The
+own (3). The limpet pod's (4). At a Nanny, the Nanny's (1). Otherwise the station's (0). The
 data's first byte holds the style.
 
 The station's style finds the docking points (`0x00406C80`): the ship's own, its first, and the
@@ -629,7 +629,7 @@ orientation, in the frame the station's part is drawn at, and turned as the port
 
 **Fix:** the game takes the ship's own docking point in its part's own frame alone (the node's
 `+0x18` and `+0x3C`, `0x00406E97`), which berths a ship whose point is on a part hung from another
-part off by that part's place; OpenReliant carries it up the parts it hangs from. Every shipped
+part off by that part's place. OpenReliant carries it up the parts it hangs from. Every shipped
 model has its docking points on parts that hang from the root.
 
 The station style's state:
@@ -647,7 +647,7 @@ The station style's state:
 
 The init (`0x00407010`) picks the first step by where the ship stands in the port's frame: more
 than 100000 behind the port, step 3 where it stands within a fifth of that to the side, and step 2
-further out; nearer, step 1 behind the port and step 0 ahead of it. Steps 0 to 4 steer for a point
+further out. Nearer, step 1 behind the port and step 0 ahead of it. Steps 0 to 4 steer for a point
 in the port's frame, mirrored across it for a ship that came from its right, at full throttle
 (`ai_steer`, no flags), rolling the ship to stand as the port stands (its roll input the roll
 between them less twice its roll rate, in degrees over 40, within 1), each on to the next within
@@ -676,7 +676,7 @@ ship still on `motion_follow` back on `motion_forward`, as Ship Follow Curve's e
 **Fix:** where the ship has no docking point the game stops, and where the station has no port
 that the component names it faults. OpenReliant logs either, and the order ends.
 
-**Fix:** the game goes on reading the frames of a station that has gone; OpenReliant ends the
+**Fix:** the game goes on reading the frames of a station that has gone. OpenReliant ends the
 order, and until then the slide in holds the ship where it is.
 
 ### Nanny docking
@@ -816,7 +816,7 @@ mod's carrier, so that PERMISSION TO LAND can end a mod's mission there. The lan
 gate: the component of its order's target, which a mission's `SetAI`
 names with `component(carrier, gate)`, or gate 0 when the order aims at the carrier as a whole, as
 the player's request does. Aimed at the whole carrier, the landing is due 700 ticks on, as the
-Reliant's is; aimed at a gate, it begins at once, so that a mission's script lands the ship at its
+Reliant's is. Aimed at a gate, it begins at once, so that a mission's script lands the ship at its
 own moment.
 A ship other than the player's lets the landing go at once, as on the Yamato.
 
@@ -861,7 +861,7 @@ ship stands in the bay at a fifth of the bay's width and height from their minim
 tenths of its length, looking at the hangar's middle, stopped at a throttle of 0.5 with its power
 shared evenly.
 
-**Fix:** where the bay's model lacks the hangar, the game reads past its list of parts; OpenReliant
+**Fix:** where the bay's model lacks the hangar, the game reads past its list of parts. OpenReliant
 leaves the ship turned as it was.
 
 **Improvement:** the angles come from `std.math.atan2` rather than the engine's table (`sr_atan2`).
@@ -901,7 +901,7 @@ Friendly Fire keeps its stage (`+0x00`) and the frame's tick it ends at (`+0x04`
 | 1 | For 700 ticks the ship is steered toward the carrier the player launched from (`ai_steer`, limit 1, no ease, no flags), the player's controls keeping 0.7 of the throttle and of each turn, the steering 0.3 of the turns |
 | 2 | The order ends and the ship, no longer sent off, takes Land on the carrier, which lands it at once ([Landing](#landing)), and Jump Out at itself before it where the carrier is farther than 1000000; it is sent off again. The game also clears the carrier's flag `0x20` |
 
-**Fix:** the game reads the carrier through a null pointer where the player launched from none;
+**Fix:** the game reads the carrier through a null pointer where the player launched from none.
 OpenReliant lets the ship fly on as the player has it, and then ends the order.
 
 #### Co-op recall
@@ -922,11 +922,10 @@ The script command has no arguments and issues the local recall in the original 
 The host runs it once for the bound co-op pilots. Arenas skip friendly-fire recalls.
 
 In the shared world, a recalled ship gets Jump Out with no target (0x00474C5A). Each pilot
-hears the line for their own outcome. The Reliant uses pilot 27 for `abrt_001`; other carriers
+hears the line for their own outcome. The Reliant uses pilot 27 for `abrt_001`. Other carriers
 use pilot 28. The host waits for the shared departures before ending a recall that leaves
 nobody in action. The mission-end hook receives the shared friendly-fire ending. Each pilot's
-presentation receives their own ending. The original pilot's cockpit return is tracked in
-[#1401](https://github.com/OpenReliant/openreliant/issues/1401).
+presentation receives their own ending.
 
 ### The Ripper
 
@@ -937,7 +936,7 @@ answer each RipperGrabbedObject with the next drop and each RipperDroppedObject 
 
 Two tables of 150 entries serve every Ripper, set up as a mission loads (`0x0040FC90`) and let go as
 it ends (`0x0040FCF0`). `rippercargo` (`0x00518648`) pairs a Ripper with what it carries, filled in
-turn from `next_rippercargo` (`0x00518AFC`); what a Ripper carries is the first entry naming it
+turn from `next_rippercargo` (`0x00518AFC`). What a Ripper carries is the first entry naming it
 (`0x00412340`). A set of beams (`0x74` bytes each at `0x00518B00`, the next at `0x00518640`) is
 four tractor beams (`tractor_beam_mesh`, over `laser2`), one from the first point of each pincer's
 first point list, the first two reaching for the middle of the pod's first pair of points and the
@@ -950,19 +949,19 @@ where its beams come from and how solid they are, and drawing makes the beams as
 the set (`airipper.GripShown`) and keeps them apart from the game's sets (`airipper.Drawing`).
 
 The Ripper's tracks play on every part of it that has them (`0x0049A400`): `ready to grab`, its
-forearms reaching out; `grab pod`, its pincers closing; and `cabin turn`. A step that waits for
+forearms reaching out. `grab pod`, its pincers closing. `cabin turn`. A step that waits for
 the forearms or the pincers played backwards waits for the root's first child's track to be back
-at its start; one that waits for the cabin to turn back waits for the `Ripper Cabin` part's. Each
+at its start. One that waits for the cabin to turn back waits for the `Ripper Cabin` part's. Each
 wait for the other players between the steps (`0x00401000`) passes at once in a single-player
 game. A Ripper comes to rest where its turning inputs and its throttle are within 0.025, and its
-rates of turn within 0.02; Ripper end drop object's last turn needs its inputs and rates below
+rates of turn within 0.02. Ripper end drop object's last turn needs its inputs and rates below
 those values.
 
 Ripper grabs target object (12) lifts its target aboard. Its init (`0x0040FD10`) makes the target
 invulnerable, takes the beams, flies the Ripper by `motion_plain`, held (`attached`), and has the two
 pass through each other. The Ripper stops 2500 above the target's component, in its frame, where the
-target names one; in mission 26 ([Rules by mission number](missions.md#rules-by-mission-number)), 1000 below the target, which it lifts from
-below; else at the
+target names one. In mission 26 ([Rules by mission number](missions.md#rules-by-mission-number)), 1000 below the target, which it lifts from
+below. Else at the
 target. Its steps (`0x0040FF80`), each timed from its start:
 
 | Step | What happens |
@@ -977,17 +976,17 @@ target. Its steps (`0x0040FF80`), each timed from its start:
 | 8 | 500 ticks |
 | 9 | The target's part `Cargo pod` hides and the Ripper's shows; the target is disabled and as invulnerable as before; the Ripper carries it and flies astern (`motion_backward`); the order ends, with the Ripper's RipperGrabbedObject |
 
-Should the target go first, the Ripper takes back its motion and the order ends. Its exit
+If the target goes first, the Ripper takes back its motion and the order ends. Its exit
 (`0x00410B50`) lets the Ripper go and frees the beams.
 
 Make ripper drop what it's carrying (39) (`0x00410B90`, `0x00410C00`) stops the Ripper, flies it by
 `motion_plain`, held. Where the order names a ship, the Ripper fits what it carries to it instead
 (order 112). Else, at rest (its speed and rates below 0.05, by their signs), it plays `grab pod` from
 350 at -10, plays sound `0x3C` on no object (-1), and lets go: what it carries stands where its own
-`Cargo pod` is, and shows in its place; the order ends, and Ripper end drop object (111) takes
+`Cargo pod` is, and shows in its place. The order ends, and Ripper end drop object (111) takes
 over. What it drops stays disabled.
 
-Ripper end drop object (111) (`0x00410E60`, `0x00410E90`) lets the Ripper go; it plays `ready to
+Ripper end drop object (111) (`0x00410E60`, `0x00410E90`) lets the Ripper go. It plays `ready to
 grab` from 350 at -6, then backs away astern at 0.2 for 50 ticks, and plays `cabin turn` from 400 at
 -4.5. Once its cabin is round, it turns, still flying astern, to put its tail to a point 10000 ahead
 of it (limit 2) until at rest, and flies on (`motion_forward`): neither it nor what it dropped
@@ -997,14 +996,14 @@ Ripper attach cargo pod to Mammoth (112) (`0x00411200`, `0x00411420`) fits what 
 to the component its target names. The Ripper flies astern to 2500 above the component, in its
 frame, or below it on a Sharov or a Boridin: at full throttle beyond 2000, then by `motion_plain` at
 0.2 until within 300. At rest, it faces the component (limit 2) and plays `grab pod` from 350 at
--10. Then the ship is no longer frozen, and the pod stands where the Ripper's own was; over 150
+-10. Then the ship is no longer frozen, and the pod stands where the Ripper's own was. Over 150
 ticks the beams come on, and it is heard (sound `0x3D`), shown in place of the Ripper's and
 enabled. Over 1000 ticks it eases onto the component, keeping its turn for the first 0.15 of the
 time, then turning, easing, until half of it, to the component's orientation turned a quarter back
 about its X on a Mammoth, a Sharov or a Boridin and about its Z on another. Heard as it arrives
 (sound `0x3C`), the Ripper plays `ready to grab` from 350 at -6, then `cabin turn` from 400 at
 -4.5, and once its cabin is round turns to put its tail to a point 10000 behind it. Then the pod
-is gone into the ship: disabled, no longer targetable and hidden, and the component shows; the
+is gone into the ship: disabled, no longer targetable and hidden, and the component shows. The
 Ripper flies on (`motion_forward`) and has its RipperDroppedObject, and it carries nothing from
 then on.
 
@@ -1014,8 +1013,8 @@ assembly. Mission 1 disables a squad that holds the Loadup Mammoth's components 
 creates the ship's flight group.
 
 **Fix:** where the next `rippercargo` entry is still taken, the game stops with "Ripper Grab AI
-error: Too many rippers doing their stuff at once."; where a Ripper carries nothing, it stops with
-"Can't find the object the ripper grabbed!"; and for a component of a type its table of the Mammoth
+error: Too many rippers doing their stuff at once.". Where a Ripper carries nothing, it stops with
+"Can't find the object the ripper grabbed!". For a component of a type its table of the Mammoth
 and the Stalag lacks, it reads the grab point's height past the table's end. OpenReliant logs the
 first and takes the entry, ends the order for the second, and stands 2500 above the component for
 the third.
@@ -1032,13 +1031,13 @@ Ripper turns away while its cabin is still turning. OpenReliant waits for the `R
 as Ripper end drop object does.
 
 **Fix:** Make ripper drop what it's carrying takes a negative index other than -1 for a ship's
-slot, and its sound `0x3C`, which follows an object, plays on none; both read before the objects'
+slot, and its sound `0x3C`, which follows an object, plays on none. Both read before the objects'
 table. OpenReliant takes such an index for none, and plays nothing.
 
 **Improvement:** the pod's turn as it fits divides the share past 0.15 by the span to 0.5, where
 the game multiplies it by its rounded reciprocal (`0x004DC540`).
 
-**Improvement:** the beams' orders place what they carry once a tick, and the game draws it there;
+**Improvement:** the beams' orders place what they carry once a tick, and the game draws it there.
 OpenReliant draws it on between the ticks, as far as a tick of the step would take it
 (`create.Slot.glide`), as the target is drawn in (steps 4 and 6) and as the pod is carried onto the
 component. `--no-smooth-motion` leaves it where each tick places it.
@@ -1056,6 +1055,6 @@ fight. A set-aside target whose time is up (`+0x6B0` before `game_ticks`) is set
 is passed over as one to fight this walk still.
 
 **Quirk:** the game weighs the one to fight by 0.7 more (`0x004DC484`) where the count of objects it
-has just walked through equals the player's slot, which never happens; it looks meant to favour the
+has just walked through equals the player's slot, which never happens. It looks meant to favour the
 player's ship ([#314](https://github.com/OpenReliant/openreliant/issues/314)). OpenReliant weighs as
 the game does.

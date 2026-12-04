@@ -25,7 +25,7 @@ folder ([Hog archives](hog.md)).
 - `campaign_new` reads it (`profile_load`, `0x00475390`) as the game starts, as the main menu
   opens and as START GAME begins a campaign, and the pilot takes its call sign. Where the game's
   folder has none, it makes a new one named PLAYER (string `0xBF`), with no mission rated and the
-  rest 0, and writes it; the call sign then stays as it was.
+  rest 0, and writes it. The call sign then stays as it was.
 - The game copies the call sign into the profile and writes it as the pilot roster's call sign
   changes, as the Reliant's rooms open, and last in each mission's start.
 - Each mission's end that moves the campaign on to the next mission copies the campaign into the
@@ -49,6 +49,3 @@ each mission's start and each mission's end write it as the game does.
   step (`files.writeAtomic`).
 - **Fix:** the call sign the profile gives ends with its 32 bytes, where the game copies the name
   up to its terminator wherever that lies.
-
-Not ported: a network game's campaign mission, which reads the profile back
-([#804](https://github.com/OpenReliant/openreliant/issues/804)).

@@ -21,14 +21,14 @@ whole name whatever its case, and have Bink open it where it lies in the archive
 
 A pass of the loop (`0x004AB7B2`) runs the message pump, reads the keyboard and moves the pointer.
 Escape, the pointer's right button down, the movie's end (`0x005D6C90`) or the game quitting
-(`0x005D60BC`) ends it; otherwise, once `BinkWait` says the next frame is due, `bink_frame`
+(`0x005D60BC`) ends it. Otherwise, once `BinkWait` says the next frame is due, `bink_frame`
 (`0x004AC510`) decodes it (`BinkDoFrame`), copies it into the middle of the screen
 (`BinkCopyToBuffer`), and moves on to the next (`BinkNextFrame`), or marks the movie ended at its
 last. The message pump pauses the movie while the window is away (`BinkPause`). A movie that cannot
 be opened stops the game with a message (`play_bink_movie: error loading %s.`).
 
 The video settings' `Transitions` (`[Device]`, 1 unless set, read at `0x004A9081`; [Video](front-end.md#video)) turns off the
-movies over the screen; those on a cleared screen play whatever it says on a hardware renderer
+movies over the screen. Those on a cleared screen play whatever it says on a hardware renderer
 (`sr + 0x1AC`). With it off, a chapter's end plays its zoom alone.
 
 The Reliant's rooms, the news report and a new pilot's induction play their movies in loops of
@@ -44,7 +44,7 @@ the other disc where the drive holds the wrong one, or, in a full install, from 
 folder, where both lie ([Platform](../port/platform.md#installing-the-games-files)). Where the archive
 cannot be opened, the game stops with `Can't open HOG resource file %s`.
 
-Disc 2 holds the Reliant's movies and chapters 1 and 2 with their news; disc 1 the Yamato's,
+Disc 2 holds the Reliant's movies and chapters 1 and 2 with their news. Disc 1 the Yamato's,
 chapters 3 to 5 and the story's end. Both hold the Yamato's hangar and landing, the zooms and the
 news' transition.
 
@@ -76,15 +76,15 @@ its second ([Rules by mission number](missions.md#rules-by-mission-number)).
 It plays nothing after mission 25's second part or mission 27 where the game's variable 36 is
 clear, nor where the player's ship was sent home (`mission_ending` 6 and 7). A mission that ends a
 chapter of the story ends in the chapter's end, unless the script rated it a total failure
-(`mission_success` -1); any other mission ends in the landing.
+(`mission_success` -1). Any other mission ends in the landing.
 
 The landing (`0x004AC195` on) plays its movie from the disc's archive at 15 frames a second
 (`BinkOpen` with `BINKFILEHANDLE` and `BINKFRAMERATE`, `0x801000`) at full volume, on a screen
-cleared to black; then, unless Escape ended it, the thread's movie, a file of the game's folder
+cleared to black. Then, unless Escape ended it, the thread's movie, a file of the game's folder
 read whole (`hog_file_read`) and opened in memory (`BINKFROMMEMORY`, `0x4000000`), at its own rate.
 Neither movie has sound: the land bank's first sound, from `resource.hog`, plays over both at
 127, once, from the middle (`sound_play`), and stops as they end (`sound_pause_all`). Escape ends
-each movie; the pointer's right button does not, as the loop moves no pointer.
+each movie. The pointer's right button does not, as the loop moves no pointer.
 
 The movies and the bank follow the carrier and the mission's rating (`0x004ABDEC` on):
 
@@ -213,7 +213,7 @@ The credits show eight pages over `credits.spr`'s pictures, to `music\new_sim07.
 and over at level 127. Each page is a picture drawn through its own palette, and the developers' names,
 strings of the game's, in the menus' small font: the headings orange (`0xFF7E00`), the names white,
 each at its place or centred across the screen (`credits_lines`, `0x0050A180`). A page fades in by
-0.03 at a time, up to full, and stays until 750 game ticks have passed since it began; it then
+0.03 at a time, up to full, and stays until 750 game ticks have passed since it began. It then
 fades out by 0.03 at a time over 150 ticks, the palette and the text alike (`credits_brightness`,
 `0x005D6B34`), and gives way to the next. Escape ends the credits. Then the music fades out by 15
 every five ticks (`music_fade_out`), and the credits end once it has stopped.
@@ -257,10 +257,10 @@ it, with a two-minute wall-clock limit if a client stalls.
   the main menu.
 - The front end's screens play their transitions from its `interface` folder as they lead from
   one to another: SINGLE PLAYER `main2sin.bik`, MULTI PLAYER `main2mul.bik` and GAME OPTIONS
-  `main2opt.bik` from the main menu; the pilot roster's MAIN MENU and Escape `sin2main.bik`, and
+  `main2opt.bik` from the main menu. The pilot roster's MAIN MENU and Escape `sin2main.bik`, and
   LOAD GAME `sinfade.bik`.
 - As START GAME starts a campaign, `WinMain` plays a new pilot's intro, `new_intro.bik`, before
-  mission 1's induction, and the ways from where the induction ended; the in-game options' MAIN
+  mission 1's induction, and the ways from where the induction ended. The in-game options' MAIN
   MENU plays `interface\igo2mm.bik` before the main menu ([The Reliant's rooms](rooms.md)).
 - Around each mission `WinMain` flies, the hangar's movie, the landing or a chapter's end, and how
   the mission ended or a medal's ceremony ([Around a mission](#around-a-mission)).
@@ -272,16 +272,16 @@ it, with a two-minute wall-clock limit if a client stalls.
 ## In OpenReliant
 
 [`engine/bink.zig`](../../src/engine/bink.zig) stands in for Bink, each function for the call it
-names; [`engine/bink/picture.zig`](../../src/engine/bink/picture.zig) turns a decoded picture into
+names. [`engine/bink/picture.zig`](../../src/engine/bink/picture.zig) turns a decoded picture into
 colours, by BT.601 in its limited range, or by what a mod's movie says: BT.709, or the full range.
 It reads the container itself and hands the packets to a `Codec`: FFmpeg's decoders, in the
 platform ([Platform](../port/platform.md#movies)). It decodes a movie's sound whole as the movie
-opens and plays it as a Miles stream, where Bink fills a Miles sample as it plays; the sound starts
+opens and plays it as a Miles stream, where Bink fills a Miles sample as it plays. The sound starts
 with the first frame, and OpenAL Soft resamples it as it resamples every sound
 ([Sound](../port/sound.md#openal-soft)).
 
 [`game/xtrabits/movie.zig`](../../src/engine/game/xtrabits/movie.zig) holds the game's players, one
-`Kind` each and one for the landing's loop, `bink_frame`, and the hangar's movies;
+`Kind` each and one for the landing's loop, `bink_frame`, and the hangar's movies.
 [`game/xtrabits/landing.zig`](../../src/engine/game/xtrabits/landing.zig) decides what
 `play_landing_movie` plays. [`game/interface/disc.zig`](../../src/engine/game/interface/disc.zig)
 opens the discs' archives as a full install does, from the game's folder, where `openreliant
@@ -290,10 +290,10 @@ each frame drawn over an empty scene and put on the window, the window's message
 message pump reads them.
 
 The intro, the splash's movie and the transitions of the screens ported play as the game plays
-them; a mission `--mission` names, or a screenshot, starts without the intro. A mission the front
+them. A mission `--mission` names, or a screenshot, starts without the intro. A mission the front
 end starts, all but INSTANT ACTION's, fades the music out over a second and plays the hangar's
 movie before its loading screen, and as it ends the landing or a chapter's end, and how it ended
-or a medal's ceremony; LEAVE MISSION leaves it without the landing. A movie that is missing, or
+or a medal's ceremony. LEAVE MISSION leaves it without the landing. A movie that is missing, or
 that cannot be decoded, is left out, and the game goes on, as it does without a disc's archive or
 a bank.
 
@@ -313,7 +313,7 @@ a bank.
   small (up to 12 levels) and the levels either side are even (within 3): the blocks that show in
   a dark or flat area once a movie is drawn large, as in the front end's transitions. Where three
   levels either side are even, the step is spread over the four nearest it, as H.264's strong
-  filter spreads one; otherwise the two at the edge are brought nearer. Steps past that are edges
+  filter spreads one. Otherwise the two at the edge are brought nearer. Steps past that are edges
   in the picture, and stay.
 - Each pixel's colour is blended from the four nearest samples of the half-size colour planes,
   three quarters of the nearer and a quarter of the farther each way, where Bink gives a 2 by 2
@@ -338,4 +338,4 @@ the edges of its own blocks. One that can't be played, such as one of AV1 video
 the log, and the Bink movie plays.
 
 Not ported: the transitions of the multiplayer screens
-([#404](https://github.com/OpenReliant/openreliant/issues/404)).
+([#1689](https://github.com/OpenReliant/openreliant/issues/1689)).

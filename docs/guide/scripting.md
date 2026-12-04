@@ -1,26 +1,26 @@
 # Scripting
 
-Mods can include scripts, written in [Luau](https://luau.org), a version of Lua 5.1:
+Mods can include scripts in [Luau](https://luau.org), a version of Lua 5.1:
 
-- **Load scripts** change the game's records, such as a gun's damage, as OpenReliant starts.
-- **Global and mission scripts** run as the game plays. They react to what happens and change it,
-  through hooks on the game's functions and events.
-- **Object scripts** run on the ships and other objects of a mission, each on its own object;
-  **missile scripts** on each missile in flight; and **turret scripts** on each turret.
-- **Player and menu scripts** decide what the player sees, hears and does. They draw over the flight
+- **Load scripts** change the records of the game, such as the damage of a gun, when OpenReliant starts.
+- **Global and mission scripts** run while the game plays. They react to events and change the game,
+  through hooks on the functions and events of the game.
+- **Object scripts** run on the ships and other objects of a mission, each on its own object.
+  **Missile scripts** run on each missile in flight, and **turret scripts** on each turret.
+- **Player and menu scripts** control what the player sees, hears and does. They draw over the flight
   display and the menus, react to the keys, and add camera views, game modes and shader effects.
 
-This page explains how to write them. The [scripting reference](reference.md) lists everything
-they can use, [What mods can do](what-mods-can-do.md) shows each feature with an example, and
-[`examples/mods`](../../examples/mods) holds example mods for mod makers, which show how the
-scripting works and aren't supported mods.
+This page explains how to write them. The [scripting reference](reference.md) lists all that
+they can use. [What mods can do](what-mods-can-do.md) shows each feature with an example.
+[`examples/mods`](../../examples/mods) contains example mods for mod makers. They show how the
+scripting works, and they are not supported mods.
 
-New to scripting? Start with [a first script](#a-first-script), then read
-[Kinds of scripts](#kinds-of-scripts) and the example closest to what you want to do.
-[Luau's website](https://luau.org) explains the language itself. The sections after that can be read
-in any order, as you need them.
+If scripting is new to you, start with [a first script](#a-first-script). Then read
+[Kinds of scripts](#kinds-of-scripts) and the example nearest to what you want to do.
+[The Luau website](https://luau.org) explains the language itself. You can read the later sections
+in any order, when you need them.
 
-**Improvement:** the original has no scripting apart from its mission scripts.
+**Improvement:** the original has no scripting other than its mission scripts.
 
 - [A first script](#a-first-script)
 - [Kinds of scripts](#kinds-of-scripts)
@@ -43,8 +43,8 @@ in any order, as you need them.
 
 ## A first script
 
-Scripts live in a mod ([Modding](modding.md)); a folder mod is the easiest to work on. This one
-makes the player's ship tougher. Make the folder `mods/tough` in the game folder, with this
+Scripts are in a mod ([Modding](modding.md)). A folder mod is the easiest to work on. This script
+makes the ship of the player tougher. Make the folder `mods/tough` in the game folder, with this
 manifest, `mod.ini`:
 
 ```ini
@@ -69,18 +69,18 @@ hooks.after("damage_by_difficulty", function(e)
 end)
 ```
 
-Start OpenReliant from a terminal and fly a mission (`--mission 0` flies the sandbox at once). The
-log in the terminal shows `info(scripts): tough: started tough.luau`, and the player's ship takes
+Start OpenReliant from a terminal and fly a mission (`--mission 0` flies the sandbox immediately). The
+log in the terminal shows `info(scripts): tough: started tough.luau`, and the ship of the player takes
 half the damage.
 
-`print` output and script errors go to the log, after the mod's name. In the developer mode, they
-go to the console too, and a folder mod's scripts reload as soon as one is saved, carrying on from
-where they were ([The console](#the-console)). Otherwise, go back to the main menu and start a game
-again. After changing `mod.ini`, adding a file or changing a load script, restart OpenReliant.
+`print` output and script errors go to the log, after the name of the mod. In the developer mode, they
+also go to the console. The scripts of a folder mod then reload when you save one, and continue from
+where they were ([The console](#the-console)). If you are not in the developer mode, go back to the main menu and start a game
+again. After you change `mod.ini`, add a file or change a load script, restart OpenReliant.
 
 ### The example mods
 
-Each example mod shows one part of the scripting, with comments in its files:
+Each example mod shows one part of the scripting. Its files have comments:
 
 | Example | What it shows |
 |---|---|
@@ -129,22 +129,22 @@ Type.reliant=reliant.luau
 mission2.dte=escort.luau
 ```
 
-- A key can list several scripts, separated by commas. They run in that order, after the scripts of
-  the mods before ([Load order](modding.md#load-order)).
-- A game starts when you start a campaign, load a saved game, or fly a mission on its own (INSTANT
-  ACTION, the simulator, a game mode or `--mission`), and ends at the main menu. Global scripts
-  start again with each game. For a loaded game, they start from the state they saved with it
+- A key can list more than one script, with commas between them. They run in that order, after the scripts of
+  the earlier mods ([Load order](modding.md#load-order)).
+- A game starts when you start a campaign, load a saved game, or fly a single mission (INSTANT
+  ACTION, the simulator, a game mode or `--mission`). It ends at the main menu. Global scripts
+  start again with each game. For a loaded game, they start from the state that they saved with it
   ([Saved games](#saved-games)).
-- `[Missions]` matches the mission's file name in any case: `mission2.dte` is mission 2, and
-  `mission251.dte` the second part of mission 25. A mission script starts as its mission begins,
-  before its ships appear, and stops as it ends. Each attempt starts it again. Mission scripts are
-  global scripts in everything else.
+- `[Missions]` matches the file name of the mission in any letter case: `mission2.dte` is mission 2, and
+  `mission251.dte` is the second part of mission 25. A mission script starts when its mission begins,
+  before its ships appear, and stops when the mission ends. Each attempt starts it again. In all other ways,
+  mission scripts are global scripts.
 - The classes are `Fighter`, `Capital`, `Support`, `Torpedo`, `Mine`, `Planet`, `Debris` and
   `Other`. A type is `Type.` and its name ([ShipType](reference.md#shiptype)) or its number, such as
-  `Type.12`. A ship type a mod adds is named by its qualified name, `Type.teapot:teapot`, or in
-  the mod that adds it by its own name, `Type.teapot`. Its number changes with the mods that are
-  on, so don't name it by number.
-- Each script has its own global variables, and the scripts on each object have their own.
+  `Type.12`. Give a ship type that a mod adds by its qualified name, `Type.teapot:teapot`, or, in
+  the mod that adds it, by its own name, `Type.teapot`. Its number changes with the mods that are
+  on, so do not use its number.
+- Each script has its own global variables. The scripts on each object have their own.
 
 Some functions only work in some kinds of script:
 
@@ -161,66 +161,66 @@ Some functions only work in some kinds of script:
 
 ### In a network game
 
-The scripts are split the way a network game runs them, so a mod works there too if it keeps
-to these rules:
+The scripts are split in the same way as a network game runs them. Thus, a mod also works in a network game if it obeys
+these rules:
 
-- Global, mission, object, missile and turret scripts run where the game is hosted, and in a
-  network game only there.
-- Load scripts run on every machine, and must give the same records on each one with the same mods.
-  So they mustn't depend on the time, on storage, or on anything else that differs between
-  machines. Their `math.random` has a fixed seed, so it gives the same numbers everywhere. A load
-  script that changes the records by one of its mod's [options](#options) gives different records
-  where the options differ, and a network game will need them to match.
-- Player and menu scripts run on each player's machine. They read the game, and change it only by
-  sending events to the global scripts (`core.send_global_event`), whose data is copied as it would
-  be sent to another machine. They can't change objects or records. Menu scripts drive the menus of
-  the machine they run on.
-- Interfaces and timers stay within one side: the game's (load, global, mission, object, missile
-  and turret scripts) or the presentation's (player and menu scripts).
-- [Storage](#storage) is each machine's own, so keep game rules out of it. So are a mod's options:
-  the global scripts read the host's.
+- Global, mission, object, missile and turret scripts run where the game is hosted. In a
+  network game, they run only there.
+- Load scripts run on all machines. With the same mods, they must give the same records on each machine.
+  Thus, they must not depend on the time, on storage, or on any other value that is different between
+  machines. Their `math.random` has a fixed seed, so it gives the same numbers on all machines. If a load
+  script changes the records by one of the [options](#options) of its mod, it gives different records
+  where the options are different. A network game needs the records to agree.
+- Player and menu scripts run on the machine of each player. They read the game. They change it only by
+  sending events to the global scripts (`core.send_global_event`). The data of these events is copied as if it went
+  to a different machine. They cannot change objects or records. Menu scripts control the menus of
+  the machine that they run on.
+- Interfaces and timers stay on one side: the side of the game (load, global, mission, object, missile
+  and turret scripts) or the side of the presentation (player and menu scripts).
+- [Storage](#storage) belongs to each machine. Thus, do not keep game rules in it. The options of a mod also
+  belong to each machine: the global scripts read the options of the host.
 
 ## Packages
 
-`require("name")` runs another script of the same mod once and returns what it returns. The name is
-the file name, with or without `.luau`, in any case. `require("openreliant.<name>")` gives one of
-OpenReliant's packages, such as `openreliant.hooks` or `openreliant.world`.
-[Packages](reference.md#packages) lists them, with what each holds and the kinds of script that can
-use it. `require("openreliant.core").version` is OpenReliant's version, such as `"0.7.0"`, for a mod
-that needs to know which features it has.
+`require("name")` runs a different script of the same mod one time, and returns what that script returns. The name is
+the file name, with or without `.luau`, in any letter case. `require("openreliant.<name>")` gives one of
+the packages of OpenReliant, such as `openreliant.hooks` or `openreliant.world`.
+[Packages](reference.md#packages) lists them, with the contents of each one and the kinds of script that can
+use it. `require("openreliant.core").version` is the version of OpenReliant, such as `"0.7.0"`. A mod
+can use it to know which features are available.
 
 ## Values
 
-- Numbers use the game's units ([developer documentation](../README.md)). Positions and velocities
-  are Luau vectors, and a velocity is the distance moved in a simulation step, of which there are 25
-  a second.
-- Values OpenReliant has names for are strings, such as `"fighter"` or `"laser_cannon"`. One
+- Numbers use the units of the game ([developer documentation](../README.md)). Positions and velocities
+  are Luau vectors. A velocity is the distance moved in 1/25 of a second, the simulation step of
+  the original.
+- Values that OpenReliant has names for are strings, such as `"fighter"` or `"laser_cannon"`. A value
   without a name is a number ([Names of values](reference.md#names-of-values)).
-- `math.random` gives the same numbers on every computer for the same game: it is seeded again as
-  each mission starts, from the game's random numbers. `math.randomseed` and `os` aren't there.
+- `math.random` gives the same numbers on all computers for the same game. It gets a new seed
+  when each mission starts, from the random numbers of the game. `math.randomseed` and `os` are not available.
 
 ### Qualified names
 
-What a mod registers or adds gets a qualified name: the mod's folder name, or its archive's name
-without `.hog`, a colon, and the name the mod gave it. A gun `banana_gun` in the mod folder
-`bananas`, or in `bananas.hog`, is `bananas:banana_gun`, and the camera view `chase` of the mod
-`strafe-run` is `strafe-run:chase`. A mod's names stay the same whether it's packed or not.
+The items that a mod registers or adds get a qualified name: the folder name of the mod, or the name of its archive
+without `.hog`, a colon, and the name that the mod gave the item. A gun `banana_gun` in the mod folder
+`bananas`, or in `bananas.hog`, is `bananas:banana_gun`. The camera view `chase` of the mod
+`strafe-run` is `strafe-run:chase`. The names of a mod stay the same, packed or not.
 
-- Two mods can use the same name for their own things; the qualified names keep them apart.
-- The functions that register something return its qualified name.
-- The functions that take something registered by its name, such as `camera.set_view`,
-  `hud.set_display_enabled` or `orders.info`, take the qualified name, and within the mod also the
-  name without the prefix. The game's own names come first, so a mod's view called `cockpit` is
-  named `strafe-run:cockpit` even within the mod.
-- The records, and values such as an object's `type`, take what a mod adds by its qualified name,
-  and in that mod's scripts also by its own name, such as `records.ships.teapot` in the mod
-  `teapot`. The game's names come first here too.
-- Keep names, not numbers. The numbers OpenReliant gives what mods add change with the mods that
+- Two mods can use the same name for their own items. The qualified names keep them apart.
+- The functions that register an item return its qualified name.
+- The functions that take a registered item by its name, such as `camera.set_view`,
+  `hud.set_display_enabled` or `orders.info`, accept the qualified name. In the same mod, they also accept the
+  name without the prefix. The names of the game come first. Thus, a view of a mod with the name `cockpit` is
+  `strafe-run:cockpit`, also in the mod itself.
+- The records, and values such as the `type` of an object, accept an item that a mod adds by its qualified name.
+  In the scripts of that mod, they also accept its own name, such as `records.ships.teapot` in the mod
+  `teapot`. The names of the game come first here too.
+- Keep names, not numbers. The numbers that OpenReliant gives to items from mods change with the mods that
   are on.
 
 ## Engine handlers
 
-A script returns a table, whose `engine_handlers` holds the functions OpenReliant calls, such as
+A script returns a table. Its `engine_handlers` field holds the functions that OpenReliant calls, such as
 `on_update` each game frame, or `on_mission_start`. Each one is optional:
 
 ```lua
@@ -253,9 +253,9 @@ return {
 | `on_interface_override(base)` | Global, object, player, menu | [Interfaces](#interfaces) |
 | `on_option_changed(key, value)` | Menu | The player sets one of the mod's [options](#options) |
 
-[Engine handlers](reference.md#engine-handlers) says what each one gets. They're called in the order
-the scripts started: the global and mission scripts' first, in load order, then each object's. A
-handler that raises an error is logged and isn't called again, and so is one that runs out of time
+[Engine handlers](reference.md#engine-handlers) gives the arguments of each one. OpenReliant calls them in the order in which
+the scripts started: first the global and mission scripts, in load order, then the scripts of each object. If a
+handler raises an error, OpenReliant logs it and does not call it again. The same occurs if a handler runs out of time
 three times in a row ([Limits](#limits)).
 
 `on_mission_end` gets the mission's `outcome`: its `ending` for the player, such as `"destroyed"` or
@@ -269,8 +269,8 @@ is one of:
 
 - **a function of the original game**, by its name, such as `object_damage` or `bullet_fire`.
   The [developer documentation](../README.md) describes them.
-- **a function of OpenReliant's own**: a step that the original takes inside a larger function,
-  such as `mission_lost`, which OpenReliant makes a function of so that scripts can hook it.
+- **a function of OpenReliant**: a step that the original takes inside a larger function, such
+  as `mission_lost`. OpenReliant makes the step a function of its own, so that scripts can hook it.
 - **an order routine**: what a ship does each frame for an order, such as `order_fight`.
 - **a mission event**, which a mission's triggers can wait for, such as `destroyed` or `launched`.
 - **an engine event**, such as `mission_started` or `object_added`.
@@ -387,10 +387,10 @@ end)
 
 ### Targets
 
-An order's or a missile's target is a table ([Target](reference.md#target)): `object` and
-`component` for a ship, whole where `component` is nil, or the index of one of the mission's
-`flight_group`s or `squad`s, and every field nil for nothing. The table can't be changed in place;
-a handler sets the field to a new one.
+An order's or a missile's target is a table ([Target](reference.md#target)). It holds `object` and
+`component` for a ship (the whole ship when `component` is nil), or the index of one of the
+mission's `flight_group`s or `squad`s. Every field is nil for no target. The table can't be changed
+in place, so a handler sets the field to a new table.
 
 ```lua
 local hooks = require("openreliant.hooks")
@@ -416,9 +416,9 @@ A handler that stops it leaves `"refused"`, and the object's orders stay as they
 ### Changing what the radio says
 
 `radio_say` runs as the radio says a line: from a mission's script, the simulator, the game's
-chatter or a mod's script ([The radio](#the-radio)). `e.speech` is the file of the line, such as `ms_hudtr_001.ut`, and `e.film` the film of
-the speaker's face. `e.mode` says when it's said: `"now"`, `"queued"` after the lines before it, or
-`"if_idle"`, only if the radio has nothing else to say.
+chatter or a mod's script ([The radio](#the-radio)). `e.speech` is the file of the line, such as
+`ms_hudtr_001.ut`, and `e.film` is the film of the speaker's face. `e.mode` says when the line is
+said: `"now"`, `"queued"` after the lines before it, or `"if_idle"`, only if the radio is quiet.
 
 - Changing `speech` or `film` says another line, or shows another face.
 - Returning `false` drops the line. Whatever waits for it, such as a mission script that waits for
@@ -449,7 +449,7 @@ do this.
 - Returning `false` stops the command, and the script goes on after it.
 - The arguments are the script's own values. A ship or a text is the offset of its record in the
   mission's file, so most handlers only look at `e.command`, or change a number such as a time.
-  The list can't be changed in place; a handler sets `e.arguments` to a new one.
+  The list can't be changed in place, so a handler sets `e.arguments` to a new list.
 - `e.result` is what the command gives: `"run_on"`, `"wait"`, which ends the script's run until it
   runs next, or a number, the command's value
   ([MissionCommandResult](reference.md#missioncommandresult)).
@@ -516,8 +516,8 @@ hooks.add("object_damage", function(e)
 end, { type = { "reliant", "yamato" } })
 ```
 
-The filter takes `object` (a handle), `type`, `class` and `side`, each a name or a list of names;
-every test given must hold. It tests the hook's main object, which the table above names: `object`
+The filter takes `object` (a handle), `type`, `class` and `side`, each a name or a list of names.
+Every test given must hold. It tests the hook's main object, which the table above names: `object`
 for most hooks. A filter can also be a function, which gets `e` and returns `true` for a call the
 handler is for. `radio_say` and `vm_command` concern no object, so they only take a function.
 
@@ -526,9 +526,9 @@ handler is for. `radio_say` and `vm_command` concern no object, so they only tak
 - Handlers run newest mod first (the mod that loads last), and within a mod in the order they were
   added. So a later mod's handler that returns `false` stops an earlier mod's.
 - `hooks.add` and `hooks.after` return a handle, and `handle:remove()` removes the handler.
-- A handler that raises an error is logged with its file and line, and removed, and the changes it
-  made to `e` are undone. One that runs out of time is removed once it has three times in a row,
-  since a call can be slow once for reasons that aren't its own.
+- If a handler raises an error, the log shows its file and line. The handler is removed, and the
+  changes it made to `e` are undone. A handler that runs out of time three times in a row is
+  removed. A single slow call can have causes outside the handler.
 
 ## Objects
 
@@ -566,8 +566,8 @@ them on its own object. The [reference](reference.md#objects) marks each with *C
 
 - `throttle`: 1 is full, 2 the afterburner and -1 reverse thrust.
 - `roll_input`, `pitch_input` and `yaw_input`: how hard it turns, from -1 to 1.
-- `pilot`: the pilot who flies it, whose record sets how it flies and fights. A pilot of the game's
-  by number, a mod's pilot by its qualified name, or `"none"`.
+- `pilot`: the pilot who flies it. The pilot's record sets how the ship flies and fights. Give a
+  pilot of the game by number, a mod's pilot by its qualified name, or `"none"`.
 - `position`, `orientation` and `velocity`: setting the first two moves or turns it at once, and
   setting its velocity pushes it.
 - `side`, `shields`, `armor`, `afterburner_fuel` and `countermeasures`. Shields and armour go from 0
@@ -862,17 +862,17 @@ return {
   the mission. A turret destroyed with its base stays: `self.destroyed` becomes true, and it turns
   and fires no more.
 - Each turret's scripts have their own globals.
-- Setting `self.target` aims an aimed turret or a missile turret; nil leaves it to look for a target
-  of its own. A spinning gun fires where its ship points, so it has no target.
+- Setting `self.target` aims an aimed turret or a missile turret. Nil lets it look for a target of
+  its own. A spinning gun fires where its ship points, so it has no target.
 - `object:turrets()` gives global scripts the turrets of any object.
 
 ## Orders
 
-A ship does what its orders say. `object:give_order(order, target)` gives it one, by the order's
-name ([Order](reference.md#order)), a mod's order by its qualified name, or an order with no name,
-such as 200, by its number, aimed at `target` or at nothing. The new order goes on top of the ship's
-orders, as a mission's SetAI does, and the ones below carry on as it ends. Global scripts can give any object orders, and an object script its own
-object.
+A ship does what its orders say. `object:give_order(order, target)` gives it an order, aimed at
+`target` or at nothing. Name a game order by its name ([Order](reference.md#order)), a mod's order
+by its qualified name, and an order with no name, such as 200, by its number. The new order goes on
+top of the ship's orders, as a mission's SetAI does, and the orders below it carry on when it ends.
+Global scripts can give orders to any object, and an object script to its own object.
 
 A third argument aims the order at one part of `target`, as a mission's orders can: for a Launch,
 the carrier's launch gate, counting from 0, and for a Dock, its port. A ship given a Launch waits at
@@ -933,17 +933,18 @@ local pulse = orders.register("pulse", {
 
 - `update` is required. It runs each frame for each ship that follows the order, with the ship, its
   target (nil for none, or for a flight group), and the seconds of game time. Returning `false`
-  ends the order; returning nothing or `true` carries on.
+  ends the order. Returning nothing or `true` carries on.
 - `init` runs as the order starts or starts again, and `exit` as it ends or another order replaces
   it. A one-shot order runs only `update`.
 - `priority` is 0 by default, for an order that any other order replaces. Once an order with a
   higher priority has started, only an order of higher priority, a one-shot order or `explode`
   replaces it, as with the game's orders.
-- `flags` ([OrderFlags](reference.md#orderflags)) are each false by default: `players`, for an
-  order the player's ship can be given; `one_shot`, for one that runs its update once and ends;
-  `retaliate`, to let the ship turn on whoever hits it hard enough; `avoidance`, to watch for
-  objects the ship could hit while it follows the order; and `send_flight`, to send the ship's
-  steering and speed to the other players in a multiplayer game.
+- `flags` ([OrderFlags](reference.md#orderflags)) are each false by default:
+  - `players`: the player's ship can be given the order.
+  - `one_shot`: the order runs its update once and ends.
+  - `retaliate`: the ship can turn on whoever hits it hard enough.
+  - `avoidance`: the ship watches for objects it could hit while it follows the order.
+  - `send_flight`: the ship's steering and speed go to the other players in a multiplayer game.
 - The functions can steer the ship, but can't give or end orders or register another. To do
   something later, send an [event](#events).
 - Keep each ship's state in a table keyed by the ship, as above, and clear it in `exit`.
@@ -1060,8 +1061,8 @@ world.set_escort_point(nil)
 - Without `offset` and `orientation`, the marker stands on the object, as `SetEscortPoint` puts it.
 - The marker shows only in the views from the cockpit, as in the game.
 - A mission's `SetEscortPoint` for the player's ship replaces it.
-- In a network game, the other pilots see the marker on the object itself
-  ([#1582](https://github.com/OpenReliant/openreliant/issues/1582)).
+- In a network game, the place belongs to the object. Every pilot whose escort point is that
+  object sees the marker there.
 
 ## Events
 
@@ -1150,7 +1151,7 @@ them.
 
 ## The records
 
-`require("openreliant.records")` gives the game's records. Load scripts can change them; other
+`require("openreliant.records")` gives the game's records. Load scripts can change them. Other
 scripts can only read them.
 
 | Table | Contents | First number | Names |
@@ -1178,20 +1179,27 @@ tables](../formats/stats.md). The definitions file for editors ([Editors](#edito
 field of `Ship`, `Gun`, `Missile` and `Pilot`.
 
 A ship type's record (`ShipTypeRecord`) holds what the game keeps in its executable rather than in
-`shipstats.bin`: `targetable`, whether ships can target it; `name`, the id of the string that names
-it; `class`, such as `fighter` or `support`; `side`, the side its objects start on; and `display`,
-how the target display draws it. The class decides more than how the type is targeted: fighters
-fly with the fighters' flight model, and only fighters turn on a fighter that hits them
-([Retaliation](../engine/orders.md#retaliation)). OpenReliant adds `landing`, how the player's ship
-lands on ships of the type ([Ship types](modding.md#ship-types)): the Reliant's and the Yamato's
-landings, as in the game, and nil for the other types. A load script can give a type a landing
-([Landing on another carrier](missions.md#landing-on-another-carrier)). It also adds `cloaking_parts`, the
-names of the parts of the type's model that cloak, for a type that cloaks only some of them, as the
-Kafelnikof hides its machinery and leaves its rock in sight
-([Which objects cloak](../engine/cloak.md#which-objects-cloak)). It's nil for a type that cloaks
-whole, which is every type but the Kafelnikof to start with. A list holds at most 16 names of at
-most 31 bytes, and assigning a list replaces it. A ship of such a type doesn't wobble or shimmer as
-it cloaks, and its model still needs the cloak's flag (`sltool shp from-obj --cloak`).
+`shipstats.bin`:
+
+- `targetable`: whether ships can target it.
+- `name`: the id of the string that names it.
+- `class`: such as `fighter` or `support`. The class decides more than how the type is targeted:
+  fighters fly with the fighters' flight model, and only fighters turn on a fighter that hits them
+  ([Retaliation](../engine/orders.md#retaliation)).
+- `side`: the side its objects start on.
+- `display`: how the target display draws it.
+
+OpenReliant adds `landing`, how the player's ship lands on ships of the type
+([Ship types](modding.md#ship-types)). It holds the Reliant's and the Yamato's landings, as in the
+game, and nil for the other types. A load script can give a type a landing
+([Landing on another carrier](missions.md#landing-on-another-carrier)).
+
+OpenReliant also adds `cloaking_parts`, for a type that cloaks only some parts of its model. It
+holds the names of the parts that cloak. For example, the Kafelnikof hides its machinery and leaves
+its rock in sight ([Which objects cloak](../engine/cloak.md#which-objects-cloak)). It's nil for a
+type that cloaks whole, which is every type but the Kafelnikof to start with. A list holds at most
+16 names of at most 31 bytes, and assigning a list replaces it. A ship of such a type doesn't wobble
+or shimmer as it cloaks, and its model still needs the cloak's flag (`sltool shp from-obj --cloak`).
 
 OpenReliant also adds `blind_fire` and `spectral_shields`, whether the player's ship of the type
 carries blind fire and spectral shields. They start as in the game: the Predator, the Coyote, the
@@ -1240,7 +1248,7 @@ end
 - Assigning a table to a record changes only the fields in it. With a `template` record, the record
   is first copied from the template: `records.guns[2] = { template = records.guns[1], speed = 5 }`.
 - A wrong field name or a value of the wrong type is an error.
-- Text is UTF-8; characters the game can't show become `?`.
+- Text is UTF-8. Characters the game can't show become `?`.
 - Records can't be removed, because missions refer to them by number.
 - A load script that fails has its changes undone, and the next one runs.
 - `on_records_loaded` runs once every mod's load scripts have run, so a mod can adjust what the
@@ -1315,9 +1323,9 @@ records.campaign = campaign
 mission's number: what the briefing room plays before it, the carrier it's flown from, the names of
 its objectives, the date the launch shows, what it awards, Enriquez's report and debriefing, the
 ITAC's news, the landing and the chapter's news after it, the wing's pilots, and the rules the game
-applies to particular missions. The game decides each of these by the mission's number. A mission's fields start with the game's values, and load scripts change
-them in place, as they do a record's. The [reference](reference.md#openreliantrecords) lists the
-fields.
+applies to particular missions. The game decides each of these by the mission's number. A
+mission's fields start with the game's values, and load scripts change them in place, as they do a
+record's. The [reference](reference.md#openreliantrecords) lists the fields.
 
 A mod that changes one thing changes one field:
 
@@ -1424,10 +1432,11 @@ mission.fort_bear_ending = false
   `fifty_first_listed` up to mission 9. A replacement campaign turns off the ones its missions
   don't want, such as mission 25's second part.
 - `landing_carrier` is where the landing plays after the mission, and `yamato_visit` whether the
-  ship lands on the Yamato instead, as after missions 7 and 8. `chapter_reports` are the news
-  reports after the chapter's movie, each waiting on the game's variables, such as
-  `rameses_alive`, or a mod's own ([Game variables](modding.md#game-variables)), and
-  `alpha_5_pilot` and `alpha_6_pilot` the pilots the wing takes on.
+  ship lands on the Yamato instead, as after missions 7 and 8.
+- `chapter_reports` are the news reports after the chapter's movie. Each waits on a game variable,
+  such as `rameses_alive`, or a mod's own ([Game variables](modding.md#game-variables)).
+- `alpha_5_pilot` and `alpha_6_pilot` are the pilots the wing takes on.
+
 ### The KILLBOARD's pilots
 
 `records.killboard` holds the pilots of the ITAC's KILLBOARD, numbered from 1, in the game's order.
@@ -1509,15 +1518,19 @@ end, { side = "hostile", class = "fighter" })
 `records.planets` holds the object types that the game sets up as planets when a mission makes
 them: lit by the sun alone, always drawn, and colliding with nothing
 ([Planets](../engine/backdrop.md#planets)). The original's are Neptune to Venus and their far
-models, numbered from 1 in the order of their types. Each entry has a `type`, how fast the planet
-turns about its north pole (`spin`, in radians a second, positive eastward), how far and in which
-direction its pole leans (`tilt` and `tilt_toward`, in radians), and its atmosphere: the colour of
-the band round its rim (`atmosphere_color`, nil for none) and where the band starts and ends
-(`atmosphere_inner` and `atmosphere_outer`, as shares of its radius as the camera sees it; the
-planet hides the band within its edge), or a mod's surface function that draws the atmosphere
-instead, with the numbers it reads (`atmosphere_surface` and `atmosphere_parameters`, [A planet's
-atmosphere](#a-planets-atmosphere)). A load script can change a planet, or add one by assigning to
-the number after the last:
+models, numbered from 1 in the order of their types. Each entry has:
+
+- `type`.
+- `spin`: how fast the planet turns about its north pole, in radians a second, positive eastward.
+- `tilt` and `tilt_toward`: how far and in which direction its pole leans, in radians.
+- Its atmosphere, in one of two forms:
+  - `atmosphere_color`, the colour of the band round its rim (nil for none), and
+    `atmosphere_inner` and `atmosphere_outer`, where the band starts and ends, as shares of its
+    radius as the camera sees it. The planet hides the band within its edge.
+  - `atmosphere_surface` and `atmosphere_parameters`, a mod's surface function that draws the
+    atmosphere instead, with the numbers it reads ([A planet's atmosphere](#a-planets-atmosphere)).
+
+A load script can change a planet, or add one by assigning to the number after the last:
 
 ```lua
 local records = require("openreliant.records")
@@ -1711,7 +1724,7 @@ end
 ```
 
 - A game section goes with the saved game and the restart point, and starts empty with each new
-  game. Global and object scripts change it; the other scripts can only read it.
+  game. Global and object scripts change it. The other scripts can only read it.
 - A global section is kept in the game folder, in `storage\<mod>.data`, across every game. Any
   script can change it. OpenReliant writes the sections that changed at most every 2 seconds, and
   as it quits. A crash or a full disk during a write leaves the file as it was before.
@@ -1748,8 +1761,8 @@ async.after(30, "reinforce", { wave = 2 })
   registered.
 - Global and object scripts' timers count game time, which stops while the game is paused. Player
   and menu scripts' timers count real time.
-- A timer runs at the first update after its time is up, before `on_update`; for player and menu
-  scripts, at the next frame, before `on_frame`. It gets its data, which must be plain data.
+- A timer runs at the first update after its time is up, before `on_update`. For player and menu
+  scripts, it runs at the next frame, before `on_frame`. It gets its data, which must be plain data.
 - Global and player scripts' timers are kept with the saved game and the restart point. An object
   script's timers stop as its object leaves the mission.
 
@@ -1829,7 +1842,7 @@ return {
 }
 ```
 
-- **Pictures** are PNG files in the mod, named without folders. `size` is in window pixels; without
+- **Pictures** are PNG files in the mod, named without folders. `size` is in window pixels. Without
   it, the picture is drawn at its own size. The style's `color` and `alpha` tint it.
 - **Shapes.** A shape number picks a shape from the game's current sprite set: the flight display's
   set for `hud`, or the current menu screen's set for `ui` ([Shapes](modding.md#shapes)). The
@@ -1854,11 +1867,11 @@ return {
     text's colour, as the menus' fonts do. If most of a font's letters use colours of its palette
     instead, as the flight display's font does, each pixel is as strong as its colour is close to
     the letters' brightest colour.
-- `measure` takes a text style, or just a number for its scale, and measures as `text` draws:
-  `width` and `height` lay the line out, and `ink` is the box its letters' pixels cover, from the
-  point the text is drawn at as its `align` places it, or nil for text without any, such as spaces.
-  An outline font's letters can start and end inside or outside the font's widths, so `ink` lines
-  up what shows, such as columns of text whose first letters differ.
+- `measure` takes a text style, or just a number for its scale, and measures as `text` draws.
+  `width` and `height` lay the line out. `ink` is the box its letters' pixels cover, from the point
+  the text is drawn at as its `align` places it. It is nil for text without ink, such as spaces. An
+  outline font's letters can start and end inside or outside the font's widths, so `ink` lines up
+  what shows, such as columns of text whose first letters differ.
 - The pictures, fonts and sprite sets stay loaded once drawn, and a reload reads the mods' files
   again. All of them together can hold up to 128 files and 128 MiB, a picture taking 4 bytes a
   pixel: a 4096x4096 picture takes 64 MiB. When a new one doesn't fit, the pictures drawn longest
@@ -1886,7 +1899,7 @@ hud.set_display_enabled(status, false)  -- hides it until it's turned on again
 ```
 
 While the flight display shows, each enabled display draws in the order it was registered, after
-the scripts' `on_frame`. A display whose `frame` fails is turned off; the others carry on.
+the scripts' `on_frame`. A display whose `frame` fails is turned off, and the others carry on.
 
 #### The game's instruments
 
@@ -1920,9 +1933,9 @@ hud.register_display("radar", {
 - Everything goes back as it was as soon as the display is turned off, its `frame` fails, or its
   mod stops. Where two displays place the same instrument, the one registered later does.
 - `hud.set_display_layout(name, { layout = ..., parts = ... })` changes a display's `layout` and
-  `parts` after it registers, such as for a layout that follows the window's size, with the same
-  checks. Each one the table gives replaces the display's, one it leaves out stays as it was, and a
-  mistake changes nothing.
+  `parts` after it registers, with the same checks. This suits a layout that follows the window's
+  size. Each field the table gives replaces the display's, and a field it leaves out stays as it
+  was. A mistake changes nothing.
 - `hud.bounds(instrument)` gives where an instrument last drew, in the window's pixels, as the
   layouts place it, and also while a display stands in for it, so that a display can draw its own
   in the game's instrument's place.
@@ -1932,53 +1945,62 @@ hud.register_display("radar", {
   doesn't shake when the ship is hit.
 - What the instruments show can be read in any view during a mission, for a display that stands in
   for one or one drawn outside the game:
-  - `hud.guns`, the gun group, how the guns fire, their charge, whether the gunnery window shows
-    how a pair fires, and the rounds left on the ships whose guns fire them; `hud.missiles`, the
-    ring of missiles, each in its place round the ring, and the armed one; `hud.target`, the target
-    the display shows and its subtarget; and `hud.open_windows`, with `hud.window_state(instrument)`
-    for how far a window has opened and whether it's opening or closing.
-  - `hud.radar`, the radar's range and reach, where its rings stand as they move between the
-    ranges', and its contacts: each object it shows, where its dot stands from the radar's middle in
-    the game's pixels, how far below the rings' plane it stands, and how it shows: the target, the
-    ship whose line the radio's window names, a hostile, the nav point or another.
-  - `hud.target_display`, what the target display shows of its target in either form, open or not:
-    the form, the type's and the pilot's names, the range and the speed, the arcs of its shields
-    and armour, the quadrants that flash as its armour is hit, the class of the subtarget's part
-    ([PartClass](reference.md#partclass)), its name and the share of its armour's bar lit, and the
-    share of the hull's bar lit.
-  - The readouts: `hud.fuel`, the seconds of afterburner fuel; `hud.kills`; and
-    `hud.countermeasures`, with `hud.countermeasures_lit`, false while a mission's script flashes
-    the readout dark.
-  - `hud.gauges`, the targeting cluster: the speed and the speed the throttle asks for, as their
-    figures show them; where the speed's and the throttle's markers stand on the left arc, from 0
-    to 1, and how bright the throttle's is (nil while it doesn't show); and how far up the right
-    arc is lit, from 0 to 1, and whether it shows the Nova Cannon's charge.
+  - `hud.guns`: the gun group, how the guns fire, their charge, whether the gunnery window shows
+    how a pair fires, and the rounds left on the ships whose guns fire them.
+  - `hud.missiles`: the ring of missiles, each in its place round the ring, and the armed one.
+  - `hud.target`: the target the display shows, and its subtarget.
+  - `hud.open_windows`, with `hud.window_state(instrument)` for how far a window has opened and
+    whether it's opening or closing.
+  - `hud.radar`: the radar's range and reach, where its rings stand as they move between the
+    ranges, and its contacts. For each object it shows, a contact gives where its dot stands from
+    the radar's middle in the game's pixels, how far below the rings' plane it stands, and how it
+    shows: the target, the ship whose line the radio's window names, a hostile, the nav point or
+    another.
+  - `hud.target_display`: what the target display shows of its target in either form, open or not.
+    That is the form, the type's and the pilot's names, the range and the speed, the arcs of its
+    shields and armour, the quadrants that flash as its armour is hit, the class of the subtarget's
+    part ([PartClass](reference.md#partclass)), its name and the share of its armour's bar lit, and
+    the share of the hull's bar lit.
+  - The readouts: `hud.fuel`, the seconds of afterburner fuel, `hud.kills`, and
+    `hud.countermeasures`. `hud.countermeasures_lit` is false while a mission's script flashes the
+    readout dark.
+  - `hud.gauges`, the targeting cluster. It gives the speed and the speed the throttle asks for, as
+    their figures show them. It gives where the speed's and the throttle's markers stand on the left
+    arc, from 0 to 1, and how bright the throttle's marker is (nil while it doesn't show). It also
+    gives how far up the right arc is lit, from 0 to 1, and whether the arc shows the Nova Cannon's
+    charge.
   - `hud.ship_status`: how many of the shields' and the armour's five arcs show in each quadrant,
     the arcs for what SHIELD BALANCING has shifted fore and aft, and the quadrants that flash as
     the armour is hit.
-  - `hud.lights`, the status lights that show, steady or flashing; `hud.lights_lit`, those lit,
-    which leaves out a flashing light while it's dark; `hud.charges`, the ECM's, the cloak's and
-    the spectral shields' charges, which their lights show as bars; `hud.clock`, the minutes and
-    seconds the clock shows; `hud.view_name`, the name written at the top of the screen in the
-    views that have one; and `hud.caption`, the launch's date as far as it has typed it.
-  - The windows, whether or not they're open: `hud.damage`, how well the weapons, engines and
-    shields still work, from 0 to 1; `hud.power`, the shields', weapons' and engines' shares of the
-    power as the percentages the power window writes; `hud.wingmen`, the wing's ships with their
-    numbers and the share of their armour bars lit; `hud.objectives`, the objectives the window can
-    show, with their names, which is current and which it's showing; and `hud.comms`, the items of the
-    radio's menu.
-  - The text the display writes: `hud.messages`, the message lines, oldest first; `hud.subtitle`,
-    the line `DisplaySubTitle` shows; `hud.speaker_name`, the name the radio's window writes over
-    the speaker's face while their line plays; `hud.radio_subtitle`, the subtitle of that line,
-    where a mod gives its text; `hud.key_prompt`, the action `WaitForKey` waits for;
-    and `hud.jump_prompt`, `jump` or `warp` while the prompt for what the mission has ready
-    flashes.
+  - `hud.lights`: the status lights that show, steady or flashing. `hud.lights_lit` gives those
+    lit, which leaves out a flashing light while it's dark.
+  - `hud.charges`: the ECM's, the cloak's and the spectral shields' charges, which their lights
+    show as bars.
+  - `hud.clock`: the minutes and seconds the clock shows.
+  - `hud.view_name`: the name written at the top of the screen in the views that have one.
+  - `hud.caption`: the launch's date, as far as it has typed it.
+  - The windows, whether or not they're open:
+    - `hud.damage`: how well the weapons, engines and shields still work, from 0 to 1.
+    - `hud.power`: the shields', weapons' and engines' shares of the power, as the percentages the
+      power window writes.
+    - `hud.wingmen`: the wing's ships, with their numbers and the share of their armour bars lit.
+    - `hud.objectives`: the objectives the window can show, with their names, which is current and
+      which it's showing.
+    - `hud.comms`: the items of the radio's menu.
+  - The text the display writes:
+    - `hud.messages`: the message lines, oldest first.
+    - `hud.subtitle`: the line `DisplaySubTitle` shows.
+    - `hud.speaker_name`: the name the radio's window writes over the speaker's face while their
+      line plays.
+    - `hud.radio_subtitle`: the subtitle of that line, where a mod gives its text.
+    - `hud.key_prompt`: the action `WaitForKey` waits for.
+    - `hud.jump_prompt`: `jump` or `warp` while the prompt for what the mission has ready flashes.
 
   `hud.instruments_shown` says whether the game's instruments show this frame, which is in the view
   ahead from the cockpit. Each reading is worked out as its instrument works it out, when the
-  scripts run, before the flight display draws; what the display keeps between frames, such as its
-  target, how far its windows have opened and what flashes, is as it last drew it. Each is nil, or
-  empty, outside a mission.
+  scripts run, before the flight display draws. What the display keeps between frames, such as its
+  target, how far its windows have opened and what flashes, is as it last drew it. Each reading is
+  nil, or empty, outside a mission.
 
 [`examples/mods/hud-layout`](../../examples/mods/hud-layout) draws a radar of its own in the game's
 radar's place, with the guns and missiles beside it.
@@ -2186,17 +2208,19 @@ audio.say("countermeasures_low")                                 -- one of Betty
   ([Sounds](modding.md#sounds)). A file is read and decoded the first time it plays, and cached.
   The cache holds up to 64 MiB of decoded sound. When it's full, the least recently played files
   that aren't playing are evicted.
-- The options are all optional ([SoundOptions](reference.md#soundoptions)): `volume`, from 0 to 1,
-  scaled by the effects volume; `pitch`, a factor for the sound's rate, from 1/16 to 16; `loop`,
-  to loop the sound until it's stopped; and `pan`, from -1 (left) to 1 (right). A number instead of
-  a table sets the volume.
+- The options are all optional ([SoundOptions](reference.md#soundoptions)):
+  - `volume`: from 0 to 1, scaled by the effects volume. A number instead of a table sets the
+    volume.
+  - `pitch`: a factor for the sound's rate, from 1/16 to 16.
+  - `loop`: loops the sound until it's stopped.
+  - `pan`: from -1 (left) to 1 (right).
 - With `object` or `at`, the sound plays in 3D during a mission: at an object, following it, or at
   a fixed point. It plays at full volume within `near`, gets quieter with distance, and fades out to
   silence at `far`. The distances are in the game's units: 10,000 and 200,000 by default, the same
-  as the guns' shots. For scale, a Predator at full throttle covers 320 units a step, or 8,000
-  units a second, so a sound meant to carry as the player flies away needs much larger distances.
-  A sound beyond `far` doesn't start. A sound already playing keeps playing silently beyond `far`,
-  and becomes audible again when it comes back in range. 3D sounds stop when the mission ends.
+  as the guns' shots. For scale, a Predator at full throttle covers 8,000 units a second, so a
+  sound meant to carry as the player flies away needs much larger distances. A sound beyond `far`
+  doesn't start. A sound already playing keeps playing silently beyond `far`, and becomes audible
+  again when it comes back in range. 3D sounds stop when the mission ends.
 - `play_sound` returns an ID for `stop_sound` and `sound_playing`, or nil if the sound doesn't
   play, for example when every voice is busy. Script sounds never cut off game sounds, but a game
   sound can cut off a script sound when every voice is busy.
@@ -2297,7 +2321,7 @@ missions in order and remembers how far the player got.
 `ui.replace_screen(screen, name)` replaces one of the front end's screens, given by its name
 ([FrontEndScreen](reference.md#frontendscreen)), such as `"main_menu"`, with the mod's registered
 screen `name` ([Screens](#screens)). While the front end shows that screen, it runs the mod's screen
-in its place: the front end draws the screen's background, the mod's screen draws over it and takes
+in its place. The front end draws the screen's background, the mod's screen draws over it and takes
 the keys, and the pointer is drawn on top. `ui.pointer` gives the pointer's place and whether its
 left button is down.
 
@@ -2460,9 +2484,9 @@ briefs its two: `briefing_room = "reliant"` or `"yamato"`. Before each mission, 
 `briefing` screen where the mode has one, the player sees the room's door, then Enriquez at the
 room's screen playing the mission's `hologram`, then the loadout on the same ship, and last her
 `last_word`. With `walk_in = true`, the player walks into the room after the door, as in the
-campaign, with the door's sound and the room's chatter; without it, the briefing starts in the
-room, as in the trial. The hologram is a Bink file, the game's or the mod's, and the last word a
-speech file, such as `ms_speech\enrbr_tag01.ut`; without one, her animation plays without a line.
+campaign, with the door's sound and the room's chatter. Without it, the briefing starts in the
+room, as in the trial. The hologram is a Bink file, the game's or the mod's. The last word is a
+speech file, such as `ms_speech\enrbr_tag01.ut`. Without one, her animation plays without a line.
 Give a mod's movie a name of its own, such as `prequel_m01.bik`, since a file in a mod replaces the
 game's file with the same name everywhere.
 
@@ -2477,9 +2501,9 @@ last. Ships the player can't fly, such as capital ships, are left out. A mission
 A mode's missions fly with a wing of their own, which starts anew as the mode starts, so the
 campaign's wing loses nobody to them. In missions flown as the campaign's numbers, 1 to 28, the
 game gives the player's wingmen, Alpha 2 to 6, the wing's pilots in place of those the mission file
-names. `wing_pilots` seats other pilots there, each a pilot of the game's by its name, such as
-`"viper"`, or its number, or one a mod adds by its qualified name; `none` keeps a place's pilot. A pilot it lists flies every mission,
-even after dying in one.
+names. `wing_pilots` seats other pilots there. Each is a pilot of the game by its name, such as
+`"viper"`, or its number, or one a mod adds by its qualified name. `none` keeps a place's pilot. A
+pilot it lists flies every mission, even after dying in one.
 
 ```lua
 core.register_game_mode({
@@ -2507,8 +2531,9 @@ An `ending` names one of the mod's registered screens, which the front end shows
 last mission. It leaves for the main menu with `ui.go_to("main_menu")`. Without one, the main menu
 follows at once.
 
-The missions are flown as INSTANT ACTION flies its mission: without the game's rooms, medals or
-saved games ([#641](https://github.com/OpenReliant/openreliant/issues/641)).
+The missions fly as INSTANT ACTION flies its mission: without the rooms, medals or saved games of
+the game. To fly missions through these, put them into the campaign of the game
+([The campaign's missions](#the-campaigns-missions)).
 
 [`examples/mods/campaign`](../../examples/mods/campaign) is a short campaign of the game's first
 three missions, with a briefing, a movie and an ending.
@@ -2542,13 +2567,18 @@ options.register_page({
 local rejoin_after = options.get("rejoin_after")
 ```
 
-- A `"toggle"` is a check box, with a boolean default. A `"choice"` steps through its `choices`, each
-  a number or a string `value` with the `label` the screen shows, and its default is one of the
-  values. A `"number"` steps from `min` to `max` by `step`, and its default is in the range. A
-  `"slider"` is a number set by dragging a knob, for a wide range: it takes the same fields, and
-  the knob stops on the steps. A `"text"` is a line the player types in a box, of up to 24
-  characters, with a string default: a click in the box starts typing, Enter or a click elsewhere
-  keeps the line, and Escape puts it back. Each of these needs a `key`, which scripts read it by.
+- The kinds of option:
+  - A `"toggle"` is a check box, with a boolean default.
+  - A `"choice"` steps through its `choices`. Each is a number or a string `value` with the `label`
+    the screen shows. Its default is one of the values.
+  - A `"number"` steps from `min` to `max` by `step`, and its default is in the range.
+  - A `"slider"` is a number set by dragging a knob, for a wide range. It takes the same fields,
+    and the knob stops on the steps.
+  - A `"text"` is a line of up to 24 characters that the player types in a box, with a string
+    default. A click in the box starts typing. Enter or a click elsewhere keeps the line, and Escape
+    puts it back.
+
+  Each of these needs a `key`, by which scripts read it.
 - A `"heading"` has only a `label`, which the list writes in white over the options after it, to
   split a long page.
 - An option's `description` shows under the list while the pointer is on it.
@@ -2746,7 +2776,7 @@ float lighting(float cosine, vec4 parameters) {
   without it. `s.sunlight` starts as how much of it OpenReliant lets through, the cosine
   between the normal and `toSun`, which a planet's atmosphere carries a little way past the
   terminator. Set it to light the pixel by a law of your own, such as one measured for a planet,
-  or to shade it, as a ring shades its planet; the shadows of other objects still fall on it.
+  or to shade it, as a ring shades its planet. The shadows of other objects still fall on it.
   Where the function leaves it as it was, the sun lights the pixel at the normal the function
   leaves.
 - `s.scattered` is sunlight that haze or air in front of the pixel scatters toward the eye, such as
@@ -2884,7 +2914,7 @@ versions, and a replacement made for one can stop fitting the next.
   shader instead. The log says which file, which stage, and why, with the line of a compile error.
 - A replaced `device.glsl` is also the shader the mods' surface and lighting functions are
   compiled into. Keep its hooks (`MOD_SURFACE`, `MOD_LIGHTING`) and the line `// mod_functions`
-  for them; without that line the functions draw nothing, and the log says so.
+  for them. Without that line the functions draw nothing, and the log says so.
 - Replacements are chosen as OpenReliant starts, while MOD EFFECTS is on. Changing MOD EFFECTS
   takes effect for them at the next start.
 
@@ -2907,13 +2937,13 @@ versions, and a replacement made for one can stop fitting the next.
 
 ## The console
 
-The developer mode turns on the tools for writing scripts: the console, and reloading. Turn it on
-with `DeveloperMode=1` in the `[OpenReliant]` section of `starlancer.ini`, or with
-`--developer-mode` ([Configuration](configuration.md)); it's off by default.
+The developer mode turns on the tools for writing scripts: the console, and reloading. It is off by
+default. Turn it on with `DeveloperMode=1` in the `[OpenReliant]` section of `starlancer.ini`, or
+with `--developer-mode` ([Configuration](configuration.md)).
 
-F11 then brings up the console, in the menus, the Reliant's rooms and the briefing, and in flight,
-where any mod has scripts. It pauses the mission, and F11, Escape or CLOSE takes it away again. It shows what the scripts print and
-their errors, and runs the lines typed into it:
+If any mod has scripts, F11 then brings up the console in the menus, the Reliant's rooms, the
+briefing and in flight. It pauses the mission. F11, Escape or CLOSE takes it away again. The console
+shows what the scripts print and their errors, and runs the lines typed into it:
 
 | Command | What it does |
 |---|---|
@@ -2934,7 +2964,7 @@ wingmen global> require("openreliant.interfaces").Wingmen.pulled_out()
 wingmen global> exit
 ```
 
-- In Luau, a line runs as an expression where it is one, and its values are shown; otherwise it
+- In Luau, a line runs as an expression where it is one, and its values are shown. Otherwise it
   runs as statements. Variables you set stay for the next line, but they are separate from the
   scripts' globals. `require` gives the mod's modules as its scripts have them, and the packages
   its scripts can use.
@@ -3056,13 +3086,13 @@ From OpenReliant 0.8 on, what scripts see stays stable, so that a mod keeps work
 is updated. That is everything the [reference](reference.md) lists, and what this page describes of
 the mods' shaders:
 
-- the packages, with their functions, fields and types;
-- the engine handlers, and what they're passed;
-- the hooks, their fields and their results;
-- the fields and methods of objects, missiles, turrets and the records;
-- the names of values, such as `"cockpit"` for a view or `"laser_cannon"` for a gun;
-- the manifest's keys and the kinds of scripts;
-- what post effects and surface and lighting functions read and write.
+- the packages, with their functions, fields and types
+- the engine handlers, and what they're passed
+- the hooks, their fields and their results
+- the fields and methods of objects, missiles, turrets and the records
+- the names of values, such as `"cockpit"` for a view or `"laser_cannon"` for a gun
+- the manifest's keys and the kinds of scripts
+- what post effects and surface and lighting functions read and write
 
 A replacement for one of OpenReliant's own shaders isn't covered
 ([Replacing OpenReliant's shaders](#replacing-openreliants-shaders)).

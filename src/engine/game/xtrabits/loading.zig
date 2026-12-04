@@ -8,10 +8,6 @@
 //! **Unverified:** the file. The loading screens lie between the message pump's code and the first
 //! code `xtrabits.cpp`'s assertions place, and the file's `mission_load` and renderer's start run
 //! them, so they go with `xtrabits.cpp`.
-//!
-//! Not ported: in a network session, the players' names and READY beside each one ready, which
-//! the mission's loading lists under its line (`loading_players_draw`, `0x004AB300`)
-//! ([#404](https://github.com/OpenReliant/openreliant/issues/404)).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;

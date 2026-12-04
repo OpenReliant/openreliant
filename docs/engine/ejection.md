@@ -17,7 +17,7 @@ Control (100) or Eject Player (118). The key clears the ship's ejected flag (`0x
 camera to view 7 of the ship, locked and forced, uncloaks the ship, and pushes Eject (30).
 
 The check at `0x00413DB1` reads `multiplayer_mission`, the arena flag. In co-op
-`net_send_eject` (`0x004BB160`) sends the slot; gameplay message `0x45` pushes Eject on that ship.
+`net_send_eject` (`0x004BB160`) sends the slot. Gameplay message `0x45` pushes Eject on that ship.
 The remote pod is disabled once clear (`0x00415CD6`). The local pod still calls and the mission's
 rescue odds settle the outcome. OpenReliant validates the co-op request against the pilot's
 current admission and ship and sends the resulting pod state.
@@ -127,12 +127,12 @@ loads and holds `laser2` for the beams (`tractor_texture`, `0x0051D120`), and `t
 (`0x0041BBC0`) frees those in use as it ends.
 
 `order_scoop_up_init` (`0x0041BBF0`) takes the first free tractor (`tractor_create`, `0x0041D090`)
-with its light, `Tractor Light`, green, reaching 10000, hanging from the pod; the ship and the pod
-pass through each other; and the ship is marked (network flag `0x4`) for the multiplayer code's
+with its light, `Tractor Light`, green, reaching 10000, hanging from the pod. The ship and the pod
+pass through each other. The ship is marked (network flag `0x4`) for the multiplayer code's
 round of updates (`0x004BBEF0`) to pass over. `order_scoop_up` (`0x0041BCC0`) keeps the tractor
 (`+0x00`), the stage (`+0x04`), when the stage began (`+0x08`), the pod (`+0x0C`), when it last ran
 (`+0x10`) and how far the second beam lags the first (`+0x14`). While the stage is below 4 it steers
-at the pod. Should the pod be gone first, a stand-in or exploding, the ship closes its doors and
+at the pod. If the pod is gone first, a stand-in or exploding, the ship closes its doors and
 gives up.
 
 | Stage | Lasts (`0x004E3E1C`) | What happens |
@@ -198,7 +198,7 @@ the player's exploding object bursts at once, and neither switches the camera no
 
 `mission_frame` ends the mission once the camera has watched long enough (`mission_over`,
 `0x0052A414`): views 8, `0x1A` and `0x1B`, the player's ship destroyed, after 600 ticks
-(`0x0049267E`); view `0x1C`, the pickup, after 1200 (`0x0049268D`); and view `0x1D` 500 ticks after
+(`0x0049267E`). View `0x1C`, the pickup, after 1200 (`0x0049268D`). View `0x1D` 500 ticks after
 the pod began to explode (`0x004926AD`), the view holding its time until then. The watch view that
 `--watch` sets (`camera.Viewing.lasting`) never ends the mission. It goes by the view the game keeps
 ([Camera](camera.md#what-the-game-keeps)), so a mission ends alike where nothing is drawn.
@@ -206,7 +206,7 @@ the pod began to explode (`0x004926AD`), the view holding its time until then. T
 ## Source files
 
 **Unknown:** the ejection's orders' source file. Their code lies after `airipper.cpp`'s and before
-`jump.cpp`'s, and no string places it. `tractor.cpp`'s asserting code is `tractor_create`;
+`jump.cpp`'s, and no string places it. `tractor.cpp`'s asserting code is `tractor_create`.
 **Unverified:** that the code before it from `tractors_init`, Scoop Up's among it, is the file's
 too.
 
@@ -218,22 +218,22 @@ too.
   object's size nor its smoke's engine glow. **Unverified:** that the new object, a stand-in, has no
   racks, as OpenReliant leaves it.
 - OpenReliant adds the tractors' beams, bubble and light to the scene as it draws the frame, where
-  the ship and the pod are drawn, rather than as Scoop Up runs; the beams are aimed there too.
+  the ship and the pod are drawn, rather than as Scoop Up runs. The beams are aimed there too.
 - **Improvement:** in the smooth shield style ([Shields](effects.md#shields)) the bubble is drawn
   on the shields' finer sphere of 48 slices by 40 bands, so its outline is round. Its glow is worked
   out on the game's sphere's vertices, and the finer sphere's take their colours from between them,
   so its waves run as the game's do. `--original` keeps the game's sphere.
 - **Improvement:** with smooth motion the pod glides on between the ticks as it is drawn in, as
-  what flies does (`create.Slot.glide`); the game places it a tick at a time. Scoop Up measures from
+  what flies does (`create.Slot.glide`). The game places it a tick at a time. Scoop Up measures from
   where it placed the pod, which the game's frame has it at.
 - **Fix:** with all five tractors in use, `tractor_create` returns -1, which the game keeps and
   indexes the tractors with. It takes the word before them (`0x0051D108`, the particle template of
   the Yamato's launch that `launches_init` makes) for its tractor, writes its beams and bubble
   through it, and frees it as the order ends. OpenReliant has the ship take the pod in without
   beams, bubble or light.
-- **Fix:** odds of nothing at all divide by zero in the game; OpenReliant has the pilot rescued.
+- **Fix:** odds of nothing at all divide by zero in the game. OpenReliant has the pilot rescued.
 - **Fix:** where the cockpit has no eject point, the game bursts the flash and kicks the pod from
-  places it never set; OpenReliant does neither, and the pod still takes its 100 ticks to clear.
+  places it never set. OpenReliant does neither, and the pod still takes its 100 ticks to clear.
 - Mission 0, OpenReliant's sandbox, gives the three fates even odds, and `openreliant` starts a
   mission again once it is over.
 

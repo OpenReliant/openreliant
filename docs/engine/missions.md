@@ -45,7 +45,7 @@ replace any mission ([Modding](../guide/modding.md),
 the directory's 27 entries in turn (`mission_bind_section`, `0x00452A20`): each section's count and
 its offset, made a pointer into the file, into the section's globals (`mission_ships` and the
 rest). Each entry's byte 3 carries four flags, and any section that has one sets the matching
-`mission_format_flags` (`0x00525F9A`, `0x00525FA4`, `0x005267C6`, `0x005294E8`); nothing reads
+`mission_format_flags` (`0x00525F9A`, `0x00525FA4`, `0x005267C6`, `0x005294E8`). Nothing reads
 them.
 
 Then it sets each ship's run-time place and angles to those it is placed at
@@ -71,7 +71,7 @@ Last it starts the script's clock (`vm_clock_start`) and the script (`mission_sc
 mission's start then sets the game's object count to the mission's ship count, so the objects and
 the mission's ships share their numbers, and loads the model of each ship type the mission places.
 
-A mission may carry a name for OpenReliant in section 21, which the game binds into a local variable
+A mission can carry a name for OpenReliant in section 21, which the game binds into a local variable
 and never reads ([OpenReliant's mission name](../formats/dte.md#openreliants-mission-name)).
 
 OpenReliant binds all 44 shipped missions. `openreliant missions` lists the missions a game's folder
@@ -91,7 +91,7 @@ between `loadout.cpp`'s code and `Executor.cpp`'s.
 - `ship_index` (`0x004531C0`), `flight_group_index` (`0x00452060`) and `squad_index`
   (`0x00453070`) give the record's index among its section's: how many records from the
   section's first it lies, as a halfword. Zero, every bit set, which `push_null` pushes, and
-  `0xFFFF` name none, which they give as `0xFFFF`; they take any other place for a record of
+  `0xFFFF` name none, which they give as `0xFFFF`. They take any other place for a record of
   theirs. `curve_index` (`0x004524E0`) counts a curve the same way, without testing for none.
 - `record_object_id` (`0x00453200`) reads the object ID the record starts with.
 - `record_kind` (`0x00453590`) tells a ship's, a flight group's or a squad's place by the section
@@ -113,22 +113,22 @@ Then the loading (`0x004AD0A0`) puts a stand-in in every object's slot
 (`0x004934F0`):
 
 1. ends the 3D sounds, resets the clocks and the camera, and sets the rescue odds to the pilot always
-   picked up;
-2. loads the cockpit of the loadout's ship (`player_loadouts`, `0x00588400`); in mission 25's first
+   picked up
+2. loads the cockpit of the loadout's ship (`player_loadouts`, `0x00588400`). In mission 25's first
    part, where the player's wing flies Kamovs, it loads the Kamov's, `kamg_frm.shp`, whatever the
-   loadout's ship, with the Phoenix's wire frame on the gunnery display (`0x00493761`);
+   loadout's ship, with the Phoenix's wire frame on the gunnery display (`0x00493761`)
 3. binds the mission, whose binding ends by starting the script's clock and the script
    (`mission_script_start`): the start part runs, and its commands make the mission's first ships,
-   and then its curves' ships;
+   and then its curves' ships
 4. keeps the ships' records where their objects are (`mission_ships_sync`), sets the script's clock
    back to 0 and the object count to the mission's ship count, so that the objects and the mission's
-   ships share their numbers, and runs the frame's mission work once (`process_mission`);
-5. puts the player's slot first in the player's wing and gives each of its ships its wing icon;
+   ships share their numbers, and runs the frame's mission work once (`process_mission`)
+5. puts the player's slot first in the player's wing and gives each of its ships its wing icon
 6. makes the camera's marker (`0x00588390`), a marker at (0, 0, -8000) in the next slot, which the
    flyby and target views move about, and the Yamato's launch moves beside the player's bay
    ([Launches](launch.md#the-yamatos-launch)); the marker keeps that slot
-   (`create.Objects.camera_marker`), so that nothing else moves in its place;
-7. loads the model of each ship type the mission places, and resets the frame's clock;
+   (`create.Objects.camera_marker`), so that nothing else moves in its place
+7. loads the model of each ship type the mission places, and resets the frame's clock
 8. last, copies the call sign into the pilot's profile and writes it (`0x00493F8E`,
    [The pilot's profile](../formats/profile.md)).
 
@@ -166,7 +166,7 @@ the ship or point the second names stands from its place (`+0x1C`): the ship's r
 missions keep a flight group with a ship that has moved this way, or the marker a shot of the
 director's camera is taken from.
 
-**Fix:** where the second argument names no ship, the game reads it from address zero; OpenReliant
+**Fix:** where the second argument names no ship, the game reads it from address zero. OpenReliant
 moves nothing.
 
 ## The wings
@@ -174,7 +174,7 @@ moves nothing.
 `mission_wings_build` (`0x0045AC60`) lists each flight group whose `+0x08` names a wing, 0 the
 player's and 1 and 2 two more, in that wing's list of six slots: `player_wing` (`0x00515D88`),
 `0x00515D7C` and `0x00515D94`. Each of the group's ships, in the mission's order, takes the next
-slot from the first and joins the wing (`GameObject.wing`); the slot after the last is set to -1.
+slot from the first and joins the wing (`GameObject.wing`). The slot after the last is set to -1.
 The mission's start then puts the player's slot first in the player's wing.
 
 **Fix:** the game lists a group of more ships than the wing holds past the list's end, and takes the
@@ -196,14 +196,14 @@ under 180 where the nose points within a right angle of the Z axis. A ship whose
 yet takes the place of its slot's stand-in.
 
 `mission_over` (`0x0052A414`), one of the script's variables, ends the mission: `mission_frame`
-sets it once the camera has watched the player's end, and a script may set it itself.
+sets it once the camera has watched the player's end, and a script can set it itself.
 
 ## The escort point's marker
 
 A ship's escort point (`+0x724`) is an object the script names for it to fly by
 (`SetEscortPoint`). Where the player's ship has one, a marker stands on it: four rings about the
 point's Z axis, 640 apart from -960 to 960, each drawn as lines along a square of side 1280 whose
-corners are cut off 320 in from each corner, the middle 320 of each side left open; and between
+corners are cut off 320 in from each corner, the middle 320 of each side left open. Between
 the rings, at -640, 0 and 640, four chevrons a quarter turn apart, each a triangle of radius 100
 standing 640 out from the axis, its point toward positive Z. `escort_marker_init` (`0x00468920`)
 builds it as a mission runs, all red, untextured and added, and `escort_marker_free`
@@ -262,7 +262,7 @@ settings of their own ([Around a mission](movies.md#around-a-mission)).
 ## In OpenReliant
 
 `game.main.startMission` ([`main.zig`](../../src/engine/game/main.zig)) is the loading and
-`mission_start`; `mission.Loaded` ([`mission.zig`](../../src/engine/game/mission.zig)) holds a
+`mission_start`. `mission.Loaded` ([`mission.zig`](../../src/engine/game/mission.zig)) holds a
 mission bound for play with its script, which `main.missionFrame` runs each frame, the script's
 clock ticking once for each 100 of the game's ticks the pause does not hold. Each attempt starts
 from the campaign's variables (`gameflow.Campaign`), or outside a campaign from a new campaign's

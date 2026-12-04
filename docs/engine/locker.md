@@ -24,7 +24,7 @@ campaign's ([Saved games](../formats/save.md)).
   last shape. The game reads on past the table.
 - Each of the Reliant's medals' sets starts with six empty shapes, which the tables don't allow
   for. The game shows a medal six frames after the lid has uncovered it, so that its first shapes,
-  which the lid's edge cuts off, show after the lid has gone; with the lid going down, which the
+  which the lid's edge cuts off, show after the lid has gone. With the lid going down, which the
   game never plays on the Reliant, the medal would go six frames before the lid covers it.
   OpenReliant counts a table's shapes from the set's first that shows, so that each award comes
   and goes with the lid. The ribbons' sets have no empty shapes.
@@ -42,7 +42,7 @@ rooms' `wlksmp.fat`.
 | The Reliant | `rel_locklup.bik` | `rel_lockldo.bik` |
 | The Yamato | `locklidup.bik` | `lokliddo.bik` |
 
-Once the lid is up, either button sends it down; so does Escape, at any time. The lid goes down in
+Once the lid is up, either button sends it down. So does Escape, at any time. The lid goes down in
 its own movie, with sound 4, and the locker closes as it ends, or at once on Escape. The rooms then
 go on with step 6 ([The loop](rooms.md#the-loop)); on the Yamato the view they go on in comes in
 through `lockzomo.bik`. While the lid is up, 0 saves a screenshot ([Screenshots](screenshots.md)).

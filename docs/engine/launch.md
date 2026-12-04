@@ -2,7 +2,7 @@
 
 A ship leaves its carrier under order 104, Launch (`launch.cpp`). `order_launch_init`
 (`0x00418EB0`) prepares the launch, and `order_launch` (`0x004191C0`) updates it. Torpedoes and
-escape pods select their own styles; other ships use the carrier's type and gate. OpenReliant
+escape pods select their own styles. Other ships use the carrier's type and gate. OpenReliant
 runs all ten styles.
 [`launch.zig`](../../src/engine/game/launch.zig) holds the order, and
 [`launch/reliant.zig`](../../src/engine/game/launch/reliant.zig),
@@ -92,7 +92,7 @@ Each frame, `mission_frame`'s pass over the objects places each ship that rides 
 to where the launch placed it on the node, turned as it was. The pass takes the objects in slot
 order, so a ship riding a node that is updated after it stands where the node was the frame
 before: the player's ship trails a frame behind the hangar's retainer as it lowers the ship. **Improvement:** OpenReliant places each riding
-ship on its node again once every object is framed, so that it keeps with the retainer;
+ship on its node again once every object is framed, so that it keeps with the retainer.
 `--original` leaves it a frame behind.
 
 The order's state (`LaunchState`): the style at `+0x00`, the tick after which the next step runs at
@@ -221,7 +221,7 @@ The camera views (`camera_set_view`, `camera_frame`):
 
 - Beside (15): 1500 to the right and 500 ahead of the player, rising from 600 above to 300
   below at 0.0013 of that distance per tick. The interpolation is not clamped. It watches the
-  player past step 5's due tick plus 150, or from step 6 onward; before then it looks along
+  player past step 5's due tick plus 150, or from step 6 onward. Before then it looks along
   the player's orientation.
 - Ahead (16): 40000 ahead and 600 above the player at the switch, with a pitch of 0.33 and a
   half turn about Y. It stays still.
@@ -231,17 +231,17 @@ The camera views (`camera_set_view`, `camera_frame`):
 `launches_init` (`0x00418A70`) creates six steam emitters. Their template (`0x0051D108`) has
 a particle life of 50 ticks plus up to 9, size through 20, 70 and 100, grey colour through
 1, 0.75 and 0, and a constant rate of 50 hundredths per tick. The particles leave at speed
-10 plus up to 3. The two hull vents point inward along X; the four door vents point inward
+10 plus up to 3. The two hull vents point inward along X. The four door vents point inward
 and back. They stream in array order while the player's step is below 6, including the
 wait for StartLaunch. The two hull vents burst for 20 to 99 ticks and pause for 20 to 119
 ticks, with their first burst due up to 99 ticks after the hangar is created. Every choice
 uses the original's C runtime random calls. `launches_free` (`0x00418D80`) frees them in the
-original; OpenReliant keeps them as mission-local values in the player's state.
+original. OpenReliant keeps them as mission-local values in the player's state.
 
 **Improvement:** the steam's additive colour is scaled to 35% of the original brightness,
 which reduces saturated white patches and bloom glare. Its size, life, rate, timing and
 motion stay the same. `--launch-steam original` restores the original brightness without
-changing other graphics settings; `--original` also selects it. `--launch-steam soft`
+changing other graphics settings. `--original` also selects it. `--launch-steam soft`
 selects the improvement, which is the default.
 
 **Fix:** a model missing a bay or door is handled without reading past its child list.
@@ -257,7 +257,7 @@ A torpedo's launch (`launch_torpedo_init`) places it at the launch point of its 
 names, colliding with nothing. At step 2 (`launch_torpedo_run`) it lets go of its tube, heard (3D
 sound `0x18`), and boosts away along its nose at throttle 2 (`motion_plain`), steering nothing, from
 its carrier's velocity, trailing smoke as a torpedo does. After 200 ticks it flies itself again, its
-order pops, it can be targeted and collides again, and its Launched event is queued; it still
+order pops, it can be targeted and collides again, and its Launched event is queued. It still
 passes through the ship that launched it.
 
 ## Hangar bays
@@ -374,7 +374,7 @@ its gate names, riding the part that holds it, then moved forward along its nose
 bounding box reaches behind its centre (`bounds_min`). At step 2 (`launch_zakov_run`,
 `0x0041B940`) it lets go and flies straight out along its nose at throttle 2 (`motion_plain`).
 Once more than 100 ticks have passed, it flies itself (`motion_forward`) with its throttle and yaw
-input zeroed, its order pops, it can be targeted again, and its Launched event is queued; it still
+input zeroed, its order pops, it can be targeted again, and its Launched event is queued. It still
 passes through the Zakov.
 
 ## In OpenReliant
@@ -386,7 +386,7 @@ The player's carrier uses `ObjectRef`, captured when a launch or `world.set_play
 selects it. **Fix:** a replacement in that slot cannot receive landing requests or backup calls,
 be hidden by the launch cutaway, or become the player's carrier. The original fallback to the
 first Yamato still applies when the old carrier explodes, and also after it is removed. Script
-names and arguments stay unchanged; `world.player_carrier` is nil after removal until a carrier
+names and arguments stay unchanged. `world.player_carrier` is nil after removal until a carrier
 is explicitly selected or the Yamato fallback finds one.
 
 **Fix:** the original stops with a fatal assertion, "Error. Trying to launch from %s.", for a
@@ -416,7 +416,7 @@ the hangar's walls cast none over the ship, which shows lit within them as in th
 ([Renderer](../port/renderer.md#improvements)).
 
 The hangar's lights: two red beacons on its hull, which blink (100 of their clock on, 800 off) and
-cast a light of brightness 2 and range 1000, reaching 2000; and four steady red lights, three on
+cast a light of brightness 2 and range 1000, reaching 2000. Four steady red lights, three on
 the hull and one on the retainer, which the loader bakes into the hangar's vertex colours and which
 light nothing else ([Rendering](rendering.md#static-lights)). The beacons stand about 2550 from the
 ship on the retainer, so their light falls short of it, and they stand almost straight ahead of its

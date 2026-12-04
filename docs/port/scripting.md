@@ -1,13 +1,12 @@
 # Scripting
 
 OpenReliant runs scripts from mods, written in [Luau](https://luau.org). The design follows OpenMW's
-Lua scripting and is described in full in
-[#498](https://github.com/OpenReliant/openreliant/issues/498). This version supports load scripts,
+Lua scripting. OpenReliant supports load scripts,
 which change the game's records (stats and text) at startup, global scripts, which hook the game's
 functions and events as it plays, object scripts, which run on the mission's objects, and player
 and menu scripts, which draw over the flight display and the menus and hear the keys. Scripts send
 each other events and offer each other interfaces. The [scripting guide](../guide/scripting.md)
-explains how to write them; this page explains how they run.
+explains how to write them. This page explains how they run.
 
 **Improvement:** the original has no scripting apart from its mission scripts.
 
@@ -24,14 +23,14 @@ the drawing. Custom outline fonts reuse `hud.outline.Fit` and its atlas path. Me
 the same bitmap layout as drawing. When a new picture or font needs room, the pictures drawn
 longest ago are taken out of the cache, but never one drawn in the last two frames, and freed at
 the next draw, which hands their textures back to the device. Fonts, and the rest at shutdown,
-are released before the rasterizer and the renderer; a reload makes new entries for the new
+are released before the rasterizer and the renderer. A reload makes new entries for the new
 contexts without invalidating earlier frames.
 
 ## Registries and built-in interfaces
 
 **Improvement:** `registries.zig` owns presentation registrations by context and qualified name
 (#558). It calls handlers through the protected runtime and validates camera return values in
-a protected boundary. Camera selection uses unnamed view values after the original table; an
+a protected boundary. Camera selection uses unnamed view values after the original table. An
 original view change releases the custom selection. Camera subjects use reuse-counted object
 handles. HUD displays and selected screens record commands through the existing drawing layer.
 Context shutdown and failed loads invalidate registrations and release callback references.
@@ -183,8 +182,8 @@ A call can be slow once for reasons that aren't its own, such as the system or a
 function the scripts register goes at once where a call raises an error, but where a call runs out
 of time, only once three of its calls in a row have (`runtime.Timeouts`). That holds for a hook's
 handler and its filter, an engine handler, a custom order, and a registered camera view, HUD
-display or screen; event handlers and timers only log their errors. Many handlers that each keep to
-the limit can still hold up a frame; a budget for each frame across all of them isn't kept yet
+display or screen. Event handlers and timers only log their errors. Many handlers that each keep to
+the limit can still hold up a frame. A budget for each frame across all of them isn't kept yet
 ([#1077](https://github.com/OpenReliant/openreliant/issues/1077)).
 
 `Runtime.call` only pushes arguments that take no memory: references, numbers and booleans. What
@@ -244,8 +243,8 @@ a script is converted back, with characters the code page doesn't have replaced 
 [`load.zig`](../../src/scripting/load.zig) runs the load scripts at startup, before the window
 opens. Mods run in load order, and each mod's scripts in the order its manifest lists them. After
 all of them, each script's `on_records_loaded` handler runs, in the same order. The table a script
-returns is checked: a load script may only return `engine_handlers`, and the only engine handler it
-may give is `on_records_loaded`. The log reports keys in `[Scripts]` that aren't a script kind.
+returns is checked: a load script can only return `engine_handlers`, and the only engine handler it
+can give is `on_records_loaded`. The log reports keys in `[Scripts]` that aren't a script kind.
 
 ## Script definitions
 
@@ -255,12 +254,12 @@ that don't run yet, so that scripts written now keep working as later versions f
 - The script kinds that `[Scripts]` accepts: `Load`, `Global`, `Player`, `Menu`, each object class
   (`create.ShipCombat.Class`), `Missile`, `Turret`, and an object type as `Type.` followed by its
   name or number. The build fails if an object class has no matching kind.
-- The script families, which decide what a script may do: load, global, object, player and menu.
+- The script families, which decide what a script can do: load, global, object, player and menu.
 - The keys of the table a script returns: `engine_handlers`, `event_handlers`, `interface_name` and
   `interface`.
-- The engine handlers, which families may use each one, what the engine passes each
+- The engine handlers, which families can use each one, what the engine passes each
   (`Handler.Arguments`), and what it takes from what each returns (`Handler.Result`).
-- The packages, which families may require each one, and which are implemented in this version
+- The packages, which families can require each one, and which are implemented in this version
   (`Package.ready`): all of them.
 
 ## Declarations
@@ -292,7 +291,7 @@ as `camera.set_view`, go through `Call.named`, and the ones that reach only the 
 such as `postprocessing.set_enabled`, through `Call.qualified`.
 
 A struct is a table of its fields ([`values.zig`](../../src/scripting/values.zig)). One a function
-returns is read-only; one a script passes must name each field that has no default, and may leave
+returns is read-only. One a script passes must name each field that has no default, and can leave
 out the rest. A list (`values.List`), such as the objects `world.objects` gives, is a table of its
 values in order. The reference shows a table as one scripts give, with its defaults, where a
 declared function takes it.
@@ -320,12 +319,12 @@ menu comes back, or the game quits. Each game gets a new Luau state.
   object's class or type is opened for the object, and each script it lists for them starts there,
   with `on_init` and then `on_added`. A global script starts one on an object with
   `object:add_script`. As the object leaves the mission (`object_removed`), its scripts get
-  `on_removed` and stop; as the mission ends or the next begins, the objects' scripts stop without
+  `on_removed` and stop. As the mission ends or the next begins, the objects' scripts stop without
   it.
 - Missile scripts start and stop the same way with each missile's flight, through the engine events
   `missile_added`, as `missile_launch` and `missile_launch_turret` finish, and `missile_removed`,
   as `missile_end` begins. A context runs on an object, a missile or a turret (`RunsOn`), which
-  `self`, `nearby`, the interfaces' scope and what a script may change follow. A missile's handle
+  `self`, `nearby`, the interfaces' scope and what a script can change follow. A missile's handle
   ([`missiles.zig`](../../src/scripting/missiles.zig)) captures its record number and reuse count
   (`Linked.reuses`, OpenReliant's own). Each missile also captures its launcher's identity
   (`Missile.launcher`, a `gameobj.ObjectRef`), so the script's `launcher` field becomes nil when
@@ -363,7 +362,7 @@ missile's, by record.
 tables of these, at most 32 deep. The copy and the event's name wait in a queue
 ([`events.zig`](../../src/scripting/events.zig)) until the next update, which delivers them before
 any `on_update`, in the order they were sent. Each script with a handler for the event's name in its
-`event_handlers` gets it, newest mod first, and within a mod in the order the scripts started; a
+`event_handlers` gets it, newest mod first, and within a mod in the order the scripts started. A
 handler that returns `false` stops the rest. Events sent while the queue is delivered wait for the
 next update.
 
@@ -394,7 +393,7 @@ while a game runs, null otherwise:
 when the mission begins (`Random.fingerprint`, which reads the state without drawing a number) and
 the mission's number, so the game's own numbers don't change and every machine gets the same.
 Before the first mission it starts from load scripts' fixed seed. As in the original, the mission's
-start first seeds the game's generator from the clock, so both differ from one start to the next;
+start first seeds the game's generator from the clock, so both differ from one start to the next.
 `--seed` fixes the seed for a run that comes out the same each time
 ([Configuration](../guide/configuration.md)).
 
@@ -471,7 +470,7 @@ run of a hook (`Dispatch`):
 `e` is userdata that points to the run, made for the first handler that runs. Its fields are read
 and written through each hook's `Access`, which is generated at compile time, and values are
 checked as they're written (`values.zig`). Once the run is over, `e` no longer points anywhere, so a
-script that kept it gets an error. Before each handler, the fields and the result are saved; if it
+script that kept it gets an error. Before each handler, the fields and the result are saved. If it
 fails, they're put back, unless the function ran inside it, and the handler is removed, or, where it
 ran out of time, once it has three times in a row ([Limits](#limits)).
 
@@ -563,17 +562,17 @@ The form, little-endian:
 | Timers | Their count as a `u32`, then for each its mod's name, its family, the name of its function, the seconds left as an `f64`, and its data |
 
 Names and values are written in [`stored.zig`](../../src/scripting/stored.zig)'s form: each value
-starts with its kind as a byte (`stored.Kind`); a number is an `f64`, a string its length as a `u32`
+starts with its kind as a byte (`stored.Kind`). A number is an `f64`, a string its length as a `u32`
 and its bytes, a vector three `f32`s, a handle the object's slot as a `u16` and its count of reuses
 as a `u32`, and a table its count of pairs as a `u32`, then each key and value. A handle comes back
 as one that isn't valid, since the game is saved between missions.
 
 - As a game is loaded, `GameScripts` reads the file and starts the scripts with `loading` set, so
   that they don't get `on_init` (`Game.start`, `Presentation.startGame`), then `snapshot.restore`
-  puts the state back. The game sections come back first; then each script the file holds gets
-  `on_load` with what it saved, matched by its mod, its family and its file's name; then the timers
+  puts the state back. The game sections come back first. Then each script the file holds gets
+  `on_load` with what it saved, matched by its mod, its family and its file's name. Then the timers
   start again. The scripts the file doesn't hold, such as a new mod's, get `on_init`. A load from the
-  front end starts the scripts as the game goes into the rooms; a load in the rooms starts them again
+  front end starts the scripts as the game goes into the rooms. A load in the rooms starts them again
   at once. A saved game without the file starts them as a new game.
 - A file of another version, or a damaged one, is logged, and what's left of it goes unread.
 - Loading reads a file of up to `snapshot.max_size`, 256 MiB, and `snapshot.take` keeps within it.
@@ -599,14 +598,14 @@ starts, so that the loop can change the section. Load, player and menu scripts c
 sections.
 
 - Game sections are kept with the saved game and the restart point. As a game starts, they're
-  emptied rather than freed (`Storage.clearGame`), since scripts may still hold their handles.
+  emptied rather than freed (`Storage.clearGame`), since scripts can still hold their handles.
 - Global sections are kept in the game folder, one file per mod: `storage\<mod>.data`, where the mod
   is named as its archive or folder is. The file holds `ORST`, the form's version as a `u16`, 1, and
   the mod's global sections as the scripts' state file holds game sections. They're read as
   OpenReliant starts (`Storage.readGlobal`), and the files of the mods whose sections changed are
   written at most every 2 seconds and as OpenReliant quits (`Storage.flush`).
 
-A mod's scripts may keep up to `storage.max_storage`, just under 15 MiB, in each place, counted as
+A mod's scripts can keep up to `storage.max_storage`, just under 15 MiB, in each place, counted as
 the memory the mod's sections take: each section, each field, and what the values hold
 (`stored.Value.footprint`), which their binary form never passes. A change that would take a mod
 past it is refused, unless it makes the sections smaller. What the engine keeps for a mod, its
@@ -619,7 +618,7 @@ take. A value that holds the same table twice is copied twice, so a few tables c
 millions: the check stops past 16 MiB (`stored.max_kept`), which bounds its time as well as the
 copy, since it runs in Zig, where the time limit doesn't reach.
 
-Together, the mods' game sections and what their scripts save can take far more than one mod may
+Together, the mods' game sections and what their scripts save can take far more than one mod can
 keep, so the file kept with a saved game has a limit of its own, past which the mods that keep the
 most are left out ([Saved games](#saved-games)).
 
@@ -681,7 +680,7 @@ timer names its function rather than holding it, so that it can be written to a 
 `Runner.advance` counts the timers down and runs those whose time is up, the most overdue first. A
 timer added while timers run waits for the next round, so a timer that starts itself again with no
 delay doesn't run for ever. The game side advances them in `update`, after the events and
-before `on_update`, with game time; the presentation side in `Presentation.frame`, before
+before `on_update`, with game time. The presentation side in `Presentation.frame`, before
 `on_frame`, with real time. A timer whose function isn't registered is logged and dropped. As a
 context closes, its timers go.
 
@@ -735,7 +734,7 @@ settings screen's tabs, the output in a frame from x 45, 520 wide, with the cont
 right of its top, the line typed in a frame below it with the saved games' blinking cursor, and
 RUN, CLOSE, CLEAR and RELOAD in the places of the settings screen's buttons, with their shapes. The
 text is in the front end's small font, the title in its large font. Over the front end, what's
-behind it is darkened enough that the menus' labels don't show through; over the paused mission,
+behind it is darkened enough that the menus' labels don't show through. Over the paused mission,
 only as much as the pause menu darkens it behind the settings screen (`hudoptions.shade`), so the
 mission shows through.
 
@@ -746,11 +745,11 @@ saved: the driver looks at when each folder mod's scripts last changed once a se
 (`console.Watch`). `GameScripts.reload`
 in the driver:
 
-1. takes the scripts' state where a game runs, as a save takes it (`snapshot.take`);
+1. takes the scripts' state where a game runs, as a save takes it (`snapshot.take`)
 2. reads the folder mods' scripts again in the presentation state and starts the menu scripts again
-   (`Presentation.reload`);
+   (`Presentation.reload`)
 3. starts the game's scripts and the player scripts again from that state, in a new game state,
-   which reads the scripts again as it opens each mod (`GameScripts.startFrom`);
+   which reads the scripts again as it opens each mod (`GameScripts.startFrom`)
 4. partway through a mission, starts its mission scripts and the scripts of each object in it
    (`Game.resumeMission`), as the mission's start would, without `on_mission_start` or
    `on_object_added`.
@@ -763,7 +762,7 @@ Load scripts and the manifests are read only as OpenReliant starts.
 engine's `gameobj.ObjectRef`: its slot and the slot's reuse count (`create.Objects.reuses`).
 The count increases when an object is created, reset or retired, and for every slot when a mission
 starts. `ObjectRef.resolve` checks the slot's bounds and its reuse count. The Luau value remains
-an opaque `Object`; scripts do not see the reuse count. A weak-value table uses the full identity
+an opaque `Object`. Scripts do not see the reuse count. A weak-value table uses the full identity
 as its key and keeps one handle while scripts hold it, including after expiration. Equality and
 table keys therefore keep identifying the original object.
 
@@ -787,12 +786,12 @@ order callbacks receive no target object. A target table already copied into scr
 its original object handle, which becomes invalid. It never becomes a handle for a replacement.
 
 Every script can read a handle's fields. A field with a setter can be changed by a global script on
-any object, and by an object's own scripts on their object (`objects.mayChange`); the setter checks
+any object, and by an object's own scripts on their object (`objects.mayChange`). The setter checks
 the value's range, such as the throttle's (`motion.reverse_throttle` to
 `motion.afterburner_throttle`). The setters do what the game's own code does for the same change:
 `position` and `orientation` place the object as `SnapToPoint` does (`objects.setPosition`,
-`objects.setOrientation`), the orientation's axes squared up first (`math.orthonormalize`);
-`armor` works out its conditions again (`main.armorConditions`); and the flags set what the
+`objects.setOrientation`), the orientation's axes squared up first (`math.orthonormalize`).
+`armor` works out its conditions again (`main.armorConditions`). The flags set what the
 mission's commands set, through the same routines where a command does more than set its flag
 (`cloak.set`, `ai.setTargetable`, `executor.setLights`). Shields and armour go up to what
 `create.makeWhole` gives a ship. The same goes for `give_order`, which gives an order as the
@@ -808,7 +807,7 @@ definitions file for luau-lsp ([`openreliant.d.luau`](../guide/openreliant.d.lua
 committed, and tests check that they match what the code generates. Everything scripts see is in
 them: the engine handlers, the packages, the fields and methods of objects, the hooks and their
 fields, the records, and the names of enum values. So a change that would change the scripting API
-fails the tests, and the API only changes on purpose; `make definitions` then writes both files
+fails the tests, and the API only changes on purpose. `make definitions` then writes both files
 again.
 
 The enums and the tables the reference lists are found by following every type scripts can reach

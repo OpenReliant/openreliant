@@ -1,14 +1,15 @@
 # Debugging mission scripts
 
-`openreliant debug` stops a mission's script at breakpoints, steps through it a statement at a
-time, and shows where it stopped and what it holds. It talks to the game over the editor link, the
-link the original kept with its own mission editor and script debugger, which Warthog made with the
-game and never released ([The editor link](../engine/editor-link.md)), so the game has to be started
-with `--editor-link`.
+`openreliant debug` stops the script of a mission at breakpoints. It steps through the script one
+statement at a time. It shows where the script stopped and the values that the script holds.
 
-It's a small debugger that shows what the link can do.
-[OpenReliant Editor](https://github.com/OpenReliant/openreliant-editor), a full mission editor and
-debugger, talks to the game over the same link ([Clients](../engine/editor-link.md#clients)).
+The debugger talks to the game through the editor link. The original used this link for its own mission
+editor and script debugger. Warthog made these tools with the game but never released them
+([The editor link](../engine/editor-link.md)). Thus, you must start the game with `--editor-link`.
+
+This debugger is small. It shows what the link can do.
+[OpenReliant Editor](https://github.com/OpenReliant/openreliant-editor) is a full mission editor and
+debugger. It talks to the game through the same link ([Clients](../engine/editor-link.md#clients)).
 
 ## Starting it
 
@@ -18,20 +19,20 @@ Start the debugger in a terminal:
 openreliant debug
 ```
 
-Then start the game with `--editor-link`, here with mission 0, OpenReliant's sandbox:
+Then start the game with `--editor-link`. This example starts mission 0, the sandbox of OpenReliant:
 
 ```bash
 openreliant --editor-link --mission 0
 ```
 
-The debugger waits for the game, and for it again once it goes. The game listens only on this
-computer's own address, at port 22539; `--editor-link-port` changes the game's, and the debugger's
-`--port` its own ([Configuration](configuration.md)).
+The debugger waits for the game. When the game closes, the debugger waits for the game again. The game listens only on the
+address of this computer, at port 22539. `--editor-link-port` changes the port of the game. `--port` changes the port of the
+debugger ([Configuration](configuration.md)).
 
 ## A session
 
-A breakpoint set before the game starts stops the mission's start part. `list` then shows the part,
-with its statements numbered, `>` where the script stopped and `*` at each breakpoint:
+If you set a breakpoint before the game starts, it stops the start part of the mission. Then `list` shows the part.
+The statements have numbers. `>` shows where the script stopped, and `*` shows each breakpoint:
 
 ```text
 Waiting for a game at 127.0.0.1:22539. Type help for the commands.
@@ -61,44 +62,44 @@ The breakpoints are gone.
 
 | Command | What it does |
 |---|---|
-| `parts [<text>]` | Lists the mission's parts, or those whose names hold the text |
-| `list [<part>]` | Shows a part's instructions, its statements numbered; without a part, the routine the script stopped in |
-| `break <part>[:<n>]` | Stops before statement `n` of a part, its first by default |
+| `parts [<text>]` | Lists the parts of the mission, or the parts whose names contain the text |
+| `list [<part>]` | Shows the instructions of a part, with numbered statements. Without a part, it shows the routine where the script stopped |
+| `break <part>[:<n>]` | Stops before statement `n` of a part. The default is the first statement |
 | `break @<offset>` | Stops before the byte at that offset in the script |
-| `breaks` | Lists the breakpoints, and where each stops in the mission playing |
-| `delete [<n>]` | Removes breakpoint `n`, or all of them |
-| `continue`, `c` | Lets the script run on to the next breakpoint |
+| `breaks` | Lists the breakpoints, and where each one stops in the current mission |
+| `delete [<n>]` | Removes breakpoint `n`, or all the breakpoints |
+| `continue`, `c` | Lets the script run to the next breakpoint |
 | `step`, `s` | Runs to the next statement |
-| `next`, `n` | Runs to the next statement, past the parts it calls |
-| `pause`, `resume` | Pauses the mission, or lets it go on |
-| `run <part>` | Runs a part at once, on a new thread |
+| `next`, `n` | Runs to the next statement, and does not stop in the parts that it calls |
+| `pause`, `resume` | Pauses the mission, or lets it continue |
+| `run <part>` | Runs a part immediately, on a new thread |
 | `where` | Shows where the script stopped |
-| `state` | Shows the script's clock, its threads and the mission's globals, and the game's variables that aren't 0 |
-| `quit`, `q` | Quits, letting the script go |
+| `state` | Shows the clock of the script, its threads, the globals of the mission, and the game variables that are not 0 |
+| `quit`, `q` | Quits, and lets the script continue |
 
-A part is named by its number, or by its name or a piece of it in any case, as `parts` lists them.
+To name a part, give its number, its name, or a piece of its name, as `parts` lists them. Letter case is not important.
 
 ## Breakpoints and statements
 
-A statement ends with the instruction the script stops before: a store, a command, a call, a
-conditional branch, a return or a spawn, after the instructions that push its operands. `list`
-numbers the statements at those instructions, and `break <part>:<n>` stops before the `n`th.
+A statement ends with the instruction where the script stops: a store, a command, a call, a
+conditional branch, a return or a spawn. The instructions that push its operands come before it. `list`
+gives numbers to the statements at these instructions. `break <part>:<n>` stops before the `n`th statement.
 
-Breakpoints stay set from one mission to the next. As a mission starts, the game sends the debugger
-the mission's file, and waits for the debugger to place the breakpoints in its script before the
-start parts run, so a breakpoint set before the game starts can stop them. Each attempt at a
-mission reads its file again, and the breakpoints are placed again for it. A breakpoint whose part
-the mission doesn't have waits for one that has it.
+Breakpoints stay set from one mission to the next. When a mission starts, the game sends the file of the mission to the debugger.
+The game then waits until the debugger puts the breakpoints in the script. Only then do the
+start parts run. Thus, a breakpoint that you set before the game starts can stop the start parts. Each attempt at a
+mission reads the file again, and the debugger puts the breakpoints in it again. If the mission does not have the part
+of a breakpoint, the breakpoint waits for a mission that has this part.
 
-`step` and `next` work from where the script stopped. From a running script, they stop at the next
-statement any thread runs.
+`step` and `next` start from where the script stopped. If the script is running, they stop at the next
+statement that any thread runs.
 
 ## While the script is stopped
 
-As in the original, a stopped script holds up the mission's own work: the ships' orders, the
-controls, the script's other threads, its timers and its clock wait, and the ships fly on as their
-orders last left them. `pause` stops the whole mission, ships and all. A stopped start part holds up
-the mission's start, and the game shows its loading screen until the script runs on.
+As in the original, a stopped script also stops the work of the mission. The orders of the ships, the
+controls, the other threads of the script, its timers and its clock wait. The ships continue to fly as their
+last orders tell them. `pause` stops all of the mission, which includes the ships. A stopped start part stops
+the start of the mission. The game shows its loading screen until the script continues.
 
-The game keeps playing while the debugger's window has the focus. Quitting the debugger lets the
-script go.
+The game continues to play while the window of the debugger has the focus. When you quit the debugger, the
+script continues.

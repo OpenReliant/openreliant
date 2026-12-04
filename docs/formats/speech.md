@@ -2,7 +2,7 @@
 
 The radio's lines, one file each in `ms_speech\msspeech.hog` ([`.HOG`](hog.md)), kept without the
 `.ut` extension the missions' scripts name them by ([reading a file](hog.md#reading-a-file)):
-`ms1_ban_001.ut` is the member `MS1_BAN_001`;
+`ms1_ban_001.ut` is the member `MS1_BAN_001`.
 Enriquez's words in the briefing, from the same archive: her last word before each mission,
 `enrbr_tag01` to `enrbr_tag28`, all but 12, and her speech at the campaign's end, `enddebriefing`
 ([Briefing](../engine/briefing.md)); and the scenes, the `.box` files of the discs' archives,
@@ -35,7 +35,7 @@ codes for accuracy rather than size, so its files are larger than the game's.
 | 12 | | The stream, to the end of the file |
 
 The game plays a file whatever its tag. The stream is XORed with the key `AB 2D 9A AA`, repeating
-from its first byte, up to 8 bytes before the file's end; the last 8 bytes are plain, in every
+from its first byte, up to 8 bytes before the file's end. The last 8 bytes are plain, in every
 shipped file. The game unscrambles a file in place as it loads it (`speech_unscramble`,
 `0x00462000`), writes `man` over the length as its mark of having done so, and leaves a file so
 marked, or one beginning `CB`, as it is. OpenReliant keeps the length, so it leaves no mark, and
@@ -44,9 +44,9 @@ unscrambles each file once: the game frames read only a line's length from its h
 (`cbox.Line.parse`).
 
 **Fix:** the game unscrambles `length - 0x18` bytes, 8 short of what is scrambled, so it reads the
-stream's last 8 bytes scrambled, which end the last frame in noise; OpenReliant unscrambles them.
+stream's last 8 bytes scrambled, which end the last frame in noise. OpenReliant unscrambles them.
 Where the stream runs out before the samples do, as it does by a few bytes in the shipped files,
-the game reads whatever follows the file in memory; OpenReliant reads zeros.
+the game reads whatever follows the file in memory. OpenReliant reads zeros.
 
 The [Russian release](russian-release.md#the-voices)'s lines keep this header, but their stream
 is in a format of that release's own, which OpenReliant also plays.
@@ -57,7 +57,7 @@ The stream is read a bit at a time, least significant first (`0x004A7360`, `0x00
 decodes to 22,050 Hz mono in frames of 432 samples, four subframes of 108 each, by linear
 prediction: twelve reflection coefficients, a pitch predictor over the past excitation, and a coded
 pulse excitation. `voice.State` holds a stream's state as the game does at `+0x18` of its streams
-(`speech_streams`, `0x00539AD8`, `0xD64` bytes each). **Unverified:** the source file's name; its
+(`speech_streams`, `0x00539AD8`, `0xD64` bytes each). **Unverified:** the source file's name. Its
 code lies between `timer.cpp`'s and `winmain.cpp`'s, and OpenReliant calls it `voice.cpp`.
 
 The header, once (`0x004A7290`):
@@ -95,7 +95,7 @@ halves to even, and holds at full scale (`speech_fetch`, `0x00462290`; `speech_t
 ## Playing
 
 `speech_start` (`0x00461EB0`) plays a file through one sample of Miles's, 16-bit stereo at
-22,050 Hz with both channels the same, at the speech volume times the master volume's share; a
+22,050 Hz with both channels the same, at the speech volume times the master volume's share. A
 timer (`speech_timer`, `0x00462190`) decodes 2048 frames at a time into the sample's double buffer.
 OpenReliant decodes a line whole and plays it on the sample ([Radio](../engine/radio.md),
 [Sound](../engine/sound.md#speech)).

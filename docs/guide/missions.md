@@ -1,42 +1,42 @@
 # Writing missions
 
-A mission is a `.DTE` file, and a mod can add one or replace one of the game's
-([Missions](modding.md#missions)). OpenReliant lets you write a mission as text, called mission
-source, which `sltool dte build` turns into a mission file. The file plays in OpenReliant and in the
+A mission is a `.DTE` file. A mod can add a mission or replace a mission of the game
+([Missions](modding.md#missions)). With OpenReliant, you can write a mission as text, called mission
+source. `sltool dte build` changes this text into a mission file. The file plays in OpenReliant and in the
 original.
 
-This guide writes a first mission step by step, builds it, plays it, and steps through its script
-with the debugger while it plays. Then it changes one of the game's own missions, and explains what
-a mission holds. The
-[reference](mission-reference.md) lists every declaration, command and condition, and
+This guide writes a first mission step by step. It builds the mission, plays it, and steps through its script
+with the debugger while it plays. Then it changes a mission of the game, and explains the contents of
+a mission. The
+[reference](mission-reference.md) lists all declarations, commands and conditions.
 [Mission source](../formats/mission-source.md) gives the exact rules of the text.
 
 ## What you need
 
-- `openreliant` and `sltool`, which come together in each release, and the game installed as the
-  [installation guide](installation.md) describes. The commands below run in a terminal, in the
-  folder that holds `openreliant` and `sltool`, with the game in its `StarLancer` folder.
+- `openreliant` and `sltool`, which come together in each release, and the game, installed as the
+  [installation guide](installation.md) tells you. Run the commands below in a terminal, in the
+  folder that contains `openreliant` and `sltool`. The game is in its `StarLancer` folder.
 - A text editor. With luau-lsp, editors such as VS Code complete and describe the names of mission
-  source as you type ([Editors](#editors)).
+  source while you type ([Editors](#editors)).
   [OpenReliant Editor](https://github.com/OpenReliant/openreliant-editor), an early preview of the
-  mission editor, does this too, and builds, plays and debugs the mission as well.
+  mission editor, also does this. It also builds, plays and debugs the mission.
 
-Mission source uses a small part of Luau, the language of mods' scripts. Nothing in it runs as a
-program, though: `sltool` reads it and builds the mission from it. A few things to know about the
+Mission source uses a small part of Luau, the language of mod scripts. But nothing in it runs as a
+program: `sltool` reads it and builds the mission from it. Some rules of the
 text:
 
-- A line that starts with `--` is a comment, which `sltool` skips.
+- A line that starts with `--` is a comment. `sltool` skips it.
 - Text goes in quotes: `"Sabre 1"`.
 - A table, a list of values or of `name = value` fields, goes in braces: `{ 0, 0, 40000 }` or
   `{ type = "sabre", yaw = 180 }`.
-- A name, such as `player` or `sabre_1`, is made of letters, digits and `_`, and doesn't start with
-  a digit. Upper and lower case are different, and the words of the source itself, such as `ship`
-  and `Wait`, can't be used as names.
+- A name, such as `player` or `sabre_1`, contains letters, digits and `_`. It does not start with
+  a digit. Upper and lower case are different. You cannot use the words of the source itself, such as `ship`
+  and `Wait`, as names.
 
 ## A first mission
 
-In the game folder, next to `resource.hog`, make a folder called `mods` if there isn't one, and in
-it a folder for the mission's mod, `first-mission`. In that folder, write the mod's manifest,
+In the game folder, next to `resource.hog`, make a folder with the name `mods` if there is none. In
+it, make a folder for the mod of the mission, `first-mission`. In that folder, write the manifest of the mod,
 `mod.ini`:
 
 ```ini
@@ -45,9 +45,9 @@ Name=First Mission
 Version=1.0
 ```
 
-Then write the mission in `mission90.mission.luau`, next to it. A mission's number comes from its
-file's name, and the game's missions don't use 90, so this mission adds a mission rather than
-replacing one of the game's.
+Then write the mission in `mission90.mission.luau`, next to it. The number of a mission comes from the
+name of its file. The missions of the game do not use 90. Thus, this mission adds a mission. It does not
+replace a mission of the game.
 
 ```luau
 -- mission90.mission.luau: a first mission. The player's ship starts in space, with a nav point
@@ -113,28 +113,28 @@ What each part does:
 
 - `mission(...)` gives the mission a name, which `openreliant missions` shows. The original never
   reads it.
-- `flight_group(...)` declares a flight group, by its name. A mission's ships appear only once their
-  flight group is made, so every ship needs one. The player's group is listed in the player's wing
+- `flight_group(...)` declares a flight group, by its name. The ships of a mission appear only when their
+  flight group is made. Thus, each ship needs a flight group. The group of the player is in the wing of the player
   ([Flight groups and wings](#flight-groups-and-wings)).
-- `ship(...)` places a ship: its name, then its fields. The first ship is the player's. `type` is
-  the ship's type ([ShipType](mission-reference.md#shiptype)).
+- `ship(...)` places a ship: its name, then its fields. The first ship is the ship of the player. `type` is
+  the type of the ship ([ShipType](mission-reference.md#shiptype)).
 - `nav_point(...)` places a nav point, a marker that the display can point the player to.
-- `position = { x, y, z }` says where a ship is. A ship that isn't turned faces along Z, with X to
-  its right and Y down, so the nav point, 40000 along Z, is straight ahead of the player's ship,
-  which stands at `{ 0, 0, 0 }`, the default. The display shows a target's range in thousands of
+- `position = { x, y, z }` gives the position of a ship. A ship that is not turned faces along Z, with X to
+  its right and Y down. Thus, the nav point, 40000 along Z, is directly ahead of the ship of the player,
+  which is at `{ 0, 0, 0 }`, the default. The display shows the range of a target in thousands of
   these units: a ship 40000 away shows as `40k`.
-- `yaw = 180` turns the Sabres round to face the player. Angles are in whole degrees.
-- `part(...)` declares a part, a piece of the script: its name, its code, and its fields, where
-  `start = true` runs it as the mission starts. The code calls the game's commands, such as
-  `CreateFlightGroup` and `PlayMusic` ([Commands](mission-reference.md#commands)), and must end with
+- `yaw = 180` turns the Sabres around to face the player. Angles are in whole degrees.
+- `part(...)` declares a part, a piece of the script: its name, its code, and its fields.
+  `start = true` runs it when the mission starts. The code calls the commands of the game, such as
+  `CreateFlightGroup` and `PlayMusic` ([Commands](mission-reference.md#commands)). It must end with
   a `return`, here `return 1`.
-- `on(...)` declares a trigger, code that runs when something happens to a ship or a group. The
-  first runs once a ship comes within 4000 of the nav point, and `{ reached_ship = player }` keeps
-  it to the player's ship: without it, the trigger would fire within a second, since the Sabres
-  stand within 4000 of the nav point too. The second runs once every ship of `enemies` is
+- `on(...)` declares a trigger: code that runs when an event occurs to a ship or a group. The
+  first trigger runs when a ship comes within 4000 of the nav point. `{ reached_ship = player }` limits
+  it to the ship of the player. Without it, the trigger fires within one second, because the Sabres
+  are also within 4000 of the nav point. The second trigger runs when all ships of `enemies` are
   destroyed.
-- `game.mission_success` and `game.mission_over` are two of the game's variables. The first rates
-  the mission, 3 for a success, and setting the second to 1 ends it.
+- `game.mission_success` and `game.mission_over` are two variables of the game. The first gives the rating of
+  the mission, 3 for a success. When you set the second to 1, the mission ends.
 
 ### Building it
 
@@ -142,11 +142,11 @@ What each part does:
 ./sltool dte build StarLancer/mods/first-mission/mission90.mission.luau StarLancer/mods/first-mission/mission90.dte
 ```
 
-`sltool` reads the source, checks it, and writes `mission90.dte` next to it. Build it again after
-each change.
+`sltool` reads the source, does a check of it, and writes `mission90.dte` next to it. After
+each change, build it again.
 
-Where the source has a mistake, `sltool` gives its line and column and says what is wrong, and
-writes no mission. With `enemy` in place of `enemies` on line 52:
+If the source has a mistake, `sltool` gives its line and column and tells you the problem. It
+writes no mission. For example, with `enemy` in place of `enemies` on line 52:
 
 ```text
 StarLancer/mods/first-mission/mission90.mission.luau:52:4: `enemy` is not declared
@@ -158,19 +158,19 @@ StarLancer/mods/first-mission/mission90.mission.luau:52:4: `enemy` is not declar
 ./openreliant StarLancer --mission 90
 ```
 
-The mission starts at once, with the player's ship in space. `--mission` flies the mission's ship
-type, the Predator here, unless `--ship` names another
+The mission starts immediately, with the ship of the player in space. `--mission` flies the ship
+type of the mission, here the Predator, unless `--ship` gives a different type
 ([The mission](configuration.md#the-mission)).
-Fly to the nav point the display points to, and destroy the two Sabres. Five seconds after the
-second Sabre is destroyed, the mission ends and the pause menu opens: RESTART flies it again, and
+Fly to the nav point that the display shows, and destroy the two Sabres. Five seconds after the
+second Sabre is destroyed, the mission ends and the pause menu opens. RESTART flies the mission again, and
 LEAVE MISSION quits.
 
-OpenReliant reads the mods as it starts, so start it again after you build the mission again.
+OpenReliant reads the mods when it starts. Thus, after you build the mission again, start OpenReliant again.
 
 ### Stepping through it
 
-`openreliant debug` stops the script at breakpoints while the mission plays, runs it a statement at
-a time, and shows what it holds ([Debugging mission scripts](debugging.md)). Start it in one
+`openreliant debug` stops the script at breakpoints while the mission plays. It runs the script one statement at
+a time, and shows the values that it holds ([Debugging mission scripts](debugging.md)). Start it in one
 terminal, and give it a breakpoint at the start part:
 
 ```bash
@@ -188,8 +188,8 @@ Then start the mission in another terminal, with `--editor-link`:
 ./openreliant StarLancer --editor-link --mission 90
 ```
 
-The script stops before the start part's first statement, `CreateFlightGroup(alpha)`, and `step`
-runs it:
+The script stops before the first statement of the start part, `CreateFlightGroup(alpha)`. `step`
+runs this statement:
 
 ```text
 Connected to StarLancer, OpenReliant x.y.z.
@@ -203,25 +203,25 @@ Stopped at 68, statement 2 of part 0, (F)Start:
 (debug) continue
 ```
 
-- `list` shows the part's instructions, with its statements numbered.
-- `state` shows the script's threads, the globals and the game's variables, such as
-  `mission_success` once the Sabres are destroyed.
-- `continue` lets the script run on to the next breakpoint, and `quit` lets it go.
-- A trigger's code has no name to stop at, so give its place in the script instead.
+- `list` shows the instructions of the part, with numbered statements.
+- `state` shows the threads of the script, the globals and the variables of the game, such as
+  `mission_success` after the Sabres are destroyed.
+- `continue` lets the script run to the next breakpoint. `quit` lets the script continue.
+- The code of a trigger has no name to stop at. Thus, give its place in the script.
   `./sltool dte script StarLancer/mods/first-mission/mission90.dte` lists the script with the
-  offset of each instruction, and `break @10` stops before the first trigger's `SetAI`, once the
+  offset of each instruction. `break @10` stops before the `SetAI` of the first trigger, when the
   player reaches the nav point.
 
-While the script is stopped, the ships fly on as they were, but their orders, the controls and the
-script wait. Stopped in the start part, the game shows its loading screen until the script runs on.
+While the script is stopped, the ships continue to fly, but their orders, the controls and the
+script wait. If the script stops in the start part, the game shows its loading screen until the script continues.
 
 ## Changing one of the game's missions
 
-Any of the game's missions can be changed the same way: decompile it into source, change the source,
-and build it into a mod under the mission's own name. The mod's mission replaces the game's, in the
-campaign too, and the game's files stay as they are. Built without a change, the source makes the
-same mission as the game's ([The round trip](../formats/mission-source.md#the-round-trip)), so the
-mod changes only what you change. Here, Viper, one of the player's wingmen in mission 1, flies a
+You can change any mission of the game in the same way. Decompile it into source, change the source,
+and build it into a mod with the name of the mission. The mission of the mod replaces the mission of the game, also in the
+campaign. The files of the game do not change. If you build the source without a change, it makes the
+same mission as the game ([The round trip](../formats/mission-source.md#the-round-trip)). Thus, the
+mod changes only what you change. Here, Viper, one of the wingmen of the player in mission 1, flies a
 Phoenix in place of the Coyote.
 
 In the `mods` folder, make a folder for the mod, `viper-phoenix`, with its manifest, `mod.ini`:
@@ -232,19 +232,19 @@ Name=Viper's Phoenix
 Version=1.0
 ```
 
-Extract mission 1 from the game's `resource.hog`, and decompile it into the mod's folder.
-`sltool hog extract` unpacks every file of the archive into `game-files`, which you can delete once
-you have the mission's source:
+Extract mission 1 from `resource.hog` of the game, and decompile it into the folder of the mod.
+`sltool hog extract` unpacks all the files of the archive into `game-files`. You can delete this folder when
+you have the source of the mission:
 
 ```bash
 ./sltool hog extract StarLancer/resource.hog game-files
 ./sltool dte decompile game-files/mission1.dte > StarLancer/mods/viper-phoenix/mission1.mission.luau
 ```
 
-Open `mission1.mission.luau` in a text editor, find Viper's ship, `viper_s_coyote`, and change its
-type. The mission comes from your own copy of the game, so this guide shows only the change, as a
-diff: the line that starts with `-` comes out, the line that starts with `+` goes in its place, and
-the lines that start with a space show where, and stay as they are.
+Open `mission1.mission.luau` in a text editor. Find the ship of Viper, `viper_s_coyote`, and change its
+type. The mission comes from your own copy of the game. Thus, this guide shows only the change, as a
+diff. The line that starts with `-` is removed, and the line that starts with `+` goes in its place. The
+lines that start with a space show the location, and do not change.
 
 ```diff
  viper_s_coyote = ship("(WL)Viper's Coyote", {
@@ -255,7 +255,7 @@ the lines that start with a space show where, and stay as they are.
 ```
 
 The ship keeps its names: the script finds it by `viper_s_coyote`, and `--watch` by
-`(WL)Viper's Coyote`. Build the source into the mod, under the game's name for mission 1,
+`(WL)Viper's Coyote`. Build the source into the mod, with the name of mission 1 in the game,
 `mission1.dte`:
 
 ```bash
@@ -268,96 +268,96 @@ Then play it:
 ./openreliant StarLancer --mission 1
 ```
 
-Viper launches in a Phoenix with the rest of the wing, and the campaign's first mission has the
-change too. To check it without flying, `--skip-launch` passes over the launch, and
-`--watch "viper's"` shows Viper's ship:
+Viper launches in a Phoenix with the rest of the wing. The first mission of the campaign also has the
+change. To see it without flying, `--skip-launch` skips the launch, and
+`--watch "viper's"` shows the ship of Viper:
 
 ```bash
 ./openreliant StarLancer --mission 1 --skip-launch --watch "viper's" --screenshot viper.png --screenshot-ticks 300
 ```
 
-To play the game's own mission 1 again, start OpenReliant with `--no-mods`, or take the mod's folder
-out of `mods`.
+To play mission 1 of the game again, start OpenReliant with `--no-mods`, or remove the folder of the mod
+from `mods`.
 
 ## Ships and markers
 
-`ship(name, fields)` places a ship: a fighter, a capital ship or a station. Its fields are all
-optional but `type` ([ShipFields](mission-reference.md#shipfields)):
+`ship(name, fields)` places a ship: a fighter, a capital ship or a station. All its fields are
+optional except `type` ([ShipFields](mission-reference.md#shipfields)):
 
-- `type`, the ship's type. In the campaign, the player flies the ship picked on the loadout screen,
-  whatever the first ship's `type` says.
+- `type`, the type of the ship. In the campaign, the player flies the ship selected on the loadout screen,
+  whatever the `type` of the first ship is.
 - `group`, its flight group.
 - `position`, and `yaw`, `pitch` and `roll` in whole degrees. The game turns a ship by its yaw about
   Y, then its pitch about X, then its roll about Z.
-- `pilot`, the pilot who flies it, by name ([PilotNumber](mission-reference.md#pilotnumber)),
-  which sets how well it flies and fights. Mission 0's Sabres fly with `"jackel"`, one of the
+- `pilot`, the pilot who flies it, by name ([PilotNumber](mission-reference.md#pilotnumber)).
+  The pilot sets how well the ship flies and fights. The Sabres of mission 0 fly with `"jackel"`, one of the
   weakest.
 - `launch`, for a ship that launches from a carrier: `{ from = "reliant", gate = 0 }` launches it
-  through the first launch tube of the mission's first Reliant. Make the carrier's flight group
-  before the ship's, so that the carrier is there, then start the launch with `StartLaunch` and wait
-  for it to end with `WaitForJumpOrLaunch`. Mission 0 launches the player's wing this way
+  through the first launch tube of the first Reliant of the mission. Make the flight group of the carrier
+  before the flight group of the ship, so that the carrier is there. Then start the launch with `StartLaunch`, and wait
+  until it ends with `WaitForJumpOrLaunch`. Mission 0 launches the wing of the player in this way
   ([Learning from other missions](#learning-from-other-missions)).
 
-`nav_point`, `waypoint`, `point` and `curve_point` place markers: places that the script points the
-player to, sends ships to, or films from. They take the same fields as a ship but `type`
-([MarkerFields](mission-reference.md#markerfields)), and need a flight group too.
+`nav_point`, `waypoint`, `point` and `curve_point` place markers: places where the script points the
+player, sends ships, or films from. They accept the same fields as a ship, except `type`
+([MarkerFields](mission-reference.md#markerfields)). They also need a flight group.
 
-A value the game doesn't name, such as a ship type that a mod adds, is written as a number.
+If the game does not have a name for a value, such as a ship type that a mod adds, write it as a number.
 
 ## Flight groups and wings
 
-A ship appears once its flight group is made with `CreateFlightGroup`, so every ship and marker
-needs a flight group. The start part usually makes them, and a part can make one later, to bring
+A ship appears when `CreateFlightGroup` makes its flight group. Thus, each ship and marker
+needs a flight group. Usually the start part makes them. A part can make one later, to bring
 its ships in during the mission.
 
-`wing = "player"` lists a group's ships in the player's wing: they show in the wing status window,
-and take the player's commands over the radio
+`wing = "player"` puts the ships of a group in the wing of the player. They show in the wing status window,
+and obey the commands of the player on the radio
 ([FlightGroupFields](mission-reference.md#flightgroupfields)).
 
-Where a command takes an `Entity` ([Types](mission-reference.md#types)), it takes a ship, a flight
-group or a squad. `SetAI(enemies, "fight", 1, player)` orders both Sabres to fight the player.
+If a command accepts an `Entity` ([Types](mission-reference.md#types)), it accepts a ship, a flight
+group or a squad. `SetAI(enemies, "fight", 1, player)` orders the two Sabres to fight the player.
 
 ## The script
 
-The script is the code of the parts and the triggers. It runs on threads, which take turns: each
-start part, each trigger that fires, each part a timer runs and each `spawn` runs on a thread of its
-own.
+The script is the code of the parts and the triggers. It runs on threads, which take turns. Each
+start part, each trigger that fires, each part that a timer runs and each `spawn` runs on its own
+thread.
 
-- **Parts.** `go_home()` runs the part `go_home` on the same thread, and comes back.
-  `spawn(go_home)` starts it on a thread of its own and goes on at once. A part takes arguments as
-  its function's parameters: with `function(seconds, ship)`, `go_home(5, player)` passes two.
-  `CreateTimer(1, go_home, 30, 1)` sets timer 1 to run `go_home` once, 30 seconds later.
-- **Commands.** The reference lists each command's parameters
-  ([Commands](mission-reference.md#commands)). A ship, a flight group or a squad is given by its
-  name, a value the game names in quotes, such as `"fight"` for an order, and nothing as `nil`.
+- **Parts.** `go_home()` runs the part `go_home` on the same thread, and then comes back.
+  `spawn(go_home)` starts it on its own thread and continues immediately. A part accepts arguments as
+  the parameters of its function. With `function(seconds, ship)`, `go_home(5, player)` passes two.
+  `CreateTimer(1, go_home, 30, 1)` sets timer 1 to run `go_home` one time, 30 seconds later.
+- **Commands.** The reference lists the parameters of each command
+  ([Commands](mission-reference.md#commands)). Give a ship, a flight group or a squad by its
+  name. Give a value that the game names in quotes, such as `"fight"` for an order. Give nothing as `nil`.
 - **Waiting.** `Wait(5)` waits five seconds. `WaitForSpeech()`, `WaitForMovie()` and
-  `WaitForJumpOrLaunch(alpha)` wait for a line, a film or a launch to end. The other threads run on
-  meanwhile.
-- **Globals.** `convoy_hits = global("(GV)convoy hits", 0)`, outside any function, with the other
+  `WaitForJumpOrLaunch(alpha)` wait until a line, a film or a launch ends. The other threads continue
+  to run during this time.
+- **Globals.** `convoy_hits = global("(GV)convoy hits", 0)`, outside all functions, with the other
   declarations, declares a number that the code reads and changes: `convoy_hits += 1`.
-- **The game's variables.** `game.landing_cleared = 1` lets the player land, and
+- **The game's variables.** `game.landing_cleared = 1` lets the player land.
   `game.mission_success` and `game.mission_over` end the mission
-  ([Ending a mission](#ending-a-mission)). The reference lists them all
-  ([GameVariables](mission-reference.md#gamevariables)). A mod's own variables go by the numbers
+  ([Ending a mission](#ending-a-mission)). The reference lists all of them
+  ([GameVariables](mission-reference.md#gamevariables)). The variables of a mod use the numbers that
   its manifest gives them, as in `game[40]` ([Game variables](modding.md#game-variables)).
 - **Choices.** `if convoy_hits >= 3 then ... elseif ... else ... end`, with `==`, `~=`, `<`, `<=`,
   `>` and `>=`, and `and` and `or`. After a command that gives a result, such as
-  `IsShipThisPlayer(ship)`, `result()` reads it.
-- **Chance.** `local roll = random()` rolls a number from 0 to 99, and the `if` right after it picks
-  an arm by it: `if roll < 50 then ... else ... end`.
+  `IsShipThisPlayer(ship)`, `result()` reads the result.
+- **Chance.** `local roll = random()` gives a number from 0 to 99. The `if` directly after it selects
+  an arm with it: `if roll < 50 then ... else ... end`.
 
 The script has no loops: its code only goes forward. To do something again, run a part again, from
-a timer or a trigger. A `return` can end the code of a part or a trigger early, and one must end
-it.
+a timer or a trigger. A `return` can end the code of a part or a trigger early. The code must end
+with a `return`.
 
-Some commands leave the player's ship alone, as in the original: `SetInvulnerability`, for one,
-reaches the player's ship only in the training missions.
+As in the original, some commands do not change the ship of the player. For example, `SetInvulnerability`
+changes the ship of the player only in the training missions.
 
 ## Triggers
 
-`on(subject, condition, fields, code)` runs `code` when `condition` happens to `subject`: a ship, a
-flight group or a squad ([Conditions](mission-reference.md#conditions)). The fields can be left
-out.
+`on(subject, condition, fields, code)` runs `code` when `condition` occurs to `subject`: a ship, a
+flight group or a squad ([Conditions](mission-reference.md#conditions)). You can leave out the
+fields.
 
 ```luau
 on(convoy, "shot_at", { repeats = "always" },
@@ -367,62 +367,62 @@ on(convoy, "shot_at", { repeats = "always" },
     end)
 ```
 
-- The code's parameters are the values that the condition's events carry, in the order the
-  reference lists them. Their names are up to you.
-- A trigger fires once, unless its fields say `repeats = "always"`, for every time, or
+- The parameters of the code are the values that the events of the condition carry, in the order that the
+  reference lists them. You can select their names.
+- A trigger fires one time, unless its fields give `repeats = "always"`, for each time, or
   `repeats = { counted = 3 }`, for three times.
-- A field named after one of the values says what that value must be for the trigger to fire:
-  `{ reached_ship = player }` keeps a `"ship_reached"` trigger to the player's ship, and
-  `{ attacker = any_ship }` keeps a `"shot_at"` trigger to shots from the players' ships.
-- On a flight group or a squad, a trigger answers its ships' events. `"destroyed"` waits until every
-  one of them is destroyed, unless the trigger repeats `"always"`, which answers each one.
+- A field with the name of one of the values sets what that value must be for the trigger to fire.
+  `{ reached_ship = player }` limits a `"ship_reached"` trigger to the ship of the player.
+  `{ attacker = any_ship }` limits a `"shot_at"` trigger to shots from the ships of the players.
+- On a flight group or a squad, a trigger answers the events of its ships. `"destroyed"` waits until all
+  of them are destroyed, unless the trigger repeats `"always"`. Then it answers each one.
 - The triggers of one subject must come one after another in the file.
-- `SetTriggerState(convoy, "shot_at", 0)` turns the subject's `"shot_at"` triggers off, and `1`
+- `SetTriggerState(convoy, "shot_at", 0)` turns the `"shot_at"` triggers of the subject off. `1`
   turns them on again.
-- Triggers that run the same code declare it once, with `handler(...)`
+- If triggers run the same code, declare the code one time, with `handler(...)`
   ([Triggers](../formats/mission-source.md#triggers)).
 
 ## Squads, formations and curves
 
-- A **squad** is a list of ships, ships' components, flight groups and other squads, which commands
-  and triggers take as one: `targets = squad("(AI)Targets", { sabre_1, sabre_2, convoy })`.
-- A **formation** is a list of points, each where it stands from the formation's origin:
+- A **squad** is a list of ships, ship components, flight groups and other squads. Commands
+  and triggers take it as one: `targets = squad("(AI)Targets", { sabre_1, sabre_2, convoy })`.
+- A **formation** is a list of points, each at its position from the origin of the formation:
   `vee = formation("vee", { { 0, 0, 0 }, { -400, 0, 300 }, { 400, 0, 300 } })`. A flight group
-  flies in it with `formation = vee` in its fields, and a ship takes its second point with
+  flies in it with `formation = vee` in its fields. A ship takes its second point with
   `formation_point = vee[2]`.
-- A **curve** is a path from one ship or marker to another, which the camera follows with
-  `StartDirectorCam`, and ships fly with `ShipFollowCurve`
+- A **curve** is a path from one ship or marker to another. The camera follows it with
+  `StartDirectorCam`, and ships fly along it with `ShipFollowCurve`
   ([CurveFields](mission-reference.md#curvefields)).
 
 ## Objectives
 
-The objectives window lists a mission's objectives, numbered from 0 to 9. As the mission starts,
-the first is the current one. `SetObjective(1, 2)` makes the second the current one, `1` in place of
-`2` lists it, and `0` hides it.
+The objectives window lists the objectives of a mission, with numbers from 0 to 9. When the mission starts,
+the first objective is the current one. `SetObjective(1, 2)` makes the second objective the current one. With `1` in place of
+`2`, it lists the objective. With `0`, it hides it.
 
-The objectives' names come from the game's table, which has a row for each of the missions 1 to
-35. A mission with a number of its own has objectives only where a game mode names them
-([Game modes](scripting.md#game-modes)), and a mod can name a campaign mission's
+The names of the objectives come from the table of the game, which has a row for each of the missions 1 to
+35. A mission with a new number has objectives only if a game mode gives their names
+([Game modes](scripting.md#game-modes)). A mod can give the names of the objectives of a campaign mission
 ([Each mission of the campaign](scripting.md#each-mission-of-the-campaign)).
 
 ## Ending a mission
 
-- `game.mission_success` rates the mission: -1 a total failure, 0 a failure, 1 a partial failure, 2
+- `game.mission_success` gives the rating of the mission: -1 a total failure, 0 a failure, 1 a partial failure, 2
   a partial success, 3 a success and 4 a success with a bonus.
 - `game.mission_over = 1` ends the mission.
-- `TerminateMission()` ends it too. In the missions numbered below 28, the game then counts the
-  player's ship as destroyed.
+- `TerminateMission()` also ends it. In the missions with a number below 28, the game then counts the
+  ship of the player as destroyed.
 - `game.landing_cleared = 1` lets the player land on the carrier with PERMISSION TO LAND, which ends
-  the mission. The carrier is the ship the player launched from, and it has to offer a landing: the
-  Reliant and the Yamato do, as in the game, and any other ship only where a mod or a script gives
+  the mission. The carrier is the ship that the player launched from, and it must offer a landing. The
+  Reliant and the Yamato offer one, as in the game. A different ship offers one only if a mod or a script gives
   it one ([Landing on another carrier](#landing-on-another-carrier)).
-- The mission also ends once the player's ship is destroyed.
+- The mission also ends when the ship of the player is destroyed.
 
 ### Landing on another carrier
 
-A mission that launches the player from another carrier, such as the Victorious or the Badanov, can
-let the player land there with a script of its own. A mod lists it under `[Missions]` beside the
-mission ([Scripting](scripting.md)), and the script gives the carrier a landing as it joins the
+A mission can launch the player from a different carrier, such as the Victorious or the Badanov. It can
+let the player land there with its own script. A mod lists the script under `[Missions]` next to the
+mission ([Scripting](scripting.md)). The script gives the carrier a landing when the carrier joins the
 mission:
 
 ```lua
@@ -435,27 +435,27 @@ return {
 }
 ```
 
-- `landing` takes the values of a ship type's `Landing` ([Ship types](modding.md#ship-types)), such
-  as `bay` for a hangar bay. Nil keeps the player from landing on the ship, even on the Reliant.
-- `world.set_player_carrier(ship)` makes another ship the one PERMISSION TO LAND asks, such as a
-  carrier that jumps in later. Until then, it is the ship the player launched from, if any.
-- A mod's own carrier type gives its landing in its section ([Ship types](modding.md#ship-types)),
-  and a load script can give every ship of one of the game's types a landing:
+- `landing` accepts the values of the `Landing` key of a ship type ([Ship types](modding.md#ship-types)), such
+  as `bay` for a hangar bay. Nil prevents the landing of the player on the ship, also on the Reliant.
+- `world.set_player_carrier(ship)` makes a different ship the ship that PERMISSION TO LAND asks, such as a
+  carrier that jumps in later. Until then, it is the ship that the player launched from, if there is one.
+- The carrier type of a mod gives its landing in its section ([Ship types](modding.md#ship-types)).
+  A load script can give a landing to all ships of a type of the game:
   `records.ship_types.victorious.landing = "bay"`.
 
 ## Checking a mission
 
-`openreliant missions` lists the missions, the mods' among them, and checks that each loads:
+`openreliant missions` lists the missions, which includes the missions of mods, and makes sure that each one loads:
 
 ```bash
 ./openreliant missions StarLancer
 ```
 
-Options of `--mission` check a moment of a mission without flying up to it: `--skip-launch` plays
-the player's launch through without showing it, `--watch` points the camera at a ship, `--part`
-runs a part, and `--screenshot` saves a picture and quits
-([Checking a mission](modding.md#checking-a-mission)). In a mission whose player doesn't launch,
-such as this one, `--watch` and `--part` start 600 ticks, six seconds, into the mission
+Some options of `--mission` let you see a moment of a mission without flying up to it. `--skip-launch` plays
+the launch of the player but does not show it. `--watch` points the camera at a ship. `--part`
+runs a part. `--screenshot` saves a picture and quits
+([Checking a mission](modding.md#checking-a-mission)). If the player does not launch in a mission,
+such as this one, `--watch` and `--part` start 600 ticks (six seconds) after the start of the mission
 ([The mission](configuration.md#the-mission)):
 
 ```bash
@@ -469,13 +469,13 @@ such as this one, `--watch` and `--part` start 600 ticks, six seconds, into the 
 
 [luau-lsp](https://github.com/JohnnyMorganz/luau-lsp), the Luau language server, gives editors
 such as VS Code completion and descriptions for mission source. It reads them from the definitions
-file [`mission.d.luau`](mission.d.luau), which comes with each release: the declarations and their
-fields, the script's functions, every command with its parameters and the developers' descriptions,
-and the names of the game's values.
+file [`mission.d.luau`](mission.d.luau), which comes with each release. The file contains the declarations and their
+fields, the functions of the script, each command with its parameters and the descriptions of the developers,
+and the names of the values of the game.
 
-1. Install luau-lsp's extension, version 1.56 or later.
-2. In the settings of the folder that holds your missions, such as its `.vscode/settings.json` in VS
-   Code, add the file under a name, and turn on Luau's new type solver:
+1. Install the extension of luau-lsp, version 1.56 or later.
+2. In the settings of the folder that contains your missions, such as its `.vscode/settings.json` in VS
+   Code, add the file under a name. Turn on the new type solver of Luau:
 
    ```json
    {
@@ -485,28 +485,28 @@ and the names of the game's values.
    }
    ```
 
-Mission source needs the new type solver, since a declaration can use a name that the file declares
-after it, which the old solver takes for a mistake. The new solver doesn't report mistakes in the
-types, though, so `sltool dte build` is still what finds them.
+Mission source needs the new type solver, because a declaration can use a name that the file declares
+after it. The old solver sees this as a mistake. But the new solver does not report mistakes in the
+types. Thus, `sltool dte build` is still the tool that finds them.
 
-The editor doesn't know which condition a trigger watches, so it offers every field that any
-trigger can check, and leaves the code's parameters untyped. The reference lists each condition's
-values ([Conditions](mission-reference.md#conditions), and
-[Editors](../formats/mission-source.md#editors) for why).
+The editor does not know which condition a trigger watches. Thus, it offers all the fields that any
+trigger can check, and does not give types to the parameters of the code. The reference lists the values of each condition
+([Conditions](mission-reference.md#conditions), and
+[Editors](../formats/mission-source.md#editors) for the reason).
 
-A mod with both missions and scripts can add the scripting API's definitions too
-([Editors](scripting.md#editors)), as `"@openreliant": "path/to/openreliant.d.luau"` beside
-`"@mission"`. Both files use the same names for the game's values, such as `ShipType`, and
-different names for everything else: a mission's ship is a `MissionShip`, while a script's `Ship` is
-a ship type's record.
+A mod with both missions and scripts can also add the definitions of the scripting API
+([Editors](scripting.md#editors)), as `"@openreliant": "path/to/openreliant.d.luau"` next to
+`"@mission"`. The two files use the same names for the values of the game, such as `ShipType`, and
+different names for all other items. A ship of a mission is a `MissionShip`, but a `Ship` of a script is
+the record of a ship type.
 
 ## Learning from other missions
 
-Reading the game's missions as source shows how they work: `sltool dte decompile` writes any of
+When you read the missions of the game as source, you see how they work. `sltool dte decompile` writes any of
 them, as in [Changing one of the game's missions](#changing-one-of-the-games-missions). Their source
-has no comments, and its names are made from the records' names, such as `jumping_to_convoy` from
+has no comments. Its names come from the names of the records, such as `jumping_to_convoy` from
 `(F)Jumping to CONVOY`.
 
-OpenReliant's Mission 0, the sandbox, is written as source with comments:
-[`mission0.mission.luau`](../../src/openreliant/mission0.mission.luau). It launches the player's
-wing from the Reliant, sets Sabres on them once they're out, and lets the player land.
+Mission 0 of OpenReliant, the sandbox, is written as source with comments:
+[`mission0.mission.luau`](../../src/openreliant/mission0.mission.luau). It launches the wing of the player
+from the Reliant, sends Sabres at them when they are out, and lets the player land.

@@ -42,7 +42,7 @@ Entries follow the header at offset 16, packed with no alignment:
 | 4 | Member size as stored, which is the compressed size for a compressed member |
 | n+1 | Name, NUL-terminated |
 
-Entries are variable-length, so the directory can only be read by walking it; there is no index.
+Entries are variable-length, so the directory can only be read by walking it. There is no index.
 
 Names form a flat namespace with no directories and no path separators. The reader checks this:
 a record whose name has a `/`, `\` or `:`, or is `.` or `..`, would name a file in another
@@ -51,7 +51,7 @@ outside the folder it's given. Names are not normalised:
 
 - **Case is inconsistent.** `interpal.TGA` and `interpal.tga` are different members of
   `resource.hog`.
-- **Names may contain spaces**, for example `Boridin gun dest.SHP`.
+- **Names can contain spaces**, for example `Boridin gun dest.SHP`.
 - **Names are not unique.** Some names in `resource.hog` appear twice, and the two members are
   usually different sizes, so they are different assets rather than redundant copies. `sltool hog extract` gives the later member a `~2` suffix before
   its extension so nothing is lost, including where two names differ only by case and would
@@ -64,7 +64,7 @@ header than their directory holds.
 
 The extra record is `0xCD` filler, the pattern MSVC writes over uninitialized memory, and it sits
 past the end of the real directory. The members themselves are unaffected: in every archive they
-form one contiguous run from the header's data offset to the last byte of the file, with no gaps. A reader should validate each entry and stop at the first one that is not a plausible
+form one contiguous run from the header's data offset to the last byte of the file, with no gaps. A reader must validate each entry and stop at the first one that is not a plausible
 record, rather than trusting the count.
 
 ## The shipped archives

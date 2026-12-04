@@ -6,7 +6,7 @@ How the game plays its sounds through the Miles Sound System (`MSS32.DLL`): the 
 
 `WinMain` calls `sound_init` (`0x00481440`) with 10 voices. It starts Miles, opens a digital driver at 22,050 Hz in 16-bit stereo, or at 11,025 Hz where that fails (`sound_driver_open`, `0x00482D10`), allocates a sample for each voice, and starts the 100 Hz timer, `tick_timer` (`0x004827C0`). Asked for them, it also opens the CD's audio and sets aside two more samples and a double buffer for the radio's speech. `sound_3d_providers` (`0x004817E0`) lists Miles's 3D providers and `sound_3d_open` (`0x00481900`) opens the one the settings name, else the first of `Miles Fast 2D Positional Audio`, `Aureal A3D Interactive (TM)`, `Creative Labs EAX (TM)` and `RAD Game Tools RSX 3D Audio`, with `Dolby Surround` for one of them where asked. It allocates a 3D voice for each sample the provider supports, up to 64, and sets the effects up on them (`sound3d_init`). That sets the provider's room to EAX's generic one (`AIL_set_3D_room_type`, 0), with a damping of 1 and an effect volume and decay time of 0, and each 3D sound it plays gets an effects level of 0, with no obstruction or occlusion: the room's reverb is never heard.
 
-As the game's window is put away (`window_suspended`, `0x005DDD28`, which `0x004A8260` sets and `input_init` clears) while the renderer runs (`app_active`, `0x005D6CAC`), the message pump (`message_pump`, `0x004AAB20`) pauses the music, the 3D voices and the voices, where no video is playing, and waits on the window's messages; once the window is back, it resumes the sound. `app_inactive_paused` (`0x005D6CAD`) remembers that it paused. Only in a multiplayer session with a mission loaded does it pause the mission too (`game_pause`), which then stays in its [pause menu](pause-menu.md). In single player the mission is not paused, and the timer's ticks go on while the pump waits. **Unverified:** that the mission runs the ticks it missed once the window is active again.
+As the game's window is put away (`window_suspended`, `0x005DDD28`, which `0x004A8260` sets and `input_init` clears) while the renderer runs (`app_active`, `0x005D6CAC`), the message pump (`message_pump`, `0x004AAB20`) pauses the music, the 3D voices and the voices, where no video is playing, and waits on the window's messages. Once the window is back, it resumes the sound. `app_inactive_paused` (`0x005D6CAD`) remembers that it paused. Only in a multiplayer session with a mission loaded does it pause the mission too (`game_pause`), which then stays in its [pause menu](pause-menu.md). In single player the mission is not paused, and the timer's ticks go on while the pump waits. **Unverified:** that the mission runs the ticks it missed once the window is active again.
 
 ## Volumes
 
@@ -38,7 +38,7 @@ A voice of `sound_voices` (`0x00565080`) is `0x20` bytes:
 | `0x1C` | Its volume as asked, 0 to 127 |
 
 `sound_play` (`0x00481F80`) plays sound `n` of a bank at a volume, a loop count, a pan and a pitch.
-It takes the first voice past voice 0 that has finished; else the first that was stopped; else the
+It takes the first voice past voice 0 that has finished. Else the first that was stopped. Else the
 voice of lowest priority not held by the display, which it ends, if that priority is below the new
 sound's. `sound_play_on_voice` (`0x004820C0`) plays on a given voice. `sound_start` (`0x004826A0`)
 hands Miles the WAVE file at the entry's offset in the bank, at its own rate times `2^(n/24)` for a
@@ -51,7 +51,7 @@ sound's length by the bytes a tick plays where the game multiplies by their reci
 (`0x004DC8B8`).
 
 Every five ticks `tick_timer` steps the fades: a fading voice loses its step of volume and ends at
-nothing. `sound_voice_fade` (`0x004824C0`) and `sound_fade_all` (`0x00482510`) start them;
+nothing. `sound_voice_fade` (`0x004824C0`) and `sound_fade_all` (`0x00482510`) start them.
 `sound_pause_all` (`0x004825D0`) and `sound_resume_all` (`0x00482630`) stop the playing voices and
 start them again.
 
@@ -71,7 +71,7 @@ by its two levels and as loud as the louder, then clears them.
 ## 3D sounds
 
 Each effect is a definition of the table at `0x00507140`, `0x44` bytes each, closed by a record
-whose entry is -1; `make sound-tables` derives
+whose entry is -1. `make sound-tables` derives
 [`sound3d/sounds.zig`](../../src/engine/game/sound3d/sounds.zig) from it.
 
 | Offset | Field |
@@ -124,12 +124,12 @@ class but 4, 5 and 6.
 ### Playing
 
 `sound3d_play` (`0x0049D360`) takes a place and a direction, an owner, the sound, a volume and a
-class; a further argument goes unread. It places the sound by what it follows, relative to the
+class. A further argument goes unread. It places the sound by what it follows, relative to the
 camera and scaled by 0.0004 into Miles's units, its velocity by `1e-5` into a millisecond's. A
 sound beyond its maximum distance is not started, but for the engines' (`PSHIP01` to `PSHIP12`) and
 `BURNER01`. It decompresses the bank's ADPCM into PCM (`AIL_decompress_ADPCM`), since Miles's 3D
 samples play PCM only, and plays it at the volume `Mastervolume / 127 × Fxvolume × share × volume`,
-with the definition's loop count, cone and distances, at 22,050 Hz; the two explosions at
+with the definition's loop count, cone and distances, at 22,050 Hz. The two explosions at
 `18050 + 7000 × rand() / 32767`. Miles's `y` points up where the camera's points down, so every
 place, direction and velocity goes over with `y` negated.
 
@@ -144,7 +144,7 @@ owner, or with one past its table.
 
 Once a frame `sound_3d_update` (`0x00481BF0`) runs the engine's sound, then each voice playing. A
 voice past its sound's length, `length / 441` ticks of 16-bit sound at 22,050 Hz, is freed but for
-the engine's and the afterburner's. A shot's and a missile's stay where they started; the rest are
+the engine's and the afterburner's. A shot's and a missile's stay where they started. The rest are
 placed again by what they follow, and freed once beyond their maximum distance or once their object
 has gone. Nothing gives an object its voice (`+0xB96` stays `0xFFFF`), so `missile_end`, which ends
 a missile's, never does.
@@ -156,7 +156,7 @@ start at their captured position and cannot move to a replacement. Voice allocat
 loop counts and the original voice layout stay unchanged.
 
 **Improvement:** a missile's voice follows it as an object's does, and is its own, so it ends with
-it; it keeps its full volume 1.5 times as far (`sound3d.MissileSound.follows`). The game would keep
+it. It keeps its full volume 1.5 times as far (`sound3d.MissileSound.follows`). The game would keep
 the voice in the missile's object (`+0xB96`). OpenReliant's sound keeps it itself, by the missile's
 record and the record's reuse count (`hog_snd.Sound.missile_voices`), so that the sound writes
 nothing into the game's objects.
@@ -173,7 +173,7 @@ or in stereo isn't cut short or kept too long (`hog_snd.Sound.update3D`).
 ### The player's engine
 
 `sound3d_engine_sound` (`0x0049DCB0`) picks the engine's sound for the player's ship type:
-`PSHIP01` on, by type; types from 244 count again from 0. The game starts it in three places: the
+`PSHIP01` on, by type. Types from 244 count again from 0. The game starts it in three places: the
 Reliant's and the Yamato's launches (`launch_reliant_run` at `0x0041B2AE`, `launch_yamato_run` at
 `0x00419A50`), and the effect of a multiplayer respawn (order 121, `0x004B0DF2`). It starts it
 again as the afterburner ends where the afterburner has no voice of its own (`0x0049DE94`).
@@ -222,7 +222,7 @@ hidden or exploding, at a throttle of 0.4 or more and moving at 100 or more, its
 a right angle from where the camera looks, or for a hostile one at least 41 degrees. A hostile
 ship sounds `PASS01`, another `PASS02`, on a voice of class 7, no more than once in 500 ticks, or
 200 for the player's own, which is not heard in views 0 to 3, 12 and 15. The game keeps the frame it
-was heard in the object (`+0x67C`); OpenReliant's sound keeps it itself, by the object's slot and
+was heard in the object (`+0x67C`). OpenReliant's sound keeps it itself, by the object's slot and
 the slot's reuse count (`hog_snd.Sound.flybys`).
 Deathmatch keeps the same angle test and plays `PASS02` for both sides (`0x0049E291`).
 
@@ -232,7 +232,7 @@ Deathmatch keeps the same angle test and plays `PASS02` for both sides (`0x0049E
 where its `now` is 1 (`0x00482A9D`), or for any other value once the music playing has faded out
 (`hog_snd.Sound.When.of`). The mission script's `PlayMusic` (`cmd_PlayMusic`) plays `music\` and
 the name it is given, for ever, at level 80, its second argument the `now`. A piece the table at `0x005017A0` names
-loops back to its own point, a byte offset into its data, once it has played through; the rest from
+loops back to its own point, a byte offset into its data, once it has played through. The rest from
 the start. The stream's volume is `round(((Musicvolume × level) / 127) × Mastervolume / 127)`.
 `music_play` fades the music playing out with `music_fade_out` (`0x00482960`), which takes the step
 it is given, 5 here, off the level every five ticks from the tick it starts on, until the stream
@@ -300,7 +300,7 @@ still playing stops with the mission. OpenReliant stops the radio's line there t
 (`radio.Radio.stopSpeech`), and the next mission's start empties the radio's queue (`radio_reset`).
 
 **Improvement:** the recordings push past full scale in a few samples of every thousand, which the
-game cuts flat, and crackle; OpenReliant rounds the peaks off, unchanged within 0.8 of full scale
+game cuts flat, and crackle. OpenReliant rounds the peaks off, unchanged within 0.8 of full scale
 and eased toward it past that by a hyperbolic tangent (`cbox.softClip`). **Improvement:** the lines
 ring in the cockpit's cabin, as Betty's warnings do, where the game plays them dry. `--original`
 cuts the peaks and plays the lines dry.
