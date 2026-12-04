@@ -35,6 +35,9 @@ class Session:
         # the views a death was over in as (tick, slot, generation).
         self.dying = []
         self.deaths_over = []
+        # Each jump step this pilot was shown, in order, as (tick, slot, way, step), with the way
+        # "end" and the step -1 once the host's page no longer shows the jump.
+        self.jumps = []
         self.finished = None
         self.receipts = None
         self.last_line = ""
@@ -62,6 +65,10 @@ class Session:
                 self.dying.append(tuple(map(int, parts[1:])))
             elif len(parts) == 5 and parts[:2] == ["death", "over"]:
                 self.deaths_over.append(tuple(map(int, parts[2:])))
+            elif len(parts) == 5 and parts[0] == "jump":
+                self.jumps.append((int(parts[1]), int(parts[2]), parts[3], int(parts[4])))
+            elif len(parts) == 3 and parts[0] == "jump-end":
+                self.jumps.append((int(parts[1]), int(parts[2]), "end", -1))
             elif self.last_line.startswith("mission music "):
                 self.music.append(self.last_line.removeprefix("mission music "))
             await self.messages.put(self.last_line)
@@ -504,6 +511,48 @@ async def check_coop(binary, credentials, seed, game_dir):
             print("Co-op: four pilots ejected, a departure updated the debrief, and three replayed then reached Mission 2.")
 
 
+# Jump Out's steps charging and gone, and Jump In's flying, which last long enough that every pilot
+# is shown them (`jump.OutStep`, `jump.InStep`).
+JUMP_OUT_SHOWN = (2, 4)
+JUMP_IN_SHOWN = (2,)
+
+
+def jump_seen(pilot, slot):
+    """Whether `pilot` was shown the ship in `slot` jump out, then in, each step after the last,
+    and then the jump end."""
+    steps = [(way, step) for _, seen, way, step in pilot.jumps if seen == slot]
+    outs = [step for way, step in steps if way == "out"]
+    ins = [step for way, step in steps if way == "in"]
+    in_order = steps == [("out", step) for step in outs] + [("in", step) for step in ins] + [("end", -1)]
+    rising = all(a < b for a, b in zip(outs, outs[1:])) and all(a < b for a, b in zip(ins, ins[1:]))
+    return in_order and rising and all(step in outs for step in JUMP_OUT_SHOWN) and all(step in ins for step in JUMP_IN_SHOWN)
+
+
+async def check_coop_jump(binary, credentials, seed, game_dir):
+    """Two pilots fly Mission 1. Once its script readies the first jump, the lead asks for it, and
+    the host jumps the crew. Both pilots have to be shown both ships' jumps, step by step, from the
+    host's jump pages."""
+    async with Loopback(binary, credentials, seed) as game:
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "server.ini"
+            config.write_text(f"[Server]\nPort={game.port}\nGameDirectory={game_dir}\nMission=1\nPlayers=2\n",
+                              encoding="utf-8")
+            host = await game.start("--headless", str(config))
+            await host.expect("listening ")
+            pilots = sorted(await asyncio.gather(*(game.join_target(game.address, "keyboard") for _ in range(2))),
+                            key=lambda pilot: pilot.admission)
+            await asyncio.gather(*(pilot.expect("mission 1 lead 0 jump true") for pilot in pilots))
+            await send_key(pilots[0], "j")
+            ended = {(slot, "end") for slot in range(len(pilots))}
+            await asyncio.gather(*(pilot.expect("jump-end ", lambda _, pilot=pilot: ended <= {(jump[1], jump[2]) for jump in pilot.jumps})
+                                   for pilot in pilots))
+            for pilot in pilots:
+                for slot in range(len(pilots)):
+                    require(jump_seen(pilot, slot), f"Co-op jump: pilot {pilot.admission[0]} was shown ship {slot} as "
+                                                    f"{[jump for jump in pilot.jumps if jump[1] == slot]}")
+            print("Co-op jump: the lead asked for Mission 1's first jump, and both pilots were shown both ships jump out and in.")
+
+
 def free_metrics_port(game_port):
     while True:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as endpoint:
@@ -764,6 +813,11 @@ async def run(binary, credentials, seed, game_dir):
         await asyncio.wait_for(check_team_cycle(binary, credentials, seed, game_dir), 45)
         await asyncio.wait_for(check_deaths(binary, credentials, seed, game_dir), 150)
         await asyncio.wait_for(check_coop(binary, credentials, seed, game_dir), 180)
+        await asyncio.wait_for(check_coop_jump(binary, credentials, seed, game_dir), 120)
+
+
+# The checks that need --game-dir that --only can run alone, with how long each can take, in seconds.
+ONLY = {"deaths": (check_deaths, 150), "coop-jump": (check_coop_jump, 120)}
 
 
 if __name__ == "__main__":
@@ -773,12 +827,13 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=1483, help="seed for packet loss and latency")
     parser.add_argument("--clean", action="store_true", help="run without packet impairment")
     parser.add_argument("--game-dir", type=Path, help="installed data for the stock modes and campaign")
-    parser.add_argument("--only", choices=("deaths",), help="run one check of the stock modes alone")
+    parser.add_argument("--only", choices=tuple(ONLY), help="run one of the checks that need --game-dir alone")
     args = parser.parse_args()
     game_dir = args.game_dir.resolve() if args.game_dir else None
     seed = None if args.clean else args.seed
-    if args.only == "deaths":
-        require(game_dir is not None, "--only deaths needs --game-dir")
-        asyncio.run(asyncio.wait_for(check_deaths(args.binary.resolve(), args.credentials.resolve(), seed, game_dir), 150))
+    if args.only is not None:
+        require(game_dir is not None, f"--only {args.only} needs --game-dir")
+        check, seconds = ONLY[args.only]
+        asyncio.run(asyncio.wait_for(check(args.binary.resolve(), args.credentials.resolve(), seed, game_dir), seconds))
     else:
         asyncio.run(run(args.binary.resolve(), args.credentials.resolve(), seed, game_dir))

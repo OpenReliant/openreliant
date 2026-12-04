@@ -3,14 +3,14 @@
 The gates' tunnels, which ships jump through (`wgate.cpp`, `0x0041DD70` to `0x00423228`). A
 Coalition gate stands with a tunnel open in it from the start, and Fixed Gate Open grows one at
 any object, a nav point among them. A ship goes out through a tunnel with Fixed Gate Jump Out, the
-player's riding the worm, and comes in through another with Fixed Gate Jump In; Fixed Gate Close
+player's riding the worm, and comes in through another with Fixed Gate Jump In. Fixed Gate Close
 shrinks a tunnel away, and Fixed Gate Collapse brings a gate down. The Boridin breakaway projects
 a tunnel of its own with Start warp projection from Boridin.
 
 ## In OpenReliant
 
 [`game/wgate.zig`](../../src/engine/game/wgate.zig) holds the gates' state, their records and
-the five orders; [`game/wgate/tunnel.zig`](../../src/engine/game/wgate/tunnel.zig) builds, shapes
+the five orders. [`game/wgate/tunnel.zig`](../../src/engine/game/wgate/tunnel.zig) builds, shapes
 and colours the tunnels and the jumps' flashes, and
 [`game/wgate/worm.zig`](../../src/engine/game/wgate/worm.zig) the worm. `create.gateMade` sets the
 Coalition's gates up ([`game/create.zig`](../../src/engine/game/create.zig)). A mission's start
@@ -41,7 +41,7 @@ own ship ([Players](players.md)).
 
 - A tunnel is built four times as finely round and along, its rings a quarter as far apart so that
   it keeps its length. Its radii and depths follow the game's curves between the game's rings, so
-  that it is round and its rings' wave smooth; its sway and its colours run between the game's
+  that it is round and its rings' wave smooth. Its sway and its colours run between the game's
   vertices', as the game's are drawn between them.
 - The ride through the worm has its chance to rumble once for each of the simulation's steps, 25 a
   second, rather than each frame, so that it rumbles as often whatever the frame rate: as the game
@@ -50,18 +50,18 @@ own ship ([Players](players.md)).
 **Fixes**, each marked so in the code:
 
 - Where an order names an object with no tunnel, the game reads the record before the first as one,
-  whatever it holds; OpenReliant logs it and ends the order.
+  whatever it holds. OpenReliant logs it and ends the order.
 - Jump Out cuts the ship by the portal of the tunnel it goes through. The game cuts it by the
   portal of the gate its order names, which Jump In goes through next.
 - The game turns a ship being drawn down the tunnel toward the angles of a matrix it never fills,
-  whatever the stack holds there; OpenReliant leaves it turned as it is.
-- The game makes the worm anew for each of the player's jumps out and never lets the last go;
+  whatever the stack holds there. OpenReliant leaves it turned as it is.
+- The game makes the worm anew for each of the player's jumps out and never lets the last go.
   OpenReliant lets it go.
 - The collapse's fireballs go off at the points of the hull's cut list by number, and the game reads
   past the list's end where a number lies beyond it, as the advanced gate's `OuterRing` does for its
-  55 fireballs; OpenReliant counts on from the list's start again.
+  55 fireballs. OpenReliant counts on from the list's start again.
 - The collapse's burn and fade write each colour to the vertex before its own, lighting the last
-  vertex of the mouth's black rim and blacking out one of the ring before the last; OpenReliant
+  vertex of the mouth's black rim and blacking out one of the ring before the last. OpenReliant
   writes each vertex's own.
 
 **Improvement:** the sines and cosines come from `std.math` rather than the engine's tables, and a
@@ -104,9 +104,9 @@ Each frame drawn until the next game frame shows them.
 | `0x80` | A list of ships that dent the tunnel as they pass (`0x00422540`), which nothing fills |
 | `0x84` | Set while a ship comes through it, until it is half way |
 
-`0x00420920` finds the first record at an object; `0x00420830` lets a record go. The gates' start
+`0x00420920` finds the first record at an object, and `0x00420830` lets a record go. The gates' start
 with each attempt at a mission (`0x0041E280`, from `0x004AD0A0`) takes the grid by the options'
-detail and the textures, and clears the records; their end (`0x0041E4A0`, from `0x004AD260`)
+detail and the textures, and clears the records. Their end (`0x0041E4A0`, from `0x004AD260`)
 lets them go.
 
 ## The tunnel
@@ -130,7 +130,7 @@ own: `u` a unit along for eight rings, and `v` the vertex's height across a warp
 in thousandths. A hardware renderer draws all but its last band in two passes, the second a
 highlight texture by its normals, 7 for a proto gate's and 0 for an advanced gate's. Its object
 takes colours of its own (`0x0041D7D0`): its mouth's ring and its last are black and clear, and
-the ring before the last its deep colour; between them a hardware renderer's run in a straight
+the ring before the last its deep colour. Between them, a hardware renderer's run in a straight
 line from the mouth's colour to the middle's over the first 0.3 of the rings, then to the end's by
 the square root:
 
@@ -175,14 +175,14 @@ and the saved position at `0x3C`.
 
 Warp Out (`0x0041E550`, `0x0041E710`) clears the steering controls and uncloaks player slots.
 The ship aligns with its target. The player faces it immediately and marks objects in a
-500000-unit corridor ahead as jumping; other ships steer until their inputs and turn rates
+500000-unit corridor ahead as jumping. Other ships steer until their inputs and turn rates
 are within 0.05. The projection sound plays and the player's camera takes view 9.
 
 The order creates a kind-0 record, saves the departure frame and freezes the ship. Four beams
 connect its warp projectors to two counter-rotating endpoint frames. Each beam is red, clear at
 the projector and as bright as the effect at the far end: it has colours of its own, and its
 material uses them (it is lit) and adds by their alpha (`0x0041D41A` to `0x0041D448`). Point group
-10 supplies the origins; the Yamato uses four points on `Yam_Warp_Proj_3`. Without projector
+10 supplies the origins. The Yamato uses four points on `Yam_Warp_Proj_3`. Without projector
 points, the origin is 300 units ahead of the ship. Each beam has a cap and three blades, 110 units
 wide on either side. Its endpoints stream particles with a 120-tick life.
 
@@ -203,13 +203,13 @@ sequence spreads arrivals along the target's X axis: 0, -3000, +3000, -6000, +60
 reuses the departure record where one exists, resets its colours and reverses the tunnel.
 The player takes camera view 11, clears jumping flags and updates the environment. The
 arrival sound plays. At high detail the ship starts 20000 units behind its arrival point,
-hidden (15000 units at lower detail), and becomes visible at progress 0.4. Other ships accelerate at throttle 2; the
+hidden (15000 units at lower detail), and becomes visible at progress 0.4. Other ships accelerate at throttle 2. The
 Yamato moves explicitly while frozen. After the emergence and final wait, the tunnel is
 freed, collision and motion flags are restored, the player returns to the cockpit and
 JumpedIn is posted.
 
 The existing fine-tunnel setting applies to warps too. As a warp opens, only the game's rings follow
-the opening; the rings drawn between them run straight from one to the next, as the game draws the
+the opening. The rings drawn between them run straight from one to the next, as the game draws the
 band. `--original` uses the original grid.
 **Fix:** a missing record or allocation failure ends the order and releases its frozen flags
 instead of leaving the ship stuck.
@@ -255,9 +255,9 @@ where the projector stands:
 **Fixes:**
 
 - The init stops the game with an assertion ("Error in Boridin Warp Project AI") where the ship is
-  no Boridin breakaway; OpenReliant logs it and goes on.
+  no Boridin breakaway. OpenReliant logs it and goes on.
 - The game makes the projection anew for each Start warp projection from Boridin without letting
-  the one before go; OpenReliant lets it go first.
+  the one before go. OpenReliant lets it go first.
 - The update takes the projector and six of its points for granted: the game fails where the model
   has no projector or the projector lists no points, and reads past the list's end where it lists
   fewer than six. OpenReliant does nothing where the projector or its points are missing, and the
@@ -270,7 +270,7 @@ turns are π/3 and 0.7π, where the game multiplies by 1.0471976 and 2.1991148.
 
 `create_object` sets the Coalition's gates up (`0x00467D2B`, `0x0046823A`). A prototype (type
 `0x6D`) has a proto gate's tunnel at the middle of the first two points of the door list of its
-part 1, where that part stands from the one it hangs from; its power core
+part 1, where that part stands from the one it hangs from. Its power core
 (`Protogate Power core`) burns for good with steady rays alone, and each of its parts plays its
 `Rotate End` track. An advanced gate (type `0x6E`) has an advanced gate's tunnel at its part 6's,
 and each part plays `Rotate Inner` at four times the pace, then `Rotate End`.
@@ -302,13 +302,13 @@ nothing where it lists no components, and goes in a straight line.
 
 Its update (`0x00420FD0`) waits while another ship comes through the tunnel, save for the player's
 ship. Then it holds the tunnel, the flashes stand at the portal's ring, and the ship starts where
-it comes from, heard (`warpin`); for the player's ship the mission's space takes on what its script
+it comes from, heard (`warpin`). For the player's ship, the mission's space takes on what its script
 asked of it (`environment_update`). It goes to where it goes over 5 seconds, letting the tunnel go
 half way. Over the first fifth of the way, while the player's ship does not ride the worm, the
 flashes show (`warpin3`, 25000 across): the first shrinking from 12500 either way as it brightens,
 the second growing to it as it dims, each by the square of how far through. Then the ship is
 powered, collides and can be targeted again, its lights' sprites show, the portal lets it go, and
-the order ends; its FixedGateJumpedIn is posted with the gate's ship (`event_fixed_gate_jumped_in`,
+the order ends. Its FixedGateJumpedIn is posted with the gate's ship (`event_fixed_gate_jumped_in`,
 `0x0045ABD0`).
 
 In missions 16 and 66 the Krasny (type `0x9A`) comes out straight ahead, leaving the spread as it
@@ -367,7 +367,7 @@ as a proto gate's tunnel over its rings (`0x00422AD0`). As the ship rides it swa
 
 ## Collapse
 
-Fixed Gate Collapse (31, `0x00421AC0`) is logged ">>>>>>Starting gate collapse at %d"; a proto
+Fixed Gate Collapse (31, `0x00421AC0`) is logged ">>>>>>Starting gate collapse at %d". A proto
 gate's hull (`Protogate`) burns with flickering rays alone, for a while, and the screen flashes. In
 missions 16 and 66, where a Krasny is coming through a gate in time, the collapse catches it
 ([The Krasny's split](#the-krasnys-split)). Its update (`0x00421B80`), counting from the tunnel's
@@ -387,8 +387,8 @@ last frame:
    while a Krasny the collapse caught is still coming through, until the Krasny splits.
 3. The tunnel fades (`0x004221E0`) over 1.7 seconds: its vertices take a pale grey, the ring
    before the last green, by the same reach.
-4. It is logged ">>>>>>Gate fully collapsed at %d"; any gate but a proto gate lets its tunnel go,
+4. It is logged ">>>>>>Gate fully collapsed at %d". Any gate but a proto gate lets its tunnel go,
    an advanced gate losing its hull (`object_hull_lost`), and a gate's `forcefield` is hidden.
 
 The wipes reach a share of the vertices counted from the tunnel's first ring. The game writes each
-colour to the vertex before its own; OpenReliant writes each vertex's own.
+colour to the vertex before its own. OpenReliant writes each vertex's own.

@@ -72,7 +72,7 @@ as a ship is and had no atmosphere.
 A network flight shows a frame's effects with `mission_frame`'s own steps (`main.presentation`):
 the radar and the flash, the sparks and particles, the rays, gates and capital shields, then the
 explosions, countermeasures and shockwaves. `missionFrame` runs each between the game's steps, in
-the original's order; a client, whose host does the game's steps, runs them one after another.
+the original's order. A client, whose host does the game's steps, runs them one after another.
 
 The gates' and the warps' orders and the Rippers' run on the host alone, so the host sends what
 they show with each view of a mission (`GatesPage`), and a client shows it through the same code:
@@ -96,8 +96,12 @@ they show with each view of a mission (`GatesPage`), and a client shows it throu
 **Fix:** the host had no Rippers' tables, so in a co-op mission a Ripper's orders gave up before
 it carried anything.
 
-The rules the warp's and the gates' orders keep for the player's ship, the host gives to every
-pilot's ship ([Gates](gates.md#in-openreliant)).
+The jump orders run on the host alone too. The host sends what each jump shows in a page of its own
+(`JumpPage`), and a client shows it through the jump's own code
+([Jumps](jump.md#in-a-network-game)).
+
+The rules the warp's, the gates' and the jumps' orders keep for the player's ship, the host gives
+to every pilot's ship ([Gates](gates.md#in-openreliant), [Jumps](jump.md#in-a-network-game)).
 
 A network flight's view goes through `main.viewFrame` too, which runs the camera and turns the
 controller's motors. The view follows the pilot's ship or the pilot a spectator watches
@@ -149,7 +153,7 @@ commands exclusively, including while the slot is vacant or the participant has 
 Control orders retain their local input behaviour.
 
 This is an internal simulation input record. Packet ordering, buffering and timeouts belong to
-[#954](https://github.com/OpenReliant/openreliant/issues/954); it is not a network packet format.
+[#954](https://github.com/OpenReliant/openreliant/issues/954). It is not a network packet format.
 Each participant's control order receives the extra update before every physical step, in player
 slot order. The local single-player path still reads devices at the same points, uses the same
 press latches and gathers each mouse read once.
@@ -277,7 +281,7 @@ slot zero for its own pilot.
 
 A failure that concerns one pilot ends that pilot's connection alone: a message the host cannot
 act on, or a ship it cannot make on joining or respawning. The other pilots fly on. Limits for
-admitted pilots, such as how many one origin may fly, are part of
+admitted pilots, such as how many one origin can fly, are part of
 [#1432](https://github.com/OpenReliant/openreliant/issues/1432).
 
 ### Text chat
@@ -595,11 +599,6 @@ host at them, who can drop a pilot.
 ## Remaining work
 
 The overall split is [#955](https://github.com/OpenReliant/openreliant/issues/955).
-
-- [#1367](https://github.com/OpenReliant/openreliant/issues/1367): scanner, mission ending,
-  participant outcomes and game mode rules for ship disposition and respawn.
-- [#1368](https://github.com/OpenReliant/openreliant/issues/1368): wingman loss, target feedback,
-  device notifications and the remaining local combat rules.
 
 This state split does not add a network session or change mission files. Single player remains
 one participant running the existing simulation and presentation paths.
