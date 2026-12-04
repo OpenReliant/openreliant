@@ -10,7 +10,7 @@ The screens the game shows outside a mission: the main menu, the pilots, the set
 
 OpenReliant opens in the front end unless `--mission` names a mission. The pilot roster's START GAME, or a game its LOAD GAME loads, leads into the Reliant's rooms ([The Reliant's rooms](rooms.md)). A mission the front end or the rooms start flies at once, after the music's fade and the hangar's movie but for INSTANT ACTION's and the simulator pod's ([The simulator pod](simulator-pod.md)). As a mission of the campaign ends, OpenReliant plays the landing or a chapter's end ([Movies](movies.md#around-a-mission)), and the campaign goes on to the next mission's briefing, or turns to the restart screen ([After a mission](rooms.md#after-a-mission)). INSTANT ACTION's goes back to the main menu.
 
-Ported so far: the screen loop, the main menu, QUIT's dialog, INSTANT ACTION, GAME OPTIONS ([GAME OPTIONS](#game-options)), the audio, the controls and the video, on OpenReliant's settings screen ([The settings screen](#the-settings-screen)), the mods screen ([The mods screen](#the-mods-screen)), the pilot roster with SET GAME DIFFICULTY, the saved games ([The saved games](#the-saved-games)), the Reliant's rooms with a new pilot's induction, the news report and the in-game options, the briefing ([Briefing](briefing.md)), the loading screens, the intro and the transitions between the screens ported, the movies around a mission ([Movies](movies.md)), and the restart screen. Not ported: the movies between the multiplayer screens ([Movies](movies.md), [#1689](https://github.com/OpenReliant/openreliant/issues/1689)).
+Ported so far: the screen loop, the main menu, QUIT's dialog, INSTANT ACTION, GAME OPTIONS ([GAME OPTIONS](#game-options)), the audio, the controls and the video, on OpenReliant's settings screen ([The settings screen](#the-settings-screen)), the mods screen ([The mods screen](#the-mods-screen)), the pilot roster with SET GAME DIFFICULTY, the saved games ([The saved games](#the-saved-games)), the Reliant's rooms with a new pilot's induction, the news report and the in-game options, the briefing ([Briefing](briefing.md)), the loading screens, the intro and the transitions between the screens ported, the movies around a mission ([Movies](movies.md)), and the restart screen. OpenReliant leaves out the movies between the multiplayer screens by design ([Server browser](#server-browser)).
 
 **Fix:** a screen takes no press until the button held as it was entered comes up. The movie between two screens gives the press that chose the second time to end. Where the transitions are off, the game lets it go on to what lies under the pointer on the new screen.
 
@@ -107,6 +107,22 @@ field that shows its end, with **COPY**, which puts it on the clipboard
 (`SDL_SetClipboardText`). The field says so while the directory is still being asked, or can't be
 reached. A game whose `DirectoryServers` is empty keeps the port in place of the button. The
 original's games are found on the local network or joined by address.
+
+The original plays a movie between its multiplayer screens:
+
+| From | To | Movie |
+|---|---|---|
+| The main menu's MULTI PLAYER | The connection screen | `interface\main2mul.bik` |
+| The connection screen's Escape | The main menu | `interface\mul2main.bik` |
+| The connection screen's MAIN MENU | The main menu | `interface\mul2main.bik`, on a screen cleared first |
+| The connection screen, once a session is hosted or joined | The session screen | `interface\mulfade.bik` |
+| The session screen's LEAVE | The connection screen | `interface\mulfade2.bik` |
+
+The session screen's Escape and MAIN MENU, the debriefing and a lost session play no movie.
+
+**Improvement:** OpenReliant plays none of these movies. Each one starts or ends on the
+connection screen's art: its connection icons and the MSN Gaming Zone logo, which the server
+browser replaces by design.
 
 The original's Host Co-op opens `multiplayer_sessions_screen` (`0x0043CA50`). Host Deathmatch
 opens `session_loadout_screen` (`0x0044B950`). Both screens open the network session on entry
