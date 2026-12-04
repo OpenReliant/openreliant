@@ -427,6 +427,7 @@ fn noteCombat(context: *anyopaque, effect: game.guns.FlightEffect) void {
             if (shot.owner >= wire.slots and arena.mode.scenario() == null) return;
         },
         .nova => |beam| if (beam.owner.slot >= wire.slots) return,
+        .knock => |knock| if (knock.target.slot >= wire.slots) return,
         .impact, .wall => {},
     }
     if (arena.combat_count == arena.combat.len) return;
