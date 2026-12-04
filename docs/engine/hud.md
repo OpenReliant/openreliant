@@ -1,6 +1,6 @@
 # Head-up display
 
-`C:\lancer\game\hud.cpp` holds the display drawn over the view: the panels, the gauges, the target display and the text. Its code lies between `hog_SND.CPP`'s and `hudmovie.cpp`'s, about 40KB of it; only `hud_init` asserts, so the source map places that stretch alone.
+`C:\lancer\game\hud.cpp` holds the display drawn over the view: the panels, the gauges, the target display and the text. Its code lies between `hog_SND.CPP`'s and `hudmovie.cpp`'s, about 40KB of it. Only `hud_init` asserts, so the source map places that stretch alone.
 
 OpenReliant draws the readouts, the clock, the status lights with the devices' charges, the jump prompt, the player's target, the eject marker, the scanner, the ship status indicator, the targeting cluster, the radar, the launch's date, the key prompt, the subtitle, and the windows and what they show ([`engine/game/hud.zig`](../../src/engine/game/hud.zig), [`engine/game/hud/windows.zig`](../../src/engine/game/hud/windows.zig)), reaching them as the engine does, through the overlay `srcore.render` runs after a frame's layers and before the scene ends.
 
@@ -34,7 +34,7 @@ Each panel but the ship status is one of the display's [windows](#the-windows), 
 
 ## How it is reached
 
-`hud_draw` (`0x004843B0`) draws the display once a frame. `mission_run` puts it in `sr + 0x88` and Surrender calls it while it renders, so no call reaches it in the listing and Ghidra does not find it without being told; `make ghidra-run SCRIPT=DefineFunctions.java ARGS="0x004843b0"` does that. `hud_init` (`0x00483150`) sets the display up as each mission loads (`mission_load`, `0x004AD0A0`), a restart included: each mission's end frees the display (`mission_free` calls `hud_free`, `0x00484260`), which lets `hud_init` run again. It clears the display's message lines (`hud_messages`, `0x0057BC5C`), allocates the file's work buffer, takes `oldpalette.tga` and `powerball.tga`, and works out the tables the [power ball](#the-power-distribution) is drawn from. Then it resets the display's state, among other things the radar's range, the [devices](#the-devices), blind fire and the icons, and empties the shield reserves. OpenReliant does this in `hud.State.reset` and the mission's start.
+`hud_draw` (`0x004843B0`) draws the display once a frame. `mission_run` puts it in `sr + 0x88` and Surrender calls it while it renders, so no call reaches it in the listing and Ghidra does not find it without being told. `make ghidra-run SCRIPT=DefineFunctions.java ARGS="0x004843b0"` does that. `hud_init` (`0x00483150`) sets the display up as each mission loads (`mission_load`, `0x004AD0A0`), a restart included: each mission's end frees the display (`mission_free` calls `hud_free`, `0x00484260`), which lets `hud_init` run again. It clears the display's message lines (`hud_messages`, `0x0057BC5C`), allocates the file's work buffer, takes `oldpalette.tga` and `powerball.tga`, and works out the tables the [power ball](#the-power-distribution) is drawn from. Then it resets the display's state, among other things the radar's range, the [devices](#the-devices), blind fire and the icons, and empties the shield reserves. OpenReliant does this in `hud.State.reset` and the mission's start.
 
 **Improvement:** `hud_draw` also does work on the game, over the drawn frame's ticks. OpenReliant
 does that work in the game frame, once a tick, and draws the display from what it leaves
@@ -51,7 +51,7 @@ the event (`hud.Events`), and drawing takes it up as the next drawn frame begins
 (`hud.Drawing.takeUp`), however many game frames have passed. A mission's start counts as one too,
 and drawing then resets its part of what `hud_init` resets.
 
-`mission_frame` itself calls only three of the file's routines: the windows' `hud_window_open` (`0x0048B510`) and `hud_window_close` (`0x0048B590`); the subtarget (`0x0048CC30`), which walks the target's assembly by `link_id`; and `hud_message_add`
+`mission_frame` itself calls only three of the file's routines: the windows' `hud_window_open` (`0x0048B510`) and `hud_window_close` (`0x0048B590`). The subtarget (`0x0048CC30`), which walks the target's assembly by `link_id`. `hud_message_add`
 (`0x0048CEB0`), which adds one of the display's message lines.
 
 ## Where an element stands
@@ -70,9 +70,9 @@ The places move with the screen, but the shapes and the glyphs do not: the game 
 ([Video](front-end.md#video)). UI SCALE is a percentage of the size the front end is drawn at, as
 large as 640 by 480 fits in the window, by whichever side has room for less, so the display keeps
 its shape. At 100 it stands against any window as the game's stood against 640 by 480, its window's
-first size; at the default, 80, as on 800 by 600; and at 62.5 it would stand as on 1024 by 768. What
+first size. At the default, 80, as on 800 by 600. At 62.5 it would stand as on 1024 by 768. What
 the display measures in its own pixels, the inset and the margin and an element's offset, is scaled
-with it; the fraction of the window is not, so the display still reaches the edges of a window of
+with it. The fraction of the window is not, so the display still reaches the edges of a window of
 any shape. At a scale of 1 the arithmetic is the game's own. Half of the way across then falls
 within a pixel or so of the middle rather than exactly on it, the inset having grown. Since the
 offsets are fixed in the display's pixels, the scale sets how far in the elements stand: at 100 the
@@ -96,7 +96,7 @@ growing with it. A text part can also be aligned another way or given other word
 ## Text
 
 `hud_text` (`0x00480E40`) draws a line through `VFX_string_draw`, left where its alignment is 0,
-centred where it is 1 and right where it is 2; an empty string draws nothing. It leaves the line's
+centred where it is 1 and right where it is 2. An empty string draws nothing. It leaves the line's
 bounding box where the caller asks. `font_text_width` (`0x00480E10`) sums a string's widths out of
 the cache `font_open` (`0x00480D70`) fills: a record of the font and a width for every code below
 255, each taken from `VFX_character_width`.
@@ -127,7 +127,7 @@ through. `0x004A2AF0` builds them once, with the fonts it opens: most are each i
 index 0, which is `0xFF`, and a few change an index or a range of them.
 
 **Improvement:** the display is drawn over the finished frame, after the bloom, rather than into
-it, so that nothing of it blooms. The game has no bloom to keep it out of; OpenReliant's is an
+it, so that nothing of it blooms. The game has no bloom to keep it out of. OpenReliant's is an
 improvement over the scene alone. The device is told where the scene ends
 (`device.Device.overlay`), and the GPU one draws what follows into the composed frame with
 pipelines of a single sample.
@@ -188,13 +188,13 @@ drawn it (`hud.Interference.Shown`).
 While it is above 0, the display draws much of what it shows through `hud_blit` (`0x0048C6E0`)
 rather than `VFX_shape_draw`: under the hardware renderers each row of the shape moves right by a
 random share of `10 * hit_shake` pixels (`0x004DC520`, `hit_shake` at `0x00588724`), or for a shape
-flipped both ways of `10 * hud_interference`; the software renderer draws it still. Shaken this
+flipped both ways of `10 * hud_interference`. The software renderer draws it still. Shaken this
 way:
 
 - in `hud_draw`, the status lights but reverse thrust, the readouts, the targeting cluster's arcs,
-  and the reticle and blind fire's sight;
+  and the reticle and blind fire's sight
 - the ship status indicator's schematic and its hits (`hud_ship_status`), the radar's rings
-  (`hud_radar`);
+  (`hud_radar`)
 - the windows' frames, and in `hud_window_draw` the gunnery display's shapes, the missile ring,
   the damage display's and the wing status's icons, the large target display's picture, and the
   radio window's pictures.
@@ -224,7 +224,7 @@ OpenReliant draws all three ([`engine/game/hud.zig`](../../src/engine/game/hud.z
 ## The targeting cluster
 
 After the ship status indicator, `hud_draw` draws the cluster about the middle of the screen. Its
-arcs stand a share of the screen's width from the middle, so they part as the screen widens; the
+arcs stand a share of the screen's width from the middle, so they part as the screen widens. The
 rest is in pixels:
 
 | Drawn | Where |
@@ -241,24 +241,24 @@ rest is in pixels:
 The markers ride a circle centred 100 right of the left arc's point and 80 below it, at 124 times
 the sine and 94 times the cosine of an angle of 310 degrees at nothing and 210 at full. The
 throttle's marker shows only while the throttle and the speed differ by more than 0.1 when
-tripled; `hud_draw` makes the global palette that much dimmer for it, to full, and back to the
+tripled. `hud_draw` makes the global palette that much dimmer for it, to full, and back to the
 display's brightness after it.
 
 A fill is two VFX panes a pixel above and left of where its shapes are drawn, `0x42` wide and down
 to `0x89` below the arcs' top, whose edges `hud_draw` moves each frame: the lit shape is drawn
 into the one from a pixel above the level to the foot and the unlit one into the one from a pixel
 above the top to the level, so the row they share is unlit. The speed's level is its marker's
-height; the charge's is `0x8A` less the guns' charge (`GameObject.gun_charge`, `+0x140`) times
+height. The charge's is `0x8A` less the guns' charge (`GameObject.gun_charge`, `+0x140`) times
 `0x8A` over the most it holds (`ShipCombat.gun_energy`). For ship type `0x0B` or `0xFF`, the
 Phoenix, with the guns not all firing and the chosen group's first gun of type 11, the Nova
 Cannon, the level is the cannon's charge (`GameObject.nova_charge`, `+0x148`) times `0x8A`
 instead, so the arc darkens as the cannon charges.
 
 The reticle is drawn at the middle unless the cockpit mode is the chase view, and a second time:
-at the middle when no lead cursor is drawn (`hud_target_x` is -1); on the lead cursor, bright
+at the middle when no lead cursor is drawn (`hud_target_x` is -1). On the lead cursor, bright
 (`0xD8`), while blind fire aims at it, which it does for a target within `0x46` across and `0x32`
 down of the middle while the ship carries blind fire, has it on, and has the guns not all firing
-or only one group, unless the chosen group's first gun is of type 11; otherwise where blind fire's
+or only one group, unless the chosen group's first gun is of type 11. Otherwise where blind fire's
 sight stands (`hud_sight_x`, `hud_sight_y`), which glides back to the middle a pixel a tick and
 rests within 2 of it, bright while the lead cursor stands within `0x10` of the middle. The
 object's `blind_fire_aim` (`+0x674`) says whether blind fire aims, and the player's guns then aim
@@ -293,7 +293,7 @@ added to what is drawn, never culled and always drawn.
 
 `camera_chase` stands the sight's squares 6000 and 12000 ahead of the player's ship, turned as it
 is. In view 0 in the chase mode, `hud_missile_lock` gives the two squares `chasetarget2` while
-`target_under_reticle` is set and blind fire doesn't aim, and `chasetarget` otherwise; while blind
+`target_under_reticle` is set and blind fire doesn't aim, and `chasetarget` otherwise. While blind
 fire aims, the mark stands 6000 from the ship toward `hud_lead_point`, turned as the ship is,
 with `chasetarget2` where `target_under_reticle` is set and `chasetarget` where it is not. It
 stands both pointers 6000 ahead, and adds all of them to the overlay, the mark only while blind
@@ -323,7 +323,7 @@ copies it at once (`hud_target_changed`, `0x0048C580`). It draws the target
 outside a multiplayer game a friendly one that is cloaked too. A change of target also brings up
 the target's form of the target display, held open, and closes the other: [window](#the-windows)
 8, the large form, for a type whose combat stats' word at `+0x2C` is 1
-(`ShipCombat.display`), most capital and support ships; window 3 for the rest. With no target it
+(`ShipCombat.display`), most capital and support ships. Window 3 for the rest. With no target it
 closes both.
 
 ### Picking a target
@@ -380,16 +380,16 @@ component (`0x0057999C`, `0x0057999E`) and walks the parts of the model holding 
 that share its `link_id`, up to 10. Each part:
 
 - shows a copy of its mesh (`mesh_copy`) or of its levels (`levels_copy`), whose surfaces are drawn
-  in one pass and lit, since every object of a type shares the meshes;
-- is out of reach of the first six lights (light mask `0x3F`);
+  in one pass and lit, since every object of a type shares the meshes
+- is out of reach of the first six lights (light mask `0x3F`)
 - has red for its own colour, its alpha nothing.
 
 The lighting then draws the parts red over their textures. `hud_subtarget_clear` (`0x0048CA80`)
 walks the parts again, lets the copies go and gives back their meshes, light masks and colours.
 
 They are picked out as the camera switches to view 0, and put back as it switches to any other
-(`camera_set_view`); in view 0 by `mission_frame` where the target or its component changed; and
-put back as a component of the target is lost (`node_draw`), and as the mission ends (`mission_run`).
+(`camera_set_view`). In view 0, `mission_frame` picks them out where the target or its component
+changed. They are put back as a component of the target is lost (`node_draw`), and as the mission ends (`mission_run`).
 After a component is lost, `node_draw` tries to pick them out again, but it has just put them back,
 so `mission_frame` does it on its next frame.
 
@@ -397,11 +397,11 @@ so `mission_frame` does it on its next frame.
 but gives back part `n`'s colour and light mask from `0x00565780` plus `0x174` times `n`: the first
 part gets the last one's and the others what lies past the copy. It also gives back only three of
 the colour's four values. OpenReliant keeps and gives back each part's own. Where the target has left
-its slot by the time they are put back, the game would write into what took its place; OpenReliant
+its slot by the time they are put back, the game would write into what took its place. OpenReliant
 only lets the copies go.
 
 A drawn frame draws a copy of the objects ([The game loop](loop.md#game-frames-and-drawn-frames)),
-which may still show the parts' copies after a mod's script switches the view and puts the parts
+which can still show the parts' copies after a mod's script switches the view and puts the parts
 back. So from the moment the frame takes its copy until it is drawn, the copies of the parts put
 back are kept, and they go once the frame is drawn (`Subtarget.hold`, `letGo`).
 
@@ -415,7 +415,7 @@ PRIMARY TARGET (`frame_controls`, `0x00414E04`), where the mission's script has 
 target (`primary_target`, `0x005883DC`, `SetPrimaryTarget`), makes it the player's target
 (`player_target_set`), and opens the objectives window, not held, on the first objective whose
 state is current ([The objectives](#the-objectives)); with none, it plays sound 3. **Fix:** in
-mission 25's second part the game looks for the current objective among the first part's; OpenReliant
+mission 25's second part the game looks for the current objective among the first part's. OpenReliant
 looks among the second part's, which the window shows.
 
 Smart targeting answers the player's hits. A blow of the player's ship, except by colliding, to an
@@ -454,9 +454,9 @@ On the screen:
   of the rectangle the camera sees its box in: the component's box for a subtarget, the object's
   bounds otherwise, turned as the node is. They stand at least 15 apart either way. The missile
   lock's count (`missile_lock_count`, `0x0057DFBC`), 100 while no lock builds, dims them to its
-  hundredths, and at a tenth or less leaves them out;
+  hundredths, and at a tenth or less leaves them out
 - the range, `%dk` of the distance over 1000, right-aligned 10 right of the bottom right bracket
-  and 9 below it, in `newfont.fnt`;
+  and 9 below it, in `newfont.fnt`
 - for a target that lists no components and is not friendly, the lead cursor, shape `0x12F`, at
   the point `ai_lead_aim` aims the player's guns at, which is `hud_target_x` and `hud_target_y`,
   and a line in entry `0x26` from 5 out of it, along the axis the target lies farther on, toward
@@ -472,7 +472,7 @@ middle for the reticle.
 The range in the game is the text of the tables `0x004A2AF0` builds: `friendly_text_colours`,
 `hostile_text_colours` and `neutral_text_colours` by the target's side, which change only index
 `0xF7`, and `text_colours` for the marker's. `newfont.fnt` uses none of `0xF7`, so the range by
-the brackets is the font's own orange for every side; `smlfont.fnt`'s glyphs are all `0xF7`.
+the brackets is the font's own orange for every side. `smlfont.fnt`'s glyphs are all `0xF7`.
 
 **Improvement:** the game clips the line that places the marker at the screen's edge from the
 arrow's tip across, but from the tip of one of the arrow's wings across again for down: a slip
@@ -519,7 +519,7 @@ them as each mission loads. Once a frame, before its work, `mission_frame` runs 
 (`0x004152A0`): the player's ship points to the first marker it stands farther from than the
 marker's reach (`GameObject.nav_point`, `+0x720`), or to none, and a marker whose object has become
 a stand-in is dropped for good. **Fix:** past the tenth marker the game stops with the assertion
-"Run out of flyback markers"; OpenReliant marks no more.
+"Run out of flyback markers". OpenReliant marks no more.
 
 Besides the arrow `hud_target` draws its way ([Drawing it](#drawing-it)), `hud_draw` marks the nav
 point on the screen in the cockpit view, before the readouts (`0x00485461` to `0x0048552B`):
@@ -585,7 +585,7 @@ as the part's armour has lost of its first, rounded.
 
 The hull's bar, shape `0xDC` with its top at `(-6, -0x7E)`, 98 rows, is lit from the foot as far as
 the first of the ship's own parts that is hull and has armour keeps its armour (every part node
-stays in its root's child list, whatever part it is linked to); for a torpedo, as far as its weakest
+stays in its root's child list, whatever part it is linked to). For a torpedo, as far as its weakest
 armour quadrant is from six times its armour class. Shape `0xDB` darkens the rest from the top, its
 pane's top row `-0x75`, or `-0x78` for a torpedo. Each bar is cut to a pane four pixels wide
 (`hud_bar_pane`, `0x0057BDFC`). A ship with neither has no bar.
@@ -618,7 +618,7 @@ the display's own ship that is targetable and not exploding, disabled, ejected o
 hostile, within the reach of the range (`radar_range`, `0x0057BE00`, 0 to 2). It places each by
 the object's offset in the ship's frame, times the range's scale and 66 across, 43 ahead as up the
 screen, and 30 for the height, which lowers the dot for an object below the ship and raises it for
-one above; the dot stays off the screen's last row. A contact is its dot's shape, 2 right of the
+one above. The dot stays off the screen's last row. A contact is its dot's shape, 2 right of the
 dot, and a line of pixels a pixel right of it to the rings' plane:
 
 | Contact | Line | Shape |
@@ -631,7 +631,7 @@ dot, and a line of pixels a pixel right of it to the rings' plane:
 
 A target whose line the radio's window names shows as the target. **Fix:** the radar takes a
 pilot's line's object, `0xFFFF` and the pilot's number, less `0xFFFF` for a slot, and marks
-whatever ship lies in the slot of the pilot's number; OpenReliant marks only a ship whose line it
+whatever ship lies in the slot of the pilot's number. OpenReliant marks only a ship whose line it
 is.
 
 It draws the contacts level with the plane or below it first, then the rings, `hud_radar_rings`
@@ -648,7 +648,7 @@ and seconds, or, in Instant Action's simulator and in mission 29, the seconds th
 | 2, the widest | 230000 | a 330000th | `0x16B`, three |
 
 The game draws the nav point's cross before or after the rings by what an earlier frame left in
-its entry of the list (`radar_contacts`, `0x005667B8`), which it does not fill for the nav point;
+its entry of the list (`radar_contacts`, `0x005667B8`), which it does not fill for the nav point.
 OpenReliant draws it after them.
 
 `hud_init` starts the radar on range 2. RADAR RANGES (`frame_controls`, `0x00414060`), in the view
@@ -687,12 +687,12 @@ In the order it draws them:
 
 An icon is one of `ShowHudIcon`'s (mission command `0x5B`, `cmd_ShowHudIcon`): it sets an icon of a
 table of twenty (`hud_icons`, `0x00566558`) off, on or flashing, and `hud_icon_lit` (`0x00482F50`)
-says whether one is lit this frame. A flashing icon is lit for the first 50 ticks of every 100; one
+says whether one is lit this frame. A flashing icon is lit for the first 50 ticks of every 100. One
 that runs past 100 carries what it ran over into the next hundred, lit. `hud_draw` asks only when
 the light's own condition does not already hold, so an icon's flash stands still while it does. The
 display reads icons 0 to 5: 3 is the countermeasures readout, 5 the eject marker. `hud_init` turns
 every icon off as a mission starts. **Fix:** the game writes past the table for an icon of 20 or
-more; OpenReliant leaves such an icon alone. OpenReliant keeps each icon's state with the game
+more. OpenReliant leaves such an icon alone. OpenReliant keeps each icon's state with the game
 (`hud.Icons`), and its flash count with drawing (`hud.Drawing.icon_ticks`), which starts the count
 again as it takes up each `ShowHudIcon`.
 
@@ -725,9 +725,9 @@ and the display reads them from its snapshot.
 A state is -1 for a ship that does not carry the device, 0 for off and 1 for on. As each mission
 loads, `hud_init` sets all three to 0 and full, so a restart starts fully charged, and turns blind
 fire on. The mission's start (`0x004934F0`) then fits the player's ship by its type: every ship
-carries an ECM; the Nagi, the Crusader, the Tempest and the Shroud carry spectral shields; the
+carries an ECM. The Nagi, the Crusader, the Tempest and the Shroud carry spectral shields. The
 Predator, the Coyote, the Patriot, the Reaper, the Shroud and the Phoenix carry blind fire, which
-starts on; a ship whose model can cloak (header flag 2) carries a cloak. Ship types `0xF4` to
+starts on. A ship whose model can cloak (header flag 2) carries a cloak. Ship types `0xF4` to
 `0xFF`, whose models are the first twelve's `t_` twins, count as the same twelve. The same switch
 picks the cockpit's frame model ([`main.zig`](../../src/engine/game/main.zig)).
 
@@ -750,7 +750,7 @@ the ship's specials.
   highest, the first where they tie, and never a Huge Gun. Nothing in a single-player game reads
   the tuning: the shots deflect whatever hits ([Guns](guns.md)), and only a multiplayer game is
   told it.
-- CLOAK SHIP is read by `player_controls`; `player_cloak_set` (`0x004153E0`) cloaks or uncloaks the
+- CLOAK SHIP is read by `player_controls`. `player_cloak_set` (`0x004153E0`) cloaks or uncloaks the
   ship through `object_set_cloak`, which sets `cloak_state` for the player
   ([The cloak](cloak.md#who-cloaks)). In single player, the cloak running dry uncloaks the ship the same way.
 
@@ -778,14 +778,14 @@ turns blind fire, sounds `0x12` and `0x13` of `bank_betty`, SPECTRAL SHIELDS the
 `0x14` and `0x15`, and CLOAK SHIP the cloak, `0x10` and `0x11`.
 
 While the enemy lock's light shows, `hud_draw` plays `bank_stdsmp`'s sound 0 on voice 1 at a volume
-of 60, looped, and plays it again whenever voice 1 has finished or was stopped; the voice is kept
+of 60, looped, and plays it again whenever voice 1 has finished or was stopped. The voice is kept
 at `enemy_lock_voice` (`0x0057BF50`). Once the light is out and no missile homes on the ship, it
 ends the voice if it is still playing.
 
 OpenReliant queues the windows' sounds as they open and close, and plays them as the game frame
 ends (`hud.Beeps`, `hud.State.gameFrame`).
 
-**Fix:** the game plays a power key's sound every frame the key is held, a new sound each frame;
+**Fix:** the game plays a power key's sound every frame the key is held, a new sound each frame.
 OpenReliant plays it as the key is pressed.
 
 **Fix:** the game runs the enemy lock's warning only in the view ahead, as it draws the lights, so
@@ -798,9 +798,9 @@ The block for the view ahead draws three more shapes about the middle of the scr
 half of the way across and down:
 
 - `hud_jump_prompt` (`0x00482FA0`), at an offset of `(-16, -90)`: while `warp_ready`
-  (`0x0052A3F4`) says a warp is ready, the warp icon `0xC9` flashes; otherwise while `jump_ready`
-  (`0x0052A3F0`) says a jump is, the jump icon `0xCE`. The mission sets one to 1; the prompt's
-  first frame starts its flash and sets it to 2, drawing nothing; then it flashes for 50 ticks of
+  (`0x0052A3F4`) says a warp is ready, the warp icon `0xC9` flashes. Otherwise while `jump_ready`
+  (`0x0052A3F0`) says a jump is, the jump icon `0xCE`. The mission sets one to 1. The prompt's
+  first frame starts its flash and sets it to 2, drawing nothing. Then it flashes for 50 ticks of
   every 100. JUMP DRIVE (`player_jump`, `0x00412B20`) clears it and posts `player_ready_to_jump`
   or `player_ready_to_warp`.
 - `hud_eject_marker` (`0x004830B0`), at `(-16, -100)` and `0x26` lower: once the player has ejected
@@ -839,7 +839,7 @@ the player holds (`power_up`, `+0x754`), flashing for the first 100 ticks after 
 (`power_up_since`, `+0x760`) and gone once `frame_start` passes when it runs out (`power_up_until`,
 `+0x75C`).
 
-A shape's entry in its set names a palette or none (`VFX_shape_draw` in `winvfx16.dll`); one with
+A shape's entry in its set names a palette or none (`VFX_shape_draw` in `winvfx16.dll`). One with
 none is drawn with VFX's global palette. Under the hardware renderers `hud_draw` makes that of
 block `0x77` of the display's set, its first palette, every frame (`palette_to_vfx`,
 `0x00428410`), at `hud_brightness` (`0x00569718`), which `hud_init` sets to 1 and nothing changes.
@@ -870,7 +870,7 @@ phase (`+0x00`), where it stands as a fraction of the screen across and down (`+
 the pieces of its frame (`+0x0C` their count, from `+0x0E` their numbers), the ticks left before it
 closes (`+0x18`), the ticks it stays (`+0x1C`), how far it has opened (`+0x20`) and whether it is
 held open (`+0x24`). A mission's script opens a window with `OpenInstrument` (command `0x40`),
-held open, and closes it with `CloseInstrument` (`0x41`); opening the objectives closes the wing
+held open, and closes it with `CloseInstrument` (`0x41`). Opening the objectives closes the wing
 status window where it is up, and opening the radio's menu starts it afresh (`comms_menu_run`,
 [The menu](radio.md#the-menu)). **Unknown:** the byte after the hold (`+0x25`), which both clear.
 
@@ -890,9 +890,9 @@ status window where it is up, and opening the radio's menu starts it afresh (`co
 | 13 | right, middle | 1000 | the wing status |
 | 14 | top, left | 2000 | the communications menu again, `(0xF, 0x15)` from its place where window 11 draws it at `(2, 2)`, and in every view, where window 11 shows it only in the view ahead (`0x0048801A`) |
 
-Nothing in the shipped game opens windows 5, 6, 9, 12 and 14. No key opens them; every call of
+Nothing in the shipped game opens windows 5, 6, 9, 12 and 14. No key opens them. Every call of
 `hud_window_open` in the executable names one of windows 1, 2, 3, 4, 7, 8, 10, 11 and 13, but
-`OpenInstrument`'s, which passes the script's number; and every `OpenInstrument` in the shipped
+`OpenInstrument`'s, which passes the script's number. Every `OpenInstrument` in the shipped
 missions opens window 10. A custom mission can open them.
 
 The phases are 0 shut, 1 opening, 2 closing and 3 open.
@@ -906,14 +906,14 @@ The phases are 0 shut, 1 opening, 2 closing and 3 open.
 
 `hud_draw` runs every window in every view, after the instruments (`0x004863F3`):
 
-1. An opening window moves on by the frame's ticks, and at 60 is open; a closing one moves back,
+1. An opening window moves on by the frame's ticks, and at 60 is open. A closing one moves back,
    and at 0 is shut.
 2. An opening or closing window is drawn, in the view ahead only, into a pane of 225 by 170
    (`0x0057998C`), its place a pixel in from the pane's edge its place is at, from the table at
    `0x00501F88`. `VFX_buffer_transform` then draws the pane onto the display scaled about that
    place, `2 - t` times its size with `t` the ticks it has opened over 60, and with the place
    `2 - t` times as far from the middle of the screen as its own. A window therefore opens shrinking
-   from twice its size into place from twice as far out, and closes the other way; what falls
+   from twice its size into place from twice as far out, and closes the other way. What falls
    outside the pane is cut off meanwhile.
 3. An open window counts its time down by the frame's ticks, and once its time has run out and
    nothing holds it, starts closing. It is drawn in its place (`hud_window_draw`, `0x00486830`)
@@ -954,31 +954,31 @@ The rest of the game opens windows too: firing the guns and launching a missile,
 and a change of target the target display ([The target](#the-target)), and the radio its own. A
 mission's script opens and closes any window by its number, `OpenInstrument` and `CloseInstrument`
 (`0x0045D9D0`, `0x0045DA30`): a window it opens is held, window 11 starts the radio's menu too, and
-window 10 closes window 13 first; one it closes is let go of. The display sounds as a window opens
+window 10 closes window 13 first. One it closes is let go of. The display sounds as a window opens
 and as it closes ([The display's sounds](#the-displays-sounds)).
 
 ## The gunnery display
 
 Window 1 shows the player's guns, drawn by `hud_window_draw` in the view ahead from the window's
 place `(x, y)`. The mission's start picks the ship's wire frame by its type, `gunnery_wire_frame`
-(`0x005883C0`); a ship with none shows nothing. The shapes after the wire frame light each group of
+(`0x005883C0`). A ship with none shows nothing. The shapes after the wire frame light each group of
 guns on it, the first group's next.
 
 1. The wire frame at `(x + 11, y - 134)`.
 2. Firing one group:
    - its first gun's name, strings `0x3A9` to `0x3B3` from the Laser Cannon to the Nova Cannon, at
-     `(x + 1, y - 157)`;
-   - with more than one group, the chosen group lit;
+     `(x + 1, y - 157)`
+   - with more than one group, the chosen group lit
    - for a pair of guns but the Nova Cannons, whether they fire together, shape `0xF0`, or in
      turn, `0xF1`, at `(x + 1, y - 139)`. The game takes the gun mode's bits from `synchronised` up
-     off `0xF1`; those above it nothing sets.
+     off `0xF1`. Those above it nothing sets.
 3. Firing every group: FULL GUNS, string `0x297`, at `(x + 1, y - 157)`, and with more than one
    group each group lit but one whose first gun is a Nova Cannon.
 4. On the Grendel, the Wolverine and the Reaper, whose guns fire rounds, shape `0xEE` at
    `(x + 4, y - 17)` and the rounds left at `(x + 21, y - 19)`.
 
 GUNNERY WINDOW turns to the ship's next group, round to the first after the last, or, firing them
-all, only stops that. FULL GUNS, on a ship of more than one group, flips firing them all; turned on
+all, only stops that. FULL GUNS, on a ship of more than one group, flips firing them all. Turned on
 for a ship of two groups, it has every gun of both that fires by the trigger next fire when the
 later of the two groups' first guns does, so that they fire together. FIRE LASERS opens the window
 as the guns fire.
@@ -1014,7 +1014,7 @@ Window 13 shows the fighters of the player's wing. A mission lists its flight gr
 wings, six slots each (`mission_wings_build`, `0x0045AC60`): each group whose byte at `+0x08` names
 a wing, 0 to 2, has its `+0x09` ships, from its first in the mission's ship list (`+0x0C`), take
 that wing's slots from the first, each object keeping the wing's number at `+0x74C`, and the slot
-after the last set to -1. The player's wing is `player_wing` (`0x00515D88`); the other two
+after the last set to -1. The player's wing is `player_wing` (`0x00515D88`). The other two
 (`0x00515D7C`, `0x00515D94`) nothing reads. `mission_start` (`0x004934F0`) then puts the player's
 slot first, and gives each ship of the wing, at `+0x24`, its type's icon from the table at
 `0x004F8890`, 24 pairs of a type and a shape: `0xFC`, `0xFA`, `0x101`, `0xFF`, `0x102`, `0xFB`,
@@ -1052,8 +1052,8 @@ with everything placed from the window's place `(x, y)`, in this order:
 1. The title, string `0xA7`, at `(x + 2, y - 77)`.
 2. The power ball, a circle of radius 31 around `(x + 68, y - 1)`.
 3. The shares as whole percentages, `%d%%`: the shields' at `(x + 86, y - 43)`, the guns' at
-   `(x + 18, y + 30)` and the engines' at `(x + 86, y + 30)`. Each is its share times 100, rounded;
-   when they come to 101, the first of them that is 34 becomes 33.
+   `(x + 18, y + 30)` and the engines' at `(x + 86, y + 30)`. Each is its share times 100, rounded.
+   When they come to 101, the first of them that is 34 becomes 33.
 4. An arc round the ball for each system, a shape for the empty arc and one for the full arc drawn
    over it through a pane cut to the share. The guns' arc on the left fills upward, the
    engines' on the right fills downward, and the shields' across the top empties from the left.
@@ -1074,7 +1074,7 @@ the triangle points toward wherever the power is. `hud_init` works out four tabl
 - `power_ball_texture` (`0x569984`): the texture, a byte a pixel, each the top 5 bits of its grey.
 - `power_ball_sphere` (`0x579E2C`): for each pixel of a 62 by 62 square, where it shows the
   texture. The pixel stands on a sphere of radius √2 seen from the front, `x` and `y` from -1 to
-  1; the texture is 138 texels to the half turn, `asin(x / z)` across and `asin(y / z)` down,
+  1. The texture is 138 texels to the half turn, `asin(x / z)` across and `asin(y / z)` down,
   from its middle. A pixel outside the circle is divided by its distance squared.
 - `power_ball_shade` (`0x567F90`): how much light each pixel gets, 0 to 63. The pixel at `x`, `y`
   stands for the point `(x + 0.3, y + 0.3)` on a sphere of radius 1, so the brightest spot is up
@@ -1084,7 +1084,7 @@ the triangle points toward wherever the power is. `hud_init` works out four tabl
   of the 64 levels of light. With `t` the level over 63 and `b` the lesser of `t² + 0.25` and 1, a
   texture level `l` gives red `184 * l / 31 * b + h`, green `67 * l / 31 * b + h` and blue `h`,
   each kept to whole numbers from 0 to 255 (`hud_channel`, `0x00482DE0`). The highlight `h` is
-  `255 * (t² + 0.25 - 1)` where that is above zero; below it, `h` keeps what the shade table left
+  `255 * (t² + 0.25 - 1)` where that is above zero. Below it, `h` keeps what the shade table left
   in its place, 0.39, which only moves where the channels round to.
 
 Each frame, `hud_window_draw` writes the ball into the display a pixel at a time: for each row, the
@@ -1138,7 +1138,7 @@ The line is centred: it starts left of the middle by half of its width, the name
 modifier a wide cap's `0x5C` and ` + `'s, then the key's cap's, `0x1C` for a narrow one, counted
 whether or not a cap is drawn. `hud_init` clears the action, and `WaitForKey` clears it as the
 player presses the key. **Fix:** the game takes the name of a modifier past Alt from past its four
-names; OpenReliant writes none.
+names. OpenReliant writes none.
 
 ## The subtitle
 
@@ -1166,7 +1166,7 @@ for a radio line.
 
 Each mission has ten objectives (`mission_objectives`, `0x00504120`, four bytes each): a state and
 the language string that names it, or -1 for none. Missions 1 to 35 have a row each, and mission 25's
-second part the row after them; the display reads the row of the mission being flown. As
+second part the row after them. The display reads the row of the mission being flown. As
 `hud_init` readies the display for a mission (`objectives_reset`, `0x00499180`), the first objective
 of every row becomes the current one, each other with a name is listed, and the window shows the
 first (`objectives_shown`, `0x0056997E`). **Improvement:** a campaign mission takes the names its
@@ -1180,16 +1180,15 @@ gives, in place of the row ([Each mission of the campaign](../guide/scripting.md
 | 2 | As the current objective |
 
 A mission's script sets an objective's state with `SetObjective` (command `0x43`), for missions
-below 36; an objective made current becomes the one the window shows. The table's names,
+below 36. An objective made current becomes the one the window shows. The table's names,
 [`hud/objectives.zig`](../../src/engine/game/hud/objectives.zig), `make objective-tables` derives
 from the executable. **Fix:** the game writes an objective past the ten into the next mission's row,
-and mission 0's before the table; OpenReliant writes none. **Improvement:** a mod's script sets an
+and mission 0's before the table. OpenReliant writes none. **Improvement:** a mod's script sets an
 objective's state as `SetObjective` does, for a mission whose own script doesn't
 ([A mission's objectives](../guide/scripting.md#a-missions-objectives)).
 
 **Improvement:** a game mode can name its missions' objectives, in place of the table's row for the
-number the mission flies as ([Game modes](../guide/scripting.md#game-modes),
-[#817](https://github.com/OpenReliant/openreliant/issues/817)). The window writes those names as
+number the mission flies as ([Game modes](../guide/scripting.md#game-modes)). The window writes those names as
 they are given, where it writes the table's strings.
 
 OBJECTIVES WINDOW on the open window (`frame_controls`, `0x00414AD7`) gives it its full time again
@@ -1197,25 +1196,25 @@ and pages: the window shows the next objective that is not hidden, round to the 
 tenth, and with every one hidden the next, marking that none is shown (`0x0051CF74`, which
 `mission_start` clears). From the tenth, though, it goes back to the first whatever its state, and
 leaves the mark as it was. **Fix:** the game reads the states of a mission the table has no row for
-from beside the table; OpenReliant finds them hidden.
+from beside the table. OpenReliant finds them hidden.
 
 `hud_window_draw` draws window 10 in the view ahead from its place `(x, y)`
 ([`hud/objectives_window.zig`](../../src/engine/game/hud/objectives_window.zig)):
 
 1. MISSION OBJECTIVES, string `0x128`, right-aligned at `(x - 3, y - 78)`.
 2. Right-aligned at `(x - 3, y - 66)`: No current objectives., `0x54A`, where paging found none,
-   and nothing more; otherwise Current Objective, `0x12A`, for an objective in the current state,
+   and nothing more. Otherwise Current Objective, `0x12A`, for an objective in the current state,
    and Objective, `0x12B`, for any other.
 3. The objective's name, from `(x - 140, y - 48)`, in lines at most 140 wide, 14 apart, at most
-   six (`hud_text_wrapped`, `0x00480FD0`); where the table names none, or the mission is past it,
+   six (`hud_text_wrapped`, `0x00480FD0`). Where the table names none, or the mission is past it,
    "ERROR: No mission Objectives defined!" (`0x0050252C`).
 
 `hud_text_wrapped` takes as many letters as fit a line, by the font's widths, up to a line feed,
 which goes. Where a letter does not fit, the line ends at the last space after its first letter,
-which goes; failing that after the last hyphen after its first letter, which stays, even the one
-that does not fit; failing that a letter short of what fits, with a hyphen added. An empty line is
+which goes. Failing that after the last hyphen after its first letter, which stays, even the one
+that does not fit. Failing that a letter short of what fits, with a hyphen added. An empty line is
 not drawn. **Fix:** the game reads mission 0's states and names from before the table, and where
-fewer than two letters fit a line it copies one of no length or less; OpenReliant shows mission 0 as
+fewer than two letters fit a line it copies one of no length or less. OpenReliant shows mission 0 as
 a mission past the table, and takes a letter a line.
 
 ## Turning it off

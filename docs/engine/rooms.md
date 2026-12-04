@@ -6,14 +6,14 @@ The hub a single-player campaign comes back to between missions: the Reliant's r
 
 [`game/interface/rooms.zig`](../../src/engine/game/interface/rooms.zig) holds the rooms and the news report, [`rooms/views.zig`](../../src/engine/game/interface/rooms/views.zig) their views, which `tablegen rooms` reads out of the executable (`make room-tables`), and [`rooms/crew.zig`](../../src/engine/game/interface/rooms/crew.zig) the crew ([The crew](#the-crew)). [`induction.zig`](../../src/engine/game/interface/induction.zig) holds the induction, [`in_game_options.zig`](../../src/engine/game/interface/in_game_options.zig) the in-game options, [`restart.zig`](../../src/engine/game/interface/restart.zig) the restart screen, [`game/winmain.zig`](../../src/engine/game/winmain.zig) what `WinMain` does as a campaign starts (`CampaignStart`) and after each mission (`afterMission`), and [`game/gameflow.zig`](../../src/engine/game/gameflow.zig) the campaign it carries from one mission to the next. The driver runs each in a loop of its own ([`openreliant/rooms.zig`](../../src/openreliant/rooms.zig)), and plays the movies between them as the game plays them ([Movies](movies.md)).
 
-The pilot roster's START GAME leads into the rooms, through the induction for mission 1; its LOAD GAME, into the rooms before the loaded game's mission, as START GAME would, through the induction where that is mission 1 ([Front end](front-end.md#the-saved-games)). The briefing room's door leads to the briefing ([Briefing](briefing.md)), and then to the mission, after the hangar's movie. Use ITAC opens the ITAC ([The ITAC](itac.md)), Enter Simulator Pod the pod ([The simulator pod](simulator-pod.md)), Open Locker the locker ([The locker](locker.md)), and Use CD player the CD player ([The CD player](cd-player.md)). The in-game options' MAIN MENU leads back to the main menu, and QUIT quits. After the mission the campaign goes on through the rooms to the next briefing, or through the restart screen to the same mission ([After a mission](#after-a-mission)). While the window is inactive, the rooms pause the music and the voices, as the message pump does. The game's pump also blocks until the window is active again. In OpenReliant the rooms keep running, and the paused music counts as playing, so the CD player doesn't take the pause for the end of a track ([Output](../port/sound.md#output)).
+The pilot roster's START GAME leads into the rooms, through the induction for mission 1. Its LOAD GAME, into the rooms before the loaded game's mission, as START GAME would, through the induction where that is mission 1 ([Front end](front-end.md#the-saved-games)). The briefing room's door leads to the briefing ([Briefing](briefing.md)), and then to the mission, after the hangar's movie. Use ITAC opens the ITAC ([The ITAC](itac.md)), Enter Simulator Pod the pod ([The simulator pod](simulator-pod.md)), Open Locker the locker ([The locker](locker.md)), and Use CD player the CD player ([The CD player](cd-player.md)). The in-game options' MAIN MENU leads back to the main menu, and QUIT quits. After the mission the campaign goes on through the rooms to the next briefing, or through the restart screen to the same mission ([After a mission](#after-a-mission)). While the window is inactive, the rooms pause the music and the voices, as the message pump does. The game's pump also blocks until the window is active again. In OpenReliant the rooms keep running, and the paused music counts as playing, so the CD player doesn't take the pause for the end of a track ([Output](../port/sound.md#output)).
 
 As the rooms open, they write the pilot's profile with the call sign ([The pilot's profile](../formats/profile.md)).
 
 **Fixes:**
 
-- The fish's food falls by the ticks since it last moved; the game moves it on by the ticks between the pass's start and the drawing, so that it hardly falls on a fast machine ([The fish tank](#the-fish-tank)).
-- A mission outside the table of news reports has none; the game reads what lies either side of the table for its name.
+- The fish's food falls by the ticks since it last moved. The game moves it on by the ticks between the pass's start and the drawing, so that it hardly falls on a fast machine ([The fish tank](#the-fish-tank)).
+- A mission outside the table of news reports has none. The game reads what lies either side of the table for its name.
 - The pointer's right button ends the induction only once it has come up since the place showed. The game ends it while the button is down, so that the press that skipped the way to a place, still held, ends the induction there at once ([The induction](#the-induction)).
 - After the pilot's execution in mission 25's second part, REPLAY MISSION FROM BRIEFING replays the first part's briefing. The game flies the second part again at once, and leaves the replay asked for, so that the next mission's briefing follows it without the rooms, from the game's variables as the second part began ([The restart screen](#the-restart-screen)).
 
@@ -88,7 +88,7 @@ The game's variables go on from each mission to the next as its script left them
 | REPLAY MISSION FROM LAUNCH (`0x32E`) | (162, 398) | (199, 402) | The game as the mission began, and the mission again at once, without the hangar's movie (`0x004AA3D9`) |
 | MAIN MENU (`0x32F`) | (162, 425) | (199, 428) | The main menu |
 
-Its drawing (`restart_screen_draw`, `0x0043ED90`) takes the palette of shape 17 at the screen's brightness, clears the screen, and draws shape 18 at (1, 1), shape 19 over the button under the pointer at (164, 373), (164, 400) or (164, 427), the labels, and the pointer. The screen fades in from dark by a thirtieth of full each game tick (`palette_ramp_brightness`, `0x004DC64C`). A press on a button chooses at once, and Escape chooses MAIN MENU; the pointer is put away and the screen fades out, the button chosen still lit, ending as it is dark or as Escape is pressed again.
+Its drawing (`restart_screen_draw`, `0x0043ED90`) takes the palette of shape 17 at the screen's brightness, clears the screen, and draws shape 18 at (1, 1), shape 19 over the button under the pointer at (164, 373), (164, 400) or (164, 427), the labels, and the pointer. The screen fades in from dark by a thirtieth of full each game tick (`palette_ramp_brightness`, `0x004DC64C`). A press on a button chooses at once, and Escape chooses MAIN MENU. The pointer is put away and the screen fades out, the button chosen still lit, ending as it is dark or as Escape is pressed again.
 
 Mission 25's second part replays as its first part, but after the pilot's execution, which leaves REPLAY MISSION FROM LAUNCH the second (`0x004AA750`). The pause menu's RESTART, too, starts mission 25 again from its first part (`0x004AA47A`).
 
@@ -131,10 +131,10 @@ The Reliant's views lie from `0x00506AD0` and the Yamato's from `0x0050A958`, 12
 As `vr_rooms` starts, it reads the ship's sounds, `vrsnd.fat`, and the player's, `wlksmp.fat`, from the disc, and plays the ship's hum over and over, sound 4 on the Reliant and 5 on the Yamato, at `0x50`. It reads the pointer's shapes, `interface\vrgfx.spr`, sets the pointer at (320, 200), opens the first view's way in and shows its first frame, and starts a timer at 15 Hz (`vr_timer`, `0x00437DD0`). Each pass of its loop (`0x0043A2C1`):
 
 1. Escape opens the in-game options ([The in-game options](#the-in-game-options)). BACK goes on; a saved game loaded starts the rooms again from the carrier's first view; MAIN MENU ends them.
-2. Once the way in has ended (`0x00520298`), the view's action: the briefing, with the music fading out by 15 and every voice ended; a place's screen runs, and the rooms go on from the view it leaves the player in. A view without one settles (`0x0043AF4C`): its loop opens, or the fish tank's first movie, and its hotspots come alive (`0x0051D9E4`: 1 settled, 2 on the way in).
+2. Once the way in has ended (`0x00520298`), the view's action: the briefing, with the music fading out by 15 and every voice ended. A place's screen runs, and the rooms go on from the view it leaves the player in. A view without one settles (`0x0043AF4C`): its loop opens, or the fish tank's first movie, and its hotspots come alive (`0x0051D9E4`: 1 settled, 2 on the way in).
 3. In the fish tank's view, the food ([The fish tank](#the-fish-tank)).
 4. The pointer moves, within 4 of the screen's left, 65 short of its right and 41 short of its foot. While the view is settled, the exit whose hotspot holds it is the one under it (`0x00520184`).
-5. A press of the left or right button, or Space, over an exit takes it; the right button elsewhere skips the way in. A button held from a skip is not taken again until it comes up.
+5. A press of the left or right button, or Space, over an exit takes it. The right button elsewhere skips the way in. A button held from a skip is not taken again until it comes up.
 6. On each tick of the timer, the pointer's animation steps on.
 
 Taking an exit (`0x0043B40C`) plays its view's sound at full volume, unless the right button took it without the left and the transitions off (`Transitions`, [Movies](movies.md#playing-a-movie)). The view's way in opens; one without a way in has its action at once. The right button, or the left with the transitions off, skips the way in (`0x0043B7D6`): into a view with a loop, or an action, the view is arrived in at once; for any but the CD player, the pointer shows the skip's shape for a frame, then the way in's last frame shows (`BinkGoto`), and the drawing after it arrives in the view.
@@ -153,9 +153,9 @@ Each place leaves the player in a view of its own on each carrier, turned away f
 
 ## The pointer
 
-The pointer's shapes are those of `interface\vrgfx.spr`, each drawn as the set's next: an arrow to the left at 0, the pointer at 11, an arrow to the right at 21, and those between them. Left of 40 it turns into the left arrow, and from 541 on into the right; on each tick of the timer it turns two shapes toward the one its place calls for (`0x0051D618`, `0x0051D7E4`), and its animation steps through 9 frames (`0x00520244`).
+The pointer's shapes are those of `interface\vrgfx.spr`, each drawn as the set's next: an arrow to the left at 0, the pointer at 11, an arrow to the right at 21, and those between them. Left of 40 it turns into the left arrow, and from 541 on into the right. On each tick of the timer it turns two shapes toward the one its place calls for (`0x0051D618`, `0x0051D7E4`), and its animation steps through 9 frames (`0x00520244`).
 
-`vr_draw` draws it only while the view is settled, but for the skip's shape, 50, 22 to the pointer's right, the frame the skip shows it. Over the way into a view with an action, the pointer straight, it lights, shapes 23 on by its animation's frame; the arrows turn over the exits at the edges, shapes 32 on to the left and 41 on to the right. The label of the exit under it shows centred on (320, 440) in `interface\optfnt.fnt`, in white.
+`vr_draw` draws it only while the view is settled, but for the skip's shape, 50, 22 to the pointer's right, the frame the skip shows it. Over the way into a view with an action, the pointer straight, it lights, shapes 23 on by its animation's frame. The arrows turn over the exits at the edges, shapes 32 on to the left and 41 on to the right. The label of the exit under it shows centred on (320, 440) in `interface\optfnt.fnt`, in white.
 
 ## The fish tank
 
@@ -175,7 +175,7 @@ The report runs a loop of its own inside the rooms, which draws with the rooms' 
 
 ## The crew
 
-As the rooms open, `vr_crew_pick` (`0x00437DF0`) picks the crew the player passes on the way to the briefing room's door, by how the mission before went (`0x00437E33` on): one kind after a mission that awards a medal by its table, whether or not the pilot won it, or a promotion at its end; another after a failure, or a pickup by a nanny ship; and a third after any other rating, the partial failure's among them. It draws one of the carrier's crew of that kind at random, each a sprite set from the disc's archive and a line, an MP3 file. It picks again as a game loads into the rooms, and as they open again after the briefing.
+As the rooms open, `vr_crew_pick` (`0x00437DF0`) picks the crew the player passes on the way to the briefing room's door, by how the mission before went (`0x00437E33` on): one kind after a mission that awards a medal by its table, whether or not the pilot won it, or a promotion at its end. Another after a failure, or a pickup by a nanny ship. A third after any other rating, the partial failure's among them. It draws one of the carrier's crew of that kind at random, each a sprite set from the disc's archive and a line, an MP3 file. It picks again as a game loads into the rooms, and as they open again after the briefing.
 
 | Carrier | A medal or a promotion | A failure or a pickup | Any other rating | From frame | Frames |
 |---|---|---|---|---|---|
@@ -198,7 +198,7 @@ Taking the way to the briefing room's door, `rel_bunkroom2briefing_door.bik` on 
 
 `vr_draw` (`0x0043C1C0`), the rooms' render hook:
 
-1. The movie's next frame, once due, copied to the screen. At its last: on the way in, the view is arrived in; settled, the loop goes back to its second frame, its first frame's pictures put back first (`0x0051D9D8`), or the fish tank's next movie opens; otherwise the last frame stays.
+1. The movie's next frame, once due, copied to the screen. At its last: on the way in, the view is arrived in. Settled, the loop goes back to its second frame, its first frame's pictures put back first (`0x0051D9D8`), or the fish tank's next movie opens. Otherwise the last frame stays.
 2. The crew, where they show ([The crew](#the-crew)).
 3. The label: the news report's, the exit's under the pointer, or the food's.
 4. The fish's food, while it falls.
@@ -217,7 +217,7 @@ Taking the way to the briefing room's door, `rel_bunkroom2briefing_door.bik` on 
 | The ITAC | `rel_itacloop.bik` | `enr_itac.box` | `rel_itac2t.bik`, `rel_t2l.bik`, `rel_c_tv.bik` |
 | The television | `rel_tv_enriq.bik` | `enr_outro.box` | `rel_tv_c.bik` |
 
-As a scene ends, or on Space, the way on plays over the screen, and the next place follows; after the last, the induction is over. Escape, or the pointer's right button, ends it where it is. It returns the count of ways it took, which `WinMain` goes on from ([A campaign's start](#a-campaigns-start)). Its drawing (`induction_draw`, `0x00439330`) shows the movie alone, going back to its second frame at its last.
+As a scene ends, or on Space, the way on plays over the screen, and the next place follows. After the last, the induction is over. Escape, or the pointer's right button, ends it where it is. It returns the count of ways it took, which `WinMain` goes on from ([A campaign's start](#a-campaigns-start)). Its drawing (`induction_draw`, `0x00439330`) shows the movie alone, going back to its second frame at its last.
 
 ## The in-game options
 
@@ -244,10 +244,10 @@ SAVE and LOAD open the saved games ([Front end](front-end.md#the-saved-games)), 
 Its drawing (`in_game_options_draw`, `0x004398B0`), the render hook:
 
 1. The buttons, shape `0x1C` at (299, 422), (299, 443), (329, 422) and (329, 443), and their labels in blue in `interface_font_small`: BACK (string `0xF7`) to the left of (292, 423), MAIN MENU (`0xBB`) to the left of (292, 444), ABOUT STARLANCER (`0x10C`) from (357, 423) and QUIT (`0xBC`) from (357, 444).
-2. The item under the pointer lit: a panel's shape, `0x12` to `0x16`, at (107, 115), (308, 114), (35, 250), (230, 255) and (406, 252); a button's label again in white, and shape `0x1D` on its button.
+2. The item under the pointer lit: a panel's shape, `0x12` to `0x16`, at (107, 115), (308, 114), (35, 250), (230, 255) and (406, 252). A button's label again in white, and shape `0x1D` on its button.
 3. The panels' labels in blue in `interface_font_large`, centred: SAVE (`0x3B5`) on (208, 233), LOAD (`0x149`) on (408, 233), AUDIO (`0x109`) on (130, 385), CONTROL DEVICES (`0x10A`) on (322, 385) and VIDEO (`0x10B`) on (506, 385).
 4. The about box, where it is up, then QUIT's dialog, then the pointer.
 
-ABOUT STARLANCER (`about_box`, `0x0042A520`) reads `interface\frntend2.spr` (`0x0051D540`) and shows its box (`0x0051DB4C`) until Escape, or a click on OK, (316, 334), 25 by 16, once the button comes up: the box, shape `0x23` at (114, 177); OK, shape `0x1A` at (316, 334), `0x1B` under the pointer; in blue, the title, ABOUT STARLANCER, centred on (320, 180), `PID - ` and the product ID the installer kept in the registry centred on (320, 194), both in `interface_font_small`, the notice (string `0x315`) centred on (320, 208) in lines at most 400 wide, 14 apart, at most 10, and OK (`0x316`) to the left of (308, 329) in `interface_font_large`.
+ABOUT STARLANCER (`about_box`, `0x0042A520`) reads `interface\frntend2.spr` (`0x0051D540`) and shows its box (`0x0051DB4C`) until Escape, or a click on OK, (316, 334), 25 by 16, once the button comes up: the box, shape `0x23` at (114, 177). OK, shape `0x1A` at (316, 334), `0x1B` under the pointer. In blue, the title, ABOUT STARLANCER, centred on (320, 180), `PID - ` and the product ID the installer kept in the registry centred on (320, 194), both in `interface_font_small`, the notice (string `0x315`) centred on (320, 208) in lines at most 400 wide, 14 apart, at most 10, and OK (`0x316`) to the left of (308, 329) in `interface_font_large`.
 
 **Improvement:** OpenReliant's item and box are ABOUT OPENRELIANT. The box's middle is filled black, where the game leaves it clear over the menu, and in the product ID's place a few words on OpenReliant, its version, its copyright and its license, the Mozilla Public License 2.0, stand above the game's notice. Where the lines would reach OK's label 14 apart, they draw closer.

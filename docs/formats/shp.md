@@ -29,7 +29,7 @@ All fields are little-endian, unlike the `.HOG` container around them.
 
 `record_size` is the format's versioning mechanism. Older exporters wrote shorter records, and the
 loader copies `min(record_size, sizeof(struct))` bytes per record, leaving the rest of the
-destination untouched. A reader must do the same; this one zero-fills, so a field a later exporter
+destination untouched. A reader must do the same. This one zero-fills, so a field a later exporter
 added reads as zero in a file written by an earlier one.
 
 The loader locates a chunk by scanning forward from a cursor until the tag matches or the
@@ -118,7 +118,7 @@ fills it out with zeros. A model built from scratch gets whole records, each its
 (`shp.Record`).
 
 The attachment records of 136 and 168 bytes hold 12 and 44 bytes past the 124 the engine keeps,
-which the loader never copies (`model_take_chunk`, `0x004A2EB0`). **Unknown:** what they are; they
+which the loader never copies (`model_take_chunk`, `0x004A2EB0`). **Unknown:** what they are. They
 are zero in every shipped model. The reader keeps them with each attachment
 (`shp.PartData.attachment_tails`), and the writer writes them back after it, at a record size with
 room for them. Trigger polygons are written back unchanged. So every shipped model comes back byte
@@ -152,7 +152,7 @@ attachments' tails.
 
 ## Records
 
-Offsets below are within a record. Only the fields this project reads are listed; the rest are
+Offsets below are within a record. Only the fields this project reads are listed. The rest are
 noted in [§ Unread fields](#unread-fields).
 
 ### Header (tag `0x00`)
@@ -208,8 +208,8 @@ Part flags at `0xF0`:
 
 ### Attachment point (tag `0x09`)
 
-A point on a part where the engine mounts something. Exporters wrote records of 100 to 168 bytes;
-the engine keeps 124 bytes of each. **Unknown:** what longer records hold past them, which are zero
+A point on a part where the engine mounts something. Exporters wrote records of 100 to 168 bytes.
+The engine keeps 124 bytes of each. **Unknown:** what longer records hold past them, which are zero
 in every shipped model and which the reader keeps ([Writing](#writing)).
 
 | Off | Type | Field |
@@ -222,7 +222,7 @@ in every shipped model and which the reader keeps ([Writing](#writing)).
 | `0x64` | u32 | For kind 3, the gun type it fires, into `gun_stats`: the Sabre's muzzles hold 1 to 3 and an allied turret's 12 |
 
 The engine's attachment table, filled when the game starts, gives the models and sprites for each
-kind and id; [`src/engine/game/create/models.zig`](../../src/engine/game/create/models.zig)
+kind and id. [`src/engine/game/create/models.zig`](../../src/engine/game/create/models.zig)
 transcribes it (`make model-tables`). Kind 0 holds missiles and their pods, 1 guns and turrets, 4
 flare and light sprites, 5 cargo and fuel pods. Kind 3 is a gun's muzzle: an object takes one gun
 for each, of the type at `0x64`, and its muzzle flash is drawn there. Kind 7 is where a spinning
@@ -297,7 +297,7 @@ The kinds the game reads:
 | 15 | `order_fire_ion_cannon` | Where an ion cannon's targeting laser leaves: the first point |
 
 The Ripper's orders take a part's first list, whatever its kind, which in the shipped models is
-kind 6: on each of the Ripper's back pincers, one point, where its beam comes from; and on a cargo
+kind 6: on each of the Ripper's back pincers, one point, where its beam comes from. On a cargo
 pod's part `Cargo pod`, four, the middles of whose two pairs its beams reach for
 ([The Ripper](../engine/orders.md#the-ripper)).
 
@@ -317,13 +317,13 @@ Only `stalag.SHP` ships any: a quad on its part `Stalag Duct` and one on `Stalag
 ### Firing arc (tag `0x10`)
 
 One for each of the model's [components](../engine/objects.md#components), in the order the
-object lists them: the directions a turret standing on the component may fire in. Some exporters
+object lists them: the directions a turret standing on the component can fire in. Some exporters
 wrote 12-byte records, with no mask, which the loader leaves zeroed.
 
 | Off | Type | Field |
 |---|---|---|
 | `0x00` | vec3 | The way a fighter's attack run on the component pulls out, in the object's frame (`maneuver_new_attack_run_start`, `0x004065D0`): (0, -1, 0) or (0, 1, 0) in the shipped models, away from the side of the hull the component stands on |
-| `0x0C` | u16[32] | 32 rows about the component's Y axis by 16 columns from it, a bit a direction, set where a turret may fire |
+| `0x0C` | u16[32] | 32 rows about the component's Y axis by 16 columns from it, a bit a direction, set where a turret can fire |
 
 ### Level of detail (tag `0x02`)
 
@@ -363,7 +363,7 @@ lines rather than a filled triangle. The sub-mode picks mode 7's highlight and m
 rest. [Rendering](../engine/rendering.md#shading-modes) gives what each draws.
 
 The loader merges a fan's records into one polygon when each later record's normal lies within a
-dot product of 0.999, about 2.6 degrees, of the first's; the Direct3D driver draws the records of a
+dot product of 0.999, about 2.6 degrees, of the first's. The Direct3D driver draws the records of a
 strip, or of a fan left unmerged, together ([Rendering](../engine/rendering.md#meshes)). Each record
 is already a complete triangle of its polygon, so treating every record as its own triangle renders
 the same surface. 72-byte records stop before the polygon fields and are always plain triangles.
@@ -386,7 +386,7 @@ object has hit (`0x0049BD30`), in place of the sphere test the two objects' own 
 
 Each node is followed later in the file by a node face list (tag `0x08`, one u32 a record) holding
 the faces inside its box, as indices into the part's first level. A node with faces is a leaf and
-its children are not read; the loader decides by the list, not by the `-1`s, and two models have a
+its children are not read. The loader decides by the list, not by the `-1`s, and two models have a
 leaf whose child fields hold something else.
 
 One model's records are 64 bytes and stop before the children. Its single node is a leaf, so
@@ -407,23 +407,23 @@ part's `0x80` flag is set on multitexture hardware.
 The box stored in each part is derived from its finest level's vertices, but not always in the
 part's own frame. In the shipped models it is one of:
 
-- the level-0 vertex extent as stored, in most parts;
-- that extent after applying the part's orientation matrix;
-- the same box up to an axis swap or reflection the record does not describe;
-- zero-sized, never filled in;
+- the level-0 vertex extent as stored, in most parts
+- that extent after applying the part's orientation matrix
+- the same box up to an axis swap or reflection the record does not describe
+- zero-sized, never filled in
 - a different box.
 
 `sltool shp check` classifies each part rather than requiring a match, since all five occur in
-shipped, working models. The vertices are authoritative; the stored box is a hint.
+shipped, working models. The vertices are authoritative. The stored box is a hint.
 
 ## Coordinate frame
 
 The model frame is **X lateral, Y down, Z forward**. Neither axis direction is recorded in the
-file; both are settled by what the parts are named and where they sit:
+file. Both are settled by what the parts are named and where they sit:
 
-- every part named `Lower`, `bottom` or `under` is at **positive Y**;
-- most parts named `cockpit` or `canopy` are at **negative Y** and **positive Z**;
-- most parts named `engine`, `exhaust`, `thruster`, `rear`, `back` or `aft` are at **negative Z**;
+- every part named `Lower`, `bottom` or `under` is at **positive Y**
+- most parts named `cockpit` or `canopy` are at **negative Y** and **positive Z**
+- most parts named `engine`, `exhaust`, `thruster`, `rear`, `back` or `aft` are at **negative Z**
 - most parts named `nose` or `front` are at **positive Z**.
 
 So `+Y` points at the ship's belly and `+Z` out of its nose. A model loaded without accounting for
@@ -431,10 +431,10 @@ this is upside down.
 
 Righting it is a half turn about the forward axis: negate X and Y, keep Z. That keeps the nose on
 `+Z`, where a viewer's default camera looks, and does not mirror the model, since negating two axes
-keeps the determinant positive. Negating Y alone would mirror it; negating Y and Z would face it away
+keeps the determinant positive. Negating Y alone would mirror it. Negating Y and Z would face it away
 from the camera.
 
-`sltool shp obj` applies that half turn to positions and normals; `--model-space` writes the
+`sltool shp obj` applies that half turn to positions and normals. `--model-space` writes the
 coordinates exactly as the file stores them. `shp info` and `shp check` always report model space.
 The export leaves out wire faces and caps, and swaps the last two corners of odd strip members so
 that every face winds alike.
@@ -464,7 +464,7 @@ and the face's `0x3C` word. The reader preserves them.
 The mass properties at `0x68` to `0x90` place an object's origin at its parts' centre of mass
 (`object_recentre`, `0x004769F0`) and give it a moment of inertia (`object_bounds`, `0x00476680`),
 moved from each part's origin to the object's. **Unverified:** that they are integrals over the
-part's volume; the engine uses them as such
+part's volume. The engine uses them as such
 ([Live objects](../engine/objects.md#the-model-hierarchy)).
 
 ## Prior art
@@ -476,5 +476,5 @@ analysis in
 which traced them to the engine's own loader, and the trigger polygons' fields come from its
 author's notes on [#11](https://github.com/OpenReliant/openreliant/issues/11). Every structure offset
 and count in this document was
-re-verified against the 440 shipped models; the bounding-box frames above are a refinement, since
+re-verified against the 440 shipped models. The bounding-box frames above are a refinement, since
 the box does not always match the vertex extent as stored.

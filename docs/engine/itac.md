@@ -4,7 +4,7 @@ The ITAC (`itac`, `0x0043EFC0`, `C:\lancer\game\itac.cpp`) is the terminal that 
 the Reliant's rooms and the Yamato's ([The Reliant's rooms](rooms.md)), and which `WinMain` opens
 after each mission of the campaign for its debriefing. It runs in a loop of its own on a screen 640
 by 480. Nine buttons along its foot open its sections, each with a movie in, a movie out and a
-picture of its own that its text is written on; the last button closes it. Its strings are
+picture of its own that its text is written on. The last button closes it. Its strings are
 `ITACLANG.DLL`'s, read as it opens (`itac_language_init`, `0x00440770`).
 
 ## In OpenReliant
@@ -43,9 +43,9 @@ the buttons' tooltips, and every section.
 - As another entry of a section's list is chosen, the game holds the screen still for half a second,
   drawing nothing (`itac_pause`, `0x00440170`). OpenReliant shows it at once.
 - With no news item listed, NEWS REPORTS draws the picture of the record before its table's first,
-  and with no report listed, VIDEO REPORTS crashes, though the campaign always lists one;
+  and with no report listed, VIDEO REPORTS crashes, though the campaign always lists one.
   OpenReliant shows none. NEWS REPORTS and VIDEO REPORTS copy a title into a room of 60 and 500
-  bytes whatever its length; OpenReliant keeps what fits.
+  bytes whatever its length. OpenReliant keeps what fits.
 - Where VIDEO REPORTS' list shows every report, its arrow steps the list's first on to -1, after
   which the list lights the report after the chosen one, and a press on a report chooses the one
   before it. OpenReliant keeps the first at 0 or more.
@@ -65,7 +65,7 @@ the buttons' tooltips, and every section.
   go of the portraits it reads each time it opens. OpenReliant adds up the nineteen's, and lets go
   of the portraits as the board is left.
 - The game adds ten tooltips for the nine buttons, the tenth read from the bytes after their table.
-  Its rectangle lies far off the screen, so it never shows; OpenReliant adds the nine.
+  Its rectangle lies far off the screen, so it never shows. OpenReliant adds the nine.
 
 **Improvements:**
 
@@ -97,8 +97,8 @@ for leaving it.
 
 Each section writes its text on its picture, `inter\itac\itactrans_NNNNN.tga`, into panes that
 wipe in from the left, 14 pixels a tick of the ITAC's timer, 30 ticks a second (`itac_timer`,
-`0x0043FC60`; `itac_panes_draw`, `0x0043FF50`). The panes show only while no fade runs. The title
-stands at (167, 22) in `itacbig.fnt`, in (236, 105, 77); the rest is in `itacsml.fnt`.
+`0x0043FC60`. `itac_panes_draw`, `0x0043FF50`). The panes show only while no fade runs. The title
+stands at (167, 22) in `itacbig.fnt`, in (236, 105, 77). The rest is in `itacsml.fnt`.
 
 The ITAC draws its shapes straight into the frame, over the picture behind it: the device locks the
 frame after the picture and runs the ITAC's render hook (`srd3d.dll`, `0x10003410`). So their pixels
@@ -125,7 +125,7 @@ and the shapes the ITAC lights where the pointer is over them, with block 30's p
 
 The buttons are 58 by 51 at y 422 (`itac_buttons`, `0x004E9340`). The movies are in `inter\itac\` in
 the game's folder, played at 15 frames a second over the screen in the ITAC's own loop
-(`itac_movie_play`, `0x00440010`), which only Escape ends; the pictures are in `resource.hog`.
+(`itac_movie_play`, `0x00440010`), which only Escape ends. The pictures are in `resource.hog`.
 
 A press on another section's button plays sound 1 (`0x0043F6DE`). The shown section's movie out
 plays, its title and text fading out over it, and its handler for leaving it runs. The new
@@ -152,8 +152,8 @@ mission 14. As it opens, the latest is chosen.
   "(more)" marks a body that runs past its box. **Improvement:** OpenReliant takes the paragraphs,
   the medal, the ribbon and the fighters from the mission's settings, which mods can change
   ([Each mission of the campaign](../guide/scripting.md#each-mission-of-the-campaign)).
-- Mission Kills, the mission's, and Overall Kills, the campaign's; Rank and Level, the game's
-  strings; their values fade with the section.
+- Mission Kills, the mission's, and Overall Kills, the campaign's. Rank and Level, the game's
+  strings. Their values fade with the section.
 - REPLAY MISSION, after a mission, for the latest debriefing: the campaign as the mission began, as
   `restart_load` loads it, and its briefing again (`0x004AA2E0` on).
 
@@ -184,7 +184,7 @@ the latest is chosen, and the list steps on so that it shows at the foot.
 ([Each mission of the campaign](../guide/scripting.md#each-mission-of-the-campaign)). A mission's
 items are listed from the rooms before it on, so the original's item after mission 0 belongs to
 mission 1, and so on. The list holds up to 255 items, where the game's
-holds its table's 24; past that, the oldest make room.
+holds its table's 24. Past that, the oldest make room.
 
 - The title, in capitals, in (58, 209, 255).
 - The body, in (255, 146, 58), which the arrows below it scroll: the paragraphs, a blank line between
@@ -192,7 +192,7 @@ holds its table's 24; past that, the oldest make room.
 - The picture, the item's shape, at (302, 100), fading with the section. Its palette is that of
   block 0 for the first eleven items of the list, block 13 to the twentieth, and block 26 past it.
 - The list of the titles, at most twelve from the first shown, a blank line between each two, the
-  chosen in (58, 209, 255). A press on one chooses it, and its title and body wipe in again; the
+  chosen in (58, 209, 255). A press on one chooses it, and its title and body wipe in again. The
   arrows step the list on and back.
 
 | What | Where |
@@ -234,7 +234,7 @@ movie. The list holds up to 255 reports, where the game's holds its table's 6.
   still three times down it, like frames of a film: its foot, all of it and its head. Both fade
   with the section and use block 26's palette.
 - The list of the titles, at most eleven from the first shown, a blank line between each two, the
-  chosen in (58, 209, 255). A press on one chooses it, and its title and body wipe in again; the
+  chosen in (58, 209, 255). A press on one chooses it, and its title and body wipe in again. The
   arrows step the list on and back.
 - The play button. A press holds the screen until the left button is up (`video_reports_play`,
   `0x00450CC0`). After the frame, the ITAC ends every sound, opens the archive of the report's disc
@@ -244,7 +244,7 @@ movie. The list holds up to 255 reports, where the game's holds its table's 6.
 A report holds the part of the campaign it comes from, 1 for the Reliant's and 2 for the Yamato's,
 and its movie lies on the disc of that carrier's rooms: the second for the Reliant, the first for
 the Yamato. As the ITAC closes, it opens the archive of the carrier's disc again (`0x0043FC31`),
-which a report may have changed.
+which a report can have changed.
 
 | What | Where |
 |---|---|
@@ -275,7 +275,7 @@ ships' stats, as the loadout does ([The loadout](loadout.md)).
 - The picture of `inter\itac\fighters.spr` at (91, 65), fading with the section, with the palette of
   the last block of the file's before its shape: 0, 5, 10, 15, 17, 22 or 27.
 - The figures, labels in (255, 189, 130) and values right-aligned in (255, 146, 58), 15 apart:
-  Type; Clearance, on the Alliance's side only; and the bars, from 3 to 10, of Speed Rating,
+  Type. Clearance, on the Alliance's side only. The bars, from 3 to 10, of Speed Rating,
   Acceleration, Agility Rating, Shield Strength, Shield Recharge and Armor.
 - The armament: Afterburner Fuel in seconds, Armament with a gun a row, a count before each that
   has one, Crew, and the special abilities in a paragraph below.
@@ -324,7 +324,7 @@ mission 13, which gives the same in every mission the original campaign reaches
   with the section.
 - PROFILE, over the history, which its arrows scroll. After mission 6, the 705 Cobras' tells of the
   inquiry into their colonel (`0x00450235`, [Rules by mission number](missions.md#rules-by-mission-number)). "(more)" marks a history that runs past its box.
-- The list of the names, down to the foot of its pane; the Alliance's has arrows that step it on,
+- The list of the names, down to the foot of its pane. The Alliance's has arrows that step it on,
   no further than to leave 13 showing, and back. A press on a name chooses it.
 
 | What | Where |
@@ -345,7 +345,7 @@ ALLIANCE PERSONNEL and COALITION PERSONNEL (`0x004EB430`, 30 records, then 6).
   file's before its shape: 0, 9, 18, 24, 33 or 35.
 - PROFILE, over Military History, Training and Background, each heading on a line of its own above
   its text, which the arrows scroll. "(more)" marks a profile that runs past its box.
-- The list of the names, down to the foot of its pane; the Alliance's has arrows as the squadrons'
+- The list of the names, down to the foot of its pane. The Alliance's has arrows as the squadrons'
   do. Only choosing the side brings it back to its top.
 
 | What | Where |
@@ -359,7 +359,7 @@ ALLIANCE PERSONNEL and COALITION PERSONNEL (`0x004EB430`, 30 records, then 6).
 ## KILLBOARD
 
 The pilots of the Reliant's squadrons (`0x004E9A08`, 19 records) and the player, best first, five
-at a time from the first shown; the arrows at (293, 377) and (319, 377), 26 by 26, step the board
+at a time from the first shown. The arrows at (293, 377) and (319, 377), 26 by 26, step the board
 on and back. It opens with sound 5 and wipes in at (30, 72), 593 by 295.
 
 - Each pilot starts with their kills, and each mission flown before the one the campaign has come

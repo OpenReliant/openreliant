@@ -17,7 +17,7 @@ Each file is an array of **352-byte (`0x160`) records** with no header. All four
 frame: a 64-byte name padded with NULs, followed by the table's fields.
 
 Mod scripts can read and change these records ([Scripting](../guide/scripting.md#the-records)). The
-tables below list each field's name in scripts; the record name is `name`.
+tables below list each field's name in scripts. The record name is `name`.
 
 | File | Records | Fields end at |
 |---|---|---|
@@ -177,18 +177,20 @@ In scripts, the tiers are `"level_0"`, `"level_1"` or `"level_2"` (or a number),
 | 2 | 100, 100, 200, 400, 200, 400 | 1.5 | 1.0, 0.0, 25 |
 | Default | 30, 50, 400, 800, 200, 400 | 3.0 | 0.8, 0.2, 50 |
 
-The loader applies B, then A, then C; tier 2 of C also sets the last two values of A, to 50 and 100.
+The loader applies B, then A, then C. Tier 2 of C also sets the last two values of A, to 50 and 100.
 
 The Fight order and its maneuvers read the runtime values ([Maneuvers](../engine/maneuvers.md),
 `game/pilots.zig`):
 
-- **A**, in ticks: how long the pilot holds the trigger once it has its aim; how long after its
-  last chance to fire it looks again; the least and the most it waits for its next missile; and
-  the least and the most it waits for its next countermeasure.
-- **B**: how far off the line along its nose the aim point may be for it to fire, in the target's
+- **A**, in ticks:
+  - how long the pilot holds the trigger once it has its aim
+  - how long after its last chance to fire it looks again
+  - the least and the most it waits for its next missile
+  - the least and the most it waits for its next countermeasure
+- **B**: how far off the line along its nose the aim point can be for it to fire, in the target's
   radii.
-- **C**: the most of each turning input it steers with, which also scales a maneuver's turns; how
-  far it lets a turn swing; and the ticks between its aims at its target, which also set how far
+- **C**: the most of each turning input it steers with, which also scales a maneuver's turns. How
+  far it lets a turn swing. The ticks between its aims at its target, which also set how far
   ahead it reckons the target's turn.
 
 Each group changes monotonically from tier 0 to tier 2.
@@ -198,4 +200,4 @@ Each group changes monotonically from tier 0 to tier 2.
 The record frame, the counts and the names marked **Mods** are from
 [Starlancer-OSS `stats-format.md`](https://github.com/LordBlacksun/Starlancer-OSS/blob/main/docs/stats-format.md),
 which builds on Userunfriendly's hexcheat mod pack. It treats the bytes after each table's fields as
-an undecoded tail; they are never read and always zero.
+an undecoded tail. They are never read and always zero.

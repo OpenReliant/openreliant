@@ -3,7 +3,7 @@
 A saved game is an IFF file in the `saves` folder of the game's folder,
 `saves\<call sign>GAME<slot>.IFF`: the call sign as the pilot typed it, then the slot in two
 digits at least (`0x004E86E4`). `game_save` (`0x00475650`) writes it and `game_load`
-(`0x00475430`) reads it; the saved games screen lists and chooses them
+(`0x00475430`) reads it. The saved games screen lists and chooses them
 ([Front end](../engine/front-end.md#the-saved-games)).
 
 ```bash
@@ -29,7 +29,7 @@ OpenReliant's campaign, but for the bytes the game leaves as its buffers held th
 after the call sign's terminator, which OpenReliant writes as zeros.
 
 - **Improvement:** OpenReliant keeps the restart point in memory, where the game writes it as slot
-  100 and reads it back; and it makes the `saves` folder where the game's folder lacks it, which the
+  100 and reads it back. It makes the `saves` folder where the game's folder lacks it, which the
   game leaves to its installer, failing to save without it.
 - **Improvement:** a co-op save can have a `CRSC` chunk with the host's rescue totals for the saved
   wing. Its four entries each hold a one-byte call sign length, 32 bytes for the name, and a
@@ -41,7 +41,7 @@ after the call sign's terminator, which OpenReliant writes as zeros.
   has, or none. A file with no `SAVE` form loads nothing. A call sign with a character a file's name
   can't hold saves nothing, where the game would take a separator in it for a folder's. The game
   checks the disk by writing `0x1400` bytes to `saves\test.bin` before each save, then writes the
-  save without checking it; OpenReliant checks the save's own write.
+  save without checking it. OpenReliant checks the save's own write.
 - **Improvement:** the game writes a save over the old file, so a crash, a power cut or a full disk
   while saving leaves a broken file. OpenReliant writes each file of a save into a new file,
   flushed to the disk, which then takes the old one's place in one step (`files.writeAtomic`). The
@@ -89,7 +89,7 @@ after the call sign's terminator, which OpenReliant writes as zeros.
   can't be read or removed, the log says so.
 - The wing's pilots and the pool of their replacements live beside the campaign, as the game's
   globals do (`pilots.Wingmen`, [Objects](../engine/objects.md#the-wings-pilots)). A load puts
-  back the wing and the pool's first record; the rest of the pool stays as the session left it.
+  back the wing and the pool's first record. The rest of the pool stays as the session left it.
 
 ## Layout
 
@@ -114,7 +114,7 @@ an address and a size a record):
 Every chunk but `NAME` has an even length, so a save whose name has `L` characters is
 `580 + ((L + 2) & ~1)` bytes long.
 
-`game_load` looks for each record's chunk from the form's first chunk, so that the chunks may come
+`game_load` looks for each record's chunk from the form's first chunk, so that the chunks can come
 in any order, the first of an id counts, and chunks it doesn't know, forms within the form too, are
 passed over. A chunk the file lacks leaves its record as it was. It never reads `NAME`, which only
 the saved games screen reads.
@@ -151,7 +151,7 @@ The `0x17C` bytes from `mission_number` (`0x00562DC8`) to `save_version`:
 Thirty words (`saved_variables`): the game's variables 16 to 21, 5, 22, 23, 6 to 8, 11 to 13, 24 to
 27, 29 to 32, 34 and 36 in that order, which `game_save` copies in before it writes the chunk
 (`0x004757A0`), then five words nothing writes, always 0. `game_load` clears variables 0 to 31,
-then puts those back (`0x004754DA` on); variables 33, 35 and from 37 on keep what they held
+then puts those back (`0x004754DA` on). Variables 33, 35 and from 37 on keep what they held
 ([Script VM](../engine/script-vm.md)).
 
 ### PILO and ALPH

@@ -1,6 +1,6 @@
 # `.fat` sound banks
 
-A sound bank packs RIFF/WAVE files into one file. `resource.hog` holds most of them; `CD1.HOG` and
+A sound bank packs RIFF/WAVE files into one file. `resource.hog` holds most of them. `CD1.HOG` and
 `CD2.HOG` each add `VRSFX.FAT` and `VRSND.FAT`, and a copy of `wlksmp.fat` identical to
 `resource.hog`'s.
 
@@ -27,7 +27,7 @@ make sounds                           # every sound in resource.hog into game/so
 
 The sounds follow the entries back to back, to the end of the file, and each is a complete WAVE
 file ([`formats/wave.zig`](../../src/formats/wave.zig)) whose RIFF length matches its entry's size. All but one are IMA ADPCM (format `0x11`, 4 bits per
-sample, with a `fact` chunk giving the length) at 11,025, 22,050 or 44,100 Hz, mono or stereo; the
+sample, with a `fact` chunk giving the length) at 11,025, 22,050 or 44,100 Hz, mono or stereo. The
 other is 16-bit PCM. `sltool fat extract` writes them unchanged.
 
 ## Version 1.00
@@ -53,7 +53,7 @@ ADPCM, the samples drift far from zero, which recordings don't ([#1074](https://
 
 The engine reads a whole bank into memory with its generic file loader, `hog_read_file`
 (`0x004C7F60`), and plays sound `n` of it with `sound_play` (`0x00481F80`), which passes Miles the
-WAVE file at `bank + offset`. The priority decides whether a sound may take over a voice already
+WAVE file at `bank + offset`. The priority decides whether a sound can take over a voice already
 playing: the player finds the busy voice of lowest priority and stops it only for a sound whose
 priority is higher, then records the new sound's priority on the voice ([Sound](../engine/sound.md)).
 

@@ -17,7 +17,7 @@ How the payload paces a mission: a timer ticks 100 times a second, the loop runs
 - Each pass runs `game_tick` (`0x00477850`) once for each tick of `game_ticks` accumulated since the previous pass.
 - Unless the game is paused, it then executes the frame work, `mission_frame` (`0x004924B0`). The simulation advances at a fixed rate regardless of display frame rate.
 - The frame work runs every object's [orders](orders.md) via `orders_update`, and flushes script events once per frame.
-- It begins with `frame_begin` (`0x00491E00`), which sets `frame_duration` (`0x588330`) to the ticks elapsed since `frame_start` (`0x5883B0`) and sets `frame_start` to `mission_ticks`; per-frame code measures elapsed time with these values.
+- It begins with `frame_begin` (`0x00491E00`), which sets `frame_duration` (`0x588330`) to the ticks elapsed since `frame_start` (`0x5883B0`) and sets `frame_start` to `mission_ticks`. Per-frame code measures elapsed time with these values.
 - The loop ends once `mission_frame` says the mission is over, once the script has ended it (`TerminateMission` counts at `0x00588338`, which `mission_run` zeroes as it starts), or once the pause menu leaves it. A mission numbered below 28 that its script ended then ends as one the player's ship is destroyed in (`mission_ending` 1, `0x004941FC`).
 
 `game_tick` counts `mission_ticks` on, and at every hundredth tick takes a second off the script's `countdown` ([Script VM](script-vm.md#the-games-variables)). It runs `simulation_step` (`0x004774D0`) unless the game is paused. `simulation_step` executes on every fourth call (25 times a second):
@@ -78,7 +78,7 @@ The simulation step processes objects in sequence ([The object array](objects.md
 2. Node updates, shield recharge, and the [guns' step](guns.md#the-step).
 3. Player controls fly the player's ship while its active order is Player Control.
 4. `objects_update` moves all objects, and [shots in flight](guns.md#shots) advance.
-5. Each game frame, `mission_frame` interpolates each object between its last two steps and checks shots against potential targets; each drawn frame draws the scene after the camera frame.
+5. Each game frame, `mission_frame` interpolates each object between its last two steps and checks shots against potential targets. Each drawn frame draws the scene after the camera frame.
 
 Mods' global and object scripts run at the end of each simulation step (`on_step`), and in each game frame, after the orders (`on_update`) ([Scripting](../port/scripting.md#the-games-scripts)).
 
@@ -109,7 +109,7 @@ The game frames don't switch or place the camera themselves: the camera takes up
 
 Every frame drawn until the next game frame shows what an order showed in the game frame before it, as the game adds it to that frame's scene: the tractors, the Rippers' beams, the ion cannons' effects, the gates' flashes, the worm and the Boridin breakaway's projection, and the jumps' effects. The game frame clears these before its orders (`beginFrame`). The electric rays move on, the capital ships' shields go, the gates' tunnels take their shape and the screen's flash counts down in the game frames too ([Effects](effects.md#electric-rays), [Gates](gates.md), [Splits](effects.md#splits)).
 
-What the game frames ask of drawing they give as cues, in order, which each drawn frame takes up as it begins (`main.cues.Cues`): a missile's or a torpedo's trail starting, with where the tail stood as it started, and its missile ending; a planet made or its flight group destroyed, for its atmosphere; the nebula a space's update asks for, and the backdrop placed again as the script asks; the cockpit's red glow as the player's ship is about to blow up with its pilot aboard; and each mission's start, which lets go of the trails and the atmospheres and starts the escort marker's pulse and Planet Bombard's flashes again. So the game frames write nothing into what drawing keeps, and a world that nothing draws gives no cues.
+What the game frames ask of drawing they give as cues, in order, which each drawn frame takes up as it begins (`main.cues.Cues`): a missile's or a torpedo's trail starting, with where the tail stood as it started, and its missile ending. A planet made or its flight group destroyed, for its atmosphere. The nebula a space's update asks for, and the backdrop placed again as the script asks. The cockpit's red glow as the player's ship is about to blow up with its pilot aboard. Each mission's start, which lets go of the trails and the atmospheres and starts the escort marker's pulse and Planet Bombard's flashes again. So the game frames write nothing into what drawing keeps, and a world that nothing draws gives no cues.
 
 The game frames read devices of their own, which take up what the main thread read of its devices before each tick ([Controls](controls.md#reading)). So they never read the main thread's devices, and a press counts once whichever side reads it.
 
@@ -150,7 +150,7 @@ game frames. The explosions' sounds' pitch comes from the sound's own numbers
 
 ## Collisions
 
-After moving objects, `objects_update` gathers colliding candidates: slot index, collision radius (`0x59C`) times `visibility` (`0x12C`), and bounding sphere reach along X. It sorts the list by that reach (farthest first) and checks each object against subsequent ones whose spheres reach back to it. Pairs where either object lists the other in `passes_through` (`0x618`) or whose spheres do not overlap are skipped. In a multiplayer mission, so is a pilot's ship in slots 0 to 7 paired with a beacon or the comms relay, which the pilots fly through to pick up (`GameObject + 0x624`, `0x00469179` and `0x0046918D`); remaining pairs route to `objects_collide` (`0x00466170`). Up to 10 collision passes run; on the tenth, the game displays "collision" on screen.
+After moving objects, `objects_update` gathers colliding candidates: slot index, collision radius (`0x59C`) times `visibility` (`0x12C`), and bounding sphere reach along X. It sorts the list by that reach (farthest first) and checks each object against subsequent ones whose spheres reach back to it. Pairs where either object lists the other in `passes_through` (`0x618`) or whose spheres do not overlap are skipped. In a multiplayer mission, so is a pilot's ship in slots 0 to 7 paired with a beacon or the comms relay, which the pilots fly through to pick up (`GameObject + 0x624`, `0x00469179` and `0x0046918D`). Remaining pairs route to `objects_collide` (`0x00466170`). Up to 10 collision passes run. On the tenth, the game displays "collision" on screen.
 
 `objects_collide` checks the two objects' classes (`ShipCombat.class`, `+0x28`) and component lists:
 
@@ -158,7 +158,7 @@ After moving objects, `objects_update` gathers colliding candidates: slot index,
 |---|---|
 | Two of one type, where either is a torpedo | Nothing |
 | A torpedo that is already going off | Nothing |
-| Either lists components, but not both, and neither is the limpet pod (`0xBC`) | The ship is tested against the other's collision tree, up to nine times over (`objects_collide_parts`, `0x00465C50`), a torpedo once. Before each test, a ship meeting a training hoop (`0x83`) may fly through it ([Events](script-vm.md#events)) |
+| Either lists components, but not both, and neither is the limpet pod (`0xBC`) | The ship is tested against the other's collision tree, up to nine times over (`objects_collide_parts`, `0x00465C50`), a torpedo once. Before each test, a ship meeting a training hoop (`0x83`) can fly through it ([Events](script-vm.md#events)) |
 | Both list components | Nothing |
 | Two torpedoes, two pieces of debris, or two satellites (`0x71`) | Nothing |
 | Either is a mine, against a fighter | The fighter's fore quadrant takes 500 as a collision, the fighter named as its own attacker, and the mine is destroyed |
@@ -181,10 +181,10 @@ one of its triangles or a quad's second, the ship posts its InsideObject (`0x1C`
 of the plane, or its OutsideObject (`0x1D`) to the front ([Script VM](script-vm.md#events)).
 Going into a Stalag (`0x45`) sets `0x005883F8` and coming out clears it, as does a mission's start.
 While it is set, the Stalag's turrets aim anywhere, whatever their firing arcs
-([Guns](guns.md)), and its shots may strike the Stalag itself. Only the Stalag's model ships trigger
+([Guns](guns.md)), and its shots can strike the Stalag itself. Only the Stalag's model ships trigger
 polygons, which mission 14 waits on to let the player target the Stalag's interior turrets.
 **Fix:** the game takes a step that crosses a triangle's plane anywhere as going through the
-triangle; OpenReliant only one that goes through it. No shipped polygon is a triangle.
+triangle. OpenReliant counts only a step that goes through it. No shipped polygon is a triangle.
 
 A torpedo that strikes a hull (`collision_test_hull`, `0x004656CF`) takes no damage of its own:
 

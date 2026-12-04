@@ -44,10 +44,10 @@ back in the output it starts.
 | `0xFC`-`0xFF` | 1 | `b0 & 3` | none | none, and the stream ends |
 
 So the reachable ranges are matches of 3 to 10 within 1 KiB, 4 to 67 within 16 KiB, and 5 to 1028
-within 128 KiB; literal runs are 4 to 112 bytes and always a multiple of four, except for the up to
+within 128 KiB. Literal runs are 4 to 112 bytes and always a multiple of four, except for the up to
 three literals a short match or the final command can carry.
 
-A match may overlap the bytes it is producing. A distance of one with a length of five repeats the
+A match can overlap the bytes it is producing. A distance of one with a length of five repeats the
 previous byte five times, so the copy has to proceed one byte at a time rather than as a block
 move.
 
@@ -82,7 +82,7 @@ game reads only 3-byte sizes.
 
 The encoder keeps `inPlaceExcess` as it writes, from what each command stands for, rather than
 reading its stream back. `refpack.Compressor` compresses one payload after another with the same
-match finder, as the `.HOG` writer does for an archive's members; `compressAlloc` is one for a
+match finder, as the `.HOG` writer does for an archive's members. `compressAlloc` is one for a
 single payload.
 
 ### What the game's expansion demands
@@ -118,4 +118,4 @@ The bound, its two shapes and the shipped streams' values are from a comment on
 licensed CC BY 4.0), which ran `refpack_expand` on generated streams under emulation: 1146211 bytes
 of literals load and 1146212 do not, and neither does 2000000 zero bytes followed by a tail of
 literals that takes the input 2 bytes past the slack. **Unverified:** here, where OpenReliant cannot
-run `refpack_expand`; the tests check `inPlaceExcess` against the same figures.
+run `refpack_expand`. The tests check `inPlaceExcess` against the same figures.

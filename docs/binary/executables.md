@@ -13,7 +13,7 @@ All binaries are 32-bit x86 PE images (`machine = 0x14C`).
 | `LANGUAGE.DLL` | 122,951 | 6.0 | `0x10000000` | Localised strings, as a `.rsrc` string table the game reads by ID. |
 | `ITACLANG.DLL` | 692,282 | - | - | In-flight communication system language resources. |
 
-`LANCER.ICD` carries no symbols, so Ghidra names its functions `FUN_<address>`. It is built with Visual C++ 6.0 and links the C runtime statically; see [`runtime.md`](runtime.md).
+`LANCER.ICD` carries no symbols, so Ghidra names its functions `FUN_<address>`. It is built with Visual C++ 6.0 and links the C runtime statically. See [`runtime.md`](runtime.md).
 
 ## Middleware
 
@@ -26,7 +26,7 @@ The game is a thin layer over several late-1990s SDKs. Source paths in the paylo
 | **Miles Sound System** | `mss32.dll`, `MSS*.M3D`, `MP3DEC.ASI` | Audio. The `.m3d` files are selectable 3D providers: EAX, Aureal A3D, RSX, Dolby Surround, DirectSound3D. |
 | **Bink** | `binkw32.dll` | Video playback for briefings, cutscenes and interface transitions. |
 
-DirectDraw, Direct3D, DirectInput and DirectPlay are reached through those libraries or loaded dynamically; only `DINPUT.dll` is imported statically, for `DirectInputCreateEx`.
+DirectDraw, Direct3D, DirectInput and DirectPlay are reached through those libraries or loaded dynamically. Only `DINPUT.dll` is imported statically, for `DirectInputCreateEx`.
 
 ## Data files
 

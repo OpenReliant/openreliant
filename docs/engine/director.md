@@ -7,7 +7,7 @@ cockpit once they are over ([Camera](camera.md#the-directors-view)).
 [`executor/director.zig`](../../src/engine/game/executor/director.zig) flies a shot,
 [`executor/curves.zig`](../../src/engine/game/executor/curves.zig) holds the curves, and
 [`camera/shots.zig`](../../src/engine/game/camera/shots.zig) the shots waiting. The director's code
-and the curves' lie between `loadout.cpp`'s and `Executor.cpp`'s; their source file is unknown.
+and the curves' lie between `loadout.cpp`'s and `Executor.cpp`'s. Their source file is unknown.
 
 ## The commands
 
@@ -32,9 +32,9 @@ The shots wait in a table of ten (`camera_shots`, `0x00539940`, 24 bytes each),
 rest, and where none waited, begins it (`camera_shot_start`, `0x0045F170`). Once the camera's frame
 finds that the director has left view 13, the first shot is over: the rest move up, and the next
 begins. A shot `StopDirectorCam` stops stays in the table, so that `StackDirectorCam` after it only
-adds to the table; `StartDirectorCam` empties it.
+adds to the table. `StartDirectorCam` empties it.
 
-**Fix:** the game adds a shot past the table's last over the globals after it; OpenReliant passes
+**Fix:** the game adds a shot past the table's last over the globals after it. OpenReliant passes
 over the shot.
 
 ## Curves
@@ -58,7 +58,7 @@ A curve's length (`curve_length`, `0x00457250`) is the sum of the chords between
 
 **Improvement:** the game takes those points from a table of the four weights at each 32nd of the
 way (`curve_weights`, `0x00529FC0`), which `curve_weights_fill` (`0x00456F00`) fills as
-`mission_script_start` begins, through `curve_point_stepped` (`0x00456F70`); OpenReliant computes
+`mission_script_start` begins, through `curve_point_stepped` (`0x00456F70`). OpenReliant computes
 them.
 
 A path runs on from the ship a curve ends at through the curve that carries it on (`curve_next`,
@@ -104,12 +104,12 @@ and with `t` their share of its own:
   none, the camera goes back to view 0, the player's cockpit, forced.
 
 **Fix:** the game divides by nothing for a curve its shot gives no ticks, which places the camera
-nowhere; OpenReliant takes it to the curve's end. At a curve that ends at no ship, the game posts
+nowhere. OpenReliant takes it to the curve's end. At a curve that ends at no ship, the game posts
 CameraReached on what lies past the mission's ships, reads the angles to turn to from there, and
-carries the path on to a curve that starts or ends at none; OpenReliant turns by the start's angles
+carries the path on to a curve that starts or ends at none. OpenReliant turns by the start's angles
 alone, and ends the path there, as its length has it. It ends the path too once it has taken as many
 curves as the mission has ([Curves](#curves)). For a shot with neither curve nor ship, the game
-reads a ship at address zero; OpenReliant holds the camera where it is, level.
+reads a ship at address zero. OpenReliant holds the camera where it is, level.
 
 OpenReliant keeps the shots and the director with the view the game keeps
 ([Camera](camera.md#what-the-game-keeps)), and runs the shot on once a game frame, by its ticks
@@ -134,7 +134,7 @@ the ship it starts at, the two its tangents are drawn to, and the ship it ends a
 marker at its place, turned as its record has it, whose angles the mission's ship records then keep
 (`mission_ships_sync`) for the director to turn by.
 
-**Fix:** the game takes the object past its array for a curve that names no ship; OpenReliant passes
+**Fix:** the game takes the object past its array for a curve that names no ship. OpenReliant passes
 over it.
 
 `0x004573B0` makes a curve afresh from its four ships' places, on a message that comes through the

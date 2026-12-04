@@ -71,7 +71,7 @@ An emitter (`particle_emitter_create`, `0x0049C600`, 0xFC bytes) holds its life 
 Surrender frame of its own at `+0x08` that it can hang off another, then how its particles leave:
 along a direction (`0xBC`), strayed by up to half its spread either way on each axis (`0xC8`), at
 its speed and up to its speed's range more (`0xD4`, `0xD8`) a tick, turned into the world, plus a
-velocity they inherit (`0xDC`); and the span of the texture they show (`0xE8`).
+velocity they inherit (`0xDC`). The span of the texture they show (`0xE8`).
 
 - `particle_emit` (`0x0049C1C0`) gives one particle its life, velocity and template, and puts its
   sprite where the emitter stands.
@@ -83,7 +83,7 @@ velocity they inherit (`0xDC`); and the span of the texture they show (`0xE8`).
   frame, one goes with the chance the template's rate gives at that point, thinned as a burst is but
   by the distance alone, and each moves on at once as if it had left at the frame's start. It
   returns 0 once the emitter's life is over. It walks the pool until it has sent them all, the
-  template's kind rolling at each particle it passes, free or not; a spark it rolls is thrown on top
+  template's kind rolling at each particle it passes, free or not. A spark it rolls is thrown on top
   of them.
 - `particle_spark` (`0x0049C340`) throws a spark: its velocity is a particle's but inheriting
   nothing, times 100 to make it a second's, and `explosion_spark` (`0x00471B20`) throws it as a
@@ -95,7 +95,7 @@ behind the camera is still left out. `--original` restores the thinning and the 
 
 `particles_frame` (`0x0049C8E0`), once a frame after the shots, moves each particle alive in each
 pool on by its velocity times the frame's ticks, sets its sprite's half-size and colour from its
-template's curves, and hides the rest; each pool's set is drawn up to its last particle alive, in
+template's curves, and hides the rest. Each pool's set is drawn up to its last particle alive, in
 the world's layer.
 
 An explosion's blast (`explode_blast`, `0x0046C980`) bursts into two templates that
@@ -111,7 +111,7 @@ sparkle. A ship that bursts (`explode_burst`, `0x00471DB0`) sends 200 of the fla
 tick, carrying a quarter, and the sparkle carrying half.
 
 [`particles.zig`](../../src/engine/game/particles.zig) ports the pools, templates, emitters, the
-sparks they send and the frame; [`explode.zig`](../../src/engine/game/explode.zig) the two templates
+sparks they send and the frame. [`explode.zig`](../../src/engine/game/explode.zig) the two templates
 and the bursts. `particles_frame` runs the [sparks](#sparks) first.
 
 ## Fireballs
@@ -170,8 +170,8 @@ object. **Improvement:** OpenReliant keeps them apart from the objects' counts, 
 kept for drawing, which a mission's start keeps loaded as well. The piece goes by one number `r` from 0 to 1: the first below a quarter, the
 last below a half, and above that the second to the tenth, `1 + (r - 0.5) × 16`. Its scale is half
 to one and a half times the throw's size. It leaves along its direction at 1500 to 4500 a second,
-strayed up to a quarter of a radian about each axis, times the throw's speed; it turns up to 0.05
-radians a frame about each axis; and it flies for 1750 to 2250 ticks. `explosions_update` moves each
+strayed up to a quarter of a radian about each axis, times the throw's speed. It turns up to 0.05
+radians a frame about each axis. It flies for 1750 to 2250 ticks. `explosions_update` moves each
 bit on by its velocity times the ticks since the last frame, over 100, turns it once, and lets it go
 once its life is over.
 
@@ -260,7 +260,7 @@ The pieces go into a table of 500 (`0x0055AE88`), the next taking the place of t
 (`debris_add`, `0x00472700`). Each frame, `explosions_update` moves each piece on by its velocity
 times the frame's ticks, turns it by its spin once for each tick, and streams its smoke. Once its
 time is up it goes up in a fireball of the sheet's, 1.2 times its mesh's radius in size, over 60
-ticks, drifting with it, and its smoke stops; 12 ticks later it is gone.
+ticks, drifting with it, and its smoke stops. 12 ticks later it is gone.
 
 The game makes each piece's polygons plain ones, which turns a strip's odd members inside out. It
 copies each polygon's plane normal unturned and leaves its distance at 0, so the faces show and
@@ -269,7 +269,7 @@ behind, and it creates the piece's object with a light mask of 0, so every light
 
 **Improvement:** OpenReliant keeps each polygon's kind, works each piece's planes out from its own
 corners, and carries the baked colours and both sets of texture coordinates, so a piece looks as
-its part did. A piece takes the part's light mask; `--original` restores every light.
+its part did. A piece takes the part's light mask. `--original` restores every light.
 
 [`explode/breakup.zig`](../../src/engine/game/explode/breakup.zig) ports the break-up.
 
@@ -279,15 +279,15 @@ As a component is destroyed ([Objects](objects.md#a-components-destruction)), ea
 assembly goes up, and each part of every model mounted on it (`explode_part_burst`,
 `0x0046CCF0`):
 
-- a lit fireball its size where it stands, over 150 ticks;
+- a lit fireball its size where it stands, over 150 ticks
 - a burning bit, of size 0.3 and speed 0.1, from each third of 20 points within 0.15 of its radius
-  either way about it, thrown outward from its centre;
+  either way about it, thrown outward from its centre
 - its drawn mesh cut in four through the ship's centre, and each quarter cut again, through its
   own centre, in two, four, eight and two. Each piece flies away from the ship's centre at the
   planes that cut it times the assembly's parts' radii together over 60, a step, carrying on with
   the ship's velocity, and moves at a hundredth of that a tick. It turns up to its planes times
   0.0025 radians a tick either way about each axis, for 100 to 119 ticks, and then goes up as any
-  piece does; a lit fireball its size, set off late by as long, waits where it ends.
+  piece does. A lit fireball its size, set off late by as long, waits where it ends.
 
 The hidden parts of the assembly, its damaged model, go up with the rest.
 
@@ -355,14 +355,14 @@ When a capital ship loses its hull (`explode_capship_component`, `0x0046F820`), 
 - **A sweep** moves the cut through the points over the split's time. The ship is held where it split, shaking by up to 10 on each axis. The portals stand at the last point reached, turned with the ship, and are in the scene until the last step (never for a Latov). Each step sets off a lit fireball of `(0.5r + 0.75)` times the sequence's size and `bits` burning bits, heading out from the ship or back along it. A Latov throws rock chunks instead (`0x00472780`), and flashes the view at its 29th, 35th and 80th steps. Every 14 to 16 steps an explosion is heard, and one step in 30 adds a bigger burst halfway to the bow. The other half is free to move.
 - **Bursts** start after a second. One frame in ten, or five for a Stalag, sets off two lit fireballs and four times `bits` burning bits at a random point, with an explosion's sound. A Latov's or a Stalag's bursts shake the view, and a Stalag's flash it one frame in 40.
 
-Every burning bit of a split may be a body, by the sequence's chance ([Burning bits](#burning-bits)).
+Every burning bit of a split can be a body, by the sequence's chance ([Burning bits](#burning-bits)).
 
 When the time is up, the split ends once (`GameObject` `0x610` bit 1) and the portals go, so nothing is cut any more:
 
 - After a sweep, the other half drifts away by its type, and all the ship's parts but the wreck disappear.
 - After bursts, every point gets a fireball and burning bits, the intact parts disappear and the wreck shows. A Latov or a Stalag flashes the view.
 - Either way, the view flashes where the camera stands within five of the ship's radii (`explode_flash_near`, `0x00471D70`).
-- Either way, the ship drifts at `(2, 1.4, -5)` a step and turns slowly; a few types stop dead instead. `CAPEXP` is heard from it, it is recentred on what is left (`object_recentre`), and three fireballs go off at its hull's `fireballs` points, 50 ticks apart.
+- Either way, the ship drifts at `(2, 1.4, -5)` a step and turns slowly. A few types stop dead instead. `CAPEXP` is heard from it, it is recentred on what is left (`object_recentre`), and three fireballs go off at its hull's `fireballs` points, 50 ticks apart.
 
 `object_draw` leaves out the engine glows of a ship that is splitting.
 
@@ -370,7 +370,7 @@ When the time is up, the split ends once (`GameObject` `0x610` bit 1) and the po
 
 - A type with no sequence doesn't split. The game reads a record from the text before the table, and the split never ends.
 - With no other half, the game frees the player's ship to move each frame and sends it off at the end. OpenReliant leaves it alone.
-- The points are sorted properly; the game puts the one that belongs right after the first before it. Each part's points go through the part's place in the ship, and a burst's points through the ship's place, not through the part a list belongs to.
+- The points are sorted properly. The game puts the one that belongs right after the first before it. Each part's points go through the part's place in the ship, and a burst's points through the ship's place, not through the part a list belongs to.
 - The Victorious' front half drifts as its own case says, instead of falling through into the next case.
 - A burst with no points is skipped, where the game divides by zero, and the end reads only as many fireball points as the hull has.
 - When all ten slots are taken, the split whose slot is reused is stopped first, so its parts are no longer cut.
@@ -420,7 +420,7 @@ The game has code to throw the fin off at the end if it is still on, but its tes
 
 **Fixes:**
 
-- The game reads the top's first list of points, whatever it holds; the shipped model lists its cut points first. OpenReliant reads the cut points wherever they are listed.
+- The game reads the top's first list of points, whatever it holds. The shipped model lists its cut points first. OpenReliant reads the cut points wherever they are listed.
 - At the first step the game reads the point before the first, and at the last step one past the last. OpenReliant reads the first and the last.
 - The game reads three of the fin's `fireballs` points whatever the list holds.
 
@@ -460,7 +460,7 @@ Each frame, `explosions_update` streams the smoke and fades the lights. A light 
 
 The Huuuuuuuge Explosion order (43, `order_huuuuuuuge_explosion`, `0x004086C0`) sets off the Uber
 Explode where the object stands, of size 50000 over 1500 ticks, and pops ([Orders](orders.md)). One
-goes off at a time; another takes its place.
+goes off at a time. Another takes its place.
 
 `uber_explode_start` (0x00472AB0) lists up to 80 objects within five times the blast size.
 Each must be active, have a ship order and have non-neutral combat stats. Gates, the Boridin
@@ -514,14 +514,14 @@ sound plays at the captured blast position, and the explosion event keeps the or
 and mission ship record. A replacement cannot become the blast's owner. Each listed victim also
 keeps its original `ObjectRef`. A replacement is not knocked or given new orders when the ball
 spreads, and is not stopped or destroyed when the blast ends, even if the old victim was already
-reached. The blast keeps its initial list of up to 80 victims; later spawns do not enter it.
+reached. The blast keeps its initial list of up to 80 victims. Later spawns do not enter it.
 Victims whose identities still match keep the original order, timing and effects.
 
-**Fix:** the game lists every object in reach, running past the end of its list with more than 80;
+**Fix:** the game lists every object in reach, running past the end of its list with more than 80.
 OpenReliant lists the first 80. It colours one vertex of the halves' last ring with the rest, which
-shows a sliver of the rim; OpenReliant keeps the whole rim clear.
+shows a sliver of the rim. OpenReliant keeps the whole rim clear.
 
-**Improvement:** the game opens the halves and spreads the ball by rounded factors; OpenReliant
+**Improvement:** the game opens the halves and spreads the ball by rounded factors. OpenReliant
 divides.
 
 **Improvement:** the halves and the ball are drawn on grids three times as fine, so neither shows
@@ -555,7 +555,7 @@ There is room for 100 rays (`0x005531B0`). `eray_add` (`0x0046AC50`) takes the f
 Once a frame, `erays_update` (`0x0046AC30`) runs `eray_update` (`0x0046AF40`) for each ray:
 
 - A ray that lasts its life loses the ticks since it last moved on, and goes when none are left.
-- A flickering ray stays lit for up to 100 ticks at random, then goes dark for up to 1500. One that fades dims by 0.03 a tick while dark; any other goes out at once.
+- A flickering ray stays lit for up to 100 ticks at random, then goes dark for up to 1500. One that fades dims by 0.03 a tick while dark. Any other goes out at once.
 - While it is brighter than nothing, each strand runs from the ray's start to its end through 15 points between, which stray at random each frame (`eray_jitter`, `0x0046AA70`). The middle of each stretch moves by up to the ray's jitter times the stretch's length, in a random direction, halving the stretch four times over. The strand's alpha is 0.5 times the ray's brightness, and the light shines at full strength.
 
 The game leaves unset when a ray last changed and how long it stays lit. OpenReliant starts both at nothing, so a flickering ray goes dark on its first frame, fading if it fades. The game also makes a 17th segment for each strand that it never places or lights. OpenReliant leaves it out, and draws each strand as a single mesh.
@@ -590,7 +590,7 @@ The pass draws the band and the star while the ship isn't exploding. The hat goe
 - **The prototype gate** (`0x6D`) lights its power core as it loses its `Inner Core01`, the component of assembly 1 (`0x0046DE71`). The glow hangs from what the inner core hangs from, where the inner core stands in it, and the first explosion's sound is heard from the `Protogate Power core`. The sparks (`0x005586E8`) are 400 across, fade out over 2 to 2.2 seconds, nine tenths of one a tick, and leave every way but little up and down, strayed up to a turn either way across X and Z and an eighth of one along Y. They stand in the world where the glow stands as it lights, and stay there as the power core turns with its looping `startup` track and the glow with it.
 - **The Boridin breakaway** (`0xA8`) lights its `Bor brk away CORE` as it loses its projector's generator, assembly 2 (`0x0046E07B`). The sparks (`0x0055ACF8`) are 1000 across, fade out over 1.3 to 1.5 seconds, one and a half a tick, and leave every way, from the core. The glow stands in the world where the core stands as it lights, and stays there as the ship moves.
 
-The pass sizes the gate's glow `sin(frame_start * 0.01) * 200 + 2500` either way, so that it pulses, and the breakaway's 4500 either way, sorted as if it stood 28000 farther; the game makes both 2500 either way. The breakaway's core goes out as it loses the core itself, assembly 3, as it splits (`split_create`), and as it starts to charge a Jump Out (`order_jump_out`): its glow goes, and the game ends its sparks' emitter, so that the next update lets them go. The gate's glow stays until the gate goes, and its sparks after it.
+The pass sizes the gate's glow `sin(frame_start * 0.01) * 200 + 2500` either way, so that it pulses, and the breakaway's 4500 either way, sorted as if it stood 28000 farther. The game makes both 2500 either way. The breakaway's core goes out as it loses the core itself, assembly 3, as it splits (`split_create`), and as it starts to charge a Jump Out (`order_jump_out`): its glow goes, and the game ends its sparks' emitter, so that the next update lets them go. The gate's glow stays until the gate goes, and its sparks after it.
 
 **Improvement:** the pulse's sine comes from `std.math` rather than the engine's table (`sr_sin`).
 
@@ -608,7 +608,7 @@ The pass sizes the gate's glow `sin(frame_start * 0.01) * 200 + 2500` either way
 A damaged ship trails smoke from its engines, and a badly damaged one throws out small fireballs as
 well. `mission_frame` works it out in its pass over the objects, after the particles' frame and the
 camera's. A ship a pilot has left (object flag `abandoned`) has its smoke let go and its level set
-back to 0 first; then each one the pass draws, save stand-ins and disabled and jumping ones, sends
+back to 0 first. Then each one the pass draws, save stand-ins and disabled and jumping ones, sends
 its smoke out and has its level followed.
 
 **The level** (`+0x660`), for an object with stats other than the Ripper, goes by the weakest
@@ -635,13 +635,13 @@ without a glow keeps what smoke it has. `mission_start` makes the three template
 `mission_end` (`0x004942B0`) lets them go.
 
 **Each frame** with smoke, its template's rate is set through 50, 0 and 0, and its emitter's birth
-to the frame's start, so it streams half a particle a tick; its particles carry a quarter of the
+to the frame's start, so it streams half a particle a tick. Its particles carry a quarter of the
 ship's velocity, which is a step's. At level 3, one frame in ten (`rand() % 10`), a fireball, the
 bang, goes off where the glow stands, reckoned from the ship's root rather than the glow's part: 0.1
 to 0.3 of the ship's radius across, for 90 ticks, drifting with the smoke.
 
 OpenReliant reckons which particles are behind the camera by the camera's last frame, as it frames
-the camera after the objects; the game frames the camera first.
+the camera after the objects. The game frames the camera first.
 
 **Improvement:** each particle of the smoke has a size of its own, from three quarters to one and a
 quarter of its template's, and a shade of its own, from 0.85 to 1.15 of its colour
@@ -772,18 +772,18 @@ drawn at each tick and keeps it, as the game draws one each game frame, so it fl
 pace at any frame rate and stands still while the game is paused.
 
 **Improvements:** the sparks fly out from the ship's centre through the point struck, where the game
-takes the point itself as their direction, so they fly toward the world's origin; and a bubble past
+takes the point itself as their direction, so they fly toward the world's origin. A bubble past
 the last level's reach is left out, where the game stops the pass there, leaving out the bubbles in
 the slots after it and the capital shields. OpenReliant moves a bubble's colours on as it goes into
 the scene rather than as the renderer draws it, so one out of view still fades.
 
-**Improvement:** by default a bubble is drawn smooth; `--original` draws it as the game does. A
+**Improvement:** by default a bubble is drawn smooth. `--original` draws it as the game does. A
 smooth bubble keeps its last 16 hits as where each struck and when, and works each vertex's
 strength out from them for the frame, fading by the share of a tick the frame is at. So it is
 right on whichever level it is drawn at, where the game's strengths belong to the vertices of the
 level struck and a bubble drawn at another level reads them for other vertices, and it fades
 evenly at any frame rate. Each level's texture coordinates are its own vertices', where the game's
-lower levels read the finest level's; and the texture swirls about its centre, where the game
+lower levels read the finest level's. The texture swirls about its centre, where the game
 leaves the centre off the coordinates it turns, so its texture wanders further each time it is
 drawn, the faster the higher the frame rate. Within half the finest level's reach it is drawn on a
 sphere of 48 slices by 40 bands, so the ripple is a smooth ring rather than a band of broad
@@ -837,7 +837,7 @@ OpenReliant lets the capital shields go in the game frames, where `capshields_dr
 
 **Improvement:** the swirl's sine and cosine come from `std.math` rather than the engine's tables.
 
-The game finds a part's glow by looking through every slot, and lets it go with the part's node (`0x00499CF0`). OpenReliant reads the slot the part's node names, and lets a glow go once the draw finds its part gone. OpenReliant's collision trees keep the file's face numbers, so a hit finds the polygon it struck through the faces' fans (`srofiles.polygonOf`); the game renumbers the trees to the polygons as it builds the mesh.
+The game finds a part's glow by looking through every slot, and lets it go with the part's node (`0x00499CF0`). OpenReliant reads the slot the part's node names, and lets a glow go once the draw finds its part gone. OpenReliant's collision trees keep the file's face numbers, so a hit finds the polygon it struck through the faces' fans (`srofiles.polygonOf`). The game renumbers the trees to the polygons as it builds the mesh.
 
 [`shield.zig`](../../src/engine/game/shield.zig) ports the capital shields, and [`shieldfx.zig`](../../src/engine/game/shieldfx.zig) the hits that make them glow.
 
@@ -894,7 +894,7 @@ A component's burst (kind 3, `shieldfx_create`, `0x004A0310`) is an emitter of t
 
 **Fix:** the game throws the chunk along the normal in the part's own frame, taken for a direction in the world's, so a chunk from a tumbling rock flies off any way. OpenReliant turns the normal into the world's.
 
-**Fix:** a normal along `X` leaves the game's emitter with no frame; OpenReliant faces it along the normal all the same.
+**Fix:** a normal along `X` leaves the game's emitter with no frame. OpenReliant faces it along the normal all the same.
 
 [`shieldfx.zig`](../../src/engine/game/shieldfx.zig) ports the sound, the burst and the rock's sound, keeping no nodes, as none shows anything once made. So a hull's part struck a hundred times, which the game's hundred nodes a part would leave silent, still sounds.
 
@@ -926,7 +926,7 @@ square of the player's ship's radius together:
   glow next stands. The exhaust is the glow mesh's bounds, scaled by the attachment's sizes times
   `last_throttle` times `engines_intact`, taken positive, times 1.7, with its ends along the plume
   changing places where the size turns it back. Inside, the depth is 1 less the point's distance
-  from the glow's origin over the far corner's; outside, nothing.
+  from the glow's origin over the far corner's. Outside, nothing.
 - A depth above nothing sets `exhaust_burning`, which keeps the display's red away
   ([HUD](hud.md#the-interference)).
 - The screen's flash lasts 100 ticks for each of the depth (`flash_ticks`), white, which cuts
@@ -937,9 +937,9 @@ square of the player's ship's radius together:
   display tears as the view whites out.
 
 OpenReliant keeps the list beside the objects (`create.Objects.exhaust`) and runs it where the game
-does (`environfx.Exhaust.burn`); `main.drawFrame` leaves the red out while it burns.
+does (`environfx.Exhaust.burn`). `main.drawFrame` leaves the red out while it burns.
 
-- **Fix:** the list has room for 400, which the game writes past where slots made again grow it;
+- **Fix:** the list has room for 400, which the game writes past where slots made again grow it.
   OpenReliant lists no more.
 - **Fix:** an exhaust of no size, of a ship whose engines are out, leaves a point at its origin
   nothing deep, where the game divides nothing by nothing.

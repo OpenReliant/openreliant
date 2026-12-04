@@ -97,7 +97,7 @@ predecessor, shows what StarLancer carried over and what is new. OpenReliant doe
 
 ## Conventions
 
-Addresses are virtual addresses for the payload executable's image base of `0x400000` unless stated otherwise. The shipped binaries carry no symbols. Function and data names are those `make ghidra-annotate` gives the Ghidra project; names of the form `FUN_<address>` are Ghidra's placeholders.
+Addresses are virtual addresses for the payload executable's image base of `0x400000` unless stated otherwise. The shipped binaries carry no symbols. Function and data names are those `make ghidra-annotate` gives the Ghidra project. Names of the form `FUN_<address>` are Ghidra's placeholders.
 
 Fixed layouts, in the game's files and in its executable's data, are `extern struct`s in the code, their fields the layout's own: enums for codes, packed structs for flag words, arrays for runs, with `comptime` asserts on the offsets. The readers view the bytes as those structs in place ([`formats/layout.zig`](../src/formats/layout.zig)), which needs a little-endian host; the few big-endian fields, the hog archive's and the mission script's jumps, are `layout.Big`.
 

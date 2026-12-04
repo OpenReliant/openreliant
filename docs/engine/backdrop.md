@@ -11,20 +11,20 @@ What lies behind a mission, as the hardware renderers draw it. Everything is cen
 | Sun | `sunlayer1` to `sunlayer3` | Sprites, added |
 | Lens flares | `sunflare1` to `sunflare4` | Sprites, added |
 
-`backdrop_create` (`0x004A4E70`) and `nebula_create` (`0x00498B30`) build them at start-up; `backdrop_frame` (`0x004A5CD0`) and `nebula_frame` (`0x00498E10`) add them to the scene each frame. The dome is the one opaque object, so it is drawn first and the rest add over it. [`src/engine/game/backdrop.zig`](../../src/engine/game/backdrop.zig) and [`nebula.zig`](../../src/engine/game/nebula.zig) port the functions below.
+`backdrop_create` (`0x004A4E70`) and `nebula_create` (`0x00498B30`) build them at start-up. `backdrop_frame` (`0x004A5CD0`) and `nebula_frame` (`0x00498E10`) add them to the scene each frame. The dome is the one opaque object, so it is drawn first and the rest add over it. [`src/engine/game/backdrop.zig`](../../src/engine/game/backdrop.zig) and [`nebula.zig`](../../src/engine/game/nebula.zig) port the functions below.
 
 ## Sky dome
 
 A band of 15 by 8 vertices around the camera (`nebula_dome`, `0x00498810`). For column `c` and row `r`, with `u = c / 14` and `v = r / 7`:
 
-- position: `(sin 2πu, 5 * (v - 0.5), cos 2πu)`, scaled to a length of 5000, so the band stops about 22 degrees short of either pole;
+- position: `(sin 2πu, 5 * (v - 0.5), cos 2πu)`, scaled to a length of 5000, so the band stops about 22 degrees short of either pole
 - colour: the pixel of `starref12.tga` at `(255u, 255v)`, rounded down, top row first, over 256.
 
 Each row of quads is one strip of triangles, split along the diagonal from each quad's first corner to the one below its next. The mesh holds no texture coordinates, normals or bounds. Its object has flags `0x800`, so none is culled, `0x1000`, so it is not tested against the view and is always clipped, and `0x80000`, so each vertex takes the object's own colour and no light reaches it. `backdrop_place` turns it with the sun marker ([Placement](#placement)). The software renderer builds a different dome.
 
 ## Nebula
 
-A patch of 11 by 11 vertices on a sphere of radius 5000 (`sky_patch_create`, `0x00498EA0`), 90 degrees across each way, or 72 for nebula 5, with the texture across it once. Across the columns a vertex turns evenly from -45 to 45 degrees about `X`, down the rows about `Y`; `u = c / 10`, `v = r / 10`. Each quad is two triangles, split along the diagonal from column `c`, row `r` to column `c + 1`, row `r + 1`, and none is culled. Its orientation is the nebula marker's, or a yaw of -90 degrees without one, which faces it toward `-X`. The software renderer draws no nebula.
+A patch of 11 by 11 vertices on a sphere of radius 5000 (`sky_patch_create`, `0x00498EA0`), 90 degrees across each way, or 72 for nebula 5, with the texture across it once. Across the columns a vertex turns evenly from -45 to 45 degrees about `X`, down the rows about `Y`. `u = c / 10`, `v = r / 10`. Each quad is two triangles, split along the diagonal from column `c`, row `r` to column `c + 1`, row `r + 1`, and none is culled. Its orientation is the nebula marker's, or a yaw of -90 degrees without one, which faces it toward `-X`. The software renderer draws no nebula.
 
 **Improvement:** a nebula's texture, 256 texels across in 16-bit colour, spans the patch, about eight pixels a texel at 1080p. OpenReliant magnifies it with a smooth cubic filter rather than the sharp one it gives the other textures, so that the texels' grid gives way to soft cloud ([Renderer](../port/renderer.md)); `--filter original` and `--original` magnify it bilinearly, as the original does.
 
@@ -43,7 +43,7 @@ A script picks the nebula with `SetEnvironmentFXNebula` (0 to 6), which takes ef
 Nebula 0 is shown until a script picks another. The nebula asked for (`nebula_requested`,
 `0x0058A6B8`) stays from one mission to the next, as does the one shown. OpenReliant keeps the
 request with the space (`environfx.Environment`). The jumps and `UpdateEnvironmentFXState` update
-the space, which asks drawing to show the nebula; drawing shows it as the next drawn frame begins
+the space, which asks drawing to show the nebula. Drawing shows it as the next drawn frame begins
 ([Game frames and drawn frames](loop.md#game-frames-and-drawn-frames)).
 
 ## Stars
@@ -54,13 +54,13 @@ the space, which asks drawing to show the nebula; drawing shows it as the next d
 axis = (cos φ sin θ, cos θ, sin φ sin θ)
 ```
 
-A star at pixel `(x, y)` of its field lies at `(sin b, sin a, 1)` in the field's frame, `a` and `b` being `x - 18` and `y - 18` half degrees: the pixel's row gives `x` and its column `y`. The field's frame is turned about `Y`, then `X`, to face the axis (`mat3_look_at`, `0x004C1940`). A star takes the pixel's bytes as the file stores them, blue first, and the driver draws the first as red, so the map's few tinted stars show with red and blue swapped. The fields cover the half of the sky where `z` is positive; a field behind the camera is drawn mirrored through it, so they cover the other half too.
+A star at pixel `(x, y)` of its field lies at `(sin b, sin a, 1)` in the field's frame, `a` and `b` being `x - 18` and `y - 18` half degrees: the pixel's row gives `x` and its column `y`. The field's frame is turned about `Y`, then `X`, to face the axis (`mat3_look_at`, `0x004C1940`). A star takes the pixel's bytes as the file stores them, blue first, and the driver draws the first as red, so the map's few tinted stars show with red and blue swapped. The fields cover the half of the sky where `z` is positive. A field behind the camera is drawn mirrored through it, so they cover the other half too.
 
 Each frame (`stars_project`, `0x004C5380`):
 
-- a field is drawn only while its axis, or its opposite, is within a cosine of 0.6 of the view axis;
-- a star is drawn only while its direction is within a cosine of 0.6 of the view axis this frame and last, and of 0.7 in one of them;
-- a star moving more than a pixel since last frame is a line back to where it was, the tail at half brightness, cut to 0.1 view units (position over depth, before the viewport's scale); otherwise a point;
+- a field is drawn only while its axis, or its opposite, is within a cosine of 0.6 of the view axis
+- a star is drawn only while its direction is within a cosine of 0.6 of the view axis this frame and last, and of 0.7 in one of them
+- a star moving more than a pixel since last frame is a line back to where it was, the tail at half brightness, cut to 0.1 view units (position over depth, before the viewport's scale). Otherwise a point
 - its brightness is `1 / (100m + 1)`, `m` its motion in view units, `|dx| + |dy|`.
 
 After a camera cut, `backdrop_reset_streaks` (`0x004A5C80`) stops the next frame drawing streaks: `camera_set_view` calls it on every switch, and `mission_frame` once the view differs from the last frame's (`camera_view_last`, `0x00539A64`).
@@ -128,11 +128,11 @@ planet, so the game lights and places it as a ship.
 original's, and mods' load scripts can change it and add to it (`records.planets`,
 [Planets](../guide/scripting.md#planets)). Each entry gives:
 
-- the object type;
+- the object type
 - how fast the planet turns about its north pole, which is its model's -Y. Positive values turn it
-  eastward. The original's planets turn westward at 0.07 radians a second;
+  eastward. The original's planets turn westward at 0.07 radians a second
 - how far and in which direction the pole leans from the up direction of the planet as the mission
-  places it;
+  places it
 - its atmosphere's colour and edges, or the mod's surface function that draws the atmosphere, with
   the numbers it reads ([A mod's atmosphere](#a-mods-atmosphere)).
 
@@ -145,7 +145,7 @@ Four of the planets have an atmosphere: a ring round the rim that glows in the p
 fades out to its edge. `create_object` (`0x00466C10`) makes one as it makes a planet of those types,
 and keeps up to four in a table (`planet_atmospheres`, `0x00545868`, 0x24 bytes each: the ring, the
 planet's spin, where the planet stood as it was made, which nothing reads, and its slot).
-`objects_reset` loads the ring's texture, `atmos`, and empties the table as a mission starts;
+`objects_reset` loads the ring's texture, `atmos`, and empties the table as a mission starts.
 `objects_free` (`0x004666B0`) lets go of the rings as it ends.
 
 The ring is a band of 20 quads (`mesh_build_band`, `0x0044F200`): a circle of 20 vertices round the
@@ -195,7 +195,7 @@ entry from the copy of the objects it draws, softening the terminator of the pla
 **Fix:** a fifth atmosphere would write past the end of the table. **Improvement:** OpenReliant's
 table holds 64 planets, counting every planet that turns, leans or has an atmosphere. Past that it
 makes no more. With the sun square to the view, the game leaves the flares' brightness unset for
-the rings; OpenReliant keeps the last.
+the rings. OpenReliant keeps the last.
 
 **Fix:** for any planet of the types `0x60` to `0x69` and `0xCA` to `0xD3`, `DestroyFlightGroup`
 counts one atmosphere fewer whether the planet has one or not, which leaves out both Neptunes. It
@@ -209,7 +209,7 @@ removes its entry, so the planet also stops turning.
 the planets' table names one (`atmosphere.Shell`), so that a mod can draw it from a physical model,
 each channel falling off with height, lit by the sun and shaded by the planet. The function is
 looked up by name as the mission makes the planet, since the mods register their functions after
-their load scripts set the table; a name that no mod registers leaves the planet its ring, if it has
+their load scripts set the table. A name that no mod registers leaves the planet its ring, if it has
 one. The function draws on a ring of 96 quads with no texture, and what it leaves is added to what
 lies behind it in linear light, as light adds, where the game's effects add theirs to the encoded
 colour ([Surface and lighting functions](../port/renderer.md#surface-and-lighting-functions)). Each
@@ -217,7 +217,7 @@ frame the ring stands at the middle of the planet's sphere, facing the camera, a
 circles stands as far out as the sphere of its radius looks from the camera: the inner circle's
 sphere is the table's inner edge times the radius, and the outer circle's its outer edge. The sphere
 is the middle of the bounds of the planet's first part and half their widest span, which for Earth's
-model stands 1.25 million units off the object's origin; for a flattened planet the radius is its
+model stands 1.25 million units off the object's origin. For a flattened planet the radius is its
 equatorial radius, and for a model whose first part holds rings, the rings' outer edge. The ring takes the planet's own frame, with the sphere's middle as its origin and
 the sphere's radius as its unit, and its circles turn each frame to face the camera in it, so that
 the function can trace the line of sight through each pixel and find the planet's pole ([A planet's
@@ -242,7 +242,7 @@ is drawn by a surface function on the planet's texture, which adds it in linear 
 | `0x10` | Fill, directional | 0.7 | The nebula's; 0, 0.5, 1 at first |
 | `0x20` | Ambient | 1 | 0.09, 0.09, 0.09 |
 
-A light reaches an object unless their masks share a bit. A part's object has mask `0x18` when its model lists components and `0x03` otherwise (`node_add_part`), so models that list components take the full fill light and the rest take it at 0.7; both take the key light and both ambients. The planets take the second key light alone ([Objects](objects.md)).
+A light reaches an object unless their masks share a bit. A part's object has mask `0x18` when its model lists components and `0x03` otherwise (`node_add_part`), so models that list components take the full fill light and the rest take it at 0.7. Both take the key light and both ambients. The planets take the second key light alone ([Objects](objects.md)).
 
 **Improvement:** OpenReliant adds a seventh light, the planets' own, mask `0x40`. It shines from the sun as the key lights do, casts shadows as they do, and has their colour, (1, 1, 0.8), unless a mod gives it another (`records.planet_light`). It reaches only the objects that ask for it, those whose masks share a bit with its own, where every other light reaches those whose masks share none. The planets ask for it, and keep out the six others, as do the rings that mods draw their atmospheres on, so a mod can light the planets in a colour of its own without lighting any other model with it. Without a mod's colour, the planets look as the original lights them.
 
@@ -253,7 +253,7 @@ A light reaches an object unless their masks share a bit. A part's object has ma
 - **A sun marker** (type `0x3DC`) puts the sun along its backward axis: the orientation negated, whose forward axis is the sun's direction. Both key lights shine from there, as does OpenReliant's planets' light, and `sunlayer1`, `sunlayer2` and `sunlayer3` stand 1000 away along it. The sky dome takes the negated orientation times the transpose of the look at the default sun (`mat3_look_at`, `0x004C1940`), a reflection, which mirrors its colours.
 - **A nebula marker** (type `0x3DD`) aims both fill lights along its forward axis, and the nebula's patch shown then takes its orientation. The other patch keeps its own.
 
-Without a sun marker the sun's direction stays a unit long, and the sun's sprites, the key lights and the dome keep what the last sun marker gave them; without a nebula marker the fill lights and the patches keep theirs. The lens flares follow the sun's direction.
+Without a sun marker the sun's direction stays a unit long, and the sun's sprites, the key lights and the dome keep what the last sun marker gave them. Without a nebula marker the fill lights and the patches keep theirs. The lens flares follow the sun's direction.
 
 OpenReliant's game frames ask drawing to place the backdrop, which it does as the next drawn frame begins, by the markers as its copy of the objects has them ([Game frames and drawn frames](loop.md#game-frames-and-drawn-frames)).
 
@@ -281,7 +281,7 @@ The renderer's start clears the effects and drops what was asked of the objects
 (`backdrop_create`, `0x00469C30`), and builds the ice field and Planet Bombard's ten flashes.
 
 **Fix:** since nothing else clears them, an effect one mission leaves on shows in the next, the ice
-field of Instant Action's last wave among them; OpenReliant clears them as each mission starts.
+field of Instant Action's last wave among them. OpenReliant clears them as each mission starts.
 Drawing sets Planet Bombard's flashes waiting again as it takes up the mission's start
 ([Cues](loop.md#game-frames-and-drawn-frames)).
 
@@ -292,7 +292,7 @@ Ten flashes stand ready from the renderer's start (`bombard_flashes_create`, `0x
 otherwise, coloured by colours of its own and added. `create_object` gives the last part of Titan,
 `0x63` and `0xCD`, a routine that its object runs as it is drawn (`0x0046A300`, at `+0x170`), and
 keeps Titan's slot (`0x005531A8`). While effect 2 is on, as mission 25 turns it on, the routine
-moves the flashes on (`0x0046A312`); effect 1, which the table names Planet Bombard, the game
+moves the flashes on (`0x0046A312`). Effect 1, which the table names Planet Bombard, the game
 refuses.
 
 - One idle past its time starts (`0x0046A700`): it hangs from Titan's root at its first part's
@@ -302,7 +302,7 @@ refuses.
 - One showing takes its size from a table of eight cells of a picture sheet (`0x004FF74C`: each
   cell's left, top, right and bottom in pixels, on a sheet of 256 by 256). A step of 16 over its 35
   ticks picks the cell (`0x004FF7CC`): each in turn, then the last. Its grey is 0.1 for the first
-  half of its time, then from 0.3 down to nothing; an idle one's is nothing.
+  half of its time, then from 0.3 down to nothing. An idle one's is nothing.
 
 The sheet doesn't ship: `pbang` is a single flash, 32 by 32, and each frame a flash shows, its
 texture coordinates are set back to the whole of it, so only the cells' sizes matter. Nothing adds
@@ -311,7 +311,7 @@ the flashes to the scene, so the game never shows them.
 **Improvement:** OpenReliant draws each flash as it shows, standing where it burst on Titan, on the
 world's layer ([`environfx/bombard.zig`](../../src/engine/game/environfx/bombard.zig)). `--original`
 leaves them unseen. The game runs the routine as the last part of any Titan is drawn, the flashes
-standing on the last Titan made; OpenReliant runs it once a frame, as that Titan is drawn.
+standing on the last Titan made. OpenReliant runs it once a frame, as that Titan is drawn.
 
 **Fix:** the game keeps each cell's width and height over the first cell's in pairs (`0x0054F0C8`)
 but reads them one value at a time by cell. A flash then takes the widths and heights of the first
@@ -323,7 +323,7 @@ size to five times it.
 the tick it was due at, so it shows for a single frame at its largest, with a grey below nothing.
 OpenReliant starts it at that frame. And the game sets the flashes waiting only as its renderer
 starts, though each mission counts its ticks from 0 again, so that one can wait minutes into the
-next mission; OpenReliant sets them waiting again as each mission starts.
+next mission. OpenReliant sets them waiting again as each mission starts.
 
 ### The ice field
 
@@ -353,6 +353,6 @@ light while the field is on ([Sunlight](../port/renderer.md#sunlight)). `--no-vo
 `--original` leave it out.
 
 **Improvement:** OpenReliant draws every rock ahead of the camera, so that the field fills the whole
-view however wide it is, and no rock appears or vanishes within it as the view turns; the game's cone
+view however wide it is, and no rock appears or vanishes within it as the view turns. The game's cone
 leaves the corners of the view bare, and the sides of a wide one. `--original` draws only the rocks
 in the game's cone.

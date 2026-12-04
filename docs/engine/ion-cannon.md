@@ -73,7 +73,7 @@ where the cannon's part or its focus is gone. Then:
    pushes itself again at the ship, so the cannon starts again. While the mission's script sets
    `ion_cannons_hold_lock` ([Script VM](script-vm.md#the-games-variables)), the lock holds.
 4. Before the glow step, the cannon gives up once it has searched for 2500 ticks (`0x0040D866`),
-   and the order pops; the ready step starts the count again. **Fix:** the original runs this test
+   and the order pops. The ready step starts the count again. **Fix:** the original runs this test
    only in a single-player game and on the host of a multiplayer mission (`0x0040D84E`), so in a
    co-op network session the search never ends. OpenReliant's cannon gives up in every game.
 
@@ -97,12 +97,12 @@ Each step lasts its ticks (`0x004E1C04`), and the next begins once they are up:
 | 6, fire | 100 | The beam's end follows the ship, 300 above it on the world's Z axis, and the rays fade. Over the step's last tenth the glow flares to 5000 and narrows to 0.5. |
 | 7, destroy | | The ship is destroyed, though not while the director's view shows the player's ship being fired at. A ship of a type with a component loss routine ([Objects](objects.md#a-components-destruction)) loses its hull, the first part of its model of the hull's class; another, unless it is fully invulnerable, is destroyed, spinning, with no pilot ejecting. The order pops. |
 
-The beam's strands are white, violet and violet, the first over `laser3`; the rogue base's are
+The beam's strands are white, violet and violet, the first over `laser3`. The rogue base's are
 two violets and a lighter one. The rogue base's cannon neither crackles nor lights up nor glows,
 and its laser goes down as it fires. Each effect shows on the frames its step puts it up.
 
 **Fix:** where a ship with a component loss routine has no hull part, the game stops with an
-assertion; OpenReliant destroys it as it destroys another.
+assertion. OpenReliant destroys it as it destroys another.
 
 **Improvement:** the laser reaches out by the charge over 0.3, where the game multiplies by
 3.3333333, and the glow's blades are turned by a computed quarter of a half turn.

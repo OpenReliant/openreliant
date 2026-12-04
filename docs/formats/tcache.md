@@ -2,7 +2,7 @@
 
 `tcachehw.dat` and `tcachesw.dat`, installed beside the game, hold every texture the models and
 effects use, converted and mipmapped ahead of time. The game reads textures from nothing else. The
-software renderer uses `tcachesw.dat`; the hardware renderers use `tcachehw.dat`. The Dreamcast
+software renderer uses `tcachesw.dat`. The hardware renderers use `tcachehw.dat`. The Dreamcast
 version's cache, `DREAMCACHEHW.DAT`, has the same header with other entries
 ([The Dreamcast version](dreamcast.md#textures)).
 
@@ -29,7 +29,7 @@ structures.
 ## Entry
 
 The engine reads the whole directory into memory, `texture_cache` (`0x005E83E0`). From `0x48` on an
-entry is the image as the engine holds it (`TextureImage`); `texture_find` returns a pointer to that
+entry is the image as the engine holds it (`TextureImage`). `texture_find` returns a pointer to that
 part.
 
 | Off | Type | Field |
@@ -53,7 +53,7 @@ part.
 | `0xEC` | u32 | The driver's record of the uploaded texture. Run-time state |
 
 The other bytes are zero. Before reading an entry's pixels, the loader copies `0x00` to `0x47` over
-`0x78` to `0xBF`, since the upload may convert or resize the image in memory. In the shipped caches
+`0x78` to `0xBF`, since the upload can convert or resize the image in memory. In the shipped caches
 the two copies agree.
 
 Flags:
@@ -78,9 +78,9 @@ Flags:
 | `0x34` | Alpha |
 
 Each component is three u32s: mask, shift and loss. Its 8-bit value is
-`((pixel & mask) >> shift) << loss`; an absent component has mask 0 and loss 8. `pixel_format_set`
+`((pixel & mask) >> shift) << loss`. An absent component has mask 0 and loss 8. `pixel_format_set`
 (`0x004C3430`) derives shift and loss from the mask. The engine's conversion, `image_convert`
-(`0x004C8600`), leaves the low `loss` bits zero; `sltool` scales to full range.
+(`0x004C8600`), leaves the low `loss` bits zero. `sltool` scales to full range.
 
 The shipped caches use three formats:
 
@@ -96,7 +96,7 @@ A format without alpha is opaque.
 
 An entry's pixels are its mipmap levels in order, the full-size image first, each row by row from
 the top. Each level halves the last, rounding down. A mipmapped entry has levels down to a smaller
-side of 2, so 8 for 256x256; an entry without the flag has one, whatever `0x74` holds. The size is
+side of 2, so 8 for 256x256. An entry without the flag has one, whatever `0x74` holds. The size is
 the pixel count of all levels (`image_pixel_count`, `0x004C85B0`) times the bytes per pixel.
 
 The entries' pixels are contiguous, in directory order, and end at the header's end offset.
@@ -150,9 +150,9 @@ first use it reads the pixels and uploads them. A miss stops the game: `Could no
 
 The upload (`texture_upload`, `0x004C9C90`) fits the image to the device. `Tdetail` in the `Device`
 section of the settings, 0, 1 or 2 (default 1), caps texture sides at 128, 256 or 2048
-(`renderer_start`, `0x004ACF9F`); a side longer gives the whole ratio of it to the cap, each side
+(`renderer_start`, `0x004ACF9F`). A side longer gives the whole ratio of it to the cap, each side
 its own. `image_shrink` (`0x004C95F0`) then makes the image that many times smaller: one with
-levels, made smaller by the same ratio both ways, gives up a level for each halving; any other has
+levels, made smaller by the same ratio both ways, gives up a level for each halving. Any other has
 its finest level averaged over blocks of the ratios, a part block at its edge left out, and its
 levels made again. Brightness and contrast apply when either is non-zero. The image is then
 converted to the device's format.

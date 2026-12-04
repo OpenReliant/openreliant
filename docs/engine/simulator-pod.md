@@ -32,7 +32,7 @@ last frame of `inter\simpod\training.bik`, and a title at (42, 85), from its lef
 
 Each screen's choices are a table at `0x004EBB38` (`simulator_pod_items`), 0x58 bytes a screen: the
 count, the rectangles, the lit shapes, the screens each leads to and the strings that name them.
-Only the first screen reads the screens they lead to; the code takes the rest by each choice's
+Only the first screen reads the screens they lead to. The code takes the rest by each choice's
 place.
 
 | Screen | Choice | Rectangle | Lit shape | Leads to |
@@ -49,7 +49,7 @@ place.
 The pointer finds a choice inside its rectangle, the edges left out. Its drawing
 (`simulator_pod_draw`, `0x0044F840`) lights the choice under the pointer, its shape drawn a pixel in
 from the rectangle's corner with the palette of `simgfx.spr`, and writes its name centred at
-(320, 440), in white, in the front end's large font; then the title, and the pointer: the front
+(320, 440), in white, in the front end's large font. Then the title, and the pointer: the front
 end's, shape `pointer_clock / 4 + 1` of `interface\frontend.spr`, whose ticks run on by the game's
 each pass and back to 0 at 64 (`pointer_clock`, `0x0051D7C8`).
 
@@ -72,11 +72,11 @@ missile hardpoints ([Missiles](missiles.md#the-loadout)), and the flight instruc
 carrier and answers PERMISSION TO LAND, as in every training mission ([Radio](radio.md#remarks)).
 
 No hangar movie, landing, debriefing or medal comes with the mission, and the campaign's records
-keep nothing of it; the game's variables, which are the campaign's, keep what the mission left in
+keep nothing of it. The game's variables, which are the campaign's, keep what the mission left in
 them. The pause menu stands in for the debriefing, as for Instant Action's ([Pause
 menu](pause-menu.md)): LEAVE MISSION goes back to the pod.
 
 Back in the pod, a training mission leaves the training missions' screen up, and Instant Action
 brings back FLIGHT SIMULATOR and its picture. As the pod closes, every voice ends, the rooms' hum
-among them, and on the Yamato `inter\simpod\hud_controls_down.bik` plays over the screen; the rooms
+among them, and on the Yamato `inter\simpod\hud_controls_down.bik` plays over the screen. The rooms
 go on with step `0xB` of `wlksmp.fat` ([The Reliant's rooms](rooms.md#the-loop)).

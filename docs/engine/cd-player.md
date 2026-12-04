@@ -104,8 +104,8 @@ piece (`0x0051D9D0`), and the piece chosen plays as its row is clicked again. A 
 PLAY SELECTED TRACK and a row clicked again start the player playing (`0x0051D7AC`), and STOP THE
 CURRENT TRACK stops it. While it plays, with REPEAT TRACK MODE off and the music not paused, a
 piece's end is followed by the list's next piece, or in RANDOM TRACK MODE by another at random
-(`0x00438735` on); the list's last piece is its end. The next and the previous track play without
-starting the player, and take the pause off, as PLAY SELECTED TRACK does; a row clicked again leaves
+(`0x00438735` on). The list's last piece is its end. The next and the previous track play without
+starting the player, and take the pause off, as PLAY SELECTED TRACK does. A row clicked again leaves
 it.
 
 The volume (`0x004E5B88`), from 0 to 127, is full as the game starts and lasts while it runs. Its

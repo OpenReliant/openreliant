@@ -22,7 +22,7 @@ make check-missions              # check every mission, and the mission guide's 
 
 ## Container
 
-A mission inside a `.HOG` is RefPack compressed; one loose in `missions\` is stored expanded. The
+A mission inside a `.HOG` is RefPack compressed. One loose in `missions\` is stored expanded. The
 archive's reader expands a member that begins `10 FB`, but a loose file is read as it is, so it
 must be stored expanded ([Missions](../engine/missions.md#the-file)). A retail install carries two
 loose missions, `mission18.dte` and `mission25.dte`, which begin `08 33` where their archive copies
@@ -88,7 +88,7 @@ each word has a bit for each of the command's parameters, the first's bit 0, sav
 `MovingShipBackupCurve`, which are 0. The other missions either leave the section unused, at
 `0xFFFF`, which lies inside section 1, so that its operands serve as the flags, or start it at the
 file's end, where the game reads past its copy of the file. The ones that leave it unused, missions
-88, 191, 271 and 801 and the Dreamcast's mission 22, come from an older mission editor; in mission 22
+88, 191, 271 and 801 and the Dreamcast's mission 22, come from an older mission editor. In mission 22
 `0xFFFF` holds zeros, so that no command reaches the players' ships. **Fix:** OpenReliant takes no
 flags past the file, and gives a mission that leaves the section unused the template's
 (`write.template.command_flags`), as its script expects. In every mission `script_flags` holds twice the count of section 6: one entry per script
@@ -98,7 +98,7 @@ byte.
 
 **This is OpenReliant's convention, not the game's.** OpenReliant keeps a name for a mission in
 section 21, which the game binds but never reads and no shipped mission uses. OpenReliant shows it
-(`openreliant missions`); the game plays a mission with it as it plays any other, and a mission is
+(`openreliant missions`). The game plays a mission with it as it plays any other, and a mission is
 complete without it.
 
 The section's count is its size in bytes. It holds an 8-byte header, then the name:
@@ -111,7 +111,7 @@ The section's count is its size in bytes. It holds an 8-byte header, then the na
 | `0x08` | | The name, in UTF-8, then a NUL |
 
 OpenReliant reads a name only where the tag is `ORMN`, the version 1, and the name fits in the
-section; anything else in section 21 it leaves alone. Other mission tools may not keep the section
+section. Anything else in section 21 it leaves alone. Other mission tools can not keep the section
 when they write a mission out.
 
 ## String pool
@@ -248,7 +248,7 @@ it holds a reference to its first record in section 13
 and `+0x06` are 0 in every shipped mission. A membership record holds the member's object ID at
 `+0`, the owning squad's index at `+4`, and at `+8` one of the member's components by index, or
 `0xFF` for the whole member. Its `+2` and `+6` are 0 in every shipped mission. **Unknown:** its last
-three bytes, which vary by no rule found. A squad's records are consecutive. Members may be ships,
+three bytes, which vary by no rule found. A squad's records are consecutive. Members can be ships,
 flight groups, other squads, or single components of a ship, such as a capital ship's turrets.
 Nothing in OpenReliant reads a squad's name. **Unverified:** that none of the original's commands
 reads it.
@@ -285,12 +285,12 @@ counter at `0x19` runs out. A trigger whose operands fail a check stays as it is
 The qualifier must equal the event's. A ship's components, such as a capital ship's turrets and
 subsystems, are numbered among the
 [components of its live object](../engine/objects.md#components). A hit on one raises ShotAt with
-its index and, except for hits of one kind, ShotAt for the ship; destroying one raises Destroyed
+its index and, except for hits of one kind, ShotAt for the ship. Destroying one raises Destroyed
 with its index. Every other event carries `0xFF`, the subject itself.
 
 An event on a ship is raised on its flight group and on the squads that hold it too. Destroyed on a
 flight group or squad goes ahead only once every member, or the member's named component, is
-destroyed; until then it fires only the group's triggers with repeat mode 1. For ShotAt the group's
+destroyed. Until then it fires only the group's triggers with repeat mode 1. For ShotAt the group's
 event carries the members' average damage value instead of the ship's. See
 [Events](../engine/script-vm.md#events).
 
@@ -352,7 +352,7 @@ indexes.
 ### Conditions
 
 The engine's descriptor table at `0x4F6698` lists 35 conditions, named in the payload as `TT_*`
-constants; the last two are internal. A descriptor gives the kinds of object the condition applies
+constants. The last two are internal. A descriptor gives the kinds of object the condition applies
 to, the values its events carry, and the handlers that can veto them: see
 [Conditions](../engine/script-vm.md#conditions). The table lies just past the VM's dispatch table,
 followed by the lists of event values. `make vm-conditions` regenerates
@@ -391,7 +391,7 @@ make ghidra-export-game
 make vm-opcodes
 ```
 
-Nothing calls a handler directly, so auto-analysis leaves most of them undefined; `make
+Nothing calls a handler directly, so auto-analysis leaves most of them undefined. `make
 ghidra-annotate` defines each one from the committed opcode table.
 
 | Form | Opcodes | Next instruction |
@@ -430,7 +430,7 @@ signals through its return value.
 
 ### Opcodes
 
-A stack machine. Names follow the handlers; `a` is the second value from the top, `b` the top.
+A stack machine. Names follow the handlers. `a` is the second value from the top, `b` the top.
 
 | Opcodes | Names | Effect |
 |---|---|---|
@@ -482,15 +482,15 @@ arguments up there (`vm_argument_component`, `0x0045D950`) to learn which compon
   new thread on the part, and carries on. At most 32 threads run at once.
 - **`call_part_b`** and **`spawn_part_b`** do the same through the second part table, which serves
   section 18. **`command_b`** reads the second command table (`0x004F3AD0`), whose one command,
-  `Test_AI_Function`, has no implementation, so the table counts none; the game calls a stub in its
+  `Test_AI_Function`, has no implementation, so the table counts none. The game calls a stub in its
   place that gives 1 (`0x0045D800`), so `command_b` pops the command's arguments and gives 1.
   Sections 17, 18 and 25 are empty in every shipped mission, and no script uses these three
   opcodes.
 - **`branch_if_zero`** and **`jump`** take a **big-endian** displacement, counted from its own
   position. The handler loads it as an unsigned 16-bit number and adds it to the instruction
   pointer (`vm_jump`, `0x0045C2B0`), so a branch only goes forward. The script's other two-byte
-  operands, the wide indices of `push_constant_wide` and `push_ship_wide`, are big-endian too;
-  the rest of the format is little-endian.
+  operands, the wide indices of `push_constant_wide` and `push_ship_wide`, are big-endian too.
+  The rest of the format is little-endian.
 
 A thread keeps its block's end in `[0x5373F0]`, which is where `push_constant` reads from.
 
@@ -598,8 +598,8 @@ run, then the parts:
   bytes 0, 36, 72 and so on, and the first part follows the last of them.
 
 In every mission this tiles the section exactly, with one trigger block for each trigger that can
-fire and has a link; a trigger that can fire may also have no link and run nothing. Each constant
-table is exactly as long as the highest index its block pushes, rounded up to 8 bytes; the filler
+fire and has a link. A trigger that can fire can also have no link and run nothing. Each constant
+table is exactly as long as the highest index its block pushes, rounded up to 8 bytes. The filler
 dword that rounding adds is not read.
 
 ```
@@ -644,7 +644,7 @@ block.
 [`dte/write.zig`](../../src/formats/dte/write.zig) writes a mission file laid out as 36 of the
 shipped missions are, `mission1` among them: a directory of 128 slots, `0x400` bytes, each section
 at the same offset with the same room up to the next, and 850,919 bytes in all. The directory's 28th
-slot holds the file's size, and the rest are unused, as in those missions; every entry carries the
+slot holds the file's size, and the rest are unused, as in those missions. Every entry carries the
 flags 15. Section 21 has no room there, starting where section 22 does, so OpenReliant's name goes
 after the template's end, which a loose file's buffer of `0xFA000` bytes still holds.
 
@@ -669,7 +669,7 @@ with it from [`mission0.mission.luau`](../../src/openreliant/mission0.mission.lu
 
 [`dte/assemble.zig`](../../src/formats/dte/assemble.zig) builds a routine as the shipped scripts
 are built: the block's length word, which counts itself, the instructions, and zeros to a four-byte
-boundary; then the constant table, each constant once in the order first pushed, and zeros to an
+boundary. Then the constant table, each constant once in the order first pushed, and zeros to an
 eight-byte boundary. Labels stand for the branches' targets: a branch's displacement counts from its
 own position and a `random_branch`'s targets from its opcode, both big-endian, and a branch
 backwards is refused, since the engine would take it 64 KiB forward. `push_string`'s length byte
@@ -700,8 +700,8 @@ and lowers to the same bytes ([`dte/statements.zig`](../../src/formats/dte/state
 How a number or text is pushed depends on where it goes:
 
 - To a command's parameter, by the parameter's kinds (`Kinds` in
-  [`executor.zig`](../../src/engine/game/executor.zig)): a number (`0x80`) with `push_constant`; a
-  named constant, a condition or a part with `push_byte`; a file's name with `push_string`, and
+  [`executor.zig`](../../src/engine/game/executor.zig)): a number (`0x80`) with `push_constant`. A
+  named constant, a condition or a part with `push_byte`. A file's name with `push_string`, and
   text with `push_string_alt`.
 - Compared with ShotAt's damage values, the only values with kind bit `0x1000`, a percentage, with
   `push_byte_alt`.
@@ -725,7 +725,7 @@ knows the parameter.
 
 `sltool dte check` reads each routine as statements, lowers them again and compares the result with
 the original: the same instructions at the same places, and the same constants. Only the bytes no
-instruction reaches may differ: the block's padding, the unused arm slots of a random choice and
+instruction reaches can differ: the block's padding, the unused arm slots of a random choice and
 the constant table's filler, which hold stale bytes in the shipped missions.
 
 ## Mission source

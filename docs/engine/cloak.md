@@ -81,7 +81,7 @@ uncloaks a cloaked object and cloaks another:
 `cloak_frame` (`0x00463810`) runs in `mission_frame`'s pass that draws the objects, for each object
 with a cloak, hidden or not. The ticks it has drawn the shimmer and the hull at move back a frame.
 For 250 ticks from the start of the change, the shimmer's strength is the share of them gone, and
-the hull's solidity the rest; going, the other way round. Once the cloak has come on, every part's
+the hull's solidity the rest. Going, the other way round. Once the cloak has come on, every part's
 hull is clear and its shimmer whole, as 250 ticks since they were drawn would leave them. Once it
 has gone, each part has its own meshes back, solid (`cloak_node_restore`, `0x00462D30`), and the
 cloak is dropped.
@@ -98,12 +98,12 @@ returns non-zero leaves its object undrawn.
 
 The hull (`cloak_hull_callback`, `0x00463B90`) is left undrawn under the software renderer. Unless
 the game is paused, or the part doesn't cloak, `cloak_hull_fade` (`0x004632F0`) runs for the ticks
-since it was last drawn: while the hull is clear, what hits showed of it fades by 0.01 a tick;
-otherwise its alpha is the hull's solidity. The see-through groups blend by the vertex alpha, which
+since it was last drawn: while the hull is clear, what hits showed of it fades by 0.01 a tick.
+Otherwise its alpha is the hull's solidity. The see-through groups blend by the vertex alpha, which
 is the object's colour's plus its own colours'.
 
 The shimmer (`cloak_shimmer_callback`, `0x00463B20`) stands where its part does. Unless the game
-is paused it is left undrawn while its strength is nothing, and on the Kafelnikof; otherwise
+is paused it is left undrawn while its strength is nothing, and on the Kafelnikof. Otherwise
 `cloak_shimmer_swirl` (`0x00463050`) turns each texture coordinate about (0, 0) by 0.008 a tick,
 over its squared distance from there, for the ticks since it was last drawn, and gives every
 vertex the shimmer's colour, unlit. The colour (`cloak_colour_at`, `0x004631E0`) eases by
@@ -143,7 +143,7 @@ in a multiplayer game, nor where the display has no cloak. The ship also uncloak
 
 - With FIRE LASERS held, in place of firing, outside a multiplayer game.
 - With LAUNCH MISSILE, in place of the launch, once the armed missile's lock allows it, outside a
-  multiplayer game; and as the Kamov lets go of the craft it carries.
+  multiplayer game, and as the Kamov lets go of the craft it carries.
 - As the display's cloak runs out of charge ([Devices](hud.md#the-devices)).
 - With EJECT ([Ejection](ejection.md#ejecting)), and as a player's ship jumps out (Jump Out,
   `0x00416D50`, [Jumps](jump.md#jump-out)).

@@ -28,9 +28,9 @@ is 22,050 Hz, mono or stereo, or 44,100 Hz stereo, and many have none.
 | `0x24` | 4 | The video's flags: `0x00020000` grey, `0x00100000` with an alpha plane, and in its top four bits how the player enlarges the pictures ([Scaling](#scaling)) |
 | `0x28` | 4 | Audio tracks |
 
-Then, for each audio track, a `u32` that nothing reads (the most samples a packet decodes to);
-then, for each, its rate (`u16`) and its flags (`u16`: `0x1000` coded by the discrete cosine
-transform rather than the real Fourier transform, `0x2000` stereo, `0x4000` 16-bit samples); then,
+Then, for each audio track, a `u32` that nothing reads (the most samples a packet decodes to).
+Then, for each, its rate (`u16`) and its flags (`u16`: `0x1000` coded by the discrete cosine
+transform rather than the real Fourier transform, `0x2000` stereo, `0x4000` 16-bit samples). Then,
 for each, its id (`u32`).
 
 ## Frames
@@ -40,8 +40,8 @@ for a key frame, so frames start at even offsets. A frame runs to the next one's
 to the file's end.
 
 A frame holds, for each audio track, a `u32` size and a packet of that many bytes, then its video
-to the frame's end. An audio packet starts with the size its samples decode to, in bytes (`u32`);
-one of fewer than 4 bytes holds nothing. The first frame carries more of the sound than its share,
+to the frame's end. An audio packet starts with the size its samples decode to, in bytes (`u32`).
+One of fewer than 4 bytes holds nothing. The first frame carries more of the sound than its share,
 so that the sound plays ahead of the pictures.
 
 ## Scaling

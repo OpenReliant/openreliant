@@ -243,19 +243,19 @@ The source holds what the game reads of a mission. It leaves out:
 - what the game works out again as it binds the mission or starts its script: the ships' runtime
   places and angles, which equal the authored ones in every shipped mission, the objects' trigger
   slices, a flight group's ships, the parts' and triggers' places in the script, the string pool,
-  and the directory;
+  and the directory
 - the objects' numbers. The shipped missions number their ships, flight groups and squads in the
   order their authors made them, with gaps. The compiler numbers them itself: first the objects
   that `last_event` names, in the order the source names them, since the script names those by a
-  byte, then the ships, the flight groups and the squads, each in order;
+  byte, then the ships, the flight groups and the squads, each in order
 - the script's flags, which the editor link sets ([The editor link](../engine/editor-link.md)).
 
 The rest is parked as unknown and unused: fields and sections that nothing in the game reads. The
 compiler writes the fields as most of the shipped missions' records hold them (`dte.Ship.blank` and
 the other records'), or 0 where they hold no value most, and leaves the sections empty, as mission 0
-does. OpenReliant could keep data
+does. OpenReliant can keep data
 of its own there, as it keeps the mission's name in section 21, since the original ignores them.
-**Unverified:** that the original reads none of them; OpenReliant's engine, which follows the
+**Unverified:** that the original reads none of them. OpenReliant's engine, which follows the
 original's disassembly, reads none.
 
 | Where | What |
@@ -346,7 +346,7 @@ Luau's own parser reads mission source, so the syntax is exactly Luau's, comment
 it has no C API, and copies its syntax tree into the library's
 ([`syntax.zig`](../../src/formats/dte/source/syntax.zig)): each statement and expression with the
 line and column it starts at, and each error the parser finds with its place. Only the tools that
-read source link the parser. sltool does; the library the tools share doesn't.
+read source link the parser. sltool does. The library the tools share doesn't.
 
 Mission source uses a subset of Luau. The parser gives back the rest, such as a loop, a function
 declared by name, a method call, an `if` expression or a string with values put into it, as an
@@ -371,7 +371,7 @@ Built again, a decompiled mission is the same mission
 ([`same.zig`](../../src/formats/dte/same.zig)): the same records and code, decoded, with names
 compared as text, an object by the record the game takes it for, and a formation's point by its
 place among the formation's. The string pool's layout, its stale strings, the objects' numbers, the
-sections' layout and the parked bytes may differ. Every shipped mission comes back as the same
+sections' layout and the parked bytes can differ. Every shipped mission comes back as the same
 mission. To keep a shipped mission byte for byte, edit its `.DTE` in place instead.
 
 `sltool dte check` runs the round trip: it writes the mission as source, parses it, fails on an

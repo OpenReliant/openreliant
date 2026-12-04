@@ -1,8 +1,8 @@
 # Missiles
 
-`missiles.cpp` keeps the missiles in flight, their trails and their stats; the launchers, the lock and the loadout live in the files that call it. OpenReliant is [`game/missiles.zig`](../../src/engine/game/missiles.zig).
+`missiles.cpp` keeps the missiles in flight, their trails and their stats. The launchers, the lock and the loadout live in the files that call it. OpenReliant is [`game/missiles.zig`](../../src/engine/game/missiles.zig).
 
-**Unverified:** the file's extent. The assertions name its path from `0x00494CB0` to `0x00496B0E`; the strings and the data its code uses (`missilestats.bin`, `MissileTrail BMO`, `Missilebursttrail mesh`) place `stats_load_missiles` (`0x00494BC0`) and everything to `0x00498443`, `order_torpedo` among it, in it too.
+**Unverified:** the file's extent. The assertions name its path from `0x00494CB0` to `0x00496B0E`. The strings and the data its code uses (`missilestats.bin`, `MissileTrail BMO`, `Missilebursttrail mesh`) place `stats_load_missiles` (`0x00494BC0`) and everything to `0x00498443`, `order_torpedo` among it, in it too.
 
 ## Types
 
@@ -46,7 +46,7 @@ down:
 
 Before loading, a record holds a flight time of 1000 ticks (12000 for 9 and 10), damages of 290,
 180 and 180, a lock of 200 ticks, a decoy chance of 50 and a lock range of 50000. The flight model
-takes the speed, and the turn rate for all three rates; the rest is the executable's: an inertia of
+takes the speed, and the turn rate for all three rates. The rest is the executable's: an inertia of
 0.84 and rate inertias of 0.71, for a speed of 300 and turn rates of 0.14 before loading (50 and
 0.05 for type 9, and all zero for type 10).
 
@@ -85,9 +85,9 @@ bytes at `GameObject + 0x158`, `rack_count` of them (`+0x150`).
 
 A re-arm (`order_dock`, `cmd_ReplenishWeapons`) lets go of what hangs and fits the racks again: a
 player's ship with the racks its loadout chose, but the player's own by tier 0 where the briefing
-was skipped or in the simulator; any other ship by the tier at `GameObject + 0x648`, which nothing
+was skipped or in the simulator. Any other ship by the tier at `GameObject + 0x648`, which nothing
 writes. It fills the afterburner's fuel again too, but in an arena (`multiplayer_mission`), where it
-keeps the fuel left (`dock_nanny_run`, `0x00407AB7`; `cmd_ReplenishWeapons`, `0x0045A0AD`); either
+keeps the fuel left (`dock_nanny_run`, `0x00407AB7`; `cmd_ReplenishWeapons`, `0x0045A0AD`). Either
 way each fuel pod then adds its 5000.
 
 OpenReliant fits a player's ship with the racks the loadout screen chose where it ran
@@ -105,8 +105,8 @@ same way, a player's with the racks its loadout chose (`create.rearm`).
 
 ## Flight
 
-`missiles` (`0x005887F0`) holds 200 records of `0x28` bytes, and `0x005887F4` the newest live one;
-each links to the one launched before it and after it.
+`missiles` (`0x005887F0`) holds 200 records of `0x28` bytes, and `0x005887F4` the newest live one.
+Each links to the one launched before it and after it.
 
 | Offset | Field |
 |---|---|
@@ -129,7 +129,7 @@ ship whose missiles are disabled, or with no record free. The player's launch pl
 force-feedback effect ([Controls](controls.md#force-feedback)).
 
 - A pod with missiles left builds a missile of its own from the pod's second model, where the pod
-  hangs; anything else, a rail's missile, a fuel pod or an empty pod, is itself let go of.
+  hangs. Anything else, a rail's missile, a fuel pod or an empty pod, is itself let go of.
 - The missile takes three places from where that hung: the launcher's place, its next place and
   its drawn frame, so it is drawn on from where it was. Its root is marked committed and unframed.
   It takes the launcher's velocity and side.
@@ -138,7 +138,7 @@ force-feedback effect ([Controls](controls.md#force-feedback)).
   **Improvement:** OpenReliant's follows the missile and ends with it
   ([Sound](sound.md#playing)).
 - One fewer is left in the rack. A pod's missile flies the pod launch and a rail's the rail launch,
-  each with its trail; a fuel pod and an empty pod are jettisoned. Then it takes its target.
+  each with its trail. A fuel pod and an empty pod are jettisoned. Then it takes its target.
 - A pod whose last missile this was is launched too, at nothing, and so jettisoned.
 
 `missile_order_set` (`0x00496AA0`) runs the new order's `init`, sets it, then runs its `update`.
@@ -177,14 +177,14 @@ still goes off near its target.
 4. With the aim ahead, pitch and yaw take the angles off it, in radians less four times the rates,
    times 5.72958, within 1 either way: fully over ten degrees off. With the aim behind, no pitch
    and full yaw toward its side. No roll.
-5. With the target lost, a missile whose trail has the Solomon's look flies straight; any other
+5. With the target lost, a missile whose trail has the Solomon's look flies straight. Any other
    ends.
 
 **Improvement:** OpenReliant works the gain out as 18 over pi.
 
 The Solomon's choice (`0x00497F80`) is among the objects of other sides to the missile's that are
 ones to aim at: of those that list no components, the nearest whose direction lies within 0.7 of
-the missile's nose, else the nearest at all, by their drawn places; with none, likewise among the
+the missile's nose, else the nearest at all, by their drawn places. With none, likewise among the
 components of those that list them, by where their nodes are drawn, or the object itself where
 none of its components is one to aim at. With nothing, it flies straight.
 
@@ -223,7 +223,7 @@ against every object of type below 256 that collides, but its launcher, of any s
 - Any other: whether the segment passes within its radius. A Havoc or an Imp just ends there.
   Otherwise, where it first meets the sphere, the quadrant (`0x00463CA0`):
   - With the quadrant's shield below 0, or `invulnerable` at 4: `missile_hit_hull` (`0x00495BB0`).
-    Every part in the root's child list, hidden or not, is tested by the box of its mesh; where the
+    Every part in the root's child list, hidden or not, is tested by the box of its mesh. Where the
     segment meets one, the quadrant's armour takes the type's hull damage and the hit sounds.
   - Otherwise, with a shield damage above 0: the shield takes it, with the hull damage over the
     shield damage as the share that passes through (`object_damage`), five times over in a
@@ -249,7 +249,7 @@ it.
 
 ### The end
 
-`missile_end` (`0x00495870`) ends the voice its object holds, where it holds one; sets off a
+`missile_end` (`0x00495870`) ends the voice its object holds, where it holds one. Sets off a
 Havoc's shockwave (kind 5) or an Imp's (kind 6) where it is drawn, 50000 across over 500 ticks,
 sparing its launcher's side ([Effects](effects.md#shockwaves)); and its blast
 (`missile_explode`, `0x0046E370`): 50 sparkles, living one to three seconds, and a lit fireball
@@ -266,12 +266,12 @@ OpenReliant keeps the missiles with the objects (`create.Objects.missiles`).
 A missile leaves a trail, and so does a torpedo as it leaves its carrier (the Launch order's stage
 at `0x0041A390`). `missile_trails` (`0x005887EC`) holds 200 records of `0x48` bytes, and
 `missile_trail_list` (`0x005887F8`) the newest live one. A trail follows a missile's record (kind
-1) or an object's slot (kind 2); `missile_end` detaches a missile's, which then fades out.
+1) or an object's slot (kind 2). `missile_end` detaches a missile's, which then fades out.
 [`missiles/trail.zig`](../../src/engine/game/missiles/trail.zig) ports them.
 
 In OpenReliant, drawing keeps the trails. The game frame that starts one gives drawing a cue with
 the trail's number, its look, what it follows and where the first corner of the tail stood
-(`trail.Start`), and the missile keeps the number; its end gives another cue with the number. Drawing
+(`trail.Start`), and the missile keeps the number. Its end gives another cue with the number. Drawing
 takes them up as the next drawn frame begins ([Cues](loop.md#game-frames-and-drawn-frames)).
 
 | Offset | Field |
@@ -321,7 +321,7 @@ the corners of the tail's cross-section: the bounds' far face behind the object.
 joined to the next by two quads along the ring's diagonals, crossed, and one across the next
 ring. The quads along take the top half of `missiletrail\mtrail2`, from one ring to the next,
 and those across its bottom half. It is lit by the object's own colours and added to what is
-behind. A new ribbon has every corner at the tail's first; a side ribbon's corners start black at
+behind. A new ribbon has every corner at the tail's first. A side ribbon's corners start black at
 full strength, the ribbon's at nothing.
 
 Once a frame (`missile_trail_update`, `0x00495280`):
@@ -331,7 +331,7 @@ Once a frame (`missile_trail_update`, `0x00495280`):
 2. While the trail follows something, the cursor's ring is laid at its tail again, at full strength,
    the look's colour times the throttle, at least 0.5. A twisting ribbon's ring is widened by half
    the missile's turning (the sum of its three rates) plus 1, flattened to a fifth, and turned
-   about the nose by the turning times the tick times 0.01; a jittering one's is stretched across
+   about the nose by the turning times the tick times 0.01. A jittering one's is stretched across
    and up by 0.5 to 2 at random.
 3. The quads from the cursor's ring to the next, the oldest, are hidden (the face flags' cap bit),
    and those from the ring before to it shown. Once the ring stands more than three tail widths
@@ -353,12 +353,12 @@ alpha and added. Each frame while its missile lives (`missile_plume_update`, `0x
 stands at the missile's tail, its axis tilted by up to 0.05 either way at random, and its texture
 turns round it by 0.091 a tick. Its corners take the look's colour
 (`missile_plume_colour`, `0x00497D60`) by nines from the first, half of it at the mouth and a
-tenth less each nine; the corners go by nines from the centre of the mouth, not from its ring, so
+tenth less each nine. The corners go by nines from the centre of the mouth, not from its ring, so
 each ring's last corner takes the next ring's colour. The first triangle keeps no texture
 coordinates.
 
 **Fix:** the game works the mouth's corners' texture coordinates round the plume out as a nought
-over a nought, which is not a number; OpenReliant gives them 0.
+over a nought, which is not a number. OpenReliant gives them 0.
 
 The glow (`missile_glow_create`, `0x00497450`) is two sprites over `gunflare\partic6`, lit and
 added: one in the look's colour, one white. Each frame while its missile lives, or the Russian
@@ -384,9 +384,9 @@ to nothing, living 100 ticks and up to 10 more, from the particles' first pool.
 
 `object_spend_countermeasure` (`0x00462550`) spends one of the ship's countermeasures (`+0x5EC`;
 29 as it is made). With none left, the player's display beeps its refusal (`hud_beep` 3) and
-nothing more happens; otherwise the player's beeps (`hud_beep` 0) and:
+nothing more happens. Otherwise the player's beeps (`hud_beep` 0) and:
 
-1. The first free record takes it; with none free, it is spent for nothing.
+1. The first free record takes it. With none free, it is spent for nothing.
 2. It stands at the ship's tail, `(0, 0, bounds_min.z)`, at the ship's next place, turned as the
    ship will be, and drifts at a quarter of the ship's velocity, 5 along the ship's Y axis and 5
    back, for 1000 ticks. Its smoke streams from its nose and its tail, along its own Z axis either
@@ -399,11 +399,11 @@ nothing more happens; otherwise the player's beeps (`hud_beep` 0) and:
    host's choice instead.
 
 A missile drawn away keeps its target, which must stay one to aim at, stops lighting its
-`missile_homing`, and homes on the countermeasure with no lead; within 1000 of it, both end
+`missile_homing`, and homes on the countermeasure with no lead. Within 1000 of it, both end
 ([Homing](#homing)).
 
 `decoys_update` (`0x00462900`), once a frame after the explosions: each countermeasure past its
-time ends; the rest turn about their Y axis by 0.01 for each of the frame's ticks and one more,
+time ends. The rest turn about their Y axis by 0.01 for each of the frame's ticks and one more,
 drift by their velocity times the frame's ticks, and trail their smoke.
 `countermeasure_end` (`0x00462460`) turns every missile it drew away back to its target, and ends
 it in a fireball from the sheet, 200 across over 50 ticks, drifting as it did.
@@ -432,7 +432,7 @@ The missile display (window 2) shows the player's missiles in a ring (`hud_missi
 
 `hud_missile_ring_build` (`0x00484060`) builds it as a mission starts and after each re-arm: an
 entry for each type the player's racks hold, but the fuel pod, in the order the racks first come,
-with the missiles of all its racks. The middle entry is armed; each entry's place is the armed
+with the missiles of all its racks. The middle entry is armed. Each entry's place is the armed
 entry's index less its own, and ten more below 0. `player_missiles_left` (`0x0052A400`) sums the
 counts, and nothing reads it.
 
@@ -448,13 +448,13 @@ Outside a multiplayer game, ROTATE MISSILES CLOCKWISE and ANTICLOCKWISE (`hud_ta
 `0x0048B6B0`, once a press) open the missile display held and turn the ring:
 
 - clockwise, where the entry after the armed one is live, every live entry moves one place on, 9
-  coming round to 0, and the one reaching 0 is armed;
+  coming round to 0, and the one reaching 0 is armed
 - anticlockwise, where the armed entry is not the first, every live entry moves one place back, 0
   going round to 9, and the one reaching 0 is armed.
 
 The ring doesn't wrap: the keys walk from the first entry to the last. Where it turned,
-`MISSILESELECT` (3D sound `0x4B`) sounds at the player's ship and the display beeps (`hud_beep` 0);
-where it could not, the display refuses (`hud_beep` 3). Then, where the armed entry is live, Betty
+`MISSILESELECT` (3D sound `0x4B`) sounds at the player's ship and the display beeps (`hud_beep` 0).
+Where it could not, the display refuses (`hud_beep` 3). Then, where the armed entry is live, Betty
 says its name, ending the name she said last (`missile_name_voice`, `0x00566660`):
 
 | Type | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
@@ -466,7 +466,7 @@ began on the type armed before ([The lock](#the-lock)).
 
 In the view ahead, `hud_window_draw` draws the window (`0x00486E8F`): for each live entry in the
 ring's order, the armed one's count at `(-1, 0x43)` and its name at `(0, 1)` from the window's
-place, both centred in the display's font; and each one's shape, its first shape and its place, at
+place, both centred in the display's font. Each one's shape, its first shape and its place, at
 `(0, 0x47)`, the shapes standing round the ring by their own offsets.
 
 ### The player's
@@ -477,7 +477,7 @@ armed type:
 
 1. A Raptor, Havoc, Jack Hammer, Bandit, Vagabond, Imp or Hawk needs the lock to hold. Without it
    the display refuses (`stdsmp` 1), and where the armed entry has none left, Betty says so (sound 0
-   of `betty.fat`), no more than once in 500 ticks; nothing more. A Screamer and a Solomon need no
+   of `betty.fat`), no more than once in 500 ticks. Nothing more. A Screamer and a Solomon need no
    lock.
 2. A cloaked ship outside a multiplayer game drops its cloak instead.
 3. The missile display opens, held. With none of the armed type left, Betty says so.
@@ -502,7 +502,7 @@ one go (`0x00412867` on):
 In a multiplayer game it also tells the other players (`0x004BB190`).
 
 COUNTERMEASURES (`0x00413E80`, once a press), outside a mission's ending: with none left Betty says
-so (sound `0xF`), and with 6, 4 or 2 left she warns they run low (`0xD`); then
+so (sound `0xF`), and with 6, 4 or 2 left she warns they run low (`0xD`). Then
 `object_spend_countermeasure` ([Countermeasures](#countermeasures)).
 
 A cloaked ship uncloaks in place of the launch ([The cloak](cloak.md#who-cloaks)).
@@ -527,10 +527,10 @@ runs.
 A lock is possible (`missile_lock_possible`, `0x00491350`) while:
 
 1. the armed entry has missiles left, or a missile the player launched still flies at a target
-   (`player_missile_guiding`, `0x004AF190`);
-2. it is not a Solomon's;
-3. the target is one to aim at, and the player's missiles are not disabled;
-4. outside a multiplayer game, the target is hostile and the missile not a Screamer;
+   (`player_missile_guiding`, `0x004AF190`)
+2. it is not a Solomon's
+3. the target is one to aim at, and the player's missiles are not disabled
+4. outside a multiplayer game, the target is hostile and the missile not a Screamer
 5. the target's node lies within the type's lock range of where the ship goes next, and within 0.7
    of the ship's nose.
 
@@ -560,23 +560,23 @@ and added over the overlay's layer. In every state but 0, outside view 13:
   target as the count runs down.
 - They face the camera, turned about its axis by the turn kept in degrees, and before the lock the
   first by up to a radian to and fro at one and a half times the ticks in degrees, the second by up
-  to 0.6 at two and a half times, the third a degree a tick; once locked, all three a degree a tick.
+  to 0.6 at two and a half times, the third a degree a tick. Once locked, all three a degree a tick.
 - They are drawn at 0.7 of their size times 1.33, 1.11 and 1, drawing together over the last 50
   ticks before the lock, and as one once locked.
 - Their colour is 0.65 of dark red `(0.5, 0, 0)`, whitening over the last 50 ticks before the lock.
 
-**Improvement:** the game turns the degrees into radians by 0.0174533 (`0x004DC71C`); OpenReliant
+**Improvement:** the game turns the degrees into radians by 0.0174533 (`0x004DC71C`). OpenReliant
 converts them exactly. It also divides by the 50 ticks where the game multiplies by 0.02
 (`0x004DC940`) and -0.02 (`0x004DC944`).
 
 Once locked, in the view ahead from the cockpit, `hud_draw` plays the locked tone (`stdsmp`
-`0x15`, twice over) and holds its voice (`missile_lock_tone`, `0x00566644`); out of that view, or
+`0x15`, twice over) and holds its voice (`missile_lock_tone`, `0x00566644`). Out of that view, or
 once the lock is lost, it ends the voice, whatever plays on it by then. The pause menu ends it too.
 OpenReliant asks for the tone and its end in the game frame (`hud.State.gameFrame`,
 [Sound](sound.md#the-game-frames-sounds)).
 
 **Fix:** `hud_missile_lock` means to play `stdsmp` 2 while the rings close and end it after, keeping
-the voice at `0x0057DFC0`; but nothing sets that to none first, so the sound never plays, and the
+the voice at `0x0057DFC0`. But nothing sets that to none first, so the sound never plays, and the
 game ends the first voice every frame instead, cutting what plays there. OpenReliant leaves that
 voice alone, and the sound unplayed.
 
@@ -593,12 +593,12 @@ cloaked:
    target's node lies beyond the type's lock range, or outside 0.7 of the ship's nose, the lock
    starts again: `locked_at` is the type's lock time from now. Once `locked_at` has passed, the
    missile is ready. Ready, once the pilot's wait for the next missile (`missile_at`) has passed,
-   one time in five it launches one at the target; either way the wait is drawn again (from the
+   one time in five it launches one at the target. Either way the wait is drawn again (from the
    pilot's `missiles` range), the lock starts again and the missile is no longer ready.
 3. Not ready, the wait is drawn again: so it runs down only while the lock holds, which is
    seldom, for four to sixteen seconds by the pilot.
-4. With no missile homing on the ship, the wait for a countermeasure is held at the pilot's least;
-   with one, once the wait has passed, it is drawn again and a countermeasure dropped.
+4. With no missile homing on the ship, the wait for a countermeasure is held at the pilot's least.
+   With one, once the wait has passed, it is drawn again and a countermeasure dropped.
 
 `order_fight_init` leaves `locked_at` as the order's state starts it, at 0, so a fresh Fight
 order's lock is ready as soon as its target is in reach. The AI locks Screamers and Solomons, and a
@@ -613,7 +613,7 @@ the first rack with missiles left: of any type but the Jack Hammer, and a Jack H
 
 A missile [turret](guns.md#each-frame) (`turret_missile_step`) tracks what it finds ahead and
 launches one time in five each time its wait is over, six before it reloads. `missile_launch_turret`
-(`0x004967F0`) launches a Screamer from its launcher, where the turret's object may launch missiles
+(`0x004967F0`) launches a Screamer from its launcher, where the turret's object can launch missiles
 and a record is free. The Screamer is built as a Screamer pod's missile (attachment kind 0, id 0's
 second model), of the object's side, and starts where the launcher stands: at its committed place,
 its next, and its frame, at the object's velocity. It lays its trail, flies the pod launch and then

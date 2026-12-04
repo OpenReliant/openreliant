@@ -24,13 +24,13 @@ Turrets store additional data in remaining fields ([Turrets](#turrets)). The wor
 
 ## Groups
 
-`gun_groups_build` (`0x004667F0`) derives a ship type's gun groups from the first instance created, storing them in the type table at `0x00545900` (`0x78` bytes per type: 20 groups of 6 bytes, each containing two 16-bit gun indices and an unused 16-bit word). Each gun pairs with the nearest mirror-image gun of its type across the lateral axis, closest pair first; the left gun leads the group. A gun with no counterpart forms its own group. Turrets of kinds 1 and 3 are omitted, and types without models receive no groups.
+`gun_groups_build` (`0x004667F0`) derives a ship type's gun groups from the first instance created, storing them in the type table at `0x00545900` (`0x78` bytes per type: 20 groups of 6 bytes, each containing two 16-bit gun indices and an unused 16-bit word). Each gun pairs with the nearest mirror-image gun of its type across the lateral axis, closest pair first. The left gun leads the group. A gun with no counterpart forms its own group. Turrets of kinds 1 and 3 are omitted, and types without models receive no groups.
 
 `create_object` marks each gun with its side (0 for the group leader, 1 for the other) and initializes `gun_mode`: group 0, synchronized, firing all groups at once unless the type has only one group (0x20 for one group, 0x30 for more).
 
 ## The trigger
 
-`object_fire_guns` (`0x0047B1F0`) holds the trigger for firing guns by setting each gun's `+0x0C` to `frame_start` plus the requested ticks. `FIRE LASERS` holds it for one tick, so player guns fire during the current frame and stop unless the key remains held into the next frame; the mission script's `Fire` command (`cmd_Fire`, `0x00459DD0`) holds it for the ticks it gives. The sum is a 32-bit `int`, which wraps for a count too large for it, in OpenReliant as in the original. With `FULL GUNS`, every gun fires except aimed turrets; otherwise the two guns of the selected group fire ([Head-up display](hud.md#the-gunnery-display)). A pair fires together, or with `synchronised` cleared (SYNCHRONISE GUNS) in turn, one gun a shot. A muzzle of gun type 11 (Nova Cannon) is skipped either way because it charges up instead ([The Nova Cannon](#the-nova-cannon)). A ship whose guns are disabled fires nothing.
+`object_fire_guns` (`0x0047B1F0`) holds the trigger for firing guns by setting each gun's `+0x0C` to `frame_start` plus the requested ticks. `FIRE LASERS` holds it for one tick, so player guns fire during the current frame and stop unless the key remains held into the next frame. The mission script's `Fire` command (`cmd_Fire`, `0x00459DD0`) holds it for the ticks it gives. The sum is a 32-bit `int`, which wraps for a count too large for it, in OpenReliant as in the original. With `FULL GUNS`, every gun fires except aimed turrets. Otherwise the two guns of the selected group fire ([Head-up display](hud.md#the-gunnery-display)). A pair fires together, or with `synchronised` cleared (SYNCHRONISE GUNS) in turn, one gun a shot. A muzzle of gun type 11 (Nova Cannon) is skipped either way because it charges up instead ([The Nova Cannon](#the-nova-cannon)). A ship whose guns are disabled fires nothing.
 
 ## The step
 
@@ -40,7 +40,7 @@ Gun charge (`+0x140`) recharges by the type's `gun_energy` multiplied by its pow
 
 Each gun whose trigger is held fires once its refire interval has elapsed:
 
-- Guns ready to fire are summed first and checked against available charge at the start of the step. If the ship cannot pay the energy cost for all ready guns, none fire. Firing energy weapons deducts `Gun.shot_energy` from charge; projectile weapons deduct one round from ammunition (`+0x13C`).
+- Guns ready to fire are summed first and checked against available charge at the start of the step. If the ship cannot pay the energy cost for all ready guns, none fire. Firing energy weapons deducts `Gun.shot_energy` from charge. Projectile weapons deduct one round from ammunition (`+0x13C`).
 - When gun condition drops below 0.9, weapons misfire: shots occur only as frequently as condition plus 0.1 allows.
 - In alternate fire mode (non-synchronized single group), the two paired guns fire in turn: a gun fires only when its side matches the ship's turn state (`+0x14C`), alternating sides afterwards.
 - The refire interval resets regardless of whether the shot succeeded. A ship aiming blind takes 135 ticks for every 100 ticks of base interval.
@@ -62,7 +62,7 @@ Potential targets are assigned at spawn: up to 20 objects whose radius, expanded
 after the shooter leaves, without crediting a replacement in that slot. Each candidate also
 keeps the original object's `ObjectRef`. A replacement cannot inherit its collision entry or
 component number. Expired entries are skipped in their existing order. The list is still built
-only when the shot is fired, with the same limit of 20 candidates; later spawns do not enter an
+only when the shot is fired, with the same limit of 20 candidates. Later spawns do not enter an
 existing shot's search. A newly fired shot can select those objects normally.
 
 `bullets_move` (`0x0047A4E0`) advances all active shots by their velocity each simulation step, after objects move. `bullets_frame` (`0x0047A510`) renders them, tests collisions, and frees expired projectiles once per frame.
@@ -71,7 +71,7 @@ existing shot's search. A newly fired shot can select those objects normally.
 
 - If shields are active in that quadrant, the shot impacts the shield: `object_damage` applies the gun type's primary damage value, and the fraction penetrating to armour equals secondary damage over primary damage. For the player ship, [shield reserves](controls.md#the-shield-balance) absorb damage first.
 - If shields are down, the shot strikes the hull (`bullet_hull_hit`, `0x00479940`): the last part node whose box is crossed records the hit, and quadrant armour takes secondary damage. Impact throws [sparks](effects.md#sparks).
-- Ships with active spectral shields take no damage; the tuned gun type check is ignored, deflecting all shots.
+- Ships with active spectral shields take no damage. The tuned gun type check is ignored, deflecting all shots.
 
 Objects listing components resolve collisions part by part. Within the component bounding box, candidates are tested against the segment at their next positions (`node_hit_test` with `missile_hull_test`), striking the last face crossed. Huge Gun shots trigger a lit fireball 5000 units across for 150 ticks, 40 [sparks](effects.md#sparks) along the surface normal, and the `EXPLOSION01` sound, inflicting no component damage. Other weapons emit 10 sparks of kind 1 along the normal and apply secondary damage to the component (`component_damage`). Shots missing all parts continue flying. Before any of that, a force field glows whole, and a ship with a shield generator glows round the hit ([Capital shields](effects.md#capital-shields)).
 
@@ -111,7 +111,7 @@ multiplies by its rounded third of a turn (`0x004DC8A4`).
 
 On hardware renderers (`sr + 0x1AC`), shots cast dynamic point lights: blue `(0, 0.5, 1)` or orange `(1, 0.5, 0)` for hostile ships unless fired by the player, reaching 1000 units radius. In the original game, only the latest two shots from the player (`0x0056317C`) and latest two from other ships (`0x00563168`) cast lights, with new shots extinguishing older ones.
 
-**Improvement:** OpenReliant allows all shots to cast light (`ShotLights.every_shot`) so sustained fire illuminates passing hulls; `--original` and `--few-shot-lights` restore the original two-shot limit ([Renderer](../port/renderer.md#improvements)).
+**Improvement:** OpenReliant allows all shots to cast light (`ShotLights.every_shot`) so sustained fire illuminates passing hulls. `--original` and `--few-shot-lights` restore the original two-shot limit ([Renderer](../port/renderer.md#improvements)).
 
 ### Muzzle flashes
 
@@ -131,7 +131,7 @@ A type whose flash lasts no time shows none: the game divides by its ticks and t
 
 **Improvement:** a flash casts a point light while it lasts, reaching two and a half times the flare's length at its brightest and dimming and drawing in as the flare shrinks, so that each shot lights the hull round the gun (`flash.Lights.cast`). Its colour is its flares' own: what their textures add where the flash draws from them, brought up to full brightness.
 
-**Improvement:** the turrets' guns flash too, the Turret Flak, the Turret Lasers and both Huge Guns (`flash.Guns.turrets_too`). A turret's flash lasts 50 ticks and is sized by the Turret Lasers' bolt as the others are by the Laser Cannon's: 800 across and 1200 long. It draws the white flares, `matflarea7` and `matflareb7`, in the colour of its shot's light, blue, or orange from a hostile ship unless the player fired it, paler across the muzzle; its light takes the same colour.
+**Improvement:** the turrets' guns flash too, the Turret Flak, the Turret Lasers and both Huge Guns (`flash.Guns.turrets_too`). A turret's flash lasts 50 ticks and is sized by the Turret Lasers' bolt as the others are by the Laser Cannon's: 800 across and 1200 long. It draws the white flares, `matflarea7` and `matflareb7`, in the colour of its shot's light, blue, or orange from a hostile ship unless the player fired it, paler across the muzzle. Its light takes the same colour.
 
 `--original` leaves the flashes unlit and the turrets' guns without them.
 
@@ -149,7 +149,7 @@ A Huge Gun's shot trails particles from the explosions' pool: `bullet_build` han
 A Turret Flak shell that ends without striking anything sounds `FLAK01` and bursts where it stands. Within 10000 of the camera:
 
 - two flashes of flak ([Fireballs](effects.md#fireballs)), 280 across with a light and 245 across 20 to 39 ticks late, each over 130 ticks;
-- 30 of the flak's particles (`0x00563104`) every way at 1.4 to 1.75 a tick, 150 to 159 ticks long, dimming from half grey and growing from a half-size of 42 to 119, a spark one time in 200;
+- 30 of the flak's particles (`0x00563104`) every way at 1.4 to 1.75 a tick, 150 to 159 ticks long, dimming from half grey and growing from a half-size of 42 to 119, a spark one time in 200
 - ten fireballs of the bang or the sheet at random, then ten of flak, each drifting out a random way at 10.5 a tick, lit, 0 to 19 ticks late, 50 to 119 ticks long and 14 to 70 across.
 
 Farther off it is one flash of flak 600 across with a light, over 40 ticks.
@@ -162,13 +162,13 @@ A spinning gun throws a spent case as it fires each round, and so does a model's
 
 The Phoenix's Nova Cannon charges while the trigger is held and strikes when it is let go. Holding the trigger with one group chosen whose first gun is a Nova Cannon (`object_fire_guns`) adds 0.0025 times the guns' share of the power to the ship's `nova_charge` (`+0x148`), up to 1. Past 0.5 the player's view shakes at 0.3, and full at 0.6. The guns' charge doesn't recharge while `nova_charge` holds any.
 
-`player_controls` lets it go once the trigger is up, for a Phoenix that isn't jumping (`nova_release`, `0x0047B3D0`). It takes the first of eight beams free (`nova_beams`, `0x00563190`); with none free, nothing happens and the charge waits. Below 0.5 the charge is lost. Otherwise:
+`player_controls` lets it go once the trigger is up, for a Phoenix that isn't jumping (`nova_release`, `0x0047B3D0`). It takes the first of eight beams free (`nova_beams`, `0x00563190`). With none free, nothing happens and the charge waits. Below 0.5 the charge is lost. Otherwise:
 
 - the blast sounds from the ship, positional sound 13 as loud as 2000 times the ship's radius, and the controller plays `nc` ([Controls](controls.md#force-feedback));
 - the beam strikes every object but the ship, the stand-ins and the disabled ones, whose bounding box it meets up to 40000 straight ahead. One listing no components takes the cannon's shield damage times the ship's gun condition and the charge, on the quadrant the beam enters, its hull damage over that passing through, and its shields flare there unless it is cloaked. In an arena (`multiplayer_mission`) both are a quarter of that (`0x0047B6D8`, `0x004DC3D4`). One listing components is struck part by part (`nova_strike_parts`, `0x0047B840`): each part whose mesh's box the beam meets takes the cannon's hull damage times the charge against its component for each leaf of its collision tree the beam crosses, with a hit's burst there ([Effects](effects.md#sparks));
 - the beam shows for 80 ticks, and the charge is spent.
 
-Each frame `bullets_frame` places the beams (`nova_beams_frame`, `0x00480690`). The beam is four blades on `ionc`, 150 wide either side narrowed by the square of the charge and 40000 long, standing 50 above and 20680 ahead of the ship, turned with it. Each blade's texture runs along it at 0.01 a tick more than the blade before's, and the blades are lit at the ship's end, dark at the far one, fading out over the last fifth of the beam's time. After a full charge 30 strands follow a helix along it (`nova_helix`), each two blades on `laser2` from one point of the helix to the next, radius 100, six turns a unit and 15000 long a unit from 600 ahead, the points 0.03 apart from 0.3 behind how far through its time the beam is. The strands rise and fall in brightness over the beam's time (`ease_rise_fall`); the game lights their first blades alone.
+Each frame `bullets_frame` places the beams (`nova_beams_frame`, `0x00480690`). The beam is four blades on `ionc`, 150 wide either side narrowed by the square of the charge and 40000 long, standing 50 above and 20680 ahead of the ship, turned with it. Each blade's texture runs along it at 0.01 a tick more than the blade before's, and the blades are lit at the ship's end, dark at the far one, fading out over the last fifth of the beam's time. After a full charge 30 strands follow a helix along it (`nova_helix`), each two blades on `laser2` from one point of the helix to the next, radius 100, six turns a unit and 15000 long a unit from 600 ahead, the points 0.03 apart from 0.3 behind how far through its time the beam is. The strands rise and fall in brightness over the beam's time (`ease_rise_fall`). The game lights their first blades alone.
 
 **Fix:** the original uses the beam's local entry point as a world position, which puts the hit
 quadrant and shield flare in the wrong place. OpenReliant uses the actual world entry point. The
@@ -185,7 +185,7 @@ Not ported: the multiplayer game's release for another player's ship, and its qu
 
 ## Turrets
 
-A turret part of kind 1, 2 or 3 forms a turret assembly: visible parts of its model sharing its link id, placed in slots defined at `+0xF8`. Setup initializes the gun record, sets node flag `0x400` on slot 0 (the base), and stores the model pointer at `+0x34` (`+0x30` for kind 2). The muzzle is the last part of the assembly; slot indices reference model parts.
+A turret part of kind 1, 2 or 3 forms a turret assembly: visible parts of its model sharing its link id, placed in slots defined at `+0xF8`. Setup initializes the gun record, sets node flag `0x400` on slot 0 (the base), and stores the model pointer at `+0x34` (`+0x30` for kind 2). The muzzle is the last part of the assembly. Slot indices reference model parts.
 
 | Kind | Fit | What the record keeps |
 |---|---|---|
@@ -205,7 +205,7 @@ Aimed turrets fire according to their parts' `fire` tracks: event 0 fires from e
 
 `turret_aim_angles` (`0x0047CB10`) computes aim angles relative to the base part: yaw is
 `atan2(y, -z)` and pitch is `-atan2(x, -z')`, where `z'` is `z` rotated by yaw. Angles outside
-mechanical limits fail; Huge Guns aimed up to 20 degrees past a pitch limit clamp to the limit. If
+mechanical limits fail. Huge Guns aimed up to 20 degrees past a pitch limit clamp to the limit. If
 firing arcs are defined, the direction in root space indexes a 32-row by 16-column bitmask table
 requiring four adjacent bits set. The original game calculated angle from Y by dividing X by
 `sin(yaw)`, which divides by zero when pointing straight forward or backward. **Fix:** OpenReliant
@@ -217,7 +217,7 @@ OpenReliant converts angles using exact mathematical constants rather than appro
 `turret_pick_target` (`0x0047D1F0`) acquires the first valid object in slot order that it can lead
 and aim at: type under `0x100`, not itself, and hostile (neither friendly nor neutral). Huge Guns
 only target entities with component lists. Entities without components (or any entity for Huge Guns)
-are targeted as a whole; otherwise, turrets on ships with components target individual
+are targeted as a whole. Otherwise, turrets on ships with components target individual
 sub-components (excluding Kurgan, Antanov, Nanny, and Prowler). The original game did not check
 target validity during selection, causing cloaked, exploding, or untargetable entities to monopolize
 targeting queues. **Fix:** OpenReliant skips entities that tracking would drop. In an arena (`multiplayer_mission`)
@@ -227,7 +227,7 @@ In an arena, `component_damage` (`0x0046468C`) records the pilot who strikes an 
 its guns (`+0x10`, which `create_object` starts at -1, `0x004684CB`) and has each look for a target
 again. The aimed turret's search and the missile turret's (`0x0047D61E`) then pass that pilot over,
 so damaging an object makes its turrets leave the pilot alone. **Fix:** the game has every gun
-look, and for a fixed gun, a spinning one or a missile turret it reads parts the gun doesn't have;
+look, and for a fixed gun, a spinning one or a missile turret it reads parts the gun doesn't have.
 OpenReliant has only an aimed turret look.
 
 **Fix:** in the original game, rear fighter turrets (including the Predator tail gun) have rear-facing muzzles but base reference frames pointing forward with zero yaw and pitch, preventing them from aligning with targets or firing. OpenReliant rotates the reference frame 180 degrees around X for rear-facing muzzles, allowing them to aim and fire backwards properly ([#219](https://github.com/OpenReliant/openreliant/issues/219)).

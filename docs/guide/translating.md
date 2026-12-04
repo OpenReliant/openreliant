@@ -1,16 +1,16 @@
 # Translating the game
 
-This page shows how to translate StarLancer's text into your language, and how to add subtitles
-for what is said on the radio. You need no programming: a translation is a folder with a few text
-files in it, which OpenReliant loads as a mod.
+This page shows how to translate the text of StarLancer into your language. It also shows how to add subtitles
+for the radio. You do not need to know programming. A translation is a folder with some text
+files in it. OpenReliant loads this folder as a mod.
 
 What you can translate:
 
 - **The game's text**: the menus, the flight display, and the names of ships and weapons.
 - **The ITAC's text**: the briefings, the news and the ship database.
-- **Subtitles** for the radio's lines, which the game doesn't have by itself.
+- **Subtitles** for the lines on the radio. The game does not have these subtitles itself.
 
-The voices and the movies stay as your game has them.
+The voices and the movies do not change.
 
 - [What you need](#what-you-need)
 - [1. Get the game's text](#1-get-the-games-text)
@@ -26,12 +26,12 @@ The voices and the movies stay as your game has them.
 
 - OpenReliant 1.1.0-rc.5 or later, with the game installed ([Installation](installation.md)).
 - A plain text editor, such as Notepad on Windows, TextEdit in plain text mode on a Mac, or
-  Notepad++. A word processor such as Word won't do, because it doesn't save plain text.
+  Notepad++. Do not use a word processor such as Word, because it does not save plain text.
 
 ## 1. Get the game's text
 
-`sltool` comes with OpenReliant, next to `openreliant`. Open a terminal in OpenReliant's folder
-and run it with your game folder and a folder to write into:
+`sltool` comes with OpenReliant, next to `openreliant`. Open a terminal in the folder of OpenReliant.
+Run `sltool` with your game folder and an output folder:
 
 ```text
 sltool text export "C:\Games\StarLancer" my-translation
@@ -39,7 +39,7 @@ sltool text export "C:\Games\StarLancer" my-translation
 
 It writes three files into `my-translation`:
 
-| File | What it holds |
+| File | What it contains |
 |---|---|
 | `strings.txt` | The game's text |
 | `itac.txt` | The ITAC's text |
@@ -47,11 +47,11 @@ It writes three files into `my-translation`:
 
 ## 2. Make the mod's folder
 
-Mods go in a folder called `mods` in the game folder. Make it if it isn't there, and move your
-folder into it. The folder's name is the mod's name: keep it short, in plain letters without
+Mods go in a folder with the name `mods` in the game folder. If this folder does not exist, make it. Move your
+folder into it. The name of the folder is the name of the mod. Use a short name with plain letters and no
 spaces, such as `polski`.
 
-Then make a text file called `mod.ini` in your folder, with this in it:
+Then make a text file with the name `mod.ini` in your folder. Put this text in it:
 
 ```ini
 [Mod]
@@ -67,7 +67,7 @@ Itac=itac.txt
 Subtitles=subtitles.txt
 ```
 
-The `[Text]` part names your three files. Your game folder now looks like this:
+The `[Text]` part gives the names of your three files. Your game folder now looks like this:
 
 ```text
 StarLancer/
@@ -82,14 +82,14 @@ StarLancer/
 
 ## 3. Translate
 
-Open `strings.txt`. Each line is a number, `=`, and a text:
+Open `strings.txt`. Each line has a number, `=`, and a text:
 
 ```text
 186 = LOAD GAME
 188 = QUIT
 ```
 
-Change the text after the `=`, and leave the number as it is:
+Change the text after the `=`. Do not change the number:
 
 ```text
 186 = WCZYTAJ GRĘ
@@ -99,34 +99,34 @@ Change the text after the `=`, and leave the number as it is:
 The rules:
 
 - **Keep the number.** It tells the game which text the line replaces.
-- **One text, one line.** Where the text itself has a line break, the file shows `\n`. Keep it, or
-  move it to where your text should break.
+- **One text, one line.** If the text has a line break, the file shows `\n`. Keep it, or
+  move it to the place where your text must break.
 - **Keep `%s` and `%d`.** The game puts a name or a number there, as in `%s destroyed`. You can
-  move them within the text.
-- **Keep the quotes** around a text that has them, such as `" "`. They keep the spaces.
-- **Skip what you like.** A line you delete, or leave with nothing after the `=`, stays in
-  English. You can translate a few lines, try them, and go on.
-- **Lines that start with `#`** are notes, which the game doesn't read. You can add your own.
-- **Save as UTF-8.** Most editors do. In Notepad, pick UTF-8 under Encoding when you save.
+  move them in the text.
+- **Keep the quotes** around a text that has them, such as `" "`. The quotes keep the spaces.
+- **You can skip lines.** If you delete a line, or leave nothing after the `=`, the line stays in
+  English. You can translate some lines, try them, and then continue.
+- **Lines that start with `#`** are notes. The game does not read them. You can add your own notes.
+- **Save as UTF-8.** Most editors do this. In Notepad, when you save, select UTF-8 under Encoding.
 
-A few things make a translation look right in the game:
+These rules make a translation look correct in the game:
 
-- **Keep texts about as long as the English.** The buttons and the displays have little room, and
-  a longer text runs over what is next to it.
-- **Keep capitals as they are.** A text in capitals is a button or a title.
-- **Some texts are in two parts**, each with a number of its own: SINGLE and PLAYER on the main
-  menu stand on two lines. Try them in the game to see how they fit together.
+- **Keep texts approximately as long as the English.** The buttons and the displays have little space.
+  A longer text goes over the items next to it.
+- **Do not change the capital letters.** A text in capital letters is a button or a title.
+- **Some texts are in two parts**, and each part has its own number. For example, SINGLE and PLAYER on the main
+  menu are on two lines. Try them in the game to see how they fit together.
 
-`itac.txt` works the same way. Its texts are long, and many have `\n` in them.
+`itac.txt` works in the same way. Its texts are long, and many of them contain `\n`.
 
 ## 4. Try it in the game
 
-Start OpenReliant. Your texts show at once.
+Start OpenReliant. Your texts show immediately.
 
-- A mod is on from the moment it is in the `mods` folder. GAME OPTIONS, then MODS, lists it, and
-  turns it off and on.
-- The game reads the files as it starts, so quit and start it again after you change them.
-- Next to the game's files, `openreliant.log` says what the game did with yours:
+- A mod is on when it is in the `mods` folder. GAME OPTIONS, then MODS, lists the mod. There, you can
+  turn it off and on.
+- The game reads the files when it starts. Thus, after you change them, quit the game and start it again.
+- `openreliant.log` is next to the files of the game. It tells you what the game did with your files:
 
   ```text
   warning(mods): polski: strings.txt:57: expected an id, =, and a text
@@ -136,16 +136,16 @@ Start OpenReliant. Your texts show at once.
   info(mods): polski: subtitles.txt gives the text of 0 speech lines
   ```
 
-  A warning names the file and the line the game could not use, and why: here line 57 has no
-  `=`, and line 98 has a number the game doesn't know. The other lines count the texts it took
-  from each file. The count includes the lines you left in English.
+  A warning gives the file and the line that the game could not use, and the reason. Here, line 57 has no
+  `=`, and line 98 has a number that the game does not know. The other lines give the number of texts that the game took
+  from each file. This number includes the lines that you left in English.
 
 ## Subtitles
 
-The game shows no text for what is said on the radio. Your mod can add it, in the language of
-the voices, as subtitles for the hard of hearing, or in your own.
+The game shows no text for the speech on the radio. Your mod can add this text. You can write it in the language of
+the voices, as subtitles for the hard of hearing, or in your own language.
 
-`subtitles.txt` lists every line of speech by its name, under the mission that says it:
+`subtitles.txt` lists each line of speech by its name, under its mission:
 
 ```text
 # Mission 1
@@ -153,19 +153,19 @@ MS1_MOO_001 =
 MS1_VIP_001 =
 ```
 
-Write what is said after the `=`. While a line plays, the game shows the speaker's name and
+After the `=`, write the words of the line. While a line plays, the game shows the name of the speaker and
 your text.
 
-- **A line without a text** shows nothing, so you can do one mission at a time.
-- **Long lines.** The game shows two lines of text at most. Split a longer one with `|`: the
-  pieces show one after the other, each for as long as its length asks.
+- **A line without a text** shows nothing. Thus, you can do one mission at a time.
+- **Long lines.** The game shows a maximum of two lines of text. To split a longer text, use `|`. The
+  pieces show one after the other. The time for each piece agrees with its length.
 
   ```text
   MS1_MOO_001 = All fighters, launch when ready. | Good hunting.
   ```
 
-- **Finding a line.** A line's name starts with its mission and its speaker: `MS1_VIP_001` is
-  Viper's first line in mission 1. To hear one, extract it from the game's speech archive and
+- **Finding a line.** The name of a line starts with its mission and its speaker. For example, `MS1_VIP_001` is
+  the first line of Viper in mission 1. To hear a line, extract it from the speech archive of the game. Then
   play it:
 
   ```text
@@ -173,15 +173,16 @@ your text.
   ```
 
 - **The lines at the end of the file**, under "Lines that no mission's script names", are the
-  ones the game says by itself: the wingmen's answers, the carriers' officers, and the
+  lines that the game plays itself: the answers of the wingmen, the officers of the carriers, and the
   briefings.
-- **Only the radio has subtitles.** The briefings, Enriquez's scenes and the movies show none
-  yet ([#1593](https://github.com/OpenReliant/openreliant/issues/1593)).
+- **Movies and scenes.** The same file can also give subtitles for the movies, the briefings and the scenes with
+  Enriquez. These entries use the file name of the movie or scene and the times of the text
+  ([Movies and scenes](modding.md#movies-and-scenes)).
 
 ## Which languages work
 
-The game's text holds the letters of one alphabet at a time, and OpenReliant picks it from the
-letters you use:
+The text of the game contains the letters of one alphabet at a time. OpenReliant selects the alphabet from the
+letters that you use:
 
 | Alphabet | Languages, for example |
 |---|---|
@@ -189,32 +190,32 @@ letters you use:
 | Central European | Polish, Czech, Slovak, Hungarian, Croatian, Slovenian, Romanian |
 | Cyrillic | Russian, Ukrainian, Bulgarian, Serbian |
 
-- A letter outside your alphabet shows as `?`, and the log names the line.
-- Languages with another script, such as Greek, Turkish, Chinese or Japanese, can't be shown
+- A letter that is not in your alphabet shows as `?`. The log gives the line.
+- The game cannot show languages with a different script, such as Greek, Turkish, Chinese or Japanese,
   yet.
-- Keep the game's fonts on the outline fonts, which is how OpenReliant starts. With
-  `--bitmap-fonts` or `--original`, the game draws its 1999 fonts, which have only the Western
+- Keep the outline fonts for the game. OpenReliant uses them by default. With
+  `--bitmap-fonts` or `--original`, the game draws its 1999 fonts. These fonts have only the Western
   European letters.
 
 ## When something looks wrong
 
 | What you see | What to do |
 |---|---|
-| Nothing changed | Check that the folder is in `mods`, that `mod.ini` is in it, and that the mod is on under GAME OPTIONS, MODS. Then read `openreliant.log` |
-| The mod isn't listed, and the log says it needs a newer OpenReliant | Update OpenReliant, or check the version after `OpenReliant=` |
-| `?` in place of a letter | The letter is outside your alphabet's page. Look for a stray letter from another language, or a curly quote your editor put in |
-| The log says a file isn't UTF-8, and none of its text shows | Save the file again as UTF-8 |
-| A text runs over what is next to it | Make it shorter |
-| A subtitle never shows | Check that the line's name is as the export wrote it, and that `Subtitles=subtitles.txt` is in `mod.ini` |
+| Nothing changed | Make sure that the folder is in `mods` and that `mod.ini` is in the folder. Make sure that the mod is on under GAME OPTIONS, MODS. Then read `openreliant.log` |
+| The mod is not in the list, and the log says that it needs a newer OpenReliant | Update OpenReliant, or make sure that the version after `OpenReliant=` is correct |
+| `?` in place of a letter | The letter is not on the page of your alphabet. Look for a letter from a different language, or for a curly quote from your editor |
+| The log says that a file is not UTF-8, and none of its text shows | Save the file again as UTF-8 |
+| A text goes over the items next to it | Make the text shorter |
+| A subtitle never shows | Make sure that the name of the line is the same as in the export. Make sure that `Subtitles=subtitles.txt` is in `mod.ini` |
 
 ## Sharing your translation
 
-Your folder is the mod. To pass it on, zip the folder, or pack it into one file that goes
-straight into someone's `mods` folder ([Sharing a mod](modding.md#sharing-a-mod)):
+Your folder is the mod. To give it to other persons, zip the folder. You can also pack it into one file. Another person then puts this file
+directly into their `mods` folder ([Sharing a mod](modding.md#sharing-a-mod)):
 
 ```text
 sltool hog pack mods\polski polski.hog
 ```
 
-For everything else a mod can do, see [Modding](modding.md) and its section on
+For all the other things that a mod can do, see [Modding](modding.md) and its section on
 [translations](modding.md#translations).

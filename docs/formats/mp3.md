@@ -17,10 +17,10 @@ time, once a frame, and starts once it is fully decoded ([Music](../guide/moddin
 
 ## Frames
 
-A file is a run of frames. It may start with an ID3v2 tag, whose header of ten bytes holds `ID3`, a
+A file is a run of frames. It can start with an ID3v2 tag, whose header of ten bytes holds `ID3`, a
 version of two bytes, a byte of flags, and the length of the tag past the header in four bytes of
-seven bits each, the highest first; a footer of ten bytes ends the tag where bit 4 of the flags is
-set. It may end with an ID3v1 tag, `TAG` and 125 bytes more. Neither tag holds audio.
+seven bits each, the highest first. A footer of ten bytes ends the tag where bit 4 of the flags is
+set. It can end with an ID3v1 tag, `TAG` and 125 bytes more. Neither tag holds audio.
 
 A frame starts with a header of four bytes, read as a big-endian word:
 
@@ -37,7 +37,7 @@ A frame starts with a header of four bytes, read as a big-endian word:
 
 The bit rates in kilobits a second, by their index from 1 to 14, are 32, 40, 48, 56, 64, 80, 96,
 112, 128, 160, 192, 224, 256 and 320 for MPEG-1, and 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112,
-128, 144 and 160 for the others; index 0 is a free rate and 15 none. The sample rates by their index
+128, 144 and 160 for the others. Index 0 is a free rate and 15 none. The sample rates by their index
 from 0 to 2 are 44,100, 48,000 and 32,000 Hz for MPEG-1, half those for MPEG-2, and a quarter for
 MPEG-2.5.
 

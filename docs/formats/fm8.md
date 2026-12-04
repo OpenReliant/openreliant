@@ -29,7 +29,7 @@ A film is chunks back to back, each 8 bytes of header and its data:
 | 4 | 4 | The chunk's size, header included |
 
 Each chunk past its header is XORed with the key `A3 27 B7 DD`, repeating from the header's end,
-up to 8 bytes before the chunk's end; the last 8 bytes are plain in every shipped film. The game
+up to 8 bytes before the chunk's end. The last 8 bytes are plain in every shipped film. The game
 unscrambles a chunk as it reads it (`talkie_unscramble`, `0x004A6E30`), one chunk a tick of a
 timer at 15 a second (`hudmovie_init`, `0x0048D030`), and the end chunk, of its header alone,
 ends the film (`talkie_read_chunk`, `0x004A6D80`).
@@ -48,7 +48,7 @@ A key frame (`talkie_key`, `0x004A6980`) holds a whole frame and the palette:
 | 20 | 256 x 3 | The palette, red, green and blue a byte each, at `first * 3` |
 | 20 + `entries` x 3 | | The pixels, a byte each as an entry of the palette, row by row, compressed with [RefPack](refpack.md) |
 
-The frames are 120 by 100, made of blocks of 4 by 4 pixels; OpenReliant also plays a mod's sharper
+The frames are 120 by 100, made of blocks of 4 by 4 pixels. OpenReliant also plays a mod's sharper
 films ([Faces](../guide/modding.md#faces)). The game looks through the entries for the colour it
 draws see-through, red 255, green 0 and blue 216, or red 254, green 0 and blue 215 or 216, and
 converts the entries for the display's colour depth.
@@ -59,7 +59,7 @@ Ten films come from earlier versions of the tool that made them: `51stWL_Plt`, `
 and the first entry before the entries, and their delta frames their counts in other orders
 (below). No pilot record names them, and the game's decoder, reading them in its own order, would
 draw their pixels from the palette. Nine are faces the released films lack, the wing leaders of the
-51st, the Buccaneers, the Cougars and the Stingers and the Victorious's bridge officer's death;
+51st, the Buccaneers, the Cougars and the Stingers and the Victorious's bridge officer's death.
 `test` holds `BUCC`'s frames again. OpenReliant reads them by their layout: a key frame whose
 entries are fewer than its first entry has the earlier order, and a delta frame the first order
 whose counts lay out a chunk of its size.
@@ -78,7 +78,7 @@ block:
 | 16 | 4 | **Unknown:** zero in every shipped film |
 
 The earlier tools wrote the counts in other orders, the whole blocks' always second: the vectors,
-the whole blocks, the patterns, the bits (eight of the ten films above); or the patterns, the
+the whole blocks, the patterns, the bits (eight of the ten films above), or the patterns, the
 whole blocks, the bits, the vectors (`BuccnrsWL_Plt` and `test`).
 
 The rest of a delta frame:
@@ -100,7 +100,7 @@ vectors, picks a block given, the whole ones first and then the patterns (`block
 
 `hudmovie_play` (`0x0048D120`) opens a film from `pilots.hog` by what follows the first backslash of
 its path (`0x0048D2CA`), and decodes its first chunk. **Fix:** the game doesn't check that the path
-has a backslash, and crashes where it has none; OpenReliant takes the whole path. Six films of the
+has a backslash, and crashes where it has none. OpenReliant takes the whole path. Six films of the
 45th change with the squadron's name (its pilot and Moose, talking, laughing and dying, from tables
 at `0x005026AC` and `0x00502754`): through mission 13 the 45th Tigers' play as the 45th Volunteers',
 and from mission 14 the reverse, the names compared without regard to case. In OpenReliant, the

@@ -32,7 +32,7 @@ The original also has a software renderer, which runs when no Direct3D device is
 The GPU device draws what the driver hands over with SDL's GPU interface: Metal on macOS, Vulkan elsewhere. The driver draws a strip, a fan or a single blended polygon at a time, and the game's textures are small, so the device gathers a frame before drawing it:
 
 - Each texture is a layer of a texture array holding the textures of its width, height and number of levels, up to 256 layers, the fewest Vulkan guarantees, and at most as many as take 256 MB at their finest level (`mostLayers`): 16 compressed 4096x4096 textures, or 4 uncompressed. More textures of a shape go to another array. An array grows by doubling, so one array for dozens of large textures left up to half of it unused, and held twice its size each time it grew. A texture goes up to the GPU, every level, the first time it is drawn or as the mission that loaded it starts (below), and the image keeps its array and layer as its texture, with the device that holds it (`srtexture.Image.texture`), as the driver's `texture_upload` keeps the device texture it makes.
-- Freeing an image hands its texture back to the device, as the original's `texture_release` (`0x004CA2B0`) hands it to the driver's release (`sr + 0x4C`). This covers a screen's shapes, a font's glyphs, a movie's or a loading screen's picture, a script's picture that the cache takes out, and an outline font's atlas that outgrew its texture. An image whose pixels are freed with an arena, or belong to something else, such as a face film's frame, hands its texture back itself (`Image.releaseTexture`). Its pixels no longer go up to the GPU. From the next frame on, since the current frame may still draw from it, its layer goes to the next texture of its shape before the array grows. When `openreliant` quits, the texture table's images are freed after the GPU device closes, and the device ignores the textures they hand back: `openreliant` makes it in the arena that lasts the whole run, so its memory outlasts them.
+- Freeing an image hands its texture back to the device, as the original's `texture_release` (`0x004CA2B0`) hands it to the driver's release (`sr + 0x4C`). This covers a screen's shapes, a font's glyphs, a movie's or a loading screen's picture, a script's picture that the cache takes out, and an outline font's atlas that outgrew its texture. An image whose pixels are freed with an arena, or belong to something else, such as a face film's frame, hands its texture back itself (`Image.releaseTexture`). Its pixels no longer go up to the GPU. From the next frame on, since the current frame can still draw from it, its layer goes to the next texture of its shape before the array grows. When `openreliant` quits, the texture table's images are freed after the GPU device closes, and the device ignores the textures they hand back: `openreliant` makes it in the arena that lasts the whole run, so its memory outlasts them.
 - Each vertex names its texture's layer, or none. Strips and fans become lists of triangles, and consecutive draws with the same primitive and render states, whose textures share an array, go to the GPU as one draw.
 - A pipeline is made as the device starts for each primitive and set of render states the driver draws with: every layer's and blend mode's in the scene, and again those that test no depth for what is drawn over the finished frame, into the [reflections](#improvements) and into what lies behind a mod's atmosphere ([Surface and lighting functions](#surface-and-lighting-functions)). The depth test is greater or equal, depth being reversed, and the blend factors are the driver's. The system compiles a pipeline's shaders for its states, which can take a quarter of a second the first time, so a pipeline made when an effect first shows would hold up its frame. Depth is clamped rather than clipped, as Direct3D 7 did not clip transformed vertices in depth, and the pipelines write colour only, as the original's back buffer kept no alpha.
 - Textures wrap, as Direct3D 7's did by default, which the meshes' texture coordinates rely on. What is drawn over the finished frame, the display's and the menus' images, is read held at its edges instead: the original drew those with VFX, unfiltered, and a filter at the edge of an image that wraps reads the texels of its far side, which showed as thin lines along the edges.
@@ -57,7 +57,7 @@ The device's shader, [`device.glsl`](../../src/platform/shaders/device.glsl), ta
   compressed to BC5 by OpenReliant's own encoder from its 16-bit samples (`texels.bc5`), which picks
   each block's endpoints and indices for the least squared error. A texture array holds textures of one format as well as one size
   and number of levels (`Shape`). Its images are read decoded from sRGB in linear light, as 8-bit
-  ones are; its normal maps are BC5 and its material maps and emissive maps BC7, beside a
+  ones are. Its normal maps are BC5 and its material maps and emissive maps BC7, beside a
   compressed picture. The maps go into the picture's levels, so `mod_pictures.decodeAll` gives each
   map exactly the picture's levels: it drops a map's extra levels, and leaves out a map with fewer.
 - The GPU says which compressed formats it takes for arrays, plain and sRGB alike (`Gpu.compressed`,
@@ -80,7 +80,7 @@ The device's shader, [`device.glsl`](../../src/platform/shaders/device.glsl), ta
   aside ahead. An
   allocation the computer can't back doesn't fail on Linux or macOS: the system swaps, and Linux
   stalls once the swap is full, so the game asks first. An integrated GPU's video memory is the
-  computer's own, which is where enough mods took all of it; with a card of its own, sending
+  computer's own, which is where enough mods took all of it. With a card of its own, sending
   textures up takes none of the computer's memory and the check stays out of the way. A model's
   pictures decode four at a time (`decoded_at_once`).
   Still open: the pictures a mission loads all stay in the computer's memory until its loading
@@ -121,7 +121,7 @@ The device's shader, [`device.glsl`](../../src/platform/shaders/device.glsl), ta
   they go up as the game starts instead, with the loading frame after the backdrop is built
   (`Backdrop.redrawnTextures`).
 - A frame goes to the GPU whatever fails as it is recorded, as SDL wants once a swapchain texture
-  is acquired, so the copies it recorded still run; where the frame couldn't be put on the swapchain
+  is acquired, so the copies it recorded still run. Where the frame couldn't be put on the swapchain
   texture, that texture is cleared. The textures waiting to go up are copied all together, after
   every larger array and the transfer buffer they need have been made, so where one can't be made,
   nothing changes and they wait for the next frame. A texture that changes again while it waits,
@@ -136,7 +136,7 @@ The device's shader, [`device.glsl`](../../src/platform/shaders/device.glsl), ta
 - **The maps.** The view is split by depth into four cascades, each an orthographic box along the sun around the sphere that holds its slice of the view. Its centre is moved to a whole texel of the world and its axes follow the world, so the shadows hold still as the camera moves and turns. The cockpit, where the scene holds one, gets a fifth box around its parts. The maps are the layers of one depth texture.
 - **The casters.** Every lit mesh of the world's layer casts, whatever the camera sees of it: its opaque surfaces at its current level of detail, each polygon a fan of its corners, turned into the camera's frame each frame. A mesh whose light mask keeps out every key light casts none, as the sun lights it not: the Reliant's hangar keeps the sun off its hull and doors so, and the ship launching within it shows lit, as in the original ([Launches](../engine/launch.md#in-openreliant)). The ship the camera sits in casts without being drawn (`srcore.Scene.casters`), into the cascades alone, as the cockpit sits inside it. The cockpit's parts cast into its map alone, and a ship between the cockpit and the sun casts into it too. Each caster goes into the maps its bounding sphere can reach. A mesh cut by a portal casts only what the portal keeps, as a splitting capital ship is drawn. Blended surfaces and sprites cast nothing, but for a cloaking part's see-through hull (`srapiext.MeshObject.alpha_shadow`), which casts as strongly as the hull is solid, so a ship's shadow fades out with it as it cloaks ([The cloak](../engine/cloak.md#in-openreliant)).
 - **The depth pass.** Before the frame, each map is cleared and its casters drawn, depth alone and both faces, with a slope-scaled bias. What lies nearer the sun than a box is held at its near side rather than cut off, so that it still casts. A caster that casts less than a whole shadow is drawn into that share of the texels, in an ordered pattern over each four by four, which the lookup's taps blend into a lighter shadow.
-- **The lookup.** A world pixel takes its shadow from the first cascade that reaches as deep as it stands, the cockpit's from its own map. Its place is moved a texel and a half along its normal, so that a surface does not shade itself, and a square of taps, each comparing the four texels around it, softens the edge. Only the key lights (`srlight.Light.shadowed`) are scaled, and only where they face the pixel; the fill and ambient lights are not, so a shadowed hull keeps the nebula's colour. The last cascade fades out toward its end. Point lights cast no shadows.
+- **The lookup.** A world pixel takes its shadow from the first cascade that reaches as deep as it stands, the cockpit's from its own map. Its place is moved a texel and a half along its normal, so that a surface does not shade itself, and a square of taps, each comparing the four texels around it, softens the edge. Only the key lights (`srlight.Light.shadowed`) are scaled, and only where they face the pixel. The fill and ambient lights are not, so a shadowed hull keeps the nebula's colour. The last cascade fades out toward its end. Point lights cast no shadows.
 - **The cockpit's** are a little lighter and softer: a full shadow takes away 70% of the sun, and the taps spread three times as wide. The cockpit takes both key lights, and its map's texels are fine enough to make the edges razor sharp otherwise.
 
 | `--shadows` | Maps | Taps | Cascades end at |
@@ -167,7 +167,7 @@ ahead of time by `make shaders`, and their outputs are committed.
   Calls take turns, as glslang starts and stops once for each.
 
 A post effect is a fragment shader with one `vec2` input and one `vec4` output, both at location 0.
-It may read `gl_FragCoord`, but write no built-in output. It may declare up to two float
+It can read `gl_FragCoord`, but write no built-in output. It can declare up to two float
 `sampler2D` textures at set 2, bindings 0 and 1, and a std140 uniform block at set 3, binding 0,
 of exactly two `vec4` fields. These are SDL's resource sets for fragment shaders, and Metal's
 binding numbers follow from them. Arrays, storage resources, push constants and specialization
@@ -249,8 +249,8 @@ frame's size:
 - **Dust**, where the scene has any: light is lost with distance through a cloud 60,000 deep,
   and the dust scatters the sun's light toward the eye by Henyey and Greenstein's phase function
   with g = 0.75, far more looking toward the sun than away from it. The sky keeps its light.
-  The ice field has dust, of optical depth 0.18 across the cloud (`environfx.Environment.dust`);
-  clear space has none.
+  The ice field has dust, of optical depth 0.18 across the cloud (`environfx.Environment.dust`).
+  Clear space has none.
 
 The pass adds its light to the bright parts and writes, as their alpha, the share of the frame's
 light that is left. The bloom's blur softens both, and the frame's finish dims the frame by that
@@ -340,7 +340,7 @@ reads what the last wrote (`source`). Each also reads the finished frame before 
 (`frame_image`), and gets the frame's size, the seconds passed and its four parameters in its
 uniform block. What the last pass wrote is what the window shows and a screenshot saves. A frame
 without passes is drawn as before, without the extra targets. An effect's pipeline is made the
-first time it draws; if it can't be made, the error is logged and the effect is left out. A frame
+first time it draws. If it can't be made, the error is logged and the effect is left out. A frame
 draws at most 64 passes, as many as the scripts can register.
 
 ## Replacements
@@ -409,10 +409,10 @@ the files it includes, cut into parts where it includes them (`scripting/glsl.zi
   its model's points (`srmesh.pipe`). The GPU device turns it back for the shader
   (`device.Frame.toObject`).
 - The `Surface` a function changes also gives the size in pixels of the frame it draws into
-  (`frameSize`), which `gl_FragCoord` counts in, from the frame's uniforms; where the pixel stands
-  in its object's own frame (`local`); the direction toward the sun (`toSun`), the first
+  (`frameSize`), which `gl_FragCoord` counts in, from the frame's uniforms. Where the pixel stands
+  in its object's own frame (`local`). The direction toward the sun (`toSun`), the first
   directional light that casts shadows and reaches the pixel (`sunIndex`), which for a planet is
-  the only light; and how much of the sun lights the pixel in each channel (`sunlight`). That starts
+  the only light. How much of the sun lights the pixel in each channel (`sunlight`). That starts
   as the shader's own share of the light (`directionalShare`): the cosine, from -0.25 past a
   planet's terminator, through the lighting function. Where the function changes it, the sun
   lights the pixel by the function's share, before the shadows of other objects, and a material's
@@ -461,7 +461,7 @@ Deliberate differences from the original, each marked **Improvement** where it i
 - The background picture is scaled to the screen's height, keeping its proportions, and centred horizontally, where the original driver stretches it over the screen (`srd3d.backgroundEdges`). The original pictures, which are 4:3, cover the screen the same way, and a wider picture from a mod fills a wider window ([Modding](../guide/modding.md#pictures)).
 - A vertex with no counterpart in the next level of detail morphs toward itself, where the original reads whatever lies before that level's vertices.
 - The finer levels of detail reach eight times as far as the original's (`srapi.Context.finer`), so that a ship keeps its finest mesh until it is far off. Its last level still ends where the original's does at the top of the graphic detail's range, depths divided by 3 at HIGH (`game.main.detailDivisor`), and the ship leaves sight there.
-- A frame may draw 200000 vertices and as many polygons, ten times the original's 19999 (`srapi.budget`), in a mission and in the loadout alike. The layers are drawn from what went into them last, so once the budget is spent the objects that went in first are left out, and those are the ships' parts. OpenReliant keeps up to 4000 burning bits where the original keeps 500, and a view full of them and of a split's bodies takes the original's budget, so a wreck's parts would vanish while they are in view. A mod's ship can also have a larger model than the original's whole budget. `--original` keeps this budget, since the original's would leave such a ship out without a word.
+- A frame can draw 200000 vertices and as many polygons, ten times the original's 19999 (`srapi.budget`), in a mission and in the loadout alike. The layers are drawn from what went into them last, so once the budget is spent the objects that went in first are left out, and those are the ships' parts. OpenReliant keeps up to 4000 burning bits where the original keeps 500, and a view full of them and of a split's bodies takes the original's budget, so a wreck's parts would vanish while they are in view. A mod's ship can also have a larger model than the original's whole budget. `--original` keeps this budget, since the original's would leave such a ship out without a word.
 - The GPU device draws at the display's own resolution, or at a share of it that the settings' RESOLUTION or `--size` chooses ([Video](../engine/front-end.md#video)), with four samples a pixel, where the original drew one.
 - It filters textures trilinearly, sixteen times anisotropic, where the original sampled bilinearly from the nearest level, and magnifies them with a Catmull-Rom filter, which keeps the small textures sharp up close. A texture marked smooth (`srtexture.Image.Magnify`) is magnified with a cubic B-spline instead, from four bilinear taps, which neither rings nor sharpens: the nebulae's, whose 256 texels span 90 degrees of the sky, so that a texel covers about eight pixels at 1080p and Catmull-Rom showed their grid ([Backdrop](../engine/backdrop.md#nebula)). One marked edge-adaptive is magnified with FSR 1's upscale, EASU, from AMD's FidelityFX Super Resolution 1.0 (MIT licence, its notice in the shader): twelve texels about the pixel, weighed by a Lanczos-shaped kernel stretched along the edge they show, then held between the nearest four so that it does not ring. The movies' frames are, which it keeps sharp at several times their size without steps on their edges ([Movies](../engine/movies.md)). A glyph of the menus' fonts, marked coverage, is drawn from its coverage, the grey its levels are drawn in, as stored whatever the lighting (in linear light the texture comes decoded, and the shader encodes it again): each of its pixels a square of its own coverage, the step from one to the next eased over a pixel of the frame rather than a texel. The front end's and the pause menu's text so keeps the fonts' own shapes and greys at the window's size, crisp, in the colour it is drawn in, without a filter's blur or the nearest texel's uneven steps; at a whole multiple of a font's size, its pixels come out as they are ([Front end](../engine/front-end.md#text)). The menus' text is drawn from outline fonts by default, each glyph's pixels on the frame's ([Outline fonts](../formats/fnt.md#outline-fonts)), so this draws the bitmap fonts' glyphs: under `--bitmap-fonts`, and those an outline font has no glyph for.
 - The sun's glare washes out the stars and the dust near the sun, as an eye or a camera would ([Backdrop](../engine/backdrop.md#stars)).

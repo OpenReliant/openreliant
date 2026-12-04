@@ -1,12 +1,12 @@
 # Rendering
 
 How the hardware renderer draws models. Surrender's library in the payload culls, projects and
-lights each mesh; its Direct3D 7 driver, `srd3d.dll`, turns materials into render states and draws.
+lights each mesh. Its Direct3D 7 driver, `srd3d.dll`, turns materials into render states and draws.
 The software renderer, `srddraw.dll`, is not covered here.
 
 [`src/engine/game/srofiles.zig`](../../src/engine/game/srofiles.zig) states the rule from shading to
-material; [`src/engine/surrender/srd3d/srd3d.zig`](../../src/engine/surrender/srd3d/srd3d.zig) the
-driver's blend factors, depth rule and highlight textures;
+material. [`src/engine/surrender/srd3d/srd3d.zig`](../../src/engine/surrender/srd3d/srd3d.zig) the
+driver's blend factors, depth rule and highlight textures.
 [`src/engine/surrender/surrenderlib/srclip.zig`](../../src/engine/surrender/surrenderlib/srclip.zig)
 the clipper.
 
@@ -16,7 +16,7 @@ the clipper.
 
 1. The driver clears to black and to depth 0, and begins the scene.
 2. For each layer in turn, each object in the layer's list goes through the payload's pipeline for
-   its type, then to the driver. Opaque groups are drawn at once; blended ones are deferred.
+   its type, then to the driver. Opaque groups are drawn at once. Blended ones are deferred.
 3. The layer's deferred polygons are sorted farthest first (`depth_sort`, `0x004C7B30`) and drawn:
    every first pass, then the second passes.
 4. The scene ends.
@@ -28,7 +28,7 @@ the clipper.
 | 2 | Off | Off |
 
 Depth is reversed: a vertex's depth is `sqrt(1 / z)`, scaled, with `z` its distance along the
-view; the test passes on greater or equal, and the buffer clears to 0. The driver culls nothing.
+view. The test passes on greater or equal, and the buffer clears to 0. The driver culls nothing.
 
 | Object type | Pipeline |
 |---|---|
@@ -38,10 +38,10 @@ view; the test passes on greater or equal, and the buffer clears to 0. The drive
 
 **Unknown:** types 5 and 6 (`0x004CE830`, `0x004CE7B0`).
 
-A frame's meshes may take 19999 vertices and 19999 polygons between them (`0x005E82F4`, `0x005E82F8`): `SR_meshpipe_init` leaves out a mesh that would take either count past that. Each layer is drawn from what went into it last, so it is what went in first that is left out ([Renderer](../port/renderer.md#improvements)).
+A frame's meshes can take 19999 vertices and 19999 polygons between them (`0x005E82F4`, `0x005E82F8`): `SR_meshpipe_init` leaves out a mesh that would take either count past that. Each layer is drawn from what went into it last, so it is what went in first that is left out ([Renderer](../port/renderer.md#improvements)).
 
 The device's render states are set once, with the display mode (`D3D_set_screen_mode`,
-`0x10004840`, or `D3D_set_screen_mode_windowed`, `0x10003C20`); afterwards the driver changes only
+`0x10004840`, or `D3D_set_screen_mode_windowed`, `0x10003C20`). Afterwards the driver changes only
 the depth states and the blending. Anti-aliasing, of the scene or of edges, is off, and no setting
 turns it on. Dithering is on, textures are perspective-correct, and there is no alpha test and no
 fog.
@@ -52,13 +52,13 @@ fog.
 (`0x004A44D0`) loads the model:
 
 - A run of consecutive faces with the same mode, sub-mode and material is a group, with a material
-  of its own. A mesh holds up to 20 groups; a level with more stops the game.
+  of its own. A mesh holds up to 20 groups. A level with more stops the game.
 - A fan's records become one polygon when `fan_merges` (`0x004A2FD0`) finds each later record's
   normal within a dot product of 0.999 of the first's: the first record's corners, then each later
   record's last. Other records stay polygons of three corners, keeping their fan or strip encoding
   and the count of records still to come, by which the driver draws them together.
 - A mode-1 face becomes a polygon of two corners, a line, for each edge its edge mask leaves unset,
-  each with the face's plane. It counts one polygon more than it makes; the spare polygons stay
+  each with the face's plane. It counts one polygon more than it makes. The spare polygons stay
   empty, in no group, and count only toward the frame's limit.
 - Every other polygon's plane is that of its first three corners (`SR_mesh_calc_poly_normals`,
   `0x004C3CA0`). A polygon keeps its face's `0x01` and `0x02` flags and a third of its sort bias.
@@ -89,7 +89,7 @@ The part's object gathers flags from the meshes of its levels:
 For those last models `model_load` also builds a second set of meshes, whose groups' first passes
 blend by alpha, and a third, one group textured by coordinates from the normals and added
 (`cloak_mesh_build`, `0x004A3CB0`), for the [cloak](cloak.md). **Unverified:** that
-`multiplayer_mission` marks the multiplayer maps; missions 81 to 85 and 87 set it.
+`multiplayer_mission` marks the multiplayer maps. Missions 81 to 85 and 87 set it.
 
 The material is 16 bytes (`Material` in
 [`srapiext.zig`](../../src/engine/surrender/surrenderlib/srapiext.zig)):
@@ -133,7 +133,7 @@ The second passes need `Lmaps`, in the settings' `Device` section, to be 1, as i
 
 ## Passes
 
-A textured pass's colour and alpha are the texture's times the vertex colour's; an untextured
+A textured pass's colour and alpha are the texture's times the vertex colour's. An untextured
 pass's are the vertex colour's. An unlit pass's vertex colour is white.
 
 | Blend | Source factor | Destination factor |
@@ -155,7 +155,7 @@ face's sort bias (`0x40` in the face record).
 ## Culling
 
 The payload drops the polygons facing away (`mesh_cull`, `0x004C6280`). A polygon faces the camera
-when the camera lies on the side of its plane its normal points to; the normal is
+when the camera lies on the side of its plane its normal points to. The normal is
 `(v1 - v0) x (v2 - v0)`, or `(v2 - v0) x (v1 - v0)` for an odd strip member, in the model's frame. A
 line keeps its face's plane.
 
@@ -174,7 +174,7 @@ An object with flag `0x800` is not culled.
 As the payload turns a mesh's vertices into the camera's frame (`mesh_transform_clipped`,
 `0x004C6710`), it notes the planes of the view volume each lies outside: the near plane alone for
 a vertex short of it, else whichever of left or right and of top or bottom. A polygon whose
-corners all lie outside one plane is dropped; one with any corner outside a plane is clipped by the
+corners all lie outside one plane is dropped. One with any corner outside a plane is clipped by the
 driver, a triangle of its fan at a time (`clip_triangle`, `0x1000BEB0`, from `srClip.cpp`):
 
 1. The triangle is cut by each plane its polygon's corners lie outside, in the order near, left,
@@ -188,7 +188,7 @@ driver, a triangle of its fan at a time (`clip_triangle`, `0x1000BEB0`, from `sr
 A vertex's attributes, its colour and both passes' coordinates, are interpolated along the edge it
 is made on.
 
-A mesh object flagged `0x2` is also cut by its portal (`+0xAC`). A portal is a scene object of kind 8 (`portal_create`, `0x004C50D0`) holding a plane: a normal in its own frame (`+0xB8`) through its position. Every polygon of a flagged object gets the portal's clip code (`0x20`, set in `0x004C5FB0`), and the clipper cuts by the portal last, after the view's planes (`portal_clip`, `0x004CCF30`; `0x1000C7C0` in the driver). The cut keeps the side the normal points away from. Before it draws the layers, `sr_draw_layers` moves each portal in the scene (list 4) into the camera's frame (`portal_transform`, `0x004CE9F0`); a portal left out of the scene keeps the plane it last had. OpenReliant's drawing puts portals of its own in the scene, which stand in for the game's from one drawn frame to the next and keep their planes the same way (`xtrabits.Portals`), so the pipeline writes nothing into the splits' or the gates' portals. As the splits and the gates stand their portals, they mark the ones the frame shows, and drawing adds those to the scene together (`Portals.draw`). Each is moved into the camera's frame on its own, so the order they go in doesn't matter. A portal with corners (flag `0x200`) cuts by a polygon instead, but the game only makes single planes (flag `0x100`), for a capital ship's split ([Effects](effects.md#splits)).
+A mesh object flagged `0x2` is also cut by its portal (`+0xAC`). A portal is a scene object of kind 8 (`portal_create`, `0x004C50D0`) holding a plane: a normal in its own frame (`+0xB8`) through its position. Every polygon of a flagged object gets the portal's clip code (`0x20`, set in `0x004C5FB0`), and the clipper cuts by the portal last, after the view's planes (`portal_clip`, `0x004CCF30`; `0x1000C7C0` in the driver). The cut keeps the side the normal points away from. Before it draws the layers, `sr_draw_layers` moves each portal in the scene (list 4) into the camera's frame (`portal_transform`, `0x004CE9F0`). A portal left out of the scene keeps the plane it last had. OpenReliant's drawing puts portals of its own in the scene, which stand in for the game's from one drawn frame to the next and keep their planes the same way (`xtrabits.Portals`), so the pipeline writes nothing into the splits' or the gates' portals. As the splits and the gates stand their portals, they mark the ones the frame shows, and drawing adds those to the scene together (`Portals.draw`). Each is moved into the camera's frame on its own, so the order they go in doesn't matter. A portal with corners (flag `0x200`) cuts by a polygon instead, but the game only makes single planes (flag `0x100`), for a capital ship's split ([Effects](effects.md#splits)).
 
 ## Lighting
 
@@ -204,7 +204,7 @@ vertex's colour is the sum, each channel then clamped to 1, of:
    normal's dot product with the light's forward axis, where that is positive.
 
 Point and directional lights add no alpha. A light reaches an object unless their light masks
-share a bit; an object whose mask is all ones takes no lights. OpenReliant adds the point and
+share a bit. An object whose mask is all ones takes no lights. OpenReliant adds the point and
 directional lights for each pixel instead, as many as its shader takes, with the same sums
 ([Renderer](../port/renderer.md#improvements)).
 
@@ -249,7 +249,7 @@ ship is burning: `mission_frame` hands `object_draw` the ship's `last_throttle` 
 
 A glow of attachment id 7 burns its full length whatever the throttle, and never flickers. The
 rest take the throttle itself, negated where the attachment's Z axis and its length point the same
-way, since such a glow reaches forward and so burns on reverse thrust alone; one that comes to
+way, since such a glow reaches forward and so burns on reverse thrust alone. One that comes to
 nothing is left out. A burning glow is then flickered by `rand` to between 0.8 and 1 of its length.
 
 The Ripper (type `0x1F`) is the exception, and `node_draw` knows its glows by the names of the
@@ -312,7 +312,7 @@ launch hangar's beacons apply to blinking lights only ([Launches](launch.md#in-o
 `mesh_light` takes an object's own colours (flag `0x80000`) in place of its mesh's baked colours, so
 a model that can cloak, whose parts have colours of their own for the [cloak](cloak.md), never shows
 its static lights: of the shipped models, the Basilisk's red light at its tail. **Fix:** OpenReliant
-adds the mesh's baked colours to the object's own; their alpha is nothing, so the cloak's
+adds the mesh's baked colours to the object's own. Their alpha is nothing, so the cloak's
 see-through hull stays as clear.
 
 Drawing a light is another matter. `node_mount_light` (`0x00499730`) makes up to two nodes of each
@@ -340,8 +340,8 @@ baking knows only the first four.
 A light blinks by its two blink values, the first how long it stays on and the second how long it
 stays off. Its clock runs ten to the tick, from the mission's clock plus the object's own offset
 (`+0x634`), less its `blink_phase`, and is taken modulo the two together as an unsigned number.
-Past its on time it fades over 200 of its clock and then stays out; a light with no blink values
-is always on. Nothing of it is drawn, and it casts nothing, while the fade is at 0 or less; the
+Past its on time it fades over 200 of its clock and then stays out. A light with no blink values
+is always on. Nothing of it is drawn, and it casts nothing, while the fade is at 0 or less. The
 lamp goes out once the fade is below 0.9, while the flare keeps fading.
 
 Each light adds to a vertex what a point light would (`static_light_bake`, `0x004A4130`): its
@@ -353,7 +353,7 @@ use, and the falloff the same shape, applied once at load instead of every frame
 ## Sprites
 
 A set of sprites (`sprite_set_create`, `0x004C4DB0`) shares one material. Each sprite has a centre,
-a half width and a half height, a colour, and texture coordinates 0 to 1 across and down; its
+a half width and a half height, a colour, and texture coordinates 0 to 1 across and down. Its
 pipeline draws it facing the camera, reaching its half size to either side of its centre.
 
 ## Coordinates from the normals
@@ -377,7 +377,7 @@ camera's frame, where `camera_frame` moves it ([`camera.md`](camera.md)).
 
 In view 0, in cockpit mode 1, under the hardware renderers, `mission_frame` adds three objects to
 layer 2, so they are drawn over the world, sorted by depth: the radar's backing, unless DISPLAY
-KILLS is held; the model's second part, the pilot's hands; and its first, the cockpit's frame. A
+KILLS is held. The model's second part, the pilot's hands. Its first, the cockpit's frame. A
 model with more parts has the rest left out: the Phoenix's has a third, its base.
 
 The radar's backing (`0x005883BC`) is a quad the start builds by hand: from 65 left of the middle
@@ -398,8 +398,8 @@ at the centre. For texel `(x, y)`, with `d` its distance from the centre in half
 `((2x - 64) / 64, (2y - 64) / 64)`, and `e` 1.01, 2.01, 5.01 or 10.01 for index 0 to 3:
 
 - `I = ((P * (1 - d))^e + 0.4) / 1.4` inside the circle, `0.4 / 1.4` outside it, where
-  `P = (e + 1)^(1 / e)`;
-- `v = 200 * I`, rounded; for indices 4 to 7, those of 0 to 3 times seven tenths;
+  `P = (e + 1)^(1 / e)`
+- `v = 200 * I`, rounded. For indices 4 to 7, those of 0 to 3 times seven tenths
 - grey `(v - 200) / 3`, alpha `3 * v / 2`, each clamped to 0 to 255.
 
 The highlight pass is added, so only the grey shows. OpenReliant skips it for mod textures with a
