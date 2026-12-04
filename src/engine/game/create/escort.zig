@@ -137,7 +137,7 @@ pub const Marker = struct {
     pub fn frame(marker: *Marker, gpa: Allocator, scene: *srcore.Scene, all: *const Objects, camera_at: Vector, view: camera.View, ticks: i32) Allocator.Error!void {
         const point = all.slots[all.player].object.escort_point.index() orelse return;
         const drawn = all.slots[point].drawn;
-        const placed = if (all.escort_place) |local| local.within(drawn) else drawn;
+        const placed = if (all.escortPlaceOn(point)) |local| local.within(drawn) else drawn;
         marker.object.position = placed.position;
         marker.object.orientation = placed.orientation;
         marker.clock = @mod(marker.clock + ticks, pulse_ticks);
@@ -309,10 +309,18 @@ test "Marker.frame stands it at a script's place in the escort point's frame" {
     mission.slot(carrier).drawn = .{ .position = .{ 0, 0, 10000 }, .orientation = turned };
     // A point 2000 ahead of the carrier's nose, the marker turned to face back along it.
     const back = math.rotation(.y, std.math.pi);
-    mission.objects.escort_place = .{ .position = .{ 0, 0, 2000 }, .orientation = back };
+    mission.objects.placeEscort(carrier, .{ .position = .{ 0, 0, 2000 }, .orientation = back });
     try marker.frame(gpa, &scene, mission.objects, @splat(0), .cockpit, 0);
     const ahead = math.transform(turned, .{ 0, 0, 2000 });
     try math.testing.expectVectorWithin(Vector{ 0, 0, 10000 } + ahead, marker.object.position, 1e-2);
     // The marker's own Z axis points back at the carrier.
     try math.testing.expectVectorWithin(-math.normalize(ahead), math.forward(marker.object.orientation), 1e-5);
+    // The place belongs to the carrier. With another escort point, the marker stands on that
+    // object itself.
+    const other = try mission.add(.of(.predator), .{ 500, 0, 0 });
+    mission.slot(other).drawn = .{ .position = .{ 500, 0, 0 } };
+    mission.slot(player).object.escort_point = .of(other);
+    try std.testing.expectEqual(null, mission.objects.escortPlaceOn(other));
+    try marker.frame(gpa, &scene, mission.objects, @splat(0), .cockpit, 0);
+    try math.testing.expectVectorWithin(.{ 500, 0, 0 }, marker.object.position, 1e-3);
 }

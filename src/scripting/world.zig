@@ -86,7 +86,7 @@ fn setEscortPoint(call: Call, object: ?Object, offset: ?@Vector(3, f32), orienta
         .orientation = if (orientation) |turned| turned.orthonormal(call) else math.identity,
     };
     player.escort_point = .of(on.slot());
-    all.escort_place = place;
+    all.placeEscort(on.slot(), place);
     return true;
 }
 

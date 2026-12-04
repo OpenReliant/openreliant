@@ -600,7 +600,10 @@ fn seenObject(frame: *const FlightFrame, ref: ?game.gameobj.ObjectRef) ?u16 {
 pub fn presentGuide(frame: *FlightFrame, guide: wire.MissionView.Guide) void {
     const all = frame.drawn.objects;
     const ship = &all.slots[all.player];
-    ship.object.escort_point = .from(frame.seenObject(guide.escort));
+    const escort = frame.seenObject(guide.escort);
+    ship.object.escort_point = .from(escort);
+    all.escort_place = null;
+    if (escort) |at| all.placeEscort(at, guide.escort_place);
     ship.object.nav_point = .from(frame.seenObject(guide.nav));
     frame.drawn.player.primary_target = if (frame.seenObject(guide.primary)) |target| .of(all, .at(target, null)) else null;
     if (guide.aim != frame.script_aim) scripted: {

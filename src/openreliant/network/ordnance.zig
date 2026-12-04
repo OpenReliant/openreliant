@@ -439,7 +439,7 @@ pub const Page = struct {
                 try w.writeByte(@bitCast(pose.flight));
             }
             inline for (0..3) |axis| try w.writeInt(u32, @bitCast(pose.position[axis]), .little);
-            for (pose.angles) |angle| try w.writeInt(i16, angle, .little);
+            try wire.writeFacing(w, pose.angles);
         }
     }
 
@@ -468,7 +468,7 @@ pub const Page = struct {
                 pose.position[axis] = @bitCast(try r.takeInt(u32, .little));
                 if (!std.math.isFinite(pose.position[axis])) return error.InvalidProjectilePage;
             }
-            for (&pose.angles) |*angle| angle.* = try r.takeInt(i16, .little);
+            pose.angles = try wire.readFacing(r);
             entry.* = pose;
         }
         return page;

@@ -72,7 +72,7 @@ pub fn write(page: *const Page, writer: *std.Io.Writer) !void {
         if (object.kind.number() >= game.create.ship_type_count) return error.InvalidScenePage;
         try writer.writeInt(u16, @intCast(object.kind.number()), .little);
         for (object.position) |axis| try writer.writeInt(u32, @bitCast(axis), .little);
-        for (object.angles) |angle| try writer.writeInt(i16, angle, .little);
+        try wire.writeFacing(writer, object.angles);
         try writer.writeByte(@bitCast(object.flags));
     }
 }
@@ -92,8 +92,7 @@ pub fn read(reader: *std.Io.Reader) !Page {
             axis.* = @bitCast(try reader.takeInt(u32, .little));
             if (!std.math.isFinite(axis.*)) return error.InvalidScenePage;
         }
-        var angles: wire.Facing = undefined;
-        for (&angles) |*angle| angle.* = try reader.takeInt(i16, .little);
+        const angles = try wire.readFacing(reader);
         const flags: Flags = @bitCast(try reader.takeByte());
         if (flags.reserved != 0) return error.InvalidScenePage;
         entry.* = .{ .reuse = reuse, .kind = @fromBackingInt(kind), .position = position, .angles = angles, .flags = flags };

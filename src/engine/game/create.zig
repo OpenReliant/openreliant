@@ -816,6 +816,12 @@ pub const Slot = struct {
     }
 };
 
+/// A place a script gave the escort marker, in the frame of `object` (`Objects.escort_place`).
+pub const EscortPlace = struct {
+    object: gameobj.ObjectRef,
+    place: math.Place,
+};
+
 /// `game_objects` (`0x00587CE0`), the GO array: 400 slots, none ever empty. As a mission starts
 /// every slot gets a stand-in (`reset`), and `create_object` fills them with objects
 /// (`createObject`), in turn or at the slot it is given, such as a mission ship's index among the
@@ -850,12 +856,11 @@ pub const Objects = struct {
     /// makes in the slot after the mission's ships, and which the Yamato's launch moves beside the
     /// player's bay; null until a mission's start makes it.
     camera_marker: ?u16 = null,
-    /// OpenReliant's: where the escort point's marker stands in the frame of the player's escort
-    /// point, which a script sets with `world.set_escort_point`; null stands it on the object
-    /// itself, as the game does. A mission's `SetEscortPoint` for the player's ship and a mission's
-    /// start clear it. Not sent to the other pilots in a network game, so they see the marker on the
-    /// object itself ([#1582](https://github.com/OpenReliant/openreliant/issues/1582)).
-    escort_place: ?math.Place = null,
+    /// OpenReliant's: where a script stood the escort marker in an object's frame, with
+    /// `world.set_escort_point`. Every pilot whose escort point is that object sees the marker
+    /// there (`escortPlaceOn`). Without it, the marker stands on the object itself, as in the game.
+    /// A mission's `SetEscortPoint` for the player's ship and a mission's start clear it.
+    escort_place: ?EscortPlace = null,
     /// `bombard_planet` (`0x005531A8`): the slot of the last Titan made, on which Planet Bombard's
     /// flashes burst (`environfx.bombard`); null until one is made.
     bombarded: ?u16 = null,
@@ -995,6 +1000,19 @@ pub const Objects = struct {
         all.in_stalag = false;
         // The game lets the exhaust's list go as the mission before ends (`exhaust_ships_reset`).
         all.exhaust.reset();
+    }
+
+    /// Where the escort marker stands in the frame of `point`, a pilot's escort point: the place a
+    /// script gave it on that object (`escort_place`), or null for the object itself.
+    pub fn escortPlaceOn(all: *const Objects, point: u16) ?math.Place {
+        const placed = all.escort_place orelse return null;
+        return if (placed.object.resolve(all) == point) placed.place else null;
+    }
+
+    /// Stands the escort marker at `place` in the frame of the object in `slot`, or on the object
+    /// itself where `place` is null (`escort_place`).
+    pub fn placeEscort(all: *Objects, slot: u16, place: ?math.Place) void {
+        all.escort_place = if (place) |found| .{ .object = .of(all, slot), .place = found } else null;
     }
 
     /// Number of reserved player slots with simulation state.
