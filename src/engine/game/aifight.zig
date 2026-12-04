@@ -748,21 +748,23 @@ const help_armor: f32 = 0.5;
 
 /// `fight_call_for_help` (`0x00409D10`): a ship fighting the player that the player has lately hurt
 /// badly, with an armour quadrant below half, forgets the damage and sends its nearest wingman
-/// (`wingman`) at the player too.
+/// (`wingman`) at the player too. The host applies this to every pilot's ship, where the game
+/// checks only the player at its own machine (`player_index`).
 fn callForHelp(fighter: Fighter) void {
     const all = fighter.objects();
     const ship = fighter.ship();
-    if (fighter.target().index != all.player) return;
+    const pilot = std.math.cast(u16, fighter.target().index) orelse return;
+    if (!all.flownByPlayer(pilot)) return;
     const combat = fighter.slot.combat orelse return;
     const worth = combat.fullArmor();
     if (ship.recent_damage < worth * help_damage) return;
-    if (fighter.slot.attacker(all) != all.player) return;
+    if (fighter.slot.attacker(all) != pilot) return;
     for (ship.armor.values()) |armor| {
         if (armor < worth * help_armor) break;
     } else return;
     ship.recent_damage = 0;
     const helper = wingman(fighter) orelse return;
-    _ = aigeneric.giveShip(fighter.ctx, helper, .fight, all.player, null);
+    _ = aigeneric.giveShip(fighter.ctx, helper, .fight, pilot, null);
 }
 
 /// The wingman `callForHelp` calls: the nearest fighter on the ship's side, not the ship itself nor
@@ -1132,6 +1134,29 @@ test callForHelp {
     try std.testing.expectEqual(0, ship.recent_damage);
     try std.testing.expectEqual(Order.fight, mission.objects.slots[far].orders[0].order);
     try std.testing.expectEqual(Order.mill, mission.objects.slots[milling].orders[0].order);
+}
+
+test "a ship a joined pilot hurts badly calls for help against that pilot" {
+    var mission: gameobj.testing.Mission = undefined;
+    try mission.init(std.testing.allocator);
+    defer mission.deinit();
+    const all = mission.objects;
+    const ctx = mission.orders();
+    // The Sabre fights the Predator in slot 0, which a joined pilot flies. The host's own pilot
+    // flies another ship.
+    const fighter = try testFight(&mission, 20000);
+    const helper = try mission.add(.of(.sabre), .{ 0, 0, 30000 });
+    try std.testing.expect(try aigeneric.push(ctx, helper, .mill, .none));
+    all.player = try mission.add(.of(.predator), .{ 0, 0, -50000 });
+    all.players = 1;
+    _ = all.bindParticipant(all.joinParticipant(0).?, .of(all, 0)).?;
+    const ship = fighter.ship();
+    fighter.slot.setAttacker(.of(all, 0));
+    ship.recent_damage = 100;
+    ship.armor.aft = 1;
+    callForHelp(fighter);
+    try std.testing.expectEqual(Order.fight, all.slots[helper].orders[0].order);
+    try std.testing.expectEqual(0, all.slots[helper].orders[0].target.resolve(all).index);
 }
 
 test "a Sabre fights the player" {

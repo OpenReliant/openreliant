@@ -198,7 +198,8 @@ chooses a new maneuver when the last one's time is up and starts one chosen, and
    its armor values is below 3 times its armor class, about half what it starts with, it zeroes
    `recent_damage` and pushes Fight, aimed at the player, on the nearest ship of its side with
    combat class 1 whose order is Fight or Mill. The first milling ship in the slots takes over
-   from any fighting ship found before it, however near. From there the nearest wins.
+   from any fighting ship found before it, however near. From there the nearest wins. In a network
+   game the host calls for help against any pilot's ship in the same way ([Players](players.md#the-players-rules-for-every-pilot)).
 4. **Cloaks** (`fight_update_cloak`, `0x00409EC0`) as the maneuver's `Cloak` asked.
 5. Runs the maneuver.
 

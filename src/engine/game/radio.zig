@@ -381,7 +381,12 @@ fn shipSays(world: gameobj.World, ship: u16, head: pilots.Head, speech: []const 
 
 /// Moose says `speech`, talking, the film looping (`radio_say_pilot`).
 pub fn mooseSays(world: gameobj.World, speech: []const u8, mode: Mode, expiry: i32) void {
-    mooseTo(world, Destination.of(world, .local), speech, mode, expiry);
+    mooseSaysTo(world, .local, speech, mode, expiry);
+}
+
+/// Moose says `speech` to one pilot.
+pub fn mooseSaysTo(world: gameobj.World, audience: collision.HitFeedback.Audience, speech: []const u8, mode: Mode, expiry: i32) void {
+    mooseTo(world, Destination.of(world, audience), speech, mode, expiry);
 }
 
 fn mooseTo(world: gameobj.World, destination: ?Destination, speech: []const u8, mode: Mode, expiry: i32) void {
@@ -721,10 +726,12 @@ const lost_lines = [_][]const u8{ "npcdth_001.ut", "npcdth_002.ut", "npcdth_003.
 
 /// `radio_ship_lost` (`0x00456CF0`), as a ship of the player's wing is lost
 /// (`aiexplode.killCredit`), but the player's own, while the radio is free and the script lets the
-/// remarks be said: its pilot says its last words, its face dying, and Moose mourns it.
+/// remarks be said: its pilot says its last words, its face dying, and Moose mourns it. The host
+/// passes over every pilot's ship, where the game passes over the ship of the player at its own
+/// machine (`player_index`).
 pub fn shipLost(world: gameobj.World, index: u16) void {
     const all = world.objects;
-    if (busy(world) or world.player.remarks.generic_comms_disabled or index == all.player) return;
+    if (busy(world) or world.player.remarks.generic_comms_disabled or all.flownByPlayer(index)) return;
     var buffer: [ship_line_size]u8 = undefined;
     if (shipLine(&buffer, all, index, lost_line)) |speech| shipSays(world, index, .dying, speech, .if_idle, .once, no_expiry);
     mooseSaysOneOf(world, &lost_lines);
@@ -736,10 +743,10 @@ const eject_line = "ejt_001.ut";
 /// `radio_wingman_ejected` (`0x00456D80`), as the pilot of a ship of the player's wing but the
 /// player's ejects (`aieject.init`), in the pod in slot `index`: the rescue's words wait
 /// `rescue_wait` ticks (`rescue`), and the pilot says it is ejecting, unless the radio is busy or
-/// the script has the remarks unsaid.
+/// the script has the remarks unsaid. The host passes over every pilot's pod, as `shipLost` does.
 pub fn wingmanEjected(world: gameobj.World, index: u16) void {
     const all = world.objects;
-    if (index == all.player) return;
+    if (all.flownByPlayer(index)) return;
     const remarks = &world.player.remarks;
     remarks.ejected = index;
     remarks.rescue_at = world.clock.frame_start + rescue_wait;
@@ -2651,6 +2658,21 @@ test "a kill, a loss, an ejection, a taunt and a launch have their words" {
     clock.game_ticks += kill_wait + 1;
     killRemark(world, enemy);
     try std.testing.expectEqual(0, radio.count);
+}
+
+test "a joined pilot's ship lost or ejected has no wingman's words" {
+    var heard: testing.Heard = undefined;
+    try heard.init();
+    defer heard.deinit();
+    const world = heard.world();
+    const all = heard.mission.objects;
+    const wingman = heard.wingman;
+    all.players = wingman + 1;
+    _ = all.bindParticipant(all.joinParticipant(wingman).?, .of(all, wingman)).?;
+    shipLost(world, wingman);
+    wingmanEjected(world, wingman);
+    try std.testing.expectEqual(0, heard.radio.count);
+    try std.testing.expectEqual(null, heard.mission.player.remarks.ejected);
 }
 
 test "the display gets the mods' text of the line playing, with its speaker's name" {
