@@ -258,7 +258,9 @@ it, with a two-minute wall-clock limit if a client stalls.
 - The front end's screens play their transitions from its `interface` folder as they lead from
   one to another: SINGLE PLAYER `main2sin.bik`, MULTI PLAYER `main2mul.bik` and GAME OPTIONS
   `main2opt.bik` from the main menu. The pilot roster's MAIN MENU and Escape `sin2main.bik`, and
-  LOAD GAME `sinfade.bik`.
+  LOAD GAME `sinfade.bik`. The multiplayer screens play `main2mul.bik`, `mul2main.bik`,
+  `mulfade.bik` and `mulfade2.bik`, which OpenReliant leaves out by design
+  ([Server browser](front-end.md#server-browser)).
 - As START GAME starts a campaign, `WinMain` plays a new pilot's intro, `new_intro.bik`, before
   mission 1's induction, and the ways from where the induction ended. The in-game options' MAIN
   MENU plays `interface\igo2mm.bik` before the main menu ([The Reliant's rooms](rooms.md)).
@@ -336,6 +338,3 @@ mods' files, it is used under `--original` too. The deblocking above passes it b
 the edges of its own blocks. One that can't be played, such as one of AV1 video
 ([#1334](https://github.com/OpenReliant/openreliant/issues/1334)), is left out with a message in
 the log, and the Bink movie plays.
-
-Not ported: the transitions of the multiplayer screens
-([#1689](https://github.com/OpenReliant/openreliant/issues/1689)).
