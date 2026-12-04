@@ -91,6 +91,7 @@ sent_aim: ?wire.ordnance.Aim = null,
 projectiles: [wire.ordnance.Page.pages]?wire.ordnance.Page = @splat(null),
 scene: [wire.ScenePage.count]?wire.ScenePage = @splat(null),
 gates: ?wire.GatesPage = null,
+jumps: ?wire.JumpPage = null,
 presses: Presses = .{},
 
 pub fn status(client: *Client, conn: net.Connection, event: net.Status, name: ?[]const u8) void {
@@ -369,6 +370,7 @@ fn clearFlightView(client: *Client) void {
     client.projectiles = @splat(null);
     client.scene = @splat(null);
     client.gates = null;
+    client.jumps = null;
     client.scenery = null;
     client.music.count = 0;
     client.releaseFlight();
@@ -427,6 +429,15 @@ pub fn poll(client: *Client, io: Io) !Event {
 
 /// Takes one message from the host, and says what it leaves the caller to do: `idle` for one
 /// that only updates what the client holds, or that it passes over.
+/// Keeps `page`, a page of what a mission shows, in `kept` when it is newer than the one there. A
+/// page that comes before the flight's view, or after the pilot leaves, is dropped.
+fn keepMissionPage(client: *Client, kept: anytype, page: @typeInfo(@TypeOf(kept.*)).optional.child) Event {
+    const view = &(client.latest orelse return .idle);
+    if (client.leaving or view.mission == null or page.tick <= client.campaign_floor) return .idle;
+    if (kept.* == null or page.tick > kept.*.?.tick) kept.* = page;
+    return .scene_page;
+}
+
 fn take(client: *Client, message: wire.Message, now: i64) !Event {
     switch (message) {
         .joined => |entry| {
@@ -494,12 +505,8 @@ fn take(client: *Client, message: wire.Message, now: i64) !Event {
             if (entry.* == null or page.tick > entry.*.?.tick) entry.* = page;
             return .scene_page;
         },
-        .gates_page => |page| {
-            const view = &(client.latest orelse return .idle);
-            if (client.leaving or view.mission == null or page.tick <= client.campaign_floor) return .idle;
-            if (client.gates == null or page.tick > client.gates.?.tick) client.gates = page;
-            return .scene_page;
-        },
+        .gates_page => |page| return client.keepMissionPage(&client.gates, page),
+        .jump_page => |page| return client.keepMissionPage(&client.jumps, page),
         .scenery => |scenery| {
             if (client.joined == null or client.leaving or scenery.tick <= client.roster.arena_floor) return .idle;
             if (client.latest) |view| {

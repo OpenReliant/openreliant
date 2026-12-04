@@ -23,6 +23,8 @@ tick: ?u32 = null,
 scenery_tick: u32 = 0,
 /// What the host's fixed gates last showed (`presentGates`).
 gates_page: ?wire.GatesPage = null,
+/// What the host's jumps last showed (`presentJumps`).
+jump_page: ?wire.JumpPage = null,
 bomb_was_active: ?bool = null,
 shadow_was_active: ?bool = null,
 vampires_started: bool = false,
@@ -186,6 +188,8 @@ pub fn startEnding(frame: *FlightFrame, result: wire.MissionView, types: game.cr
     actor.flags.no_collisions = kind != .pod_shot;
     actor.invulnerable = .none;
     game.aigeneric.popAll(orders, index);
+    // The jumps that the host ran end here. The ending's own jump runs on this machine.
+    game.jump.mirror(scene, &.{});
     const carrier: ?game.gameobj.Type = switch (kind) {
         .reliant_landing, .jump_to_reliant => .of(.reliant),
         .yamato_landing, .jump_to_yamato => .of(.yamato),
@@ -210,12 +214,7 @@ pub fn startEnding(frame: *FlightFrame, result: wire.MissionView, types: game.cr
         }, .queued);
     }
     if (jumping) {
-        frame.drawn.effects.jump_effects = @as(game.jump.effect.Effects, undefined);
-        frame.drawn.effects.jump_effects.?.init(frame.drawn.gpa, textures) catch |err| {
-            frame.drawn.effects.jump_effects = null;
-            return err;
-        };
-        scene.jump_effects = &frame.drawn.effects.jump_effects.?;
+        if (scene.jump_effects == null) scene.jump_effects = try frame.makeJumpEffects(textures);
         if (!game.aigeneric.giveShip(.of(scene), index, .jump_out, index, null)) return error.MissingJumpOrder;
         actor.flags.sent_off = true;
     }
@@ -224,6 +223,17 @@ pub fn startEnding(frame: *FlightFrame, result: wire.MissionView, types: game.cr
     clock.ran_to = clock.game_ticks;
     frame.ending_scene = .{ .landing = carrier != null, .jump_only = kind == .jump_out, .expires = now + EndingScene.most_ticks };
     frame.stepEnding(types, now, false);
+}
+
+/// Makes the jump effects the flight draws.
+fn makeJumpEffects(frame: *FlightFrame, textures: *engine.surrender.surrenderlib.srtexture.Table) !*game.jump.effect.Effects {
+    frame.drawn.effects.jump_effects = @as(game.jump.effect.Effects, undefined);
+    const effects = &frame.drawn.effects.jump_effects.?;
+    effects.init(frame.drawn.gpa, textures) catch |err| {
+        frame.drawn.effects.jump_effects = null;
+        return err;
+    };
+    return effects;
 }
 
 pub fn skipEnding(frame: *FlightFrame) void {
@@ -343,6 +353,8 @@ pub const CombatAssets = struct {
     gates: game.wgate.Settings = .{},
     /// Whether the Rippers' beams glow, as in single player.
     beam_glow: game.tractor.Glow = .halo,
+    /// Whether a jump's flare lights what stands round it, as in single player.
+    jump_light: game.jump.effect.Lighting = .flare,
     particles: game.particles.Pool.Settings,
     /// How the damaged ships' smoke is sent and drawn, as in single player.
     smoke: game.particles.Pool.Settings,
@@ -422,6 +434,8 @@ pub fn enableCombat(frame: *FlightFrame, assets: CombatAssets, types: game.creat
     // The Rippers' beams, likewise.
     frame.drawn.effects.rippers = try .init(gpa, assets.textures);
     if (frame.drawn.effects.rippers.?.look) |*look| look.glow = assets.beam_glow;
+    // The ships' jumps, likewise (`game.jump.mirror`).
+    (try frame.makeJumpEffects(assets.textures)).lighting = assets.jump_light;
     if (frame.dark_reign != null) {
         frame.drawn.effects.rays = try .init(gpa, assets.textures);
         frame.drawn.effects.ion_cannons = try .init(gpa, assets.textures);
@@ -658,6 +672,13 @@ pub fn presentScene(frame: *FlightFrame, pages: *const [wire.ScenePage.count]?wi
 pub fn presentGates(frame: *FlightFrame, page: *const wire.GatesPage) void {
     const tick = frame.tick orelse return;
     if (page.tick <= tick) frame.gates_page = page.*;
+}
+
+/// Takes what the host's jumps show, which each frame gives the client's own jump effects
+/// (`jump.mirror`).
+pub fn presentJumps(frame: *FlightFrame, page: *const wire.JumpPage) void {
+    const tick = frame.tick orelse return;
+    if (page.tick <= tick) frame.jump_page = page.*;
 }
 
 pub fn presentScenery(frame: *FlightFrame, scenery: *const wire.Scenery, types: game.create.Types) !void {
@@ -1090,6 +1111,9 @@ pub fn present(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: w
         rippers.beginFrame();
         if (frame.gates_page) |*page| rippers.show(scene, page.shownTethers());
     }
+    // The host runs the jumps too. Their effects, sounds and the pilot's own views follow the
+    // steps it sends.
+    game.jump.mirror(scene, if (frame.jump_page) |*page| page.items() else &.{});
     shows.begin(scene);
     shows.particles(scene);
     shows.effects(scene);

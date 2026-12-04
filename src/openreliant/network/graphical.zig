@@ -978,6 +978,7 @@ fn applyFrame(pilot: *Graphical, flight: *FlightFrame, local: *game.create.Objec
     if (client.latest.?.mission) |mission| {
         try flight.presentScene(&client.scene, types);
         if (client.gates) |*page| flight.presentGates(page);
+        if (client.jumps) |*page| flight.presentJumps(page);
         flight.presentGuide(mission.guide);
         flight.presentRadio(lines);
         const slot = client.joined.?.slot;

@@ -96,8 +96,12 @@ they show with each view of a mission (`GatesPage`), and a client shows it throu
 **Fix:** the host had no Rippers' tables, so in a co-op mission a Ripper's orders gave up before
 it carried anything.
 
-The rules the warp's and the gates' orders keep for the player's ship, the host gives to every
-pilot's ship ([Gates](gates.md#in-openreliant)).
+The jump orders run on the host alone too. The host sends what each jump shows in a page of its own
+(`JumpPage`), and a client shows it through the jump's own code
+([Jumps](jump.md#in-a-network-game)).
+
+The rules the warp's, the gates' and the jumps' orders keep for the player's ship, the host gives
+to every pilot's ship ([Gates](gates.md#in-openreliant), [Jumps](jump.md#in-a-network-game)).
 
 A network flight's view goes through `main.viewFrame` too, which runs the camera and turns the
 controller's motors. The view follows the pilot's ship or the pilot a spectator watches
@@ -595,11 +599,6 @@ host at them, who can drop a pilot.
 ## Remaining work
 
 The overall split is [#955](https://github.com/OpenReliant/openreliant/issues/955).
-
-- [#1367](https://github.com/OpenReliant/openreliant/issues/1367): scanner, mission ending,
-  participant outcomes and game mode rules for ship disposition and respawn.
-- [#1368](https://github.com/OpenReliant/openreliant/issues/1368): wingman loss, target feedback,
-  device notifications and the remaining local combat rules.
 
 This state split does not add a network session or change mission files. Single player remains
 one participant running the existing simulation and presentation paths.

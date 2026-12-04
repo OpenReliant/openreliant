@@ -15,7 +15,9 @@
 //! `0x0051CFA0`; `jump_countdown_step`, `0x0051D0A4`).
 //!
 //! A co-op game's jumps are the host's: a pilot asks, and the host jumps the crew
-//! (`network/server.zig`, `crewJump`).
+//! (`network/server.zig`, `crewJump`). The host applies the player's rules to every pilot's ship
+//! (`pilotsJump`), and a pilot's machine shows the jumps from the steps the host sends (`capture`,
+//! `mirror`).
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -267,7 +269,17 @@ fn recalled(world: gameobj.World, index: u16) bool {
     return world.damage_rules == .cooperative and object.flags.sent_off and object.sent_home != .none;
 }
 
-fn localJump(world: gameobj.World, index: u16) bool {
+/// Whether the game's rules treat the jump of the ship in slot `index` as the player's: the jump
+/// of a pilot's ship, unless the pilot was recalled. The original applies these rules to the ship
+/// of `player_index`, on each machine to its own pilot's ship; OpenReliant's host applies them to
+/// every pilot's ship (`create.Objects.flownByPlayer`).
+fn pilotsJump(world: gameobj.World, index: u16) bool {
+    return world.objects.flownByPlayer(index) and !recalled(world, index);
+}
+
+/// Whether this machine shows the jump of the ship in slot `index` from the jump's views: the
+/// jump of its own pilot's ship, unless the pilot was recalled.
+fn ownJump(world: gameobj.World, index: u16) bool {
     return index == world.objects.player and !recalled(world, index);
 }
 
@@ -286,7 +298,7 @@ pub fn outInit(ctx: aigeneric.Context, index: u16) void {
     state.with_player = false;
     placeOut(ctx, index);
     sound3d.playIn(world, null, null, index, .jumponline, 1, sound3d.fxClass(all, index));
-    if (localJump(world, index)) _ = camera.switchJump(world, .jump_out, index, .of(slot), .of(slot));
+    if (ownJump(world, index)) _ = camera.switchJump(world, .jump_out, index, .of(slot), .of(slot));
     if (index < all.players) cloak.set(world, index, false);
 }
 
@@ -323,7 +335,7 @@ pub fn outUpdate(ctx: aigeneric.Context, index: u16) void {
     const now = ctx.world.clock.frame_start;
     const dt = gameobj.progressSince(&state.updated, now);
     object.nova_charge = 0;
-    if (localJump(world, index)) if (world.events) |waiting| {
+    if (pilotsJump(world, index)) if (world.events) |waiting| {
         waiting.script.variables.ready.jump = .no;
     };
     switch (state.step.out) {
@@ -405,8 +417,8 @@ fn end(ctx: aigeneric.Context, index: u16) void {
     object.flags.thaw();
     slot.motion = slot.motion_aside;
     const entry = slot.orders[0];
-    const local = localJump(ctx.world, index);
-    if (local) {
+    const pilots = pilotsJump(ctx.world, index);
+    if (pilots) {
         for (all.slots[0..all.count]) |*each| each.object.flags.jumping = false;
     }
     freeEffect(ctx.world, state);
@@ -419,7 +431,7 @@ fn end(ctx: aigeneric.Context, index: u16) void {
         return;
     };
     object.flags.jumping = false;
-    if (!local or !object.flags.sent_off) object.flags.disabled = true;
+    if (!pilots or !object.flags.sent_off) object.flags.disabled = true;
     state.destination.y = gone_depth;
     objects.setPosition(object, &slot.drawn, state.destination.vector());
     aigeneric.end(ctx, index);
@@ -576,7 +588,8 @@ fn placeIn(all: *create.Objects, index: u16) void {
 /// (`effect.Effect.squashFlare`).
 ///
 /// In a network session JumpedIn is posted for the first player's ship too, as the ship of the
-/// first pilot still flying jumps in (`0x00416CD7`, `events.jumpedIn`).
+/// first pilot still flying jumps in (`0x00416CD7`, `events.jumpedIn`). OpenReliant's host updates
+/// the mission's space as any pilot's ship jumps in (`create.Objects.flownByPlayer`).
 pub fn inUpdate(ctx: aigeneric.Context, index: u16) void {
     const world = ctx.world;
     const all = world.objects;
@@ -592,24 +605,19 @@ pub fn inUpdate(ctx: aigeneric.Context, index: u16) void {
             const fx = takeEffect(world, state, index);
             state.orientation = all.slots[target].drawn.orientation;
             state.position = object.root.position;
-            const arrival: math.Place = .{ .position = state.destination.vector(), .orientation = state.orientation };
-            objects.setPlace(object, &slot.drawn, arrival);
+            objects.setPlace(object, &slot.drawn, .{ .position = state.destination.vector(), .orientation = state.orientation });
             ai.stop(object);
-            const back = if (object.flags.components) arrival_distance_components else arrival_distance;
-            const start = arrival.ahead(-back);
-            objects.setPosition(object, &slot.drawn, start);
+            const start = arrivalStart(slot);
+            objects.setPosition(object, &slot.drawn, start.position);
             if (fx) |held| {
-                held.effects.startFlare(held.record, .{ .position = start, .orientation = state.orientation }, object.width());
+                held.effects.startFlare(held.record, start, object.width());
                 held.effects.startBurst(held.record);
             }
             state.advance(.{ .in = .flashing }, now);
-            hearArrival(world, index);
-            if (index == all.player) {
-                const pick = arrivalView(world.random.fraction());
-                _ = camera.switchJump(world, pick, index, .of(slot), .of(&all.slots[all.player]));
-                if (world.environment) |space| space.update(world);
-                world.player.jumping_in = true;
-            }
+            hearArrival(world, index, start.position);
+            if (index == all.player) watchArrival(world, index);
+            if (all.flownByPlayer(index)) if (world.environment) |space| space.update(world);
+            if (index == all.player) world.player.jumping_in = true;
             if (fx) |held| held.effects.startTrails(held.record, slot);
             // It flashes in from the same update, as if no time had passed (`0x0041679B`).
             flash(world, slot, 0);
@@ -651,6 +659,23 @@ pub fn inUpdate(ctx: aigeneric.Context, index: u16) void {
     }
 }
 
+/// Where the ship in `slot` starts its Jump In: far behind where it arrives, turned as its
+/// target is (`arrival_distance`, `arrival_distance_components`).
+fn arrivalStart(slot: *const create.Slot) math.Place {
+    const state = &slot.state.jump;
+    const arrival: math.Place = .{ .position = state.destination.vector(), .orientation = state.orientation };
+    const back = if (slot.object.flags.components) arrival_distance_components else arrival_distance;
+    return .{ .position = arrival.ahead(-back), .orientation = state.orientation };
+}
+
+/// The camera watches the player's ship in slot `index` jump in, from one of the arrival's views
+/// at random (`arrivalView`).
+fn watchArrival(world: gameobj.World, index: u16) void {
+    const all = world.objects;
+    const pick = arrivalView(world.random.fraction());
+    _ = camera.switchJump(world, pick, index, .of(&all.slots[index]), .of(&all.slots[all.player]));
+}
+
 /// Jump In's flashing step, which its placing runs on into in the same update: the flare grows to
 /// the ship's width as it flashes in (`flash_rate`); then the ship flies in by its motion, jumping
 /// no more. Its trails and its burst show throughout.
@@ -682,13 +707,14 @@ pub const ArrivalSound = enum {
 /// The ship in slot `index` heard jumping in (`jumpin`), from the camera (`0x004167CF`). For the
 /// player's ship the camera still watches where the jump began, as the game moves it to the
 /// arrival only after (`0x0041683B`), so after a jump longer than the sound reaches (250,000), the
-/// player doesn't hear their own. With `ArrivalSound.heard`, the player's own is measured from the
-/// ship instead; from then on it is heard from the camera, which by then watches the arrival.
-fn hearArrival(world: gameobj.World, index: u16) void {
+/// player doesn't hear their own. With `ArrivalSound.heard`, the player's own is measured from
+/// `start`, where the ship starts its Jump In; from then on it is heard from the camera, which by
+/// then watches the arrival.
+fn hearArrival(world: gameobj.World, index: u16, start: Vector) void {
     const all = world.objects;
     const class = sound3d.fxClass(all, index);
     if (index != all.player or world.arrival_sound == .original) return sound3d.playIn(world, null, null, index, .jumpin, 1, class);
-    sound3d.playHeardFrom(world, all.slots[index].drawn.position, index, .jumpin, 1, class);
+    sound3d.playHeardFrom(world, start, index, .jumpin, 1, class);
 }
 
 /// The view the player's arrival is watched from, by `share`, a random number divided by the
@@ -700,6 +726,194 @@ fn arrivalView(share: f32) camera.View {
         1 => .jump_in_ahead,
         else => .jump_in_aside,
     };
+}
+
+/// Which of the two jumps a ship makes.
+pub const Way = effect.Way;
+
+/// What a jump shows, as the host sends it to a pilot's machine (`capture`, `mirror`): the jump
+/// the ship makes, its step and how far through the step the ship is, and a place. For Jump In,
+/// the place is where the ship starts and its flare stands (`arrivalStart`). For Jump Out, it is
+/// where the ship is drawn, which is where its flare stands once it has gone.
+pub const Shown = struct {
+    slot: u16,
+    way: Way,
+    step: u8,
+    progress: f32,
+    place: math.Place,
+};
+
+/// OpenReliant's: on the host, what the jumps of the ships in `all` show, into `room`, as many as
+/// fit. The pilots' ships take the first slots, so their jumps come first.
+pub fn capture(all: *const create.Objects, room: []Shown) []Shown {
+    var count: usize = 0;
+    for (all.slots[0..all.count], 0..) |*slot, index| {
+        if (count == room.len) break;
+        const running = slot.current() orelse continue;
+        const way: Way = switch (running.order) {
+            .jump_out, .jump_out_spread => .out,
+            .jump_in, .jump_in_spread => .in,
+            else => continue,
+        };
+        const state = &slot.state.jump;
+        room[count] = .{
+            .slot = @intCast(index),
+            .way = way,
+            .step = std.math.cast(u8, @backingInt(state.step.out)) orelse continue,
+            .progress = state.progress,
+            .place = if (way == .in) arrivalStart(slot) else slot.drawn,
+        };
+        count += 1;
+    }
+    return room[0..count];
+}
+
+/// OpenReliant's: on a pilot's machine, shows the jumps that the host runs (`capture`). At each
+/// step it makes the same calls to the jump's effect as `outUpdate` and `inUpdate` make on the
+/// host, and plays the jump's sounds. For the pilot's own ship it also switches the views and
+/// shakes the view as those do for the player's ship. When the host's ship no longer jumps, its
+/// record goes (`mirrorEnds`).
+pub fn mirror(world: gameobj.World, taken: []const Shown) void {
+    const effects = world.jump_effects orelse return;
+    const all = world.objects;
+    for (&effects.records, 0..) |*held, place| {
+        const record = held.* orelse continue;
+        const before = record.mirrored orelse continue;
+        for (taken) |entry| {
+            if (entry.slot == record.owner) break;
+        } else {
+            mirrorEnds(world, record.owner, before);
+            effects.free(@intCast(place));
+        }
+    }
+    for (taken) |entry| {
+        if (entry.slot >= all.count or !all.slots[entry.slot].object.created) continue;
+        const record = mirroredOf(effects, entry.slot) orelse continue;
+        var before = record.mirrored;
+        if (before) |last| if (last.way != entry.way) {
+            // Jump Out has given way to Jump In. The host frees the record and takes a new one.
+            mirrorEnds(world, entry.slot, last);
+            record.* = .{ .owner = entry.slot };
+            before = null;
+        };
+        record.mirrored = .{ .way = entry.way, .step = entry.step };
+        record.shown = .{};
+        const fx: Fx = .{ .effects = effects, .record = record };
+        const was: ?u8 = if (before) |last| last.step else null;
+        switch (entry.way) {
+            .out => mirrorOut(world, fx, entry, was),
+            .in => mirrorIn(world, fx, entry, was),
+        }
+    }
+}
+
+/// The record that shows the host's jump of the ship in slot `owner`, or a new one. Null when
+/// every record is taken.
+fn mirroredOf(effects: *effect.Effects, owner: u16) ?*effect.Effect {
+    for (effects.records) |held| {
+        const record = held orelse continue;
+        if (record.owner == owner and record.mirrored != null) return record;
+    }
+    const place = effects.alloc(owner) catch null orelse return null;
+    return effects.get(place);
+}
+
+/// Whether a jump that the host runs has reached `step` since the last frame: it is at `step` or
+/// past it now, and it was before `step` or is new. `was` and `now` are steps as numbers.
+fn reached(was: ?u8, now: u8, step: anytype) bool {
+    const mark: u32 = @backingInt(step);
+    return now >= mark and (was == null or was.? < mark);
+}
+
+/// Jump Out on a pilot's machine (`mirror`): what `outInit` and `outUpdate` show at each step.
+/// `was` is the step shown in the last frame, null for a new jump.
+fn mirrorOut(world: gameobj.World, fx: Fx, entry: Shown, was: ?u8) void {
+    const all = world.objects;
+    const index = entry.slot;
+    const slot = &all.slots[index];
+    const class = sound3d.fxClass(all, index);
+    if (was == null) {
+        sound3d.playIn(world, null, null, index, .jumponline, 1, class);
+        if (index == all.player) _ = camera.switchJump(world, .jump_out, index, .of(slot), .of(slot));
+    }
+    if (reached(was, entry.step, OutStep.stilling)) sound3d.playIn(world, null, null, index, .jumpout, 1, class);
+    if (reached(was, entry.step, OutStep.charging)) _ = fx.effects.start(fx.record, slot);
+    if (reached(was, entry.step, OutStep.going)) {
+        if (slot.model) |*model| showFinest(model, true);
+        fx.record.lightsOut();
+    }
+    if (reached(was, entry.step, OutStep.gone)) fx.effects.startFlare(fx.record, entry.place, slot.object.width());
+    switch (@as(OutStep, @fromBackingInt(@as(u32, entry.step)))) {
+        .charging => {
+            // Past full charge, the host's ship only moves on to going.
+            if (!(entry.progress > 1)) {
+                fx.record.shadeTrails(entry.progress);
+                fx.effects.chargeLights(fx.record, entry.progress);
+            }
+            show(fx, .{ .trails = true, .lights = true });
+        },
+        .going => {
+            fx.record.shadeTrails(1 - entry.progress);
+            show(fx, .{ .trails = true, .lights = true });
+        },
+        .gone => {
+            if (fx.record.flare) |*flare| flare.grow(1 - entry.progress);
+            show(fx, .{ .flare = true, .trails = true, .lights = true });
+        },
+        else => {},
+    }
+}
+
+/// Jump In on a pilot's machine (`mirror`): what `inUpdate` shows at each step. `was` is the step
+/// shown in the last frame, null for a new jump.
+fn mirrorIn(world: gameobj.World, fx: Fx, entry: Shown, was: ?u8) void {
+    const all = world.objects;
+    const index = entry.slot;
+    const slot = &all.slots[index];
+    const own = index == all.player;
+    if (was == null) {
+        fx.effects.startFlare(fx.record, entry.place, slot.object.width());
+        fx.effects.startBurst(fx.record);
+        hearArrival(world, index, entry.place.position);
+        if (own) {
+            watchArrival(world, index);
+            world.player.jumping_in = true;
+        }
+        fx.effects.startTrails(fx.record, slot);
+    }
+    switch (@as(InStep, @fromBackingInt(@as(u32, entry.step)))) {
+        .placing, .flashing => {
+            if (fx.record.flare) |*flare| flare.grow(entry.progress);
+            show(fx, .{ .flare = true, .trails = true, .burst = true });
+        },
+        .flying => {
+            fx.record.shadeTrails(1 - entry.progress);
+            fx.effects.glow(fx.record, 1 - entry.progress);
+            show(fx, .{ .trails = true, .burst = true });
+            if (own) world.shake.* = math.lerp(@as(f32, 1), 0, entry.progress);
+            if (fx.record.squashFlare(entry.progress)) show(fx, .{ .flare = true });
+        },
+        .settling => {
+            if (own and reached(was, entry.step, InStep.settling)) world.player.jumping_in = false;
+            show(fx, .{ .trails = true, .burst = true });
+        },
+        _ => {},
+    }
+}
+
+/// On a pilot's machine, a jump that the host ran has ended for the ship in slot `index`. `last`
+/// is the jump's step in the last frame. After Jump Out the ship is drawn by its distance again,
+/// as `end` does. After Jump In the pilot's own view goes back to the cockpit, as the last step of
+/// `inUpdate` does.
+fn mirrorEnds(world: gameobj.World, index: u16, last: effect.Mirrored) void {
+    const all = world.objects;
+    switch (last.way) {
+        .out => if (all.slots[index].model) |*model| showFinest(model, false),
+        .in => if (index == all.player) {
+            _ = camera.switchView(world, .cockpit, index, false, true);
+            world.player.jumping_in = false;
+        },
+    }
 }
 
 /// How long a test's frames are, in ticks.
@@ -843,6 +1057,105 @@ test "the player's arrival is watched from a cutaway, and ends in the cockpit" {
     try std.testing.expect(!mission.player.jumping_in);
     try std.testing.expectEqual(camera.View.cockpit, mission.player.viewing.view);
     try std.testing.expect(!mission.player.viewing.locked);
+}
+
+test "the host applies the player's jump rules to a joined pilot's ship" {
+    var mission: gameobj.testing.Mission = undefined;
+    try mission.init(std.testing.allocator);
+    defer mission.deinit();
+    const all = mission.objects;
+    _ = try mission.add(.of(.predator), @splat(0));
+    const pilot = try mission.add(.of(.predator), .{ 0, 0, 10000 });
+    const other = try mission.add(.of(.predator), .{ 0, 0, 20000 });
+    const marked = try mission.add(.of(.predator), .{ 0, 0, 30000 });
+    all.players = 2;
+    _ = all.bindParticipant(all.joinParticipant(pilot).?, .of(all, pilot)).?;
+    const ctx = mission.orders();
+    for ([_]u16{ pilot, other }) |ship| {
+        try std.testing.expect(try aigeneric.push(ctx, ship, .jump_out, .none));
+        mission.slot(ship).object.flags.sent_off = true;
+    }
+    mission.slot(marked).object.flags.jumping = true;
+    while (mission.slot(pilot).object.order_count > 0) {
+        nextFrame(&mission, ctx, pilot);
+        aigeneric.objectOrders(ctx, other);
+    }
+    // As the player's jump does, the pilot's jump ends every object's jumping, and leaves the
+    // pilot's ship sent off rather than disabled.
+    try std.testing.expect(!mission.slot(marked).object.flags.jumping);
+    try std.testing.expect(!mission.slot(pilot).object.flags.disabled);
+    // Any other ship that leaves is disabled.
+    while (mission.slot(other).object.order_count > 0) nextFrame(&mission, ctx, other);
+    try std.testing.expect(mission.slot(other).object.flags.disabled);
+}
+
+/// Runs a frame of the host's mission `host`: the orders of the ship in slot `index`, against
+/// `ctx`. Then the pilot's machine `here` shows the host's jumps in `world`.
+fn mirroredFrame(host: *gameobj.testing.Mission, ctx: aigeneric.Context, index: u16, here: *gameobj.testing.Mission, world: gameobj.World) void {
+    nextFrame(host, ctx, index);
+    here.clock.frame_start = host.clock.frame_start;
+    var room: [4]Shown = undefined;
+    mirror(world, capture(host.objects, &room));
+}
+
+test "a pilot's machine shows the host's jump of its ship" {
+    const gpa = std.testing.allocator;
+    var host: gameobj.testing.Mission = undefined;
+    try host.init(gpa);
+    defer host.deinit();
+    var here: gameobj.testing.Mission = undefined;
+    try here.init(gpa);
+    defer here.deinit();
+    for ([_]*gameobj.testing.Mission{ &host, &here }) |mission| {
+        _ = try mission.add(.of(.predator), @splat(0));
+        _ = try mission.add(.of(.predator), .{ 0, 0, 10000 });
+        _ = try mission.add(.of(.predator), .{ 0, 0, 80000 });
+    }
+    const pilot: u16 = 1;
+    const target: u16 = 2;
+    host.objects.players = 2;
+    _ = host.objects.bindParticipant(host.objects.joinParticipant(pilot).?, .of(host.objects, pilot)).?;
+    // The pilot's machine shows the pilot's ship as the player's.
+    here.objects.player = pilot;
+    var effects: effect.Effects = undefined;
+    try effect.testing.init(&effects, gpa);
+    defer effect.testing.deinit(&effects);
+    var world = here.world();
+    world.jump_effects = &effects;
+    const ctx = host.orders();
+    _ = try aigeneric.pushShip(ctx, pilot, .jump_out, target, null);
+
+    // The pilot watches its ship jump out from the jump's view. As the ship charges, its trails
+    // and lights show, and once it has gone, its flare.
+    mirroredFrame(&host, ctx, pilot, &here, world);
+    try std.testing.expectEqual(camera.View.jump_out, here.player.viewing.view);
+    const record = mirroredOf(&effects, pilot).?;
+    var shown: effect.Shown = .{};
+    while (host.slot(pilot).running(.jump_out) != null) {
+        mirroredFrame(&host, ctx, pilot, &here, world);
+        if (host.slot(pilot).running(.jump_out) != null) shown = shown.with(record.shown);
+    }
+    try std.testing.expectEqual(effect.Shown{ .trails = true, .lights = true, .flare = true }, shown);
+
+    // Its jump in beside the target is watched from a cutaway, and the flare, the burst and the
+    // trails show where the host's ship starts.
+    try std.testing.expect(switch (here.player.viewing.view) {
+        .jump_in_close, .jump_in_ahead, .jump_in_aside => true,
+        else => false,
+    });
+    try std.testing.expect(here.player.jumping_in);
+    try std.testing.expectEqual(effect.Shown{ .trails = true, .burst = true, .flare = true }, record.shown);
+    try std.testing.expectEqual(arrivalStart(host.slot(pilot)).position, record.flare.?.object.position);
+    // As the ship flies in, the pilot's view shakes less and less.
+    while (host.slot(pilot).state.jump.step.in != .flying) mirroredFrame(&host, ctx, pilot, &here, world);
+    try std.testing.expectEqual(1, here.shake);
+    mirroredFrame(&host, ctx, pilot, &here, world);
+    try std.testing.expect(here.shake > 0 and here.shake < 1);
+    // Once the host's order ends, the view goes back to the cockpit and the record goes.
+    while (host.slot(pilot).object.order_count > 0) mirroredFrame(&host, ctx, pilot, &here, world);
+    try std.testing.expect(!here.player.jumping_in);
+    try std.testing.expectEqual(camera.View.cockpit, here.player.viewing.view);
+    for (effects.records) |held| try std.testing.expectEqual(null, held);
 }
 
 test "the player hears their own ship jump in, however long the jump" {

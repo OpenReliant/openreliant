@@ -347,6 +347,15 @@ pub const Effects = struct {
     }
 };
 
+/// Which of the two jumps a ship makes: Jump Out or Jump In.
+pub const Way = enum(u8) { out, in };
+
+/// The order and the step of a jump that the host runs, as a pilot's machine last showed it.
+pub const Mirrored = struct {
+    way: Way,
+    step: u8,
+};
+
 /// A jump's record as OpenReliant keeps it: its objects, and what its update shows this frame.
 pub const Effect = struct {
     /// The slot of the ship whose jump it is, from which all but the flare hang.
@@ -360,6 +369,9 @@ pub const Effect = struct {
     /// keeps.
     flare_turn: Matrix = math.identity,
     shown: Shown = .{},
+    /// OpenReliant's: on a pilot's machine, the step of the host's jump that this record showed
+    /// in the last frame (`jump.mirror`). Null for a jump that runs on this machine.
+    mirrored: ?Mirrored = null,
 
     /// Points its trails', burst's and flare's objects at their own colours, as a drawn frame
     /// copies it.
@@ -793,26 +805,42 @@ test "Effect.squashFlare" {
     try std.testing.expect(!effect.squashFlare(flare_squash));
 }
 
+/// Fixtures for the tests here and in `jump.zig`.
+pub const testing = struct {
+    /// Jump effects without the game's textures, which the tests never draw but the flare. Only
+    /// the flare has a mesh.
+    pub fn init(effects: *Effects, gpa: Allocator) Allocator.Error!void {
+        effects.* = .{
+            .gpa = gpa,
+            .flare_mesh = try loadout.squareMesh(gpa, false, flare_size[0], flare_size[1]),
+            .flare_level = undefined,
+            .trail_meshes = undefined,
+            .trail_levels = undefined,
+            .burst_mesh = undefined,
+            .burst_level = undefined,
+            .light_image = undefined,
+            .light_going_image = undefined,
+            .flare_colour = .{ 0.5, 0.7, 1 },
+        };
+        effects.flare_level = .{.{ .mesh = &effects.flare_mesh, .until = std.math.inf(f32) }};
+    }
+
+    /// Frees every record and the flare's mesh.
+    pub fn deinit(effects: *Effects) void {
+        effects.reset();
+        effects.flare_mesh.deinit(effects.gpa);
+    }
+};
+
 test "the flare lights what stands round it as it shows" {
     const gpa = std.testing.allocator;
     var mission: gameobj.testing.Mission = undefined;
     try mission.init(gpa);
     defer mission.deinit();
     const ship = try mission.add(.of(.predator), @splat(0));
-    var effects: Effects = .{
-        .gpa = gpa,
-        .flare_mesh = try loadout.squareMesh(gpa, false, flare_size[0], flare_size[1]),
-        .flare_level = undefined,
-        .trail_meshes = undefined,
-        .trail_levels = undefined,
-        .burst_mesh = undefined,
-        .burst_level = undefined,
-        .light_image = undefined,
-        .light_going_image = undefined,
-        .flare_colour = .{ 0.5, 0.7, 1 },
-    };
-    defer effects.flare_mesh.deinit(gpa);
-    effects.flare_level = .{.{ .mesh = &effects.flare_mesh, .until = std.math.inf(f32) }};
+    var effects: Effects = undefined;
+    try testing.init(&effects, gpa);
+    defer testing.deinit(&effects);
     const place = (try effects.alloc(ship)).?;
     defer effects.free(place);
     const record = effects.get(place).?;

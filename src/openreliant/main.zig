@@ -1818,6 +1818,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 .explosions = explosions.settings,
                 .gates = options.gates,
                 .beam_glow = options.beam_glow,
+                .jump_light = options.jump_light,
                 .particles = particles.settings,
                 .smoke = .{ .distant = options.distant, .variety = options.smoke },
                 .forces = &force_feedback,
