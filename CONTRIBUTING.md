@@ -96,8 +96,8 @@ Use the original look and feel as the reference. Small rendering improvements ar
 when they preserve that feel and fit the existing rendering code. For multiplayer, check what
 pilots see when someone joins or leaves, including what happens to their ship, score and cargo.
 The host applies the game mode's rules. Revisit limits added for
-the hardware of the time. For visible changes, include before-and-after screenshots of the
-same scene.
+the hardware of the time. Visible changes need screenshots in the pull request
+([Commits and pull requests](#commits-and-pull-requests)).
 
 - An **Improvement** is a deliberate change, such as widescreen, per-pixel lighting or a smoother
   effect. Where it changes what the player sees or hears, `--original` brings back the original's
@@ -394,4 +394,7 @@ files from its SVG.
   `build`, `ci` and `chore` for the rest.
 - **Bodies.** Keep the body short: what changed and what is left, a few lines each. End with
   `Closes #N` for each issue the pull request finishes.
+- **Screenshots.** A pull request that changes what players see, such as a screen, a menu, the
+  HUD or the rendering, includes screenshots of it. For a change to something that already exists,
+  show the same scene before and after.
 - **Commit messages.** Explain why the change exists.
