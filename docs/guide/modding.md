@@ -97,7 +97,9 @@ A folder mod is read just as the archive packed from it would be:
 ## The manifest
 
 A mod describes itself in `mod.ini`, an ini file like `starlancer.ini`, in its folder or archive.
-Every key is optional, and keys can be written in any case:
+Every key is optional, and keys can be written in any case. Save the file as UTF-8, like the
+[text files](#translations): the mods screens convert its text to the game's code page, so
+accented letters such as `ç` show correctly. A manifest that isn't UTF-8 is shown as it is.
 
 ```ini
 [Mod]
