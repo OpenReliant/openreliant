@@ -137,6 +137,21 @@ The `sltool` utility, included with `openreliant` in each release, inspects, exp
 
 ---
 
+## AI Disclosure
+
+OpenReliant uses AI coding tools to work faster on the implementation. They are a tool, not the author. The maintainer directs the work and reads and approves every change.
+
+Strict guidelines keep the code from turning into vibecoded slop:
+
+- Each ported function follows the original executable step by step, and cites the original's name and address.
+- The disassembly decides what is correct, not what a tool suggests.
+- Each change comes with tests and documentation, and passes the same checks and review as any other change.
+- [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) set the rules for people and coding agents alike.
+
+We expect the same care from every contributor. You can use AI tools, but you are responsible for every line you submit: understand it, check it against the original, and make sure it meets the project's standards.
+
+---
+
 ## License
 
 Copyright 2026 the OpenReliant contributors.
