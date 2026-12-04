@@ -33,6 +33,27 @@ pub fn read(settings_file: Profile, options: *Options) void {
     }
 }
 
+/// Saves whether the game starts in full screen, after Alt and Enter switched it. A failure is
+/// logged.
+pub fn keepFullscreen(file: *engine.profile.File, on: bool) void {
+    writeFullscreen(file, on) catch |err| log.warn("full screen is not kept: {s}", .{@errorName(err)});
+}
+
+/// Writes the `Fullscreen` key, which VIDEO's FULL SCREEN and Alt and Enter set.
+fn writeFullscreen(file: *engine.profile.File, on: bool) Allocator.Error!void {
+    try file.writeInt(section, fullscreen_key, @intFromBool(on));
+}
+
+test keepFullscreen {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var file: engine.profile.File = .{ .arena = arena.allocator(), .profile = .empty };
+    keepFullscreen(&file, true);
+    try std.testing.expect(optionsOf(file.profile.text).fullscreen);
+    keepFullscreen(&file, false);
+    try std.testing.expect(!optionsOf(file.profile.text).fullscreen);
+}
+
 /// One of OpenReliant's options in `[OpenReliant]`: its key, which follows the way the game names
 /// its own, what it takes, and how its value is read into the options. An option that turns on and
 /// off takes 1 and 0, as the game's own do.
@@ -423,7 +444,7 @@ pub const Own = struct {
             if (own.display) |display| display.presenter.gpu.settings.size = chosen.size;
         }
         if (chosen.fullscreen != current.fullscreen) {
-            try file.writeInt(section, fullscreen_key, @intFromBool(chosen.fullscreen));
+            try writeFullscreen(file, chosen.fullscreen);
             if (own.display) |display| display.window.setFullscreen(chosen.fullscreen);
         }
         if (!std.meta.eql(chosen.frame_rate, current.frame_rate)) {

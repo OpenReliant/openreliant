@@ -1161,6 +1161,10 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             movies.controllers_changed = false;
             if (options.screenshot == null) connectController(arena, &devices, &controller, settings_file.profile);
         }
+        if (movies.fullscreen_changed) |on| {
+            movies.fullscreen_changed = null;
+            settings_module.keepFullscreen(settings_file, on);
+        }
         // The wheel's notches no screen took last pass are let go.
         _ = devices.mouse.notches();
         while (window.poll()) |event| switch (event) {
@@ -1178,6 +1182,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             },
             .typed => |character| if (options.screenshot == null) typed.push(game.language.fromUnicode(character)),
             .controllers => if (options.screenshot == null) connectController(arena, &devices, &controller, settings_file.profile),
+            .fullscreen => |on| settings_module.keepFullscreen(settings_file, on),
             // **Improvement:** the keys named again as the layout changes, where the game names
             // them once, as it starts.
             .keymap => platform.keyboard.nameKeys(&devices.key_names),
