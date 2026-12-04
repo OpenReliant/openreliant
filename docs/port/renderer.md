@@ -314,7 +314,9 @@ gives:
   followed at the next change of the display's mode
   ([#1660](https://github.com/OpenReliant/openreliant/issues/1660)).
 - With a mod's `bloom.glsl` the window shows SDR, as the replacement doesn't encode for the others.
-- Screenshots hold SDR: what is past white is clipped ([#1661](https://github.com/OpenReliant/openreliant/issues/1661)).
+- Screenshots are SDR PNGs. What is past white is eased toward white with the curve an SDR window
+  uses, and dithered when dithering is on, rather than clipped (`Gpu.capture`, `bloom.glsl`,
+  pass 5).
 
 **Unverified:** the output on Linux, and `hdr10` on Windows, which are written from SDL's
 documentation and source ([#1660](https://github.com/OpenReliant/openreliant/issues/1660)).

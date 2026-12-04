@@ -35,15 +35,16 @@ layout(set = 2, binding = 1) uniform sampler2D frame_image;
 layout(set = 3, binding = 0) uniform Frame {
     // x: which pass, 0 to take the bright parts, 1 to blur, 2 to add the bloom back and finish the
     // frame, 3 to put the finished frame on the screen through the gamma ramp, 4 to work out the
-    // sun's light from the scene's depth. yz: one texel of the
-    // image being read, along the axis a blur runs. w: the brightness a colour must pass to bloom;
-    // in the third pass, how much of the bloom is added; in the fourth, the display's brightness.
+    // sun's light from the scene's depth, 5 to write an HDR frame into a screenshot. yz: one texel
+    // of the image being read, along the axis a blur runs. w: the brightness a colour must pass to
+    // bloom; in the third pass, how much of the bloom is added; in the fourth, the display's
+    // brightness.
     vec4 settings;
     // x: 1 for a frame kept in floats, whose highlights, past 1 where glows are stacked, are eased
     // rather than clipped, before they bloom and as the last pass finishes the frame. y: 1 for the
-    // last pass to dither it to eight bits a channel. z: 1 where the frame's alpha keeps the light
-    // that mustn't bloom. w: 1 where the bloom's alpha is the share of the frame's light that the
-    // sun's pass left. The sun's pass reads these its own way (pass 4).
+    // last pass, or a screenshot's, to dither to 8 bits per channel. z: 1 where the frame's alpha
+    // keeps the light that mustn't bloom. w: 1 where the bloom's alpha is the share of the frame's
+    // light that the sun's pass left. The sun's pass reads these its own way (pass 4).
     vec4 finish;
     // For the sun's pass, the part of the frame the scene is drawn in: its left, top, right and
     // bottom, from 0 to 1. For the pass that finishes the frame, x is the level its highlights are
@@ -199,6 +200,13 @@ void main() {
             if (depth > 0.0) lit *= through;
         }
         result = vec4(base + added, lit);
+    } else if (pass == 5) {
+        // A screenshot of an HDR frame, with 8 bits per channel. The highlights past white are
+        // eased toward white as the last pass does for an SDR window, and dithered like it when
+        // finish.y is 1.
+        vec3 color = shouldered(texture(source, uv).rgb);
+        if (frame.finish.y > 0.0) color = dithered(color, ivec2(gl_FragCoord.xy), vec3(255.0));
+        result = vec4(color, 1.0);
     } else {
         // The gamma ramp `srd3d.dll` sets (`0x10005270`): each level at its power 1 / brightness,
         // and black for a brightness of 0.

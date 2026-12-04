@@ -632,6 +632,9 @@ pub const Gpu = struct {
     /// which it was made for; made the first time the brightness is other than 1.
     gamma_pipeline: ?*c.SDL_GPUGraphicsPipeline = null,
     gamma_format: c.SDL_GPUTextureFormat = c.SDL_GPU_TEXTUREFORMAT_INVALID,
+    /// Writes an HDR frame into a screenshot with 8 bits per channel; made the first screenshot of
+    /// one (`capture`).
+    screenshot_pipeline: ?*c.SDL_GPUGraphicsPipeline = null,
     /// Whether the GPU takes SPIR-V, rather than Metal's shaders.
     spirv: bool,
     /// The brightness the display's gamma ramp is set to (`Device.gamma`): 1 puts the finished
@@ -1238,6 +1241,7 @@ pub const Gpu = struct {
         if (gpu.bloom_pipeline) |p| c.SDL_ReleaseGPUGraphicsPipeline(gpu.handle, p);
         if (gpu.finish_pipeline) |p| c.SDL_ReleaseGPUGraphicsPipeline(gpu.handle, p);
         if (gpu.gamma_pipeline) |p| c.SDL_ReleaseGPUGraphicsPipeline(gpu.handle, p);
+        if (gpu.screenshot_pipeline) |p| c.SDL_ReleaseGPUGraphicsPipeline(gpu.handle, p);
         if (gpu.screen_vertex_shader) |shader_| c.SDL_ReleaseGPUShader(gpu.handle, shader_);
         if (gpu.screen_fragment_shader) |shader_| c.SDL_ReleaseGPUShader(gpu.handle, shader_);
         c.SDL_ReleaseGPUSampler(gpu.handle, gpu.screen_sampler);
@@ -1281,6 +1285,16 @@ pub const Gpu = struct {
         return made;
     }
 
+    /// The screenshot's pass from an HDR frame into 8 bits per channel, made the first time
+    /// it is needed.
+    fn screenshotPipeline(gpu: *Gpu) sdl.Error!*c.SDL_GPUGraphicsPipeline {
+        if (gpu.screenshot_pipeline) |made| return made;
+        try gpu.screenShaders();
+        const made = try gpu.screenPipeline(c.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM);
+        gpu.screenshot_pipeline = made;
+        return made;
+    }
+
     fn screenPipeline(gpu: *Gpu, format: c.SDL_GPUTextureFormat) sdl.Error!*c.SDL_GPUGraphicsPipeline {
         return screenPassPipeline(gpu.handle, gpu.screen_vertex_shader.?, gpu.screen_fragment_shader.?, format);
     }
@@ -1299,6 +1313,8 @@ pub const Gpu = struct {
         /// Works the sun's light out from the scene's depth, before the bright parts are blurred:
         /// its shafts, its glare and the dust's glow.
         sun,
+        /// Writes an HDR frame into a screenshot, its highlights eased toward white (`capture`).
+        screenshot,
     };
 
     /// What the screen's passes read, in std140's layout (`shaders/bloom.glsl`).
@@ -1306,8 +1322,8 @@ pub const Gpu = struct {
         /// Which pass, a texel along a blur's axis, and the threshold or the bloom's strength.
         settings: [4]f32,
         /// 1 for a frame of floats, whose highlights are eased before they bloom and as the last
-        /// pass finishes it; 1 for the last pass to dither; and 1 where the frame's alpha keeps the
-        /// light that mustn't bloom (`HeldBloom`).
+        /// pass finishes it; 1 for the last pass, or a screenshot of an HDR frame, to dither; and
+        /// 1 where the frame's alpha keeps the light that mustn't bloom (`HeldBloom`).
         finish: [4]f32 = @splat(0),
         /// For the sun's pass, the part of the frame the scene is drawn in, from 0 to 1: its left,
         /// top, right and bottom. The rest, such as a cutscene's bars, is left as it is. For the
@@ -2425,7 +2441,11 @@ pub const Gpu = struct {
     /// and down.
     pub const Capture = struct { rgba: []u8, size: [2]u32 };
 
-    /// The last frame drawn: what a screenshot saves.
+    /// The last frame drawn: what a screenshot saves, with 8 bits per channel.
+    ///
+    /// **Improvement:** an HDR frame holds highlights past white. The screenshot eases them toward
+    /// white, with the curve and the dither that finish a frame for an SDR window, rather than
+    /// clipping them.
     pub fn capture(gpu: *Gpu, gpa: Allocator) Error!Capture {
         const targets = gpu.targets orelse {
             log.err("no frame drawn to capture", .{});
@@ -2441,13 +2461,23 @@ pub const Gpu = struct {
         const transfer = c.SDL_CreateGPUTransferBuffer(gpu.handle, &.{ .usage = c.SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, .size = bytes }) orelse return fail("SDL_CreateGPUTransferBuffer");
         defer c.SDL_ReleaseGPUTransferBuffer(gpu.handle, transfer);
 
+        const shown = gpu.shown orelse targets.finished();
+        const eased = if (gpu.output.composition == .sdr) null else try gpu.screenshotPipeline();
         const commands = c.SDL_AcquireGPUCommandBuffer(gpu.handle) orelse return fail("SDL_AcquireGPUCommandBuffer");
-        var blit = std.mem.zeroes(c.SDL_GPUBlitInfo);
-        blit.source = .{ .texture = gpu.shown orelse targets.finished(), .w = size[0], .h = size[1] };
-        blit.destination = .{ .texture = plain, .w = size[0], .h = size[1] };
-        blit.load_op = c.SDL_GPU_LOADOP_DONT_CARE;
-        blit.filter = c.SDL_GPU_FILTER_NEAREST;
-        c.SDL_BlitGPUTexture(commands, &blit);
+        if (eased) |pipeline_| {
+            const dither: f32 = @floatFromInt(@intFromBool(gpu.settings.dither));
+            gpu.screenPass(commands, plain, pipeline_, shown, shown, .of(.screenshot, .{ 0, 0 }, 0, .{ 0, dither, 0, 0 })) catch |err| {
+                _ = c.SDL_CancelGPUCommandBuffer(commands);
+                return err;
+            };
+        } else {
+            var blit = std.mem.zeroes(c.SDL_GPUBlitInfo);
+            blit.source = .{ .texture = shown, .w = size[0], .h = size[1] };
+            blit.destination = .{ .texture = plain, .w = size[0], .h = size[1] };
+            blit.load_op = c.SDL_GPU_LOADOP_DONT_CARE;
+            blit.filter = c.SDL_GPU_FILTER_NEAREST;
+            c.SDL_BlitGPUTexture(commands, &blit);
+        }
         const copy = c.SDL_BeginGPUCopyPass(commands) orelse {
             _ = c.SDL_CancelGPUCommandBuffer(commands);
             return fail("SDL_BeginGPUCopyPass");
@@ -2839,6 +2869,8 @@ test "Gpu.ScreenUniforms.of" {
     try std.testing.expectEqual([4]f32{ 2, 0, 0, 0.5 }, last.settings);
     try std.testing.expectEqual([4]f32{ 1, 1, 0, 0 }, last.finish);
     try std.testing.expectEqual(0, Gpu.ScreenUniforms.of(.bright, .{ 0, 0 }, 1, @splat(0)).settings[0]);
+    // The shader takes 5 for a screenshot of an HDR frame.
+    try std.testing.expectEqual(5, Gpu.ScreenUniforms.of(.screenshot, .{ 0, 0 }, 0, @splat(0)).settings[0]);
 }
 
 test join {
