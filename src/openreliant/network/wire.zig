@@ -21,7 +21,7 @@ pub const Debrief = campaign.Debrief;
 pub const DebriefChoice = campaign.DebriefChoice;
 pub const NextMission = campaign.NextMission;
 pub const CampaignCheckpoint = campaign.Checkpoint;
-pub const revision: u16 = 43;
+pub const revision: u16 = 44;
 pub const Team = engine.game.players.ArenaTeam;
 
 fn readTeam(reader: *std.Io.Reader) !Team {
@@ -557,7 +557,7 @@ pub const Rocks = struct {
             } else {
                 entry.* = switch (try r.takeByte()) {
                     0 => null,
-                    1 => .{ try r.takeInt(i16, .little), try r.takeInt(i16, .little), try r.takeInt(i16, .little) },
+                    1 => try readFacing(r),
                     else => return error.InvalidSnapshot,
                 };
             }
@@ -654,7 +654,7 @@ fn writeShips(w: *std.Io.Writer, ships: []const ?Ship, mode: Mode) !void {
         try w.writeInt(u32, ship.reuse, .little);
         try w.writeByte(@backingInt(ship.fighter));
         try writePosition(w, ship.position);
-        for (ship.angles) |angle| try w.writeInt(i16, angle, .little);
+        try writeFacing(w, ship.angles);
         try writeFloat(w, ship.speed);
         try writeFloat(w, ship.throttle);
         try writePosition(w, ship.velocity);
@@ -699,7 +699,7 @@ fn readShips(r: *std.Io.Reader, ships: []?Ship, mode: Mode) !void {
         const generation = try r.takeInt(u64, .little);
         if (generation == 0) continue;
         var ship: Ship = .{ .generation = generation, .reuse = try r.takeInt(u32, .little), .fighter = try r.takeEnum(Fighter, .little), .position = try readPosition(r) };
-        for (&ship.angles) |*angle| angle.* = try r.takeInt(i16, .little);
+        ship.angles = try readFacing(r);
         ship.speed = try readFloat(r);
         ship.throttle = try readFloat(r);
         ship.velocity = try readPosition(r);
@@ -921,7 +921,7 @@ pub const Blast = struct {
         try w.writeInt(i32, blast.started, .little);
         try writeFloat(w, blast.size);
         try writePosition(w, blast.position);
-        for (blast.angles) |angle| try w.writeInt(i16, angle, .little);
+        try writeFacing(w, blast.angles);
     }
 
     fn read(r: *std.Io.Reader, tick: u32) !?Blast {
@@ -939,7 +939,7 @@ pub const Blast = struct {
             .started = started,
             .size = size,
             .position = try readPosition(r),
-            .angles = .{ try r.takeInt(i16, .little), try r.takeInt(i16, .little), try r.takeInt(i16, .little) },
+            .angles = try readFacing(r),
         };
     }
 };
@@ -982,7 +982,7 @@ pub const Scenery = struct {
         try w.writeInt(u32, mask, .little);
         for (scenery.mines) |entry| if (entry) |mine| {
             try writePosition(w, mine.position);
-            for (mine.angles) |axis| try w.writeInt(i16, axis, .little);
+            try writeFacing(w, mine.angles);
             try w.writeInt(u32, mine.reuse, .little);
         };
     }
@@ -998,7 +998,7 @@ pub const Scenery = struct {
             if (mask & (@as(u32, 1) << @as(u5, @intCast(at))) == 0) continue;
             entry.* = .{
                 .position = try readPosition(r),
-                .angles = .{ try r.takeInt(i16, .little), try r.takeInt(i16, .little), try r.takeInt(i16, .little) },
+                .angles = try readFacing(r),
                 .reuse = try r.takeInt(u32, .little),
             };
         }
@@ -1040,6 +1040,27 @@ fn readMode(r: *std.Io.Reader) !Mode {
         mission_mode => .{ .mission = true },
         else => .{ .scenario = std.enums.fromInt(Scenario, code - 1) orelse return error.InvalidScenario },
     };
+}
+
+/// Writes a facing's three angles.
+pub fn writeFacing(writer: *std.Io.Writer, facing: Facing) !void {
+    for (facing) |angle| try writer.writeInt(i16, angle, .little);
+}
+
+pub fn readFacing(reader: *std.Io.Reader) !Facing {
+    var facing: Facing = undefined;
+    for (&facing) |*angle| angle.* = try reader.takeInt(i16, .little);
+    return facing;
+}
+
+/// Writes a place: its position exactly, and its orientation as a facing (`packFacing`).
+pub fn writePlace(writer: *std.Io.Writer, place: math.Place) !void {
+    try writePosition(writer, place.position);
+    try writeFacing(writer, packFacing(place.orientation));
+}
+
+pub fn readPlace(reader: *std.Io.Reader) !math.Place {
+    return .{ .position = try readPosition(reader), .orientation = unpackFacing(try readFacing(reader)) };
 }
 
 pub fn writePosition(writer: *std.Io.Writer, position: [3]f32) !void {
@@ -1414,8 +1435,7 @@ pub const Message = union(enum(u8)) {
                 try w.writeInt(u32, wreck.pilot.ship.reuse, .little);
                 try w.writeByte(@backingInt(wreck.fighter));
                 try w.writeInt(i32, wreck.tick, .little);
-                try writePosition(&w, wreck.motion.place.position);
-                for (packFacing(wreck.motion.place.orientation)) |angle| try w.writeInt(i16, angle, .little);
+                try writePlace(&w, wreck.motion.place);
                 try writePosition(&w, wreck.motion.velocity);
             },
         }
@@ -1709,16 +1729,15 @@ pub const Message = union(enum(u8)) {
                 const reuse = try r.takeInt(u32, .little);
                 const fighter = try r.takeEnum(Fighter, .little);
                 const tick = try r.takeInt(i32, .little);
-                const position = try readPosition(&r);
-                const orientation = unpackFacing(.{ try r.takeInt(i16, .little), try r.takeInt(i16, .little), try r.takeInt(i16, .little) });
+                const place = try readPlace(&r);
                 const velocity = try readPosition(&r);
-                if (slot >= slots or generation == 0 or tick < 0 or !std.math.isFinite(math.lengthSquared(position)) or
+                if (slot >= slots or generation == 0 or tick < 0 or !std.math.isFinite(math.lengthSquared(place.position)) or
                     !std.math.isFinite(math.lengthSquared(velocity))) return error.InvalidWreck;
                 break :wreck .{ .wreck = .{
                     .pilot = .{ .participant = .{ .slot = slot, .generation = generation }, .ship = .{ .slot = slot, .reuse = reuse } },
                     .fighter = fighter,
                     .tick = tick,
-                    .motion = .{ .place = .{ .position = position, .orientation = orientation }, .velocity = velocity },
+                    .motion = .{ .place = place, .velocity = velocity },
                 } };
             },
         };

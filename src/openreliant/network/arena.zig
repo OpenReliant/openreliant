@@ -841,7 +841,10 @@ pub fn guide(arena: *const Arena, index: u8) wire.MissionView.Guide {
             .component = if (target.component < 0) null else @intCast(target.component),
         };
     };
-    if (slot.object.escort_point.index()) |at| result.escort = .of(all, at);
+    if (slot.object.escort_point.index()) |at| {
+        result.escort = .of(all, at);
+        result.escort_place = all.escortPlaceOn(at);
+    }
     if (slot.object.nav_point.index()) |at| result.nav = .of(all, at);
     if (arena.mission.player.primary_target) |aim| if (aim.slotIn(all)) |at| {
         result.primary = .of(all, at);

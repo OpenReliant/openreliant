@@ -224,8 +224,8 @@ takes up each mission's start ([Cues](loop.md#game-frames-and-drawn-frames)).
 itself (`world.set_escort_point`), for example an approach point off a carrier. The point and the
 marker's turn are given in the object's frame, so the marker follows the object as it moves and
 turns. A mission's `SetEscortPoint` for the player's ship, or a new mission, puts the marker back
-on the object itself. The point isn't sent to the other pilots in a network game, so they see the
-marker on the object itself ([#1582](https://github.com/OpenReliant/openreliant/issues/1582)).
+on the object itself. The point belongs to the object, so in a network game every pilot whose
+escort point is that object sees the marker there: the host sends it with each pilot's escort point.
 
 ## Rules by mission number
 

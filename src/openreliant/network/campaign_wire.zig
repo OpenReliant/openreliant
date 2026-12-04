@@ -112,10 +112,13 @@ pub const MissionView = struct {
 
     /// Scripted guidance and the active landing view for the receiving pilot.
     pub const Guide = struct {
-        const capacity = 2 * @sizeOf(u32) + 6 * (@sizeOf(u16) + @sizeOf(u32)) + @sizeOf(i16) + 1 + 3 * @sizeOf(f32);
+        const capacity = 2 * @sizeOf(u32) + 6 * (@sizeOf(u16) + @sizeOf(u32)) + @sizeOf(i16) + 2 + 6 * @sizeOf(f32) + @sizeOf(Facing);
         aim: u32 = 0,
         target: ?engine.game.players.Target = null,
         escort: ?engine.game.gameobj.ObjectRef = null,
+        /// Where a script stood the escort marker in the escort point's frame
+        /// (`create.Objects.escortPlaceOn`); null for the object itself.
+        escort_place: ?engine.surrender.math.Place = null,
         nav: ?engine.game.gameobj.ObjectRef = null,
         primary: ?engine.game.gameobj.ObjectRef = null,
         scanner_target: ?engine.game.gameobj.ObjectRef = null,
@@ -135,6 +138,8 @@ pub const MissionView = struct {
             try writeObjectRef(w, if (guide.target) |target| target.object else null);
             if (guide.target) |target| try w.writeInt(i16, if (target.component) |part| @intCast(part) else -1, .little);
             for ([_]?engine.game.gameobj.ObjectRef{ guide.escort, guide.nav, guide.primary }) |ref| try writeObjectRef(w, ref);
+            try w.writeByte(@intFromBool(guide.escort_place != null));
+            if (guide.escort_place) |place| try wire.writePlace(w, place);
             try writeObjectRef(w, guide.scanner_target);
             try w.writeInt(u32, guide.scanner_command, .little);
             try writeObjectRef(w, if (guide.landing) |landing| landing.carrier else null);
@@ -154,6 +159,11 @@ pub const MissionView = struct {
             guide.escort = try readObjectRef(r);
             guide.nav = try readObjectRef(r);
             guide.primary = try readObjectRef(r);
+            guide.escort_place = switch (try r.takeByte()) {
+                0 => null,
+                1 => try wire.readPlace(r),
+                else => return error.InvalidMissionView,
+            };
             guide.scanner_target = try readObjectRef(r);
             guide.scanner_command = try r.takeInt(u32, .little);
             if (try readObjectRef(r)) |carrier| guide.landing = .{
@@ -196,7 +206,7 @@ pub const MissionView = struct {
         try w.writeByte(@intFromBool(mission.director != null));
         if (mission.director) |director| {
             try wire.writePosition(w, director.position);
-            for (director.angles) |angle| try w.writeInt(i16, angle, .little);
+            try wire.writeFacing(w, director.angles);
             try wire.writeFloat(w, director.bars);
         }
     }
@@ -231,8 +241,7 @@ pub const MissionView = struct {
             0 => {},
             1 => {
                 const position = try wire.readPosition(r);
-                var angles: Facing = undefined;
-                for (&angles) |*angle| angle.* = try r.takeInt(i16, .little);
+                const angles = try wire.readFacing(r);
                 const bars = try wire.readFloat(r);
                 if (bars < 0 or bars > engine.game.camera.letterbox) return error.InvalidMissionView;
                 mission.director = .{ .position = position, .angles = angles, .bars = bars };
@@ -262,6 +271,33 @@ test "private campaign endings survive the mission view packet" {
         try std.testing.expectEqual(view.guide.scanner_target, read.guide.scanner_target);
         try std.testing.expectEqual(view.guide.scanner_command, read.guide.scanner_command);
     }
+}
+
+test "the escort marker's place reaches the pilot with the mission view" {
+    const math = engine.surrender.math;
+    const turned = math.rotation(.y, std.math.pi / 2.0);
+    // Every part of the guide filled, so that the view's capacity is checked too.
+    const view: MissionView = .{ .number = 1, .pilot_slots = 4, .lead = 1, .guide = .{
+        .aim = 3,
+        .target = .{ .object = .{ .slot = 9, .reuse = 1 }, .component = 2 },
+        .escort = .{ .slot = 5, .reuse = 2 },
+        .escort_place = .{ .position = .{ 0, -500, 3000 }, .orientation = turned },
+        .nav = .{ .slot = 6, .reuse = 3 },
+        .primary = .{ .slot = 7, .reuse = 4 },
+        .scanner_target = .{ .slot = 8, .reuse = 5 },
+        .scanner_command = 2,
+        .landing = .{ .carrier = .{ .slot = 5, .reuse = 2 }, .view = .tube, .tube = .{ 1, 2, 3 } },
+    } };
+    var buffer: [MissionView.capacity]u8 = undefined;
+    var writer: std.Io.Writer = .fixed(&buffer);
+    try view.write(&writer);
+    var reader: std.Io.Reader = .fixed(writer.buffered());
+    const read = try MissionView.read(&reader);
+    try std.testing.expectEqual(view.guide.escort, read.guide.escort);
+    const place = read.guide.escort_place.?;
+    try std.testing.expectEqual(view.guide.escort_place.?.position, place.position);
+    try math.testing.expectVectorWithin(math.forward(turned), math.forward(place.orientation), 1e-3);
+    try std.testing.expectEqual(view.guide.landing.?.tube, read.guide.landing.?.tube);
 }
 
 fn writeObjectRef(w: *std.Io.Writer, ref: ?engine.game.gameobj.ObjectRef) !void {

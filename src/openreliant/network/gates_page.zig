@@ -79,7 +79,7 @@ pub fn write(page: *const Page, writer: *std.Io.Writer) !void {
             try writer.writeByte(@bitCast(WarpFlags{ .shown = warp.shown, .capital = warp.capital }));
             try writeFloat(writer, warp.progress);
             for (@as([3]f32, warp.place.position)) |axis| try writeFloat(writer, axis);
-            for (wire.packFacing(warp.place.orientation)) |angle| try writer.writeInt(i16, angle, .little);
+            try wire.writeFacing(writer, wire.packFacing(warp.place.orientation));
             try writeFloat(writer, warp.deeper);
             try writeFloat(writer, warp.size);
             continue;
@@ -131,8 +131,7 @@ pub fn read(reader: *std.Io.Reader) !Page {
             const progress = try readFloat(reader);
             var position: [3]f32 = undefined;
             for (&position) |*axis| axis.* = try readFloat(reader);
-            var angles: wire.Facing = undefined;
-            for (&angles) |*angle| angle.* = try reader.takeInt(i16, .little);
+            const angles = try wire.readFacing(reader);
             entry.* = .{ .slot = slot, .kind = .warp, .made_at = 0, .at = @splat(0), .warp = .{
                 .order = order,
                 .step = step,

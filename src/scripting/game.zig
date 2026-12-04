@@ -1500,7 +1500,7 @@ test "a script puts the escort marker at a place off a ship, and takes it away" 
     fixture.game.scripts.started(.{ .number = 5, .file = "mission5.dte" });
     const all = fixture.mission.objects;
     try std.testing.expectEqual(fixture.sabre, all.slots[all.player].object.escort_point.index().?);
-    const place = all.escort_place.?;
+    const place = all.escortPlaceOn(fixture.sabre).?;
     try std.testing.expectEqual(@Vector(3, f32){ 0, -500, 3000 }, place.position);
     // The forward axis made unit length.
     try std.testing.expectEqual(@Vector(3, f32){ 0, 0, -1 }, openreliant.engine.surrender.math.forward(place.orientation));
