@@ -1340,7 +1340,9 @@ pub const FlightEffect = union(enum(u8)) {
         at: Vector,
         kind: Surface,
 
-        pub const Surface = enum(u8) { shield, hull };
+        /// What the shot struck: a shield, a hull, or a part of an object that lists its
+        /// components, such as a station, a capital ship or a rock (`componentHit`).
+        pub const Surface = enum(u8) { shield, hull, component };
     };
 
     pub const Nova = struct { owner: gameobj.ObjectRef, charge: f32, fired_at: i32 };
@@ -1899,7 +1901,7 @@ fn bulletHit(world: gameobj.World, bullet: *Bullet, shot: u8) void {
             var end = index;
             while (end < bullet.candidate_count and std.meta.eql(bullet.candidates[end].object, candidate.object)) end += 1;
             if (componentStruck(world, bullet, segment, target, bullet.candidates[index..end])) |crossing| {
-                return componentHit(world, bullet, target, crossing);
+                return componentHit(world, bullet, shot, target, crossing);
             }
             index = end;
             continue;
@@ -1983,6 +1985,25 @@ const huge_sparks: sparks.Spray = .{ .speed = 30, .speed_range = 10, .spread = 1
 const huge_fireball_size: f32 = 5000;
 const huge_fireball_life = 150;
 
+/// What a shot of type `kind` striking a component shows at `at`, thrown along `normal`: a Huge
+/// Gun's fireball, its sparks and an explosion's sound, or any other shot's sparks. Returns
+/// whether the shot was a Huge Gun's, which does no damage.
+fn componentStrike(world: gameobj.World, kind: GunType, at: Vector, normal: Vector) bool {
+    const huge: ?sparks.Kind = switch (kind.base()) {
+        .allied_huge_gun => .allied_huge_gun,
+        .coalition_huge_gun => .coalition_huge_gun,
+        else => null,
+    };
+    if (huge) |spray| {
+        explode.fireballAt(world, at, .{ .size = huge_fireball_size, .life = huge_fireball_life, .light = true });
+        sparks.spray(world, spray, at, normal, @splat(0), huge_sparks);
+        explode.sound(world, at, .explosions);
+        return true;
+    }
+    sparks.spray(world, .component, at, normal, @splat(0), component_sparks);
+    return false;
+}
+
 /// `bullet_hit` striking part `crossing.part` of the object in slot `index`, which lists
 /// components: the shot is spent where it crosses the part's face, as the part stands drawn. A
 /// force field glows whole (`shield.flareCapital`), and the hit leaves what it leaves on the part
@@ -1990,24 +2011,13 @@ const huge_fireball_life = 150;
 /// along the face's normal and an explosion's sound, and does no damage; any other throws sparks
 /// along the normal, and the part takes the type's hull damage (`collision.componentDamage`),
 /// which shows the hull of a cloaked object there (`cloak.reveal`).
-fn componentHit(world: gameobj.World, bullet: *Bullet, index: u16, crossing: objects.Crossing) void {
+fn componentHit(world: gameobj.World, bullet: *Bullet, shot: u8, index: u16, crossing: objects.Crossing) void {
     bullet.dies_at = spent;
     if (crossing.part.part().force_field) shield.flareCapital(world, index, crossing.part, null);
     shieldfx.componentHit(world, index, crossing, .onComponentOf(world.objects.slots[index].object.type));
     const at = crossing.inWorld();
-    const normal = math.transform(crossing.part.part().drawn().orientation, crossing.normal);
-    const huge: ?sparks.Kind = switch (bullet.kind.base()) {
-        .allied_huge_gun => .allied_huge_gun,
-        .coalition_huge_gun => .coalition_huge_gun,
-        else => null,
-    };
-    if (huge) |kind| {
-        explode.fireballAt(world, at, .{ .size = huge_fireball_size, .life = huge_fireball_life, .light = true });
-        sparks.spray(world, kind, at, normal, @splat(0), huge_sparks);
-        explode.sound(world, at, .explosions);
-        return;
-    }
-    sparks.spray(world, .component, at, normal, @splat(0), component_sparks);
+    noteImpact(world, bullet, shot, index, at, .component);
+    if (componentStrike(world, bullet.kind, at, math.transform(crossing.part.part().drawn().orientation, crossing.normal))) return;
     const record = bullet.stats(&world.objects.gun_stats);
     collision.componentDamageFrom(world, index, crossing.part, record.damage.hull, bullet.owner, .bullet);
     cloak.reveal(world, index, at);
@@ -2072,22 +2082,32 @@ pub fn showShot(world: gameobj.World, shot: FlightEffect.Shot, sound: bool) void
     if (sound) shotSound(world, shot.index, bullet.kind, bullet.stats(&all.gun_stats).sound, player);
 }
 
-/// End the matching visual bolt and show the impact on its original ship, if it still exists.
+/// End the matching visual bolt and show the impact on its original ship, if it still exists. A
+/// shot that struck a component shows its sparks wherever it struck (`componentStrike`), thrown
+/// back the way the bolt came, since a client doesn't know the face it crossed.
 pub fn showImpact(world: gameobj.World, impact: FlightEffect.Impact, target: ?u16) void {
+    const bolt: ?Bullet = if (replica(world, impact.shot, impact.fired_at)) |held| held.* else null;
     endReplica(world, impact.shot, impact.fired_at);
-    if (target) |index| switch (impact.kind) {
-        .shield => shield.flare(world, index, impact.at),
-        .hull => {
+    switch (impact.kind) {
+        .shield => if (target) |index| shield.flare(world, index, impact.at),
+        .hull => if (target) |index| {
             shieldfx.HullImpact.of(world, index).emit(world, impact.at);
             hullSparks(world, index, impact.at);
         },
-    };
+        .component => if (bolt) |held| {
+            _ = componentStrike(world, held.kind, impact.at, -math.normalize(held.velocity));
+        },
+    }
+}
+
+/// The client's bolt for the host's shot `index` fired at `fired_at`, while it flies.
+fn replica(world: gameobj.World, index: u8, fired_at: i32) ?*const Bullet {
+    const bullet = &world.objects.bullets.pool[index];
+    return if (bullet.live and bullet.fired_at == fired_at) bullet else null;
 }
 
 pub fn endReplica(world: gameobj.World, index: u8, fired_at: i32) void {
-    const bullets = &world.objects.bullets;
-    const bullet = &bullets.pool[index];
-    if (bullet.live and bullet.fired_at == fired_at) bullets.release(index);
+    if (replica(world, index, fired_at) != null) world.objects.bullets.release(index);
 }
 
 /// Move only the effects. The host owns hits, damage and the end of each bolt on impact.
@@ -2423,6 +2443,49 @@ test "a shot striking a hull throws sparks from where it struck" {
         try std.testing.expect(math.distance(thrown.?.at, .{ 0, 0, 500 }) < 1e-2);
     }
     try std.testing.expectEqual(null, built.sparks.sparks.slots[hull_sparks.count]);
+}
+
+test "a client's bolt ends where the host's shot struck a component, and throws its sparks" {
+    const gpa = std.testing.allocator;
+    var ship: testing.Ship = undefined;
+    try ship.init(gpa);
+    defer ship.deinit(gpa);
+    var built: sparks.testing.Built = try .init(gpa);
+    defer built.deinit(gpa);
+    var world = ship.world();
+    world.sparks = &built.sparks;
+    world.player.viewing.seen_from = .{};
+    const target = try ship.add(.of(.reaper), .{ 0, 0, 500 });
+
+    // The host notes the strike as an impact on a component.
+    const Seen = struct {
+        impact: ?FlightEffect.Impact = null,
+        fn send(context: *anyopaque, effect: FlightEffect) void {
+            const seen: *@This() = @ptrCast(@alignCast(context));
+            if (effect == .impact) seen.impact = effect.impact;
+        }
+    };
+    var seen: Seen = .{};
+    var host = world;
+    host.gun_effects = .{ .context = &seen, .send = Seen.send };
+    ship.guns()[0].turret.fixed.fire(world, ship.index, false);
+    const bullet = &world.objects.bullets.pool[0];
+    noteImpact(host, bullet, 0, target, .{ 0, 0, 480 }, .component);
+    const impact = seen.impact.?;
+    try std.testing.expectEqual(.component, impact.kind);
+
+    // The client's bolt, flying along +z, ends there and throws its sparks back along -z.
+    bullet.velocity = .{ 0, 0, 100 };
+    showImpact(world, impact, null);
+    try std.testing.expectEqual(0, flying(world));
+    for (built.sparks.sparks.slots[0..component_sparks.count]) |thrown| {
+        try std.testing.expect(math.distance(thrown.?.at, .{ 0, 0, 480 }) < 1e-2);
+    }
+
+    // Once the bolt is gone, a late impact shows nothing.
+    built.sparks.sparks.slots = @splat(null);
+    showImpact(world, impact, null);
+    try std.testing.expectEqual(null, built.sparks.sparks.slots[0]);
 }
 
 test "the player's shifted shields take a hit before the quadrant does" {

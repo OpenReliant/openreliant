@@ -365,6 +365,13 @@ Hull impacts use the same recipient checks. The host keeps the struck pilot's so
 sends the positional impact to other bound ships within the sound's range. The recipient places
 the sound using their camera.
 
+A client never tests its copies of the host's shots for hits. The host sends each hit as an
+impact: the shot, where it struck, and whether it struck a shield, a hull or a component, a part
+of an object that lists them, such as a station, a capital ship or a rock. The client ends its
+copy of the shot there and shows what single player shows: the shield's flare, the hull's sparks,
+or a component's sparks, or a Huge Gun's fireball (`guns.showImpact`). The client doesn't know the
+face a shot crossed, so a component's sparks fly back along the shot's path.
+
 Co-op taunts, missile warnings, kill remarks and friendly-fire warnings follow the affected
 pilot's binding. The host keeps each warning's state and runs the `radio_say` hook. The receiving
 radio applies the checks and deadlines for each type of line. See [Radio remarks](radio.md#remarks)
