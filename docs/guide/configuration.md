@@ -145,7 +145,7 @@ OpenReliant adds:
 | F2, F3 | In the sandbox, start it again in the previous or next ship type |
 | F4 | In the sandbox, bring in another wing |
 | F11 | In the developer mode, the scripting console, where a mod has scripts, in the menus too ([Scripting](scripting.md#the-console)) |
-| Alt+Enter | Switch between windowed and fullscreen mode |
+| Alt+Enter | Switch between windowed and fullscreen mode. The game starts in the same mode next time |
 
 ## Configuration file (starlancer.ini)
 
@@ -180,7 +180,7 @@ Samples=8
 | Setting | Values | Option |
 |---|---|---|
 | `Original` | 1 for the original's look and sound; the settings below then change it. VIDEO's GRAPHICS writes it: ORIGINAL as 1, MODERN by taking it out | `--original` |
-| `Fullscreen` | 1 or 0, which VIDEO's FULL SCREEN sets | `--fullscreen` |
+| `Fullscreen` | 1 or 0, which VIDEO's FULL SCREEN and Alt+Enter set | `--fullscreen` |
 | `Size` | `<width>x<height>`, or a share of the window's own such as `50%`, which VIDEO's RESOLUTION sets | `--size` |
 | `FrameRate` | Frames a second at most, which VIDEO's FRAME RATE LIMIT sets; 0 for no limit, and without it, the display's rate where vsync is off | `--fps` |
 | `Vsync` | 1 or 0, which VIDEO's VSYNC sets | `--no-vsync` |

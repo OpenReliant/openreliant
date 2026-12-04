@@ -36,6 +36,8 @@ pub const Event = union(enum) {
     /// character of what the system's text input makes, and a backspace, 8, at each press of the
     /// key and at each of its repeats.
     typed: u21,
+    /// Alt and Enter switched the window to full screen (true) or back to a window (false).
+    fullscreen: bool,
 
     pub const Button = enum { left, right };
 
@@ -144,7 +146,7 @@ pub const Window = struct {
     }
 
     /// The next event waiting, or null. Alt and Enter, added for OpenReliant, switch between the
-    /// window and the full screen, and do not reach the game.
+    /// window and the full screen, and reach the game only as the switch (`Event.fullscreen`).
     pub fn poll(window: *Window) ?Event {
         if (window.quit_owed) {
             window.quit_owed = false;
@@ -161,7 +163,7 @@ pub const Window = struct {
                 c.SDL_EVENT_QUIT => return .quit,
                 c.SDL_EVENT_KEY_DOWN, c.SDL_EVENT_KEY_UP => {
                     if (event.key.scancode == c.SDL_SCANCODE_RETURN and event.key.mod & c.SDL_KMOD_ALT != 0) {
-                        if (event.key.down and !event.key.repeat) window.toggleFullscreen();
+                        if (event.key.down and !event.key.repeat and window.mode != .capture) return .{ .fullscreen = window.toggleFullscreen() };
                         continue;
                     }
                     if (window.taking_text and event.key.down and event.key.scancode == c.SDL_SCANCODE_BACKSPACE) window.backspace_owed = true;
@@ -266,8 +268,11 @@ pub const Window = struct {
         if (!c.SDL_SetWindowFullscreen(window.handle, on)) std.log.scoped(.sdl).warn("SDL_SetWindowFullscreen: {s}", .{c.SDL_GetError()});
     }
 
-    fn toggleFullscreen(window: *Window) void {
-        window.setFullscreen(!window.fillsDisplay());
+    /// Switches between full screen and a window. Returns true if the window now fills the display.
+    fn toggleFullscreen(window: *Window) bool {
+        const on = !window.fillsDisplay();
+        window.setFullscreen(on);
+        return on;
     }
 
     /// The refresh rate of the display the window is on, in frames a second, or null where SDL

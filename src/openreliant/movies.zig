@@ -39,6 +39,9 @@ pub const Movies = struct {
     /// Whether a controller was connected or taken out while a movie played, which the game's loop
     /// then takes up.
     controllers_changed: bool = false,
+    /// Set when Alt and Enter switched to full screen (true) or back to a window (false) while a
+    /// movie played. The game's loop then saves it (`settings.keepFullscreen`).
+    fullscreen_changed: ?bool = null,
     /// The characters typed into the window, which a screen with a line to type into takes.
     typed: *game.winmain.Typed,
     /// The game's clock and sound, whose timer keeps running while a movie plays, as the
@@ -100,6 +103,7 @@ pub const Movies = struct {
             .wheel => |turned| devices.mouse.wheel += turned,
             .active => |active| pumped.active = active,
             .controllers => movies.controllers_changed = true,
+            .fullscreen => |on| movies.fullscreen_changed = on,
             .keymap => platform.keyboard.nameKeys(&devices.key_names),
             .typed => |character| movies.typed.push(game.language.fromUnicode(character)),
         };
