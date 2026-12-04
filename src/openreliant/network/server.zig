@@ -1936,7 +1936,7 @@ fn broadcastScene(host: *Host) !void {
     for (0..wire.ScenePage.count) |_| {
         const number = host.next_scene_page;
         host.next_scene_page = @intCast((@as(usize, number) + 1) % wire.ScenePage.count);
-        const page = wire.ScenePage.capture(host.arena.mission.objects, host.tick, number);
+        const page = wire.ScenePage.capture(host.arena.mission.objects, host.tick, host.arena.mission.clock.mission_ticks, number);
         const active = page.mask() != 0;
         const previous = &host.scene_pages[number];
         if (!active and !previous.*) continue;
