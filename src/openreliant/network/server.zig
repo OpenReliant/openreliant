@@ -485,6 +485,16 @@ fn allowLoading(host: *Host, time: i64) void {
     };
 }
 
+/// Ends the co-op briefing and starts the mission. Each client loads the mission before it reads
+/// the network again, and the briefing can last longer than the time `beginBriefing` gave, so the
+/// crew gets `loading_timeout` again.
+fn endBriefing(host: *Host, time: i64) void {
+    host.campaign_briefing = false;
+    host.start = .launched;
+    host.roster_dirty = true;
+    host.allowLoading(time);
+}
+
 /// The co-op lobby's New and Load actions (0x0043D555 and 0x0043D586).
 /// Only the host selects the campaign. The roster sends the selected mission to the crew.
 pub fn selectCampaign(host: *Host, checkpoint: *const game.gameflow.Campaign, wingmen: *const game.pilots.Wingmen, rescues: CoopRescues) bool {
@@ -1739,9 +1749,7 @@ pub fn pump(host: *Host) !Pumped {
         if (!host.crewBriefed()) return .running;
         try host.seatCampaignCrew();
         if (host.playingCount() == 0) return .running;
-        host.campaign_briefing = false;
-        host.start = .launched;
-        host.roster_dirty = true;
+        host.endBriefing(time);
     } else switch (host.start) {
         .lobby => {
             if (!host.lan_only and host.launch_wait.ready(host.playingCount(), time)) try host.startArena();
@@ -2274,6 +2282,18 @@ test "a pilot who joined long ago has time to load the briefing" {
     const late = 2 * loading_timeout;
     try std.testing.expect(host.peers[0].?.expired(late + timeout / 2));
     host.allowLoading(late);
+    try std.testing.expect(!host.peers[0].?.expired(late + timeout + 1));
+    try std.testing.expect(host.peers[0].?.expired(late + loading_timeout));
+}
+
+test "a crew that spent long in the briefing has time to load the mission" {
+    var host: Host = .{ .io = std.testing.io, .arena = undefined, .campaign_briefing = true };
+    host.peers[0] = .{ .conn = 1, .state = .playing, .expires = timeout, .loading_until = loading_timeout, .briefed = true };
+    const late = 2 * loading_timeout;
+    try std.testing.expect(host.peers[0].?.expired(late + timeout / 2));
+    host.endBriefing(late);
+    try std.testing.expect(!host.campaign_briefing);
+    try std.testing.expect(host.start == .launched);
     try std.testing.expect(!host.peers[0].?.expired(late + timeout + 1));
     try std.testing.expect(host.peers[0].?.expired(late + loading_timeout));
 }
