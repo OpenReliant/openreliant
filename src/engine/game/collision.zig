@@ -285,6 +285,14 @@ const attached_damage: f32 = 0.02;
 /// What a player's ship does to a friendly one (`0x004DC3D4`).
 const friendly_damage: f32 = 0.25;
 
+/// Whether the ship in slot `by` meets the object in slot `struck` gently (`friendly_damage`): a
+/// player's ship meeting a friendly object outside the players' slots. The host applies this to every
+/// pilot's ship, where the game applies it to the ship of the player at its own machine
+/// (`player_index`).
+fn gentleWith(all: *const create.Objects, by: u16, struck: u16) bool {
+    return all.flownByPlayer(by) and all.slots[struck].object.side == .friendly and struck >= all.players;
+}
+
 /// `collision_damage` (`0x00465CA0`): the damage two objects do each other as they meet. It
 /// follows the impulse the shove handed them, over the lighter of the two masses, and lands on the
 /// quadrant each was struck in (`knockDamage`). The Ripper takes none.
@@ -300,8 +308,7 @@ fn impact(world: gameobj.World, first: u16, second: u16, impulse: Vector, contac
         if (object.type.base() == .ripper) continue;
         const struck = quadrant(object, object.placeAt(.now).inverse(contact));
         var share = value;
-        // A player's ship is gentler with its own side.
-        if (other == all.player and object.side == .friendly and index >= all.players) share *= friendly_damage;
+        if (gentleWith(all, other, index)) share *= friendly_damage;
         knockDamage(world, index, struck, share, share, other, contact, flare);
     }
 }
@@ -598,7 +605,9 @@ pub const HitFeedback = union(enum) {
         local,
         participant: players.ControlRef,
 
-        fn of(world: gameobj.World, index: u16) ?Audience {
+        /// The pilot who sees and hears what happens to the ship in slot `index`: the player at
+        /// this machine, or the joined pilot the host sends it to. Null for a ship no pilot flies.
+        pub fn of(world: gameobj.World, index: u16) ?Audience {
             const all = world.objects;
             if (world.damage_rules == .campaign and index == all.player and all.readsLocalPlayerInput()) return .local;
             if (world.hit_feedback == null) return null;
@@ -1051,6 +1060,29 @@ const testing = struct {
         return index;
     }
 };
+
+test gentleWith {
+    var mission: gameobj.testing.Mission = undefined;
+    try mission.init(std.testing.allocator);
+    defer mission.deinit();
+    const all = mission.objects;
+    const player = try mission.add(.of(.predator), @splat(0));
+    const pilot = try mission.add(.of(.predator), .{ 0, 0, 1000 });
+    const friend = try mission.add(.of(.predator), .{ 0, 0, 2000 });
+    const enemy = try mission.add(.of(.sabre), .{ 0, 0, 3000 });
+    all.players = 2;
+    for ([_]u16{ player, pilot, friend }) |ship| all.slots[ship].object.side = .friendly;
+    all.slots[enemy].object.side = .hostile;
+    // Only the player's ship is gentle until the joined pilot's ship is bound.
+    try std.testing.expect(gentleWith(all, player, friend));
+    try std.testing.expect(!gentleWith(all, pilot, friend));
+    _ = all.bindParticipant(all.joinParticipant(pilot).?, .of(all, pilot)).?;
+    try std.testing.expect(gentleWith(all, pilot, friend));
+    // Never with an enemy, another pilot's ship, or for a ship no pilot flies.
+    try std.testing.expect(!gentleWith(all, pilot, enemy));
+    try std.testing.expect(!gentleWith(all, pilot, player));
+    try std.testing.expect(!gentleWith(all, friend, pilot));
+}
 
 test collide {
     var mission: gameobj.testing.Mission = undefined;

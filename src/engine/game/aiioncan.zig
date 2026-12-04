@@ -42,6 +42,7 @@ const guns = @import("guns.zig");
 const matmanager = @import("matmanager.zig");
 const objects = @import("objects.zig");
 const radio = @import("radio.zig");
+const collision = @import("collision.zig");
 const sound3d = @import("sound3d.zig");
 const table = @import("table.zig");
 const xtrabits = @import("xtrabits.zig");
@@ -924,10 +925,10 @@ pub fn update(ctx: Context, index: u16) void {
         },
         .charge => {
             record.aimLaser(focus_at, target, @min(t, 1));
-            if (target_index == all.player and cannons.warned_until < now) {
+            if (cannons.warned_until < now) if (collision.HitFeedback.Audience.of(world, target_index)) |pilot| {
                 cannons.warned_until = now + warning_gap;
-                radio.mooseSays(world, warning_line, .queued, radio.no_expiry);
-            }
+                radio.mooseSaysTo(world, pilot, warning_line, .queued, radio.no_expiry);
+            };
             if (t >= 1) advance(state, now);
         },
         .power => {
@@ -1424,6 +1425,47 @@ test "the rogue base's cannon fires with no crackle, lights or glow, in its own 
     held.shown = .{};
     mission.ordersAfter(ctx, base, 10);
     try std.testing.expect(!held.shown.laser);
+}
+
+test "Moose warns the joined pilot the cannon charges at, and nobody for another ship" {
+    var fixture: Fixture = undefined;
+    try fixture.init(.of(.boridin));
+    defer fixture.deinit();
+    const mission = &fixture.stage.mission;
+    const all = mission.objects;
+    const boridin = fixture.ship;
+    const Notice = collision.HitFeedback.Addressed;
+    const Recorded = struct {
+        notices: [4]Notice = undefined,
+        count: usize = 0,
+
+        fn enqueue(context: *anyopaque, notice: Notice) void {
+            const recorded: *@This() = @ptrCast(@alignCast(context));
+            recorded.notices[recorded.count] = notice;
+            recorded.count += 1;
+        }
+    };
+    var recorded: Recorded = .{};
+    var world = fixture.world();
+    world.hit_feedback = .{ .context = &recorded, .enqueue = Recorded.enqueue };
+    const ctx: aigeneric.Context = .of(world);
+    const cannons = &fixture.built.cannons;
+    const state = &mission.slot(boridin).state.ion_cannon;
+    // At a ship no pilot flies, nobody is warned.
+    try std.testing.expect(try aigeneric.push(ctx, boridin, .fire_ion_cannon, .at(fixture.sabre, null)));
+    mission.ordersAfter(ctx, boridin, 0);
+    mission.ordersAfter(ctx, boridin, 0);
+    try std.testing.expectEqual(.charge, state.step);
+    mission.ordersAfter(ctx, boridin, 10);
+    try std.testing.expectEqual(0, cannons.warned_until);
+    try std.testing.expectEqual(0, recorded.count);
+    // At a joined pilot's ship, Moose warns that pilot.
+    all.players = fixture.sabre + 1;
+    const binding = all.bindParticipant(all.joinParticipant(fixture.sabre).?, .of(all, fixture.sabre)).?;
+    mission.ordersAfter(ctx, boridin, 0);
+    try std.testing.expectEqual(mission.clock.frame_start + warning_gap, cannons.warned_until);
+    try std.testing.expectEqual(1, recorded.count);
+    try std.testing.expectEqual(binding, recorded.notices[0].recipient);
 }
 
 test "Moose warns the player of the charge, and the director's view holds the shot at the player" {

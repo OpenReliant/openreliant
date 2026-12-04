@@ -367,8 +367,8 @@ The others answer what happens:
 | Remark | When | Words |
 |---|---|---|
 | `radio_kill_remark` (`0x00456BB0`) | The player's kill is credited (`explode_kill_credit`, and a hull lost from a Kurgan, an Antanov or a Gurevich) | A pilot's pod: Moose, `enmejt_001` to `enmejt_003`, mode 2. Anything else, at most once in 600 game ticks (`0x00529CB8`), then only while the radio is free: a fighter's pilot says `dth_001` to `dth_006` in its voice, dying, once (flags 6), kept 200 ticks, and Moose `plyrkl_001` to `plyrkl_009`, kept 500; a torpedo has Moose say `trpkl_001` to `trpkl_006`, mode 2, kept 500 |
-| `radio_ship_lost` (`0x00456CF0`) | A ship of the player's wing is lost, but the player's, while the radio is free | Its pilot, `dth_001` in its voice, dying, once, mode 2; then Moose, `npcdth_001` to `npcdth_004` |
-| `radio_wingman_ejected` (`0x00456D80`) | The pilot of a ship of the player's wing ejects, but the player's (`order_eject_init`) | The pilot, `ejt_001` in its voice, mode 2; the rescue waits its time |
+| `radio_ship_lost` (`0x00456CF0`) | A ship of the player's wing is lost, but a pilot's ([Players](players.md#the-players-rules-for-every-pilot)), while the radio is free | Its pilot, `dth_001` in its voice, dying, once, mode 2; then Moose, `npcdth_001` to `npcdth_004` |
+| `radio_wingman_ejected` (`0x00456D80`) | The pilot of a ship of the player's wing ejects, but a pilot's (`order_eject_init`) | The pilot, `ejt_001` in its voice, mode 2; the rescue waits its time |
 | `radio_enemy_taunt` (`0x00456DD0`) | A shot, missile or Screamer hits the player's ship (`object_damage`, `object_armor_damage`) | A hostile ship that does not list components says `tnt_001` to `tnt_013` in its own voice if the radio is idle. The next taunt requires more than 2000 ticks (`taunt_next`, `0x005297EC`). Both mission flags can suppress the line |
 | `radio_launch_line` (`0x00456E50`) | The player's launch goes (`order_launch`) | The flight instructor in training, `trnlch_001`; otherwise the Reliant's bridge officer, pilot `0x3C`, `relbdg_001` to `relbdg_006`, or the Yamato's, `0x54`, `yambdg_001` to `yambdg_005`, mode 2; from anything else none |
 

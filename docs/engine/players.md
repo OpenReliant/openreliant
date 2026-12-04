@@ -596,9 +596,25 @@ that pilot is then removed, and at the debrief counts as ready, and a lead who i
 has the choice made after as long again. OpenReliant's: the original's session screens have the
 host at them, who can drop a pilot.
 
-## Remaining work
+## The player's rules for every pilot
 
-The overall split is [#955](https://github.com/OpenReliant/openreliant/issues/955).
+The original checks `player_index`, the pilot at its own machine, where a rule concerns the
+player's ship. The host runs the rules for every pilot, so it applies each of these to every
+pilot's ship (`Objects.flownByPlayer`):
 
-This state split does not add a network session or change mission files. Single player remains
-one participant running the existing simulation and presentation paths.
+- A player's ship does a quarter of the collision damage to a friendly object (`collision_damage`,
+  `0x00465CA0`, [Simulation loop](loop.md)).
+- A ship that a pilot has hurt badly calls a wingman to fight that pilot (`fight_call_for_help`,
+  `0x00409D10`, [Maneuvers](maneuvers.md)).
+- A pilot's ship that is lost or ejects gets no wingman's last words or ejection line
+  (`radio_ship_lost`, `0x00456CF0`, `radio_wingman_ejected`, `0x00456D80`, [Radio](radio.md)).
+- Moose warns the pilot an ion cannon charges at, and only that pilot (`order_fire_ion_cannon`,
+  `0x0040D210`, [The ion cannon](ion-cannon.md)).
+- The jump drive, warp and gates follow the player's rules ([Jump](jump.md#in-a-network-game)).
+
+The other places that compare a ship with `Objects.player` are about what the pilot at this
+machine sees and hears: the camera, the display, the sounds and the controller. The wingmen's
+commands are single player only, since the comms window of a network game has only its
+multiplayer pages.
+
+Single player is the case with one player, running the same simulation and presentation paths.
