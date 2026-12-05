@@ -1085,6 +1085,30 @@ pub const Avoided = extern struct {
 pub const max_avoided = 10;
 
 /// A live object (`gameobj.cpp`), allocated at `0x00475DD0`.
+/// The most updates an object keeps for the other players (`net_update_slot`).
+pub const max_net_updates = 20;
+
+/// One of an object's updates for the other players of a network game, which `net_update_send`
+/// (`0x004BBA00`) writes as the gameplay message `kind` names, such as `DPGMESSAGE_SUBOBJSTRENGTH`
+/// (0x21) for a part's armour or its loss.
+pub const NetUpdate = extern struct {
+    /// The message's number (`net_message_names`), or -1 for a free record.
+    kind: i32,
+    /// Where the record stands when the object has no free one: `net_update_slot` reuses the first
+    /// ranked above the new one.
+    rank: i32,
+    /// The timer tick it was queued at (`timer_ticks`).
+    queued_at: u32,
+    /// The message's first word, such as a part node's number.
+    word: u32,
+    /// The message's values, such as a part's armour share, or the damage to each quadrant.
+    values: [8]f32,
+
+    comptime {
+        assert(@sizeOf(NetUpdate) == 0x30);
+    }
+};
+
 pub const GameObject = extern struct {
     type: Type,
     /// Its slot in `game_objects`.
@@ -1374,7 +1398,13 @@ pub const GameObject = extern struct {
     power_up_since: i32,
     /// **Unknown.** -1 when allocated.
     _unknown_764: i32,
-    _unknown_768: [0x424]u8,
+    _unknown_768: [0x60]u8,
+    /// Its updates for the other players of a network game, which the original keeps until its
+    /// next round of updates (`net_update_slot`, `net_update_frame`). OpenReliant's host sends
+    /// what clients show as moments instead (`moments`), and leaves these empty.
+    net_updates: [max_net_updates]NetUpdate,
+    /// How many of `net_updates` are in use.
+    net_update_count: i32,
     /// Orders from other players waiting for their frame, in a multiplayer game.
     queued_order_count: i32,
     /// Its queue of `aigeneric.max_queued` entries, allocated when the first order arrives.
@@ -1690,6 +1720,8 @@ pub const GameObject = extern struct {
         assert(@offsetOf(GameObject, "orders") == 0x684);
         assert(@offsetOf(GameObject, "order_state") == 0x68C);
         assert(@offsetOf(GameObject, "last_attacker") == 0x694);
+        assert(@offsetOf(GameObject, "net_updates") == 0x7C8);
+        assert(@offsetOf(GameObject, "net_update_count") == 0xB88);
         assert(@offsetOf(GameObject, "queued_orders") == 0xB90);
         assert(@offsetOf(GameObject, "pilot") == 0x740);
         assert(@offsetOf(GameObject, "created") == 0xB94);
@@ -2219,6 +2251,12 @@ pub const World = struct {
     /// the host's views. It decides nothing: no shots, collisions, shield recharge, missiles or
     /// scripts run, since the host's views bring their outcomes.
     presentation_only: bool = false,
+    /// OpenReliant's: where the host notes the moments that clients show (`moments.note`); null
+    /// where no client watches.
+    moments: ?*@import("moments.zig").Recorder = null,
+    /// OpenReliant's: on a client, the objects the host made in the moment being shown, which
+    /// `create.make` takes in their place (`moments.show`); null otherwise.
+    replay: ?*@import("moments.zig").Replay = null,
     /// OpenReliant's: the spin-outs a client carries on (`aiexplode.SpinOuts`).
     spin_outs: ?*@import("aiexplode.zig").SpinOuts = null,
     arena_options: @import("deathmatch.zig").Options = .{},

@@ -72,6 +72,8 @@ again and again, and the game's loops never end. OpenReliant walks it once.
 | `0x754` | 4 | The deathmatch power-up it holds (`gameobj.PowerUp`), -1 for none: a record of the table at `0x0050C510` |
 | `0x75C` | 4 | The frame the power-up runs out at, or -1 for never |
 | `0x760` | 4 | The frame the power-up was handed out at |
+| `0x7C8` | `0x3C0` | Its updates for the other players of a network game, 20 records of `0x30` bytes (`NetUpdate`): the gameplay message's number, its rank, the timer tick it was queued at, a word and eight values ([Players](players.md#a-pilots-steps-on-the-wire)) |
+| `0xB88` | 4 | How many of those updates are in use |
 | `0xB8C`, `0xB90` | 8 | Orders from other players waiting for their frame, in a multiplayer game |
 | `0xB94` | 1 | Set once `create_object` has filled the slot |
 | `0xB95` | 1 | Nonzero while invulnerable: `SetInvulnerability` |

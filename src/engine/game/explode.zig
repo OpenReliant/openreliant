@@ -1272,20 +1272,22 @@ pub const ComponentLoss = enum {
 /// its hull, which ends the ship: it is marked unpowered and exploding, its force fields go dark
 /// (`shield.hideForceFields`), it splits in two (`split.start`), and is lost (`loseHull`). The
 /// Ulysses' (`ulysses.componentLost`) stops it for every part.
-pub fn loseComponent(ctx: aigeneric.Context, index: u16, routine: ComponentLoss, part: objects.PartRef) bool {
+pub fn loseComponent(ctx: aigeneric.Context, index: u16, routine: ComponentLoss, part: objects.PartRef, role: objects.Role) bool {
     switch (routine) {
         .capital_ship => {
             if (part.part().class != .hull) return true;
-            const flags = &ctx.world.objects.slots[index].object.flags;
-            flags.unpowered = true;
-            flags.exploding = true;
+            if (role == .decides) {
+                const flags = &ctx.world.objects.slots[index].object.flags;
+                flags.unpowered = true;
+                flags.exploding = true;
+            }
             if (ctx.world.objects.slots[index].model) |*model| shield.hideForceFields(model);
             split.start(ctx.world, index);
-            loseHull(ctx, index);
+            if (role == .decides) loseHull(ctx, index);
             return false;
         },
         .ulysses => {
-            ulysses.componentLost(ctx, index, part);
+            ulysses.componentLost(ctx, index, part, role);
             return false;
         },
     }

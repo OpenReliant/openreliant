@@ -127,6 +127,17 @@ pub fn beginPowerUp(world: gameobj.World, index: u16) void {
     cloakOn(world, index);
 }
 
+/// OpenReliant's: on a machine that decides nothing, the cloak of the object in slot `index`
+/// follows the one of the machine that decides, which is on or coming on where `on` says: it
+/// starts to come on (`cloakOn`) or to go (`uncloak`) where it differs. The original's receiver of
+/// `DPGMESSAGE_CLOAKACTIVE` (0x44) calls `object_set_cloak` (`set`) instead, as its machines each
+/// keep their own flags; a client already holds the host's flag, so it follows what it shows.
+pub fn follow(world: gameobj.World, index: u16, on: bool) void {
+    const showing = if (world.objects.slots[index].cloak) |cloak| !cloak.going else false;
+    if (on == showing) return;
+    if (on) cloakOn(world, index) else uncloak(world, index);
+}
+
 /// `object_uncloak` (`0x00463780`): the cloak of the object in slot `index`, where it has one,
 /// starts to go, its Decloaked event posted first (`events.cloaked`), and it sounds `CLOAK01` as it
 /// does coming on.
@@ -703,6 +714,26 @@ test set {
     stage.model.source.header.flags.cloak = false;
     set(world, stage.index, true);
     try std.testing.expect(!slot.object.flags.cloaked);
+}
+
+test follow {
+    var mission: gameobj.testing.Mission = undefined;
+    try mission.init(std.testing.allocator);
+    defer mission.deinit();
+    const index = try mission.add(.of(.shroud), @splat(0));
+    const world = mission.world();
+    const slot = mission.slot(index);
+    // The cloak comes on where the other machine's is on, once.
+    follow(world, index, true);
+    try std.testing.expect(slot.object.flags.cloaked and !slot.cloak.?.going);
+    mission.clock.frame_start = 5;
+    follow(world, index, true);
+    try std.testing.expectEqual(0, slot.cloak.?.came_at);
+    // It goes where the other machine's goes.
+    follow(world, index, false);
+    try std.testing.expect(slot.cloak.?.going);
+    follow(world, index, false);
+    try std.testing.expectEqual(5, slot.cloak.?.going_at);
 }
 
 test "the Kafelnikof's parts on its list cloak" {

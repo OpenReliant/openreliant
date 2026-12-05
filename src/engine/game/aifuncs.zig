@@ -28,6 +28,7 @@ const cloak = @import("cloak.zig");
 const create = @import("create.zig");
 const explode = @import("explode.zig");
 const gameobj = @import("gameobj.zig");
+const moments = @import("moments.zig");
 const Order = @import("ai/orders.zig").Order;
 const missiles = @import("missiles.zig");
 const objects = @import("objects.zig");
@@ -879,10 +880,26 @@ pub fn breakAwayInit(ctx: Context, index: u16) void {
         log.warn("Error in Boridin Breakaway code: object {d} breaks away, and there is no breakaway", .{index});
         return;
     };
-    if (model.partNamed(main_body)) |body| explode.partStreams(world, index, body, false, &explode.big_smoke);
+    bigSmoke(world, index);
+    moments.note(world, index, .{ .started = .make_boridin_section_break_away });
     const section = model.partNamed(break_off_section) orelse return;
     const stands = slot.partPlace(section.part()) orelse return;
     objects.setPlace(&breakaway.object, &breakaway.drawn, .{ .position = stands.ahead(breakaway_ahead), .orientation = stands.orientation });
+}
+
+/// The Boridin's main body streams the breakaway's great smoke (`explode.partStreams`).
+fn bigSmoke(world: gameobj.World, index: u16) void {
+    const model = if (world.objects.slots[index].model) |*live| live else return;
+    if (model.partNamed(main_body)) |body| explode.partStreams(world, index, body, false, &explode.big_smoke);
+}
+
+/// What Make Boridin section break away shows on a machine that learns from another that it
+/// started: the parts the section takes hidden, and the main body's great smoke. Where the
+/// breakaway stands is the other machine's to decide.
+pub fn breakAwayShown(world: gameobj.World, index: u16) void {
+    const model = if (world.objects.slots[index].model) |*live| live else return;
+    for (breakaway_parts) |name| model.hideNamed(name);
+    bigSmoke(world, index);
 }
 
 /// The breakaway's projector's turning track, its name ending in a space as the model has it
@@ -968,14 +985,28 @@ pub fn disruptedInit(ctx: Context, index: u16) void {
     object.pitch_rate += random.centred() * disrupted_spin;
     object.roll_rate += random.centred() * disrupted_spin;
     object.rotation = math.fromAngles(object.pitch_rate, object.yaw_rate, object.roll_rate);
-    const rays = ctx.world.rays orelse return;
-    const spec = disruptedRay(data.ticks);
-    const owner: gameobj.ObjectRef = .of(ctx.world.objects, index);
+    disruptedShown(ctx.world, index);
+    moments.note(ctx.world, index, .{ .started = .disrupted });
+}
+
+/// The rays that play over a disrupted ship for as long as the order's data says, as Disrupted
+/// starts (`disruptedRay`, `disrupted_colours`).
+///
+/// **Improvement:** the game draws the rays from its own random numbers, between the knock's;
+/// OpenReliant draws them from the effects' numbers (`gameobj.World.effectsRandom`), so the game's
+/// numbers, and the knock, don't depend on whether a machine draws the rays.
+pub fn disruptedShown(world: gameobj.World, index: u16) void {
+    const rays = world.rays orelse return;
+    const slot = &world.objects.slots[index];
+    const ticks = slot.orders[0].data.disrupted.ticks;
+    const spec = disruptedRay(ticks);
+    const owner: gameobj.ObjectRef = .of(world.objects, index);
+    const random = world.effectsRandom();
     for (0..disrupted_rays) |n| {
         const ray = rays.add(spec, random) catch return;
         ray.colour(0, disrupted_colours[n % 2]);
         const turn = math.fromAngleVector(random.fractionVector(@splat(std.math.tau)));
-        ray.to = math.transform(turn, .{ 0, 0, object.radius });
+        ray.to = math.transform(turn, .{ 0, 0, slot.object.radius });
         ray.hang(.{ .object = owner });
         ray.owner = owner;
     }
@@ -1176,6 +1207,7 @@ pub fn lightsOnInit(ctx: Context, index: u16) void {
     state.step = 0;
     state.steps = lights_steps;
     state.gap = lights_gap;
+    moments.note(ctx.world, index, .{ .started = .turns_object_lights_on });
 }
 
 /// `order_turns_object_lights_on` (`0x0040BC20`): the update of Turns object lights on (35). The
@@ -1190,18 +1222,23 @@ pub fn lightsOnInit(ctx: Context, index: u16) void {
 /// Turns object lights off turns them off. And it turns on a second pass for every surface of the
 /// part, drawing those with no second texture flat; OpenReliant only for those with one.
 pub fn lightsOn(ctx: Context, index: u16) void {
-    const world = ctx.world;
-    if (!world.light_maps) return aigeneric.end(ctx, index);
+    if (lightsShown(ctx.world, index)) aigeneric.end(ctx, index);
+}
+
+/// What Turns object lights on shows in a frame (`lightsOn`), on the machine that runs the order
+/// and on one that learns from it that the order runs: whether the lights are all on.
+pub fn lightsShown(world: gameobj.World, index: u16) bool {
+    if (!world.light_maps) return true;
     const slot = &world.objects.slots[index];
     if (slot.object.type.base() != .rogue_base) {
         lightMaps(slot, 0, true);
         lightsHeard(world, slot);
-        return aigeneric.end(ctx, index);
+        return true;
     }
     const state = &slot.state.lights;
     const now = world.clock.frame_start;
-    if (now > state.until) return aigeneric.end(ctx, index);
-    if (now - state.until + lights_ticks <= state.gap * state.step) return;
+    if (now > state.until) return true;
+    if (now - state.until + lights_ticks <= state.gap * state.step) return false;
     lightsHeard(world, slot);
     if (state.step >= 0 and state.step < first_part_steps) {
         if (slot.type) |kind| if (kind.loaded.parts.len > 0) kind.loaded.parts[0].surfaceSecondPasses(@intCast(state.step), true);
@@ -1209,14 +1246,21 @@ pub fn lightsOn(ctx: Context, index: u16) void {
         lightMaps(slot, 1, true);
     }
     state.step += 1;
+    return false;
 }
 
 /// `order_turns_object_lights_off` (`0x0040BE90`): the update of Turns object lights off (42): the
 /// light maps of the ship's parts flagged `lightmap` go out (`lightMaps`), where they are drawn
 /// (`gameobj.World.light_maps`), and the order ends.
 pub fn lightsOff(ctx: Context, index: u16) void {
-    if (ctx.world.light_maps) lightMaps(&ctx.world.objects.slots[index], 0, false);
+    lightsOffShown(ctx.world, index);
+    moments.note(ctx.world, index, .{ .started = .turns_object_lights_off });
     aigeneric.end(ctx, index);
+}
+
+/// What Turns object lights off shows (`lightsOff`).
+pub fn lightsOffShown(world: gameobj.World, index: u16) void {
+    if (world.light_maps) lightMaps(&world.objects.slots[index], 0, false);
 }
 
 /// The light maps of the parts of the ship in `slot` flagged `lightmap`, from its part `from` on, at

@@ -117,6 +117,18 @@ campaign: ?*Campaign = null,
 music: wire.MissionMusic.Queue = .{},
 last_music: ?wire.MissionMusic = null,
 options: game.deathmatch.Options = .{},
+/// Where a co-op host's objects note the moments their clients show (`game.moments`), and the
+/// moments noted since the mirror last took them (`takeMoments`).
+recorder: game.moments.Recorder = undefined,
+moments: [moment_capacity]Moment = undefined,
+moment_count: usize = 0,
+
+/// A moment noted, due at the host's mission clock it was noted at, as a queued order is due at a
+/// tick (`aigeneric.Queued.due`).
+pub const Moment = struct { body: wire.mirror.Noted.Body, due: i32 };
+
+/// How many moments the host keeps between two of its views; past it, the latest are lost.
+const moment_capacity = 128;
 
 pub fn create(gpa: std.mem.Allocator, mode: Mode, io: std.Io, directory: std.Io.Dir) !*Arena {
     return createWithOptions(gpa, mode, .{}, io, directory);
@@ -144,6 +156,8 @@ fn init(arena: *Arena, gpa: std.mem.Allocator, mode: Mode, options: game.deathma
     arena.objective_missing = false;
     arena.wrecks = @splat(null);
     arena.combat_count = 0;
+    arena.recorder = .{ .sink = .{ .context = arena, .send = noteMoment } };
+    arena.moment_count = 0;
     arena.decoys = null;
     arena.waves = null;
     arena.cannons = null;
@@ -369,6 +383,7 @@ fn world(arena: *Arena) game.gameobj.World {
         scene.radio = &campaign.radio;
         scene.environment = &campaign.environment;
         scene.cues = &campaign.cues;
+        scene.moments = &arena.recorder;
     }
     if (arena.loaded) |loaded| scene = stock.withMission(scene, loaded);
     scene.uber_kills = .{ .context = arena, .send = noteUberKill };
@@ -390,12 +405,12 @@ const world_set_below = [_]game.gameobj.World.Field{
     .difficulty,     .touchdown,        .gates,          .rippers,          .display,      .radio,
     .environment,    .cues,             .mission,        .events,           .variables,    .uber_kills,
     .beacon_notices, .tag_bomb_notices, .shadow_notices, .vampires_notices, .music_output, .gun_effects,
-    .arena_wrecks,
+    .arena_wrecks,   .moments,
 };
 
 /// What the host's world leaves out: it draws nothing and plays nothing.
 const world_left_out = [_]game.gameobj.World.Field{
-    .presentation_only, .spin_outs, .hangar_beacons, .launch_steam, .arrival_sound, .light_maps, .effects_random, .sounds, .particles, .capital_shields, .rays, .tractors, .jump_effects, .extras, .flash, .forces, .sparks, .smoke, .gun_particles,
+    .replay, .presentation_only, .spin_outs, .hangar_beacons, .launch_steam, .arrival_sound, .light_maps, .effects_random, .sounds, .particles, .capital_shields, .rays, .tractors, .jump_effects, .extras, .flash, .forces, .sparks, .smoke, .gun_particles,
 };
 
 /// How many pilots' effects a step keeps. A step past it drops the rest, which are shakes and
@@ -414,6 +429,22 @@ fn noteMusic(context: *anyopaque, command: game.hog_snd.commands.Music) void {
     const cue = wire.MissionMusic.capture(command) orelse return;
     arena.music.add(cue);
     arena.last_music = cue;
+}
+
+fn noteMoment(context: *anyopaque, index: u16, moment: game.moments.Moment) void {
+    const arena: *Arena = @ptrCast(@alignCast(context));
+    if (arena.moment_count == arena.moments.len) {
+        std.log.warn("a moment of object {d} is lost: too many in one view", .{index});
+        return;
+    }
+    arena.moments[arena.moment_count] = .{ .body = .of(arena.mission.objects, index, &moment), .due = arena.mission.clock.mission_ticks };
+    arena.moment_count += 1;
+}
+
+/// The moments noted since the last call, which the mirror sends (`mirror.Sender.note`).
+pub fn takeMoments(arena: *Arena) []const Moment {
+    defer arena.moment_count = 0;
+    return arena.moments[0..arena.moment_count];
 }
 
 fn noteWreck(context: *anyopaque, wreck: wire.Wreck) void {

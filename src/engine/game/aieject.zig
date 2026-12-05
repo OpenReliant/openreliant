@@ -21,6 +21,7 @@ const create = @import("create.zig");
 const events = @import("mission/events.zig");
 const explode = @import("explode.zig");
 const gameobj = @import("gameobj.zig");
+const moments = @import("moments.zig");
 const guns = @import("guns.zig");
 const hog_snd = @import("hog_snd.zig");
 const input = @import("../input.zig");
@@ -91,7 +92,9 @@ pub fn init(ctx: Context, index: u16) void {
     const slot = &all.slots[index];
     const model = if (slot.model) |*live| live else return;
     const cockpit = cockpitPart(model) orelse return;
+    moments.open(ctx.world);
     separate(ctx, index, cockpit);
+    moments.note(ctx.world, index, .{ .started = .eject });
     if (slot.object.flags.ejected) if (coopPilot(ctx, index)) |pilot| {
         pilot.ending = .ejecting;
     };
@@ -205,7 +208,6 @@ fn separate(ctx: Context, index: u16, cockpit: usize) void {
     const left = create.make(world, null, pod.object.type) catch null orelse return;
     const ship = &all.slots[left];
     _ = aigeneric.giveShip(ctx, left, .abandoned, index, null);
-    pod.smoke = null;
     pod.object.smoke_level = .none;
     ship.object.flags = .{ .ejected = true, .abandoned = true };
     ship.object.side = .neutral;
@@ -216,18 +218,12 @@ fn separate(ctx: Context, index: u16, cockpit: usize) void {
     ship.object.armor = .all(0);
     ship.object.rack_count = 0;
     ship.motion = .drift;
-    // The ship has the model it flew with; the pod a new one of the same.
-    std.mem.swap(?objects.Model, &pod.model, &ship.model);
-    for ([_]*create.Slot{ pod, ship }) |gunless| gunless.dropGuns(all.gpa);
-    ship.dropShield(all.gpa);
-    ship.drawn = pod.drawn;
     ship.object.root.position = pod.object.root.position;
     ship.object.root.next_position = pod.object.root.next_position;
     ship.object.root.orientation = pod.object.root.orientation;
     ship.object.root.next_orientation = pod.object.root.next_orientation;
     ship.object.velocity = pod.object.velocity;
     ship.object.rotation = pod.object.rotation;
-    sound3d.playIn(world, null, null, left, .eject01, 1, separationClass(all, index));
 
     const object = &pod.object;
     object.flags.unpowered = true;
@@ -244,6 +240,31 @@ fn separate(ctx: Context, index: u16, cockpit: usize) void {
     const roll = world.random.centred() * tumble_most;
     const yaw = world.random.centred() * tumble_most;
     ship.object.rotation = math.product(ship.object.rotation, math.fromAngles(tumble_pitch, yaw, roll));
+    state.stage = .clearing;
+    state.until = now + clearing_ticks;
+
+    separateShown(world, index, cockpit, left);
+    const point = ejectPoint(pod, cockpit) orelse return;
+    object.velocity = .of(object.velocity.vector() + math.forward(point.orientation) * @as(Vector, @splat(kick)));
+}
+
+/// What the cockpit, part `cockpit` of the ship in slot `index`, leaving the ship as the pilot's pod
+/// shows, with the ship left in slot `left` (`separate`): the ship takes the model the pod flew
+/// with, as it stands, and the pod a new one of the same; neither has guns, smoke or the ship's
+/// shield. `EJECT01` is heard from the ship. Every part of either is hung from its root where it
+/// stands, and shows its caps, and each loses the parts the other has, and recentres on what it
+/// keeps (`gameobj.recentreObject`). The flash goes off at the cockpit's eject point.
+fn separateShown(world: gameobj.World, index: u16, cockpit: usize, left: u16) void {
+    const all = world.objects;
+    const pod = &all.slots[index];
+    const ship = &all.slots[left];
+    pod.smoke = null;
+    // The ship has the model it flew with; the pod a new one of the same.
+    std.mem.swap(?objects.Model, &pod.model, &ship.model);
+    for ([_]*create.Slot{ pod, ship }) |gunless| gunless.dropGuns(all.gpa);
+    ship.dropShield(all.gpa);
+    ship.drawn = pod.drawn;
+    sound3d.playIn(world, null, null, left, .eject01, 1, separationClass(all, index));
 
     // Every part hangs from its object's root where it stands, so that taking one out takes no
     // other with it; where the two came apart, each shows its caps: the pod's close the cockpit
@@ -260,11 +281,10 @@ fn separate(ctx: Context, index: u16, cockpit: usize) void {
     gameobj.recentreObject(pod);
     gameobj.recentreObject(ship);
 
-    state.stage = .clearing;
-    state.until = now + clearing_ticks;
     const point = ejectPoint(pod, cockpit) orelse return;
+    const object = &pod.object;
     var emitter: particles.Emitter = .{
-        .born = now,
+        .born = world.clock.frame_start,
         .place = .{ .position = point.position, .orientation = object.placeAt(.now).orientation },
         .spread = flash_spread,
         .speed = flash_speed,
@@ -273,7 +293,23 @@ fn separate(ctx: Context, index: u16, cockpit: usize) void {
         .template = &flash,
     };
     explode.burstFrom(world, &emitter, flash_count);
-    object.velocity = .of(object.velocity.vector() + math.forward(point.orientation) * @as(Vector, @splat(kick)));
+}
+
+/// What Eject shows on a machine that learns from another that it started: the cockpit leaving
+/// the ship (`separateShown`), with the ship the other machine made for it (`create.make`). The
+/// ship is where that machine has it, recentred already, so its place stays.
+pub fn startShown(world: gameobj.World, index: u16) void {
+    const slot = &world.objects.slots[index];
+    const model = if (slot.model) |*live| live else return;
+    const cockpit = cockpitPart(model) orelse return;
+    const left = (create.make(world, null, slot.object.type) catch null) orelse return;
+    const ship = &world.objects.slots[left];
+    const root = ship.object.root;
+    const drawn = ship.drawn;
+    separateShown(world, index, cockpit, left);
+    ship.object.root = root;
+    ship.drawn = drawn;
+    if (ship.model) |*live| live.place(drawn.position, drawn.orientation);
 }
 
 /// Where the last eject point of the pod's cockpit, part `cockpit`, stands in the world, and which

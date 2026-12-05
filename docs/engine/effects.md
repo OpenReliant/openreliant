@@ -36,6 +36,17 @@ fireballs, burning bits, chunks of rock, break-up, streams and burning wrecks' l
 and draw none of the effects' random numbers (`explode.drawnIn`), so the game goes on from the same
 numbers as where they are drawn ([Random numbers](loop.md#random-numbers)).
 
+## On a co-op client
+
+A co-op client shows the explosions, spin-outs, ejects and parts breaking off that the host's
+orders start, by the same code as single player
+([What a client shows](orders.md#what-a-client-shows)). Its shockwaves only shake the view: their
+damage, knocks and disruption are the host's to decide.
+
+**Improvement:** a halting torpedo's chain of fireballs, a spinning ship's trail of debris and a
+disrupted ship's rays draw from the effects' random numbers, not the game's, so the game's numbers
+don't depend on whether a machine draws them.
+
 ## Particles
 
 `particles.cpp` keeps particles: sprites that fly off an emitter and change size and colour over

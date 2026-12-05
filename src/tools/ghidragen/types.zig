@@ -262,6 +262,7 @@ pub const exported = [_]Export{
 
     // Live objects and their models.
     .{ "GameObject", engine.game.gameobj.GameObject },
+    .{ "NetUpdate", engine.game.gameobj.NetUpdate },
     .{ "ObjectType", engine.game.gameobj.Type },
     .{ "Quadrants", engine.game.gameobj.Quadrants },
     .{ "ObjectWing", engine.game.gameobj.Wing },

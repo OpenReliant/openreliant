@@ -1033,7 +1033,7 @@ fn lockBreaks(world: gameobj.World, target: *const create.Slot, target_index: u1
 fn destroyShip(ctx: Context, index: u16) void {
     const slot = &ctx.world.objects.slots[index];
     if (explode.ComponentLoss.of(slot.object.type)) |routine| if (hullOf(slot)) |hull| {
-        _ = explode.loseComponent(ctx, index, routine, hull);
+        _ = explode.loseComponent(ctx, index, routine, hull, .decides);
         return;
     };
     if (slot.object.invulnerable != .full) ai.objectDestroyed(ctx, index, true, true);
