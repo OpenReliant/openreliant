@@ -123,8 +123,9 @@ recorder: game.moments.Recorder = undefined,
 moments: [moment_capacity]Moment = undefined,
 moment_count: usize = 0,
 
-/// A moment noted, with the host's mission clock it was noted at.
-pub const Moment = struct { body: wire.mirror.Noted.Body, clock: i32 };
+/// A moment noted, due at the host's mission clock it was noted at, as a queued order is due at a
+/// tick (`aigeneric.Queued.due`).
+pub const Moment = struct { body: wire.mirror.Noted.Body, due: i32 };
 
 /// How many moments the host keeps between two of its views; past it, the latest are lost.
 const moment_capacity = 128;
@@ -436,7 +437,7 @@ fn noteMoment(context: *anyopaque, index: u16, moment: game.moments.Moment) void
         std.log.warn("a moment of object {d} is lost: too many in one view", .{index});
         return;
     }
-    arena.moments[arena.moment_count] = .{ .body = .of(arena.mission.objects, index, &moment), .clock = arena.mission.clock.mission_ticks };
+    arena.moments[arena.moment_count] = .{ .body = .of(arena.mission.objects, index, &moment), .due = arena.mission.clock.mission_ticks };
     arena.moment_count += 1;
 }
 

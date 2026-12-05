@@ -222,8 +222,10 @@ client slot for slot (`mirror`), so a client holds the same state of each object
 its armour and shields, its flags, its orders, whom it attacks and the rest. The copied fields
 follow from the engine's types. Every field of an object's slot (`create.Slot`) is either sent
 or kept by each machine, and a field added to the slot fails the build until it is put in one of
-the two. A machine keeps what points into its own memory, the object's model and how it is drawn,
-and the current order's own state, which clients have no use for while they run no orders.
+the two. A machine keeps what points into its own memory, the object's model, how it is drawn and
+whether it is cloaked. The current order's own state travels only for the orders a client shows
+(below); for every other order the client keeps zeros, since a launch's, a jump's or a gate's
+state points into the host's memory.
 
 The host sends an object again only when the client would no longer show it right, as dead
 reckoning does (Fiedler, "State Synchronization"). For each object it keeps the last state it
@@ -266,9 +268,50 @@ that places riders holds the ship on its carrier, once more after the drawn obje
 corrections, so it keeps with the carrier as it is drawn (`main.holdRiders`). The host doesn't
 send such a ship again while only its place changes.
 
-Not done yet: the client runs none of the objects' orders, so it shows no explosion, spin-out or
-cloak from them ([#1699](https://github.com/OpenReliant/openreliant/issues/1699)). Pilots' ships
-and an arena's rocks still travel their own way, in the views
+A client shows what the objects' orders show by the same code as single player, while the host
+alone decides what happens. Each order that shows something is split in two: one part decides,
+such as who gets the kill, what drops, which events fire and when the object goes, and one part
+shows, such as the blast, the debris, the sounds and the parts flying off
+([Orders](orders.md#what-a-client-shows)). Single player and the host run both parts. A client
+runs only the showing part, and only for the objects the host sends it.
+
+Some of what an order shows happens in a single step, such as an explosion starting or a part
+breaking off, and the copied state alone can miss it between two views. So the host notes each
+such step as a moment (`game.moments`): an order started, a shown order ended, or a part destroyed
+(`moments.Kind`). A moment holds the object's current order entry and its state at that step, the
+mission tick it is due at, as a queued order is due ([The queue](orders.md#the-queue)), and the
+objects made during it, such as an ejecting pilot's abandoned ship or the other half of a broken
+capital ship (`moments.Recorder`). The host sends the moments ahead of the objects in its mirror
+messages (`mirror.Sender.page`), each once until the client says it holds it, and sends it again
+after the round trip like an object's state. It keeps the last 64 (`mirror.moment_memory`); a
+pilot who joins skips the ones before their join. The client shows each moment once
+(`mirror.Replica.takeMoment`, `FlightFrame.showMoments`): it waits until its clock reaches the
+moment's due tick and it holds the objects made in it, for at most a second, and an object about
+to be removed or replaced shows its waiting moments first. While a moment is shown, the objects it
+makes are the host's slots, so the abandoned ship or the broken half is the object the host sends
+next (`moments.Replay`). Each frame the client runs the showing part of the orders still running,
+such as an explosion's smoke trail and a ship's lights coming on (`moments.frame`).
+
+A cloak follows the object's flag (`cloak.follow`), for pilots and other objects alike. A
+shockwave on a client only shakes the view: the host decides the damage it does.
+
+The original's machines each run the orders of the objects they own and tell the others what
+happens, in gameplay messages named in `net_message_names` (`0x0050CA94`). Each object keeps its
+updates for the other players (`GameObject.net_updates`, up to 20, `net_update_slot`) until the
+next round of updates sends and empties them (`net_update_frame`, `net_update_send`); the
+receiver handles each message as it comes (`net_receive_game_message`, `0x004B6F80`). The moments
+take the place of these messages:
+
+| Original | OpenReliant |
+| --- | --- |
+| `DPGMESSAGE_HOJ` (0x3A): the receiver runs `object_destroyed` for the slot | `.started = .explode` or `.eject`: the client shows the order the host's `object_destroyed` started |
+| `DPGMESSAGE_PLAYEREJECTED` (0x45): the receiver pushes Eject | `.started = .eject`, with the abandoned ship the host made |
+| `DPGMESSAGE_AI_DECISION` (0x39): the receiver queues the order entry, due a number of ticks on (`order_queue`) | `.started` for the other shown orders, with the entry, its state and the tick it is due |
+| `DPGMESSAGE_SUBOBJSTRENGTH` (0x21): a part node's number and its armour, 0x7F for destroyed (`net_queue_subobj_strength`, `net_queue_subobj_destroyed`) | `.part_destroyed`, with the part's number as the original numbers part nodes |
+| `DPGMESSAGE_CLOAKACTIVE` (0x44): the receiver calls `object_set_cloak` for the sender's ship | The cloak flag in the object's state, which `cloak.follow` shows |
+| Updates sent once a round, then emptied | Moments kept until the client says it holds them, and sent again after the round trip |
+
+Pilots' ships and an arena's rocks still travel their own way, in the views
 ([#1700](https://github.com/OpenReliant/openreliant/issues/1700)).
 
 A view is one datagram (`wire.capacity`). A dying ship's spin-out adds nine bytes to its ship, so

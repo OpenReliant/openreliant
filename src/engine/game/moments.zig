@@ -8,6 +8,18 @@
 //!
 //! What a moment decides stays on the host: when an object dies, what it drops and who gets the
 //! kill, which reach the client in the objects' state.
+//!
+//! The original's machines each run the orders of the objects they own, and tell the others what
+//! happens in gameplay messages (`net_message_names`, `0x0050CA94`): a ship destroyed
+//! (`DPGMESSAGE_HOJ`, 0x3A, which runs `object_destroyed`), a part's armour or its loss
+//! (`DPGMESSAGE_SUBOBJSTRENGTH`, 0x21), an eject (`DPGMESSAGE_PLAYEREJECTED`, 0x45, which pushes
+//! Eject), a cloak (`DPGMESSAGE_CLOAKACTIVE`, 0x44, `object_set_cloak`) and an AI's order
+//! (`DPGMESSAGE_AI_DECISION`, 0x39, `order_queue`). The sender keeps some of them in each object's
+//! updates for the other players (`gameobj.NetUpdate`, `net_update_slot`, `0x004BA6B0`) until its
+//! next round of updates (`net_update_frame`, `0x004BBEF0`), and the receiver handles them as they
+//! come (`net_receive_game_message`, `0x004B6F80`). A moment does the same work for a machine
+//! that runs no orders: it carries the order's entry and the tick it is due, as a queued order
+//! does (`aigeneric.Queued`), and the state the order started with.
 const std = @import("std");
 
 const gameobj = @import("gameobj.zig");
@@ -20,24 +32,28 @@ const Order = @import("ai/orders.zig").Order;
 
 /// What happened to the object.
 pub const Kind = union(enum) {
-    /// An order started, its init run where it has one.
+    /// An order started, its init run where it has one: an explosion where the original sends
+    /// `DPGMESSAGE_HOJ`, an eject where it sends `DPGMESSAGE_PLAYEREJECTED`, and any other order
+    /// where it sends `DPGMESSAGE_AI_DECISION`.
     started: Order,
     /// A shown order reached its end, as a ship's explosion does.
     ended: Order,
     /// A part of the object's model ran out of armour, and the component losses took it away
     /// (`objects.loseComponents`): the part's number among the model's parts and those of the
-    /// models it carries (`objects.Model.numbered`).
-    part_lost: u16,
+    /// models it carries (`objects.Model.numbered`), as the original's `DPGMESSAGE_SUBOBJSTRENGTH`
+    /// names a part node by its number when its armour is gone (`net_queue_subobj_destroyed`,
+    /// `0x004BA980`).
+    part_destroyed: u16,
 };
 
 /// The most objects a moment makes, such as the ship a pilot ejects from, or a split's other half.
 pub const max_made = 2;
 
-/// A moment of the object in a slot, with what its show reads: the current order and its state as
-/// they stood, and the objects made in it.
+/// A moment of the object in a slot, with what its show reads: the current order's entry and its
+/// state as they stood, and the objects made in it.
 pub const Moment = struct {
     kind: Kind,
-    order: aigeneric.OrderState = .{},
+    entry: aigeneric.OrderState = .{},
     state: aigeneric.State = .{ .bytes = @splat(0) },
     /// The slots of the objects the moment made, in the order the host made them, which the
     /// client's show takes in their place (`create.make`).
@@ -87,8 +103,8 @@ pub fn made(world: gameobj.World, slot: u16) void {
     recorder.count += 1;
 }
 
-/// Notes on the host a moment of the object in slot `index`, with its current order and state for
-/// the moments of orders.
+/// Notes on the host a moment of the object in slot `index`, with its current order's entry and
+/// state for the moments of orders.
 pub fn note(world: gameobj.World, index: u16, kind: Kind) void {
     const recorder = world.moments orelse return;
     defer recorder.* = .{ .sink = recorder.sink };
@@ -96,10 +112,10 @@ pub fn note(world: gameobj.World, index: u16, kind: Kind) void {
     switch (kind) {
         .started, .ended => {
             const slot = &world.objects.slots[index];
-            if (slot.current()) |entry| moment.order = entry.*;
+            if (slot.current()) |entry| moment.entry = entry.*;
             moment.state = slot.state;
         },
-        .part_lost => {},
+        .part_destroyed => {},
     }
     recorder.sink.send(recorder.sink.context, index, moment);
 }
@@ -117,9 +133,9 @@ pub const Replay = struct {
     }
 };
 
-/// Shows `moment` of the object in slot `index` on a machine that decides nothing, as the host
-/// noted it at mission tick `at`. The moment's order and state stand in the slot first.
-pub fn show(world: gameobj.World, index: u16, moment: *const Moment, at: i32) void {
+/// Shows `moment` of the object in slot `index` on a machine that decides nothing, due at mission
+/// tick `due`, the host's when it noted it. The moment's entry and state stand in the slot first.
+pub fn show(world: gameobj.World, index: u16, moment: *const Moment, due: i32) void {
     var replay: Replay = .{ .made = moment.made };
     var replaying = world;
     replaying.replay = &replay;
@@ -127,26 +143,26 @@ pub fn show(world: gameobj.World, index: u16, moment: *const Moment, at: i32) vo
     switch (moment.kind) {
         .started, .ended => {
             if (slot.object.order_count <= 0) slot.object.order_count = 1;
-            slot.orders[0] = moment.order;
+            slot.orders[0] = moment.entry;
             slot.state = moment.state;
         },
-        .part_lost => {},
+        .part_destroyed => {},
     }
     switch (moment.kind) {
-        .started => |order| started(replaying, index, order, at),
+        .started => |order| started(replaying, index, order, due),
         .ended => |order| switch (order) {
             .explode => aiexplode.endShown(replaying, index),
             else => {},
         },
-        .part_lost => |number| objects.partLostShown(replaying, index, number),
+        .part_destroyed => |number| objects.partDestroyedShown(replaying, index, number),
     }
 }
 
 /// What the start of `order` shows.
-fn started(world: gameobj.World, index: u16, order: Order, at: i32) void {
+fn started(world: gameobj.World, index: u16, order: Order, due: i32) void {
     switch (order) {
         .explode => aiexplode.started(world, index),
-        .huuuuuuuge_explosion => aiexplode.hugeShown(world, index, at),
+        .huuuuuuuge_explosion => aiexplode.hugeShown(world, index, due),
         .turns_object_lights_on => _ = aifuncs.lightsShown(world, index),
         .turns_object_lights_off => aifuncs.lightsOffShown(world, index),
         .make_boridin_section_break_away => aifuncs.breakAwayShown(world, index),
@@ -196,7 +212,7 @@ test "the host notes a moment with the objects made in it" {
     made(world, 30);
     open(world);
     made(world, 31);
-    note(world, index, .{ .part_lost = 2 });
+    note(world, index, .{ .part_destroyed = 2 });
     try std.testing.expectEqual(index, capture.index.?);
     try std.testing.expectEqual(31, capture.moment.?.made[0]);
     try std.testing.expectEqual(null, capture.moment.?.made[1]);
@@ -204,6 +220,6 @@ test "the host notes a moment with the objects made in it" {
     // A world that sends no moments notes none.
     world.moments = null;
     capture = .{};
-    note(world, index, .{ .part_lost = 2 });
+    note(world, index, .{ .part_destroyed = 2 });
     try std.testing.expect(capture.moment == null);
 }

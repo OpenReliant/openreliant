@@ -761,31 +761,32 @@ const slot_bits = std.math.log2_int_ceil(usize, max_objects);
 // --- Moments ------------------------------------------------------------------------------------
 
 /// A moment of the object in a slot as the host noted it (`game.moments`), which each client shows
-/// once: its serial, the host's count of the moments it noted, from 1; the host's tick and clock
-/// at the moment; and what it is (`Body`).
+/// once: its serial, the host's count of the moments it noted, from 1; the host's tick at the
+/// moment; the mission clock it is due at, the host's when it noted it, as a queued order is due
+/// at a tick (`aigeneric.Queued.due`); and what it is (`Body`).
 pub const Noted = struct {
     serial: u32,
     tick: u32,
-    clock: i32,
+    due: i32,
     body: Body,
 
-    /// What a moment says: the slot and the host's reuse of it, what happened, the order and its
-    /// state as they stood (`OrderState`), and the objects made in it.
+    /// What a moment says: the slot and the host's reuse of it, what happened, the order's entry
+    /// and its state as they stood (`OrderState`), and the objects made in it.
     pub const Body = struct {
         slot: u16,
         reuse: u32,
         kind: game.moments.Kind,
-        order: game.aigeneric.OrderState,
+        entry: game.aigeneric.OrderState,
         state: OrderState,
         made: [game.moments.max_made]?Made,
 
         /// What a moment goes as the change from, so that what it doesn't use costs a bit.
-        const blank: Body = .{ .slot = 0, .reuse = 0, .kind = .{ .part_lost = 0 }, .order = .{}, .state = .none, .made = @splat(null) };
+        const blank: Body = .{ .slot = 0, .reuse = 0, .kind = .{ .part_destroyed = 0 }, .entry = .{}, .state = .none, .made = @splat(null) };
 
         /// The moment `moment` of the object in slot `index`, with the reuses of the slots as the
         /// host's objects hold them now.
         pub fn of(all: *const create.Objects, index: u16, moment: *const game.moments.Moment) Body {
-            var body: Body = .{ .slot = index, .reuse = all.reuses[index], .kind = moment.kind, .order = moment.order, .state = .of(&moment.state), .made = @splat(null) };
+            var body: Body = .{ .slot = index, .reuse = all.reuses[index], .kind = moment.kind, .entry = moment.entry, .state = .of(&moment.state), .made = @splat(null) };
             for (moment.made, &body.made) |entry, *into| {
                 const slot = entry orelse continue;
                 into.* = .{ .slot = slot, .reuse = all.reuses[slot] };
@@ -799,7 +800,7 @@ pub const Noted = struct {
 
     /// The moment, for the client to show (`game.moments.show`).
     pub fn asMoment(noted: *const Noted) game.moments.Moment {
-        var moment: game.moments.Moment = .{ .kind = noted.body.kind, .order = noted.body.order };
+        var moment: game.moments.Moment = .{ .kind = noted.body.kind, .entry = noted.body.entry };
         noted.body.state.copyTo(&moment.state);
         for (noted.body.made, &moment.made) |entry, *into| into.* = if (entry) |made| made.slot else null;
         return moment;
@@ -808,7 +809,7 @@ pub const Noted = struct {
     fn write(noted: *const Noted, w: *Writer, header: *const Header) error{NoSpaceLeft}!void {
         try w.bits(noted.serial, 32);
         try w.number(header.tick - noted.tick);
-        try w.number(@bitCast(header.clock -% noted.clock));
+        try w.number(@bitCast(header.clock -% noted.due));
         try Codec(Body).encode(w, &noted.body, &Body.blank);
     }
 
@@ -816,7 +817,7 @@ pub const Noted = struct {
         const serial: u32 = @intCast(try r.bits(32));
         const before = try r.number();
         if (serial == 0 or before >= header.tick) return error.InvalidMirror;
-        var noted: Noted = .{ .serial = serial, .tick = header.tick - before, .clock = header.clock -% @as(i32, @bitCast(try r.number())), .body = Body.blank };
+        var noted: Noted = .{ .serial = serial, .tick = header.tick - before, .due = header.clock -% @as(i32, @bitCast(try r.number())), .body = Body.blank };
         try Codec(Body).decode(r, &noted.body, &Body.blank);
         if (noted.body.slot >= max_objects or noted.body.reuse == 0) return error.InvalidMirror;
         for (noted.body.made) |entry| if (entry) |made| if (made.slot >= max_objects) return error.InvalidMirror;
@@ -995,11 +996,11 @@ pub const Sender = struct {
         sender.peers[index] = .{ .moments_held = sender.moment_serial, .moments_sent = sender.moment_serial };
     }
 
-    /// Keeps a moment (`Noted.Body.of`), noted at the host's tick `tick` and mission clock `clock`, for
-    /// every client to show (`game.moments.note`).
-    pub fn note(sender: *Sender, body: *const Noted.Body, tick: u32, clock: i32) void {
+    /// Keeps a moment (`Noted.Body.of`), noted at the host's tick `tick`, for every client to show
+    /// once its mission clock reaches `due` (`game.moments.note`).
+    pub fn note(sender: *Sender, body: *const Noted.Body, tick: u32, due: i32) void {
         const serial = sender.moment_serial + 1;
-        sender.moments[serial % moment_memory] = .{ .serial = serial, .tick = tick, .clock = clock, .body = body.* };
+        sender.moments[serial % moment_memory] = .{ .serial = serial, .tick = tick, .due = due, .body = body.* };
         sender.moment_serial = serial;
     }
 
@@ -1565,7 +1566,7 @@ test "a client takes each of the host's moments once, until it says it holds the
     try replica.receive(first);
     try std.testing.expectEqual(1, replica.pendingMoments().len);
     const noted = replica.pendingMoments()[0];
-    try std.testing.expectEqual(105, noted.clock);
+    try std.testing.expectEqual(105, noted.due);
     try std.testing.expectEqual(enemy, noted.body.slot);
     try std.testing.expectEqual(all.reuses[enemy], noted.body.made[0].?.reuse);
     const taken = noted.asMoment();
@@ -1591,6 +1592,86 @@ test "a client takes each of the host's moments once, until it says it holds the
     sender.take(all, null, 21, 210);
     try replica.receive((try sender.page(all, 0, 21, 210, &buffer)).?);
     try std.testing.expectEqual(0, replica.pendingMoments().len);
+}
+
+test "every moment reaches a client once and in order through lost messages and a changing ping" {
+    const gpa = std.testing.allocator;
+    var mission: gameobj.testing.Mission = undefined;
+    try mission.init(gpa);
+    defer mission.deinit();
+    const all = mission.objects;
+    _ = try mission.add(.of(.predator), .{ 0, 0, 0 });
+    all.players = 1;
+    const enemy = try mission.add(.of(.predator), .{ 100, 200, 300 });
+
+    const sender = try Sender.allocate(gpa);
+    defer gpa.destroy(sender);
+    const replica = try Replica.allocate(gpa);
+    defer gpa.destroy(replica);
+
+    // Messages and acks each take 1 to 12 ticks, so they pass each other, and one in ten is lost.
+    const Flight = struct { at: u32, bytes: [1400]u8 = undefined, len: usize = 0, serial: u16 = 0 };
+    var to_client: [64]Flight = undefined;
+    var to_client_count: usize = 0;
+    var to_host: [1024]Flight = undefined;
+    var to_host_count: usize = 0;
+    var prng: std.Random.DefaultPrng = .init(1699);
+    const random = prng.random();
+
+    var noted: i32 = 0;
+    var taken: i32 = 0;
+    var buffer: [1400]u8 = undefined;
+    var tick: u32 = 1;
+    while (tick < 3000) : (tick += 1) {
+        const clock: i32 = @intCast(tick * 10);
+        if (tick < 2500 and tick % 3 == 0) {
+            noted += 1;
+            var moment: game.moments.Moment = .{ .kind = .{ .started = .explode } };
+            moment.state.explode.end = noted;
+            sender.note(&.of(all, enemy, &moment), tick, clock);
+        }
+        sender.take(all, null, tick, clock);
+        if (try sender.page(all, 0, tick, clock, &buffer)) |bytes| {
+            if (random.uintLessThan(u8, 10) != 0) {
+                const flight = &to_client[to_client_count];
+                flight.* = .{ .at = tick + random.intRangeAtMost(u32, 1, 12), .len = bytes.len };
+                @memcpy(flight.bytes[0..bytes.len], bytes);
+                to_client_count += 1;
+            }
+        }
+        var place: usize = 0;
+        while (place < to_client_count) {
+            if (to_client[place].at > tick) {
+                place += 1;
+                continue;
+            }
+            try replica.receive(to_client[place].bytes[0..to_client[place].len]);
+            to_client[place] = to_client[to_client_count - 1];
+            to_client_count -= 1;
+            for (replica.serials) |serial| if (serial != 0 and random.uintLessThan(u8, 10) != 0) {
+                to_host[to_host_count] = .{ .at = tick + random.intRangeAtMost(u32, 1, 12), .serial = serial };
+                to_host_count += 1;
+            };
+        }
+        // The client shows its moments in the order the host noted them.
+        while (replica.pendingMoments().len > 0) {
+            taken += 1;
+            try std.testing.expectEqual(taken, replica.pendingMoments()[0].asMoment().state.explode.end);
+            replica.dropMoment(0);
+        }
+        place = 0;
+        while (place < to_host_count) {
+            if (to_host[place].at > tick) {
+                place += 1;
+                continue;
+            }
+            sender.ack(0, to_host[place].serial, tick);
+            to_host[place] = to_host[to_host_count - 1];
+            to_host_count -= 1;
+        }
+    }
+    try std.testing.expect(noted > 800);
+    try std.testing.expectEqual(noted, taken);
 }
 
 test "the order's state travels for the orders a client shows" {

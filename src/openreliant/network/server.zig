@@ -1961,7 +1961,7 @@ fn sendMirror(host: *Host) !void {
         host.mirror = made;
         break :made made;
     };
-    for (host.arena.takeMoments()) |*moment| sender.note(&moment.body, host.tick, moment.clock);
+    for (host.arena.takeMoments()) |*moment| sender.note(&moment.body, host.tick, moment.due);
     sender.take(all, &host.arena.mission.tables, host.tick, host.arena.mission.clock.mission_ticks);
     var buffer: [wire.capacity]u8 = undefined;
     var bytes: [wire.mirror.capacity]u8 = undefined;

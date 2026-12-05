@@ -129,7 +129,9 @@ pub fn beginPowerUp(world: gameobj.World, index: u16) void {
 
 /// OpenReliant's: on a machine that decides nothing, the cloak of the object in slot `index`
 /// follows the one of the machine that decides, which is on or coming on where `on` says: it
-/// starts to come on (`cloakOn`) or to go (`uncloak`) where it differs.
+/// starts to come on (`cloakOn`) or to go (`uncloak`) where it differs. The original's receiver of
+/// `DPGMESSAGE_CLOAKACTIVE` (0x44) calls `object_set_cloak` (`set`) instead, as its machines each
+/// keep their own flags; a client already holds the host's flag, so it follows what it shows.
 pub fn follow(world: gameobj.World, index: u16, on: bool) void {
     const showing = if (world.objects.slots[index].cloak) |cloak| !cloak.going else false;
     if (on == showing) return;

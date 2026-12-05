@@ -1098,7 +1098,7 @@ fn loseRoot(ctx: aigeneric.Context, index: u16, model: *Model, root: math.Place)
         const number = whole.numberOf(.{ .model = model, .index = n });
         moments.open(world);
         const goes_on = losePart(ctx, index, model, root, n, .decides);
-        if (number) |at| moments.note(world, index, .{ .part_lost = @intCast(at) });
+        if (number) |at| moments.note(world, index, .{ .part_destroyed = @intCast(at) });
         if (!goes_on) return;
     }
     shown.restore(world);
@@ -1169,8 +1169,9 @@ pub fn losePart(ctx: aigeneric.Context, index: u16, model: *Model, root: math.Pl
 }
 
 /// What the loss of part `number` of the object in slot `index` shows (`Model.numbered`), on a
-/// machine that learns from another that the part was lost (`losePart`).
-pub fn partLostShown(world: gameobj.World, index: u16, number: u16) void {
+/// machine that learns from another that the part was destroyed (`losePart`), as the original's
+/// receiver of `DPGMESSAGE_SUBOBJSTRENGTH` (0x21) flags the part node destroyed.
+pub fn partDestroyedShown(world: gameobj.World, index: u16, number: u16) void {
     const slot = &world.objects.slots[index];
     const whole = if (slot.model) |*live| live else return;
     const ref = whole.numbered(number) orelse return;
@@ -4343,7 +4344,7 @@ test "a part's loss shows on a machine that only shows it" {
         number: ?u16 = null,
         fn send(context: *anyopaque, _: u16, moment: moments.Moment) void {
             const capture: *@This() = @ptrCast(@alignCast(context));
-            capture.number = moment.kind.part_lost;
+            capture.number = moment.kind.part_destroyed;
         }
     };
     var capture: Capture = .{};
@@ -4362,13 +4363,13 @@ test "a part's loss shows on a machine that only shows it" {
     live.parts[1].hidden = true;
     live.parts[1].removed = false;
     slot.object.engines_intact = 1;
-    partLostShown(mission.world(), index, 0);
+    partDestroyedShown(mission.world(), index, 0);
     try std.testing.expect(live.parts[0].removed and live.parts[0].spent);
     try std.testing.expect(!live.parts[1].hidden);
     try std.testing.expectEqual(1, slot.object.engines_intact);
     // It shows each loss once.
     live.parts[1].hidden = true;
-    partLostShown(mission.world(), index, 0);
+    partDestroyedShown(mission.world(), index, 0);
     try std.testing.expect(live.parts[1].hidden);
 }
 

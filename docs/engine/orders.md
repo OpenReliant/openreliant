@@ -173,6 +173,30 @@ It runs from two places:
 So the orders of AI ships run once a frame, and the player's [controls](controls.md) once a frame
 and once each simulation step.
 
+### What a client shows
+
+In co-op, a client runs no orders: the host runs them and sends the objects
+([Players](players.md#a-pilots-steps-on-the-wire)). The orders that show something are split into
+what they decide and what they show, and a client runs only the showing part, when the host's
+moment reaches it, by the same code (`game.moments.show`). These are:
+
+- Explode, for a ship, a capital ship's part, an asteroid and a limpet car: the blast, the smoke
+  trail of a spin-out and the end's blast and debris (`aiexplode.started`, `aiexplode.frameShown`,
+  `aiexplode.endShown`). Who gets the kill, what drops and when the object goes stay with the host.
+- Huuuuuuuge Explosion (`aiexplode.hugeShown`).
+- Turns Object Lights On and Turns Object Lights Off (`aifuncs.lightsShown`,
+  `aifuncs.lightsOffShown`).
+- Make Boridin Section Break Away (`aifuncs.breakAwayShown`).
+- Eject: the cockpit separating from the abandoned ship, its models and its flash
+  (`aieject.startShown`). The host makes the abandoned ship, and the client uses its slot.
+- Disrupted: the electric rays (`aifuncs.disruptedShown`).
+- A capital ship's part breaking off (`objects.partDestroyedShown`): the part's model, its caps and
+  the pieces it splits into. The host decides that the part is lost, and its flags and events.
+
+Dark Reign Shoot, Fire Ion Cannon, Deathmatch Respawn Effect and Eject Player belong to pilots'
+ships in deathmatch, which travel their own way, and Eject Spin shows nothing beyond the ship's
+pose.
+
 ## Retaliation
 
 Damage of kinds 0, 1 and 5 adds to an object's `recent_damage` (`0x690`), which `orders_update`
@@ -204,8 +228,10 @@ out. The game writes the queued order's data over the order on top of the stack 
 push did not take. OpenReliant writes it to the order pushed alone.
 
 [`aigeneric.zig`](../../src/engine/game/aigeneric.zig) ports the queue (`queue`, `startQueued`).
-In a network game the original also sends orders to and from the other machines, which
-OpenReliant's host, running every order, has no use for.
+In a network game the original also sends orders to and from the other machines, in
+`DPGMESSAGE_AI_DECISION` (0x39), whose receiver queues them. OpenReliant's host runs every order,
+and sends a client the orders it shows as moments, each with its entry and the tick it is due
+([What a client shows](#what-a-client-shows)).
 
 ## Steering
 
@@ -400,7 +426,7 @@ take OpenReliant's own names, for what they do differently (tablegen's `own_name
 | 111 | Ripper end drop object | A Ripper draws its forearms back once it has let go ([The Ripper](#the-ripper)). | Yes |
 | 112 | Ripper attach cargo pod to Mammoth | A Ripper fits a cargo pod onto a Mammoth ([The Ripper](#the-ripper)). | Yes |
 | 113 | Eject fighter attack | A Sabre flies at the player's pod and shoots it down ([Ejection](ejection.md#eject-fighter-attack)). | Yes |
-| 114 | Disrupted | A Havoc's shockwave gives it ([Effects](effects.md#shockwaves)). On starting, sets object flag `0x8` (unpowered), keeps the tick to end at, the duration in its data (a word) after `frame_start`, takes the push in its data after that (three floats) as a knock in the ship's own frame, though the shockwave gives it in the world's, and knocks each turn rate by up to 0.05 either way at random, which the ship tumbles by. It also plays fifteen [electric rays](effects.md#electric-rays) over the ship, each from its centre out to its radius in a random direction, 90 either way, with a jitter of 0.6, flickering, dimming as they go dark, and lasting as long as the order, white (0.8, 0.8, 1) and blue (0.3, 0.5, 1) in turn. It pops past that tick, and its `exit` clears the flag. | Yes |
+| 114 | Disrupted | A Havoc's shockwave gives it ([Effects](effects.md#shockwaves)). On starting, sets object flag `0x8` (unpowered), keeps the tick to end at, the duration in its data (a word) after `frame_start`, takes the push in its data after that (three floats) as a knock in the ship's own frame, though the shockwave gives it in the world's, and knocks each turn rate by up to 0.05 either way at random, which the ship tumbles by. It also plays fifteen [electric rays](effects.md#electric-rays) over the ship, each from its centre out to its radius in a random direction, 90 either way, with a jitter of 0.6, flickering, dimming as they go dark, and lasting as long as the order, white (0.8, 0.8, 1) and blue (0.3, 0.5, 1) in turn. **Improvement:** the rays' directions come from the effects' random numbers, not the game's. It pops past that tick, and its `exit` clears the flag. | Yes |
 | 115, 116 | Make capship list left, right | A capital ship struck by a torpedo lurches ([Collisions](loop.md#collisions)): its update (`capship_list`, `0x0040C3A0`) sets the roll and yaw inputs to 0.01 and 0.006 over the ship's roll and yaw rates, to the left for 115 and the right for 116, then 200 ticks on to 0.006 and 0.0048 the other way, and 300 ticks after that clears the roll and pops. | Yes |
 | 117 | Friendly Fire | The carrier recalls the player's ship for destroying a friend, and it lands ([Friendly fire](#friendly-fire)). | Yes |
 | 118 | Eject Player | The player's ship drifts, unpowered, for 400 to 599 ticks, then explodes, unless the pilot ejects first ([Destruction](objects.md#destruction), [Ejection](ejection.md#ejecting)). | Yes |

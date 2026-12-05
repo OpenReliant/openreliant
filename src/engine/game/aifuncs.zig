@@ -993,8 +993,8 @@ pub fn disruptedInit(ctx: Context, index: u16) void {
 /// starts (`disruptedRay`, `disrupted_colours`).
 ///
 /// **Improvement:** the game draws the rays from its own random numbers, between the knock's;
-/// OpenReliant draws them from the effects' numbers (`gameobj.World.effectsRandom`), so that a
-/// machine that only shows the order draws the same knock as one that decides it.
+/// OpenReliant draws them from the effects' numbers (`gameobj.World.effectsRandom`), so the game's
+/// numbers, and the knock, don't depend on whether a machine draws the rays.
 pub fn disruptedShown(world: gameobj.World, index: u16) void {
     const rays = world.rays orelse return;
     const slot = &world.objects.slots[index];

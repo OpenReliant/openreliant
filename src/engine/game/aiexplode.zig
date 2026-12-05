@@ -635,8 +635,8 @@ const chain_size_range: f32 = 500;
 /// A torpedo's chain of lit fireballs about `at`, each a little later than the last.
 ///
 /// **Improvement:** the game draws them from its own random numbers; OpenReliant draws them from
-/// the effects' (`gameobj.World.effects_random`), so that a machine that only shows them draws the
-/// same game numbers.
+/// the effects' (`gameobj.World.effects_random`), so the game's numbers don't depend on whether a
+/// machine draws them.
 fn chain(world: gameobj.World, at: Vector) void {
     const random = world.effectsRandom();
     for (0..chain_length) |n| {

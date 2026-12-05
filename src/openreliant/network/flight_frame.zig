@@ -724,12 +724,12 @@ fn showMoments(frame: *FlightFrame, scene: game.gameobj.World, forced: ?u16) voi
                 at += 1;
                 continue;
             }
-        } else if (waiting.isSet(body.slot) or now -% noted.clock < 0) {
+        } else if (waiting.isSet(body.slot) or now -% noted.due < 0) {
             waiting.set(body.slot);
             at += 1;
             continue;
         } else if (!holds or !frame.holdsMade(body)) {
-            if (now -% noted.clock > moment_wait) {
+            if (now -% noted.due > moment_wait) {
                 if (holds) frame.showMoment(scene, &noted);
                 replica.dropMoment(at);
                 continue;
@@ -755,7 +755,7 @@ fn showMoment(frame: *FlightFrame, scene: game.gameobj.World, noted: *const wire
     for (noted.body.made, &moment.made) |entry, *slot| if (entry) |made| {
         if (frame.mirror_reuses[made.slot] != made.reuse) slot.* = null;
     };
-    game.moments.show(scene, noted.body.slot, &moment, noted.clock);
+    game.moments.show(scene, noted.body.slot, &moment, noted.due);
 }
 
 /// Shows the host's state `held` in slot `index`: makes the object where the slot holds none
@@ -1013,11 +1013,9 @@ const world_left_out = [_]game.gameobj.World.Field{
     .spawn,            .music_output,     .hit_feedback,
     .arena_wrecks,     .tag_bomb_notices, .shadow_notices,
     .vampires_notices, .beacon_notices,   .uber_kills,
-    .moments,
-    // Set only while the client shows one of the host's moments (`moments.show`).
-    .replay,
-    // A client's effects draw from its one random: nothing here has to repeat.
-    .effects_random,
+    // The host's moments, which a client only shows: `replay` is set only while it shows one
+    // (`moments.show`). A client's effects draw from its one random, as nothing here has to repeat.
+    .moments,          .replay,           .effects_random,
 };
 
 /// Asks drawing for the flight's nebula, and to place the backdrop for its ships, on its first
