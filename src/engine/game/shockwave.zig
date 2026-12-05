@@ -635,6 +635,31 @@ test "a torpedo's shockwave" {
     try std.testing.expectApproxEqAbs(880, shields.at(.left).*, 1e-3);
 }
 
+test "a client's shockwaves only shake" {
+    const gpa = std.testing.allocator;
+    var built: testing.Built = try .init(gpa);
+    defer built.deinit(gpa);
+    var mission: gameobj.testing.Mission = undefined;
+    try mission.init(gpa);
+    defer mission.deinit();
+    var world = mission.world();
+    world.shockwaves = &built.waves;
+    world.presentation_only = true;
+    const player = try mission.add(.of(.predator), @splat(0));
+    const torpedo = try mission.add(.of(.sabre), @splat(0));
+    const slot = &mission.objects.slots[player];
+    slot.drawn.position = .{ 0, 0, 1000 };
+    slot.object.shields = .all(1000);
+    for ([_]Kind{ .torpedo, .imp }) |kind| {
+        setOff(world, .{}, .{ .kind = kind, .size = 6000, .life = 100, .owner = .of(world.objects, torpedo) });
+    }
+    mission.clock.frame_start = 20;
+    built.waves.frame(world);
+    try std.testing.expectEqual(1000, slot.object.shields.at(.fore).*);
+    try std.testing.expectEqual(0, slot.object.shockwave_until);
+    try std.testing.expect(mission.shake > 0);
+}
+
 test "hosted shockwaves use each bound pilot's ship and reserves" {
     const gpa = std.testing.allocator;
     var built: testing.Built = try .init(gpa);

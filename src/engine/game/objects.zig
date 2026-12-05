@@ -4307,6 +4307,71 @@ test loseComponents {
     try std.testing.expect(live.parts[1].removed);
 }
 
+test "a part's loss shows on a machine that only shows it" {
+    const gpa = std.testing.allocator;
+    var mission: gameobj.testing.Mission = undefined;
+    try mission.init(gpa);
+    defer mission.deinit();
+    var fixture: create.testing.Model = undefined;
+    try fixture.init(gpa);
+    defer fixture.deinit(gpa);
+    _ = try mission.add(.of(.kamov), @splat(0));
+    const index = try mission.addWith(fixture.types(), .of(.predator), @splat(0));
+    const slot = &mission.objects.slots[index];
+    const srmesh = @import("../surrender/surrenderlib/srmesh.zig");
+    const mesh = try srmesh.testing.square(gpa);
+    defer mesh.deinit(gpa);
+    var animated: Animated = undefined;
+    animated.init(&mesh, &.{});
+    var model: Model = try .create(gpa, &animated.source, &animated.loaded, .{});
+    defer model.deinit(gpa);
+    const kept = slot.model;
+    slot.model = model;
+    defer slot.model = kept;
+    const live = &slot.model.?;
+    // An engine, its damaged model hidden.
+    for (live.parts) |*part| part.parent = null;
+    live.parts[0].class = .engine;
+    live.parts[0].link_id = 1;
+    live.parts[1].link_id = 1;
+    live.parts[1].hidden = true;
+    slot.object.engines = 2;
+    slot.object.engines_intact = 1;
+
+    // The machine that decides notes the loss, the part's number with it.
+    const Capture = struct {
+        number: ?u16 = null,
+        fn send(context: *anyopaque, _: u16, moment: moments.Moment) void {
+            const capture: *@This() = @ptrCast(@alignCast(context));
+            capture.number = moment.kind.part_lost;
+        }
+    };
+    var capture: Capture = .{};
+    var recorder: moments.Recorder = .{ .sink = .{ .context = &capture, .send = Capture.send } };
+    var ctx = mission.orders();
+    ctx.world.moments = &recorder;
+    live.parts[0].armor = -1;
+    live.destroyed = true;
+    loseComponents(ctx, index);
+    try std.testing.expectEqual(0, capture.number.?);
+    try std.testing.expectEqual(0.5, slot.object.engines_intact);
+
+    // One that only shows it takes the part away and shows its damaged model, and leaves the
+    // engines to the other machine.
+    live.parts[0] = .{ .hidden = false, .parent = null, .origin = @splat(0), .object = live.parts[0].object, .class = .engine, .link_id = 1, .armor = 100 };
+    live.parts[1].hidden = true;
+    live.parts[1].removed = false;
+    slot.object.engines_intact = 1;
+    partLostShown(mission.world(), index, 0);
+    try std.testing.expect(live.parts[0].removed and live.parts[0].spent);
+    try std.testing.expect(!live.parts[1].hidden);
+    try std.testing.expectEqual(1, slot.object.engines_intact);
+    // It shows each loss once.
+    live.parts[1].hidden = true;
+    partLostShown(mission.world(), index, 0);
+    try std.testing.expect(live.parts[1].hidden);
+}
+
 test destroyComponent {
     const gpa = std.testing.allocator;
     // A turret's assembly: its barrel, with no armour of its own, and its base, with 40.

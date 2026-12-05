@@ -714,6 +714,26 @@ test set {
     try std.testing.expect(!slot.object.flags.cloaked);
 }
 
+test follow {
+    var mission: gameobj.testing.Mission = undefined;
+    try mission.init(std.testing.allocator);
+    defer mission.deinit();
+    const index = try mission.add(.of(.shroud), @splat(0));
+    const world = mission.world();
+    const slot = mission.slot(index);
+    // The cloak comes on where the other machine's is on, once.
+    follow(world, index, true);
+    try std.testing.expect(slot.object.flags.cloaked and !slot.cloak.?.going);
+    mission.clock.frame_start = 5;
+    follow(world, index, true);
+    try std.testing.expectEqual(0, slot.cloak.?.came_at);
+    // It goes where the other machine's goes.
+    follow(world, index, false);
+    try std.testing.expect(slot.cloak.?.going);
+    follow(world, index, false);
+    try std.testing.expectEqual(5, slot.cloak.?.going_at);
+}
+
 test "the Kafelnikof's parts on its list cloak" {
     const gpa = std.testing.allocator;
     var stage: TestStage = undefined;

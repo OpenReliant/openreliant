@@ -1536,6 +1536,82 @@ test "the host's copy flies a fighter's launch motion by the ship types' stats, 
     }
 }
 
+test "a client takes each of the host's moments once, until it says it holds them" {
+    const gpa = std.testing.allocator;
+    var mission: gameobj.testing.Mission = undefined;
+    try mission.init(gpa);
+    defer mission.deinit();
+    const all = mission.objects;
+    _ = try mission.add(.of(.predator), .{ 0, 0, 0 });
+    all.players = 1;
+    const enemy = try mission.add(.of(.predator), .{ 100, 200, 300 });
+
+    const sender = try Sender.allocate(gpa);
+    defer gpa.destroy(sender);
+    const replica = try Replica.allocate(gpa);
+    defer gpa.destroy(replica);
+    var buffer: [1400]u8 = undefined;
+    sender.take(all, null, 10, 100);
+    try replica.receive((try sender.page(all, 0, 10, 100, &buffer)).?);
+    sender.ack(0, replica.serials[0], 10);
+
+    // A moment goes with the next message, even one that carries no state.
+    var moment: game.moments.Moment = .{ .kind = .{ .started = .explode } };
+    moment.state.explode.end = 345;
+    moment.made[0] = enemy;
+    sender.note(&.of(all, enemy, &moment), 11, 105);
+    sender.take(all, null, 11, 110);
+    const first = (try sender.page(all, 0, 11, 110, &buffer)).?;
+    try replica.receive(first);
+    try std.testing.expectEqual(1, replica.pendingMoments().len);
+    const noted = replica.pendingMoments()[0];
+    try std.testing.expectEqual(105, noted.clock);
+    try std.testing.expectEqual(enemy, noted.body.slot);
+    try std.testing.expectEqual(all.reuses[enemy], noted.body.made[0].?.reuse);
+    const taken = noted.asMoment();
+    try std.testing.expectEqual(345, taken.state.explode.end);
+    try std.testing.expectEqual(game.moments.Kind{ .started = .explode }, taken.kind);
+
+    // It waits for the round trip before it goes again, and the client takes it once.
+    sender.peers[0].round_trip = 2;
+    try std.testing.expectEqual(null, try sender.page(all, 0, 12, 120, &buffer));
+    const again = (try sender.page(all, 0, 14, 140, &buffer)).?;
+    try replica.receive(again);
+    try std.testing.expectEqual(1, replica.pendingMoments().len);
+    replica.dropMoment(0);
+
+    // Once the client holds it, it goes no more.
+    sender.ack(0, replica.serials[0], 14);
+    try std.testing.expectEqual(null, try sender.page(all, 0, 20, 200, &buffer));
+
+    // A pilot who joins doesn't show what happened before.
+    sender.note(&.of(all, enemy, &moment), 21, 210);
+    sender.forget(0);
+    replica.reset();
+    sender.take(all, null, 21, 210);
+    try replica.receive((try sender.page(all, 0, 21, 210, &buffer)).?);
+    try std.testing.expectEqual(0, replica.pendingMoments().len);
+}
+
+test "the order's state travels for the orders a client shows" {
+    const gpa = std.testing.allocator;
+    var mission: gameobj.testing.Mission = undefined;
+    try mission.init(gpa);
+    defer mission.deinit();
+    const ship = try mission.add(.of(.predator), .{ 0, 0, 0 });
+    const slot = mission.slot(ship);
+    slot.object.order_count = 1;
+    slot.orders[0].order = .fly_aimlessly;
+    slot.state.bytes = @splat(0x5A);
+    try std.testing.expectEqual(OrderState.none, Record.of(slot).state);
+    slot.orders[0].order = .explode;
+    slot.state.explode.end = 77;
+    const record: Record = .of(slot);
+    var held: game.aigeneric.State = .{ .bytes = @splat(0) };
+    record.state.copyTo(&held);
+    try std.testing.expectEqual(77, held.explode.end);
+}
+
 test "a client holds a launching ship on its carrier as the host's launch does" {
     const gpa = std.testing.allocator;
     const math = engine.surrender.math;
