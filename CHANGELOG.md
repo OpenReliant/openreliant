@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.1.0-rc.9](https://github.com/OpenReliant/openreliant/compare/v1.1.0-rc.8...v1.1.0-rc.9) (2026-12-05)
+
+
+### Fixes
+
+* co-op clients fly launch motions and hold launching ships as the host does ([#1707](https://github.com/OpenReliant/openreliant/issues/1707)) ([165b145](https://github.com/OpenReliant/openreliant/commit/165b145bdc5be0c459188ce7e6bb5b11cf895b40)), closes [#1705](https://github.com/OpenReliant/openreliant/issues/1705)
+* co-op clients hold each mission object's state, so damage and the wing show ([#1702](https://github.com/OpenReliant/openreliant/issues/1702)) ([969453e](https://github.com/OpenReliant/openreliant/commit/969453eef52bf0bdc452e92b6ff4b7e2dad764a7))
+* co-op clients show the objects' explosions, ejects, cloaks and parts breaking off ([#1708](https://github.com/OpenReliant/openreliant/issues/1708)) ([e6e2c29](https://github.com/OpenReliant/openreliant/commit/e6e2c297d37cfdc85d6f1deb0d637b1c9cfb5933)), closes [#1699](https://github.com/OpenReliant/openreliant/issues/1699)
+
+
+### Performance
+
+* co-op clients fly mission objects to the present, and the host sends them only when they drift ([#1706](https://github.com/OpenReliant/openreliant/issues/1706)) ([de86758](https://github.com/OpenReliant/openreliant/commit/de867589819319c37ae56bbced08657c07a49cb7))
+
+
+### Documentation
+
+* the original's network messages, and OpenReliant's messages named after them ([#1709](https://github.com/OpenReliant/openreliant/issues/1709)) ([428b096](https://github.com/OpenReliant/openreliant/commit/428b096058db24be033383914d0d1dddd11ea2ef))
+
 ## [1.1.0-rc.8](https://github.com/OpenReliant/openreliant/compare/v1.1.0-rc.7...v1.1.0-rc.8) (2026-12-04)
 
 
