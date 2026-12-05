@@ -3,12 +3,17 @@
 This page lists the original's network messages: how it frames them, when it sends them, the
 fields of each, and what OpenReliant sends in its place.
 
-OpenReliant keeps its own transport. Its connections are encrypted UDP through
-GameNetworkingSockets ([Multiplayer transport probe](../port/transport-probe.md)), and the host
-flies every ship and decides every hit ([Players](players.md)). Its messages (`wire.Message`) are
-modelled after the original's where they do the same work, and take the original's names there,
-such as `set_player` for `DPIMESSAGE_SETPLAYER`. The original's pilots each fly their own ship and
-run their own copy of the mission, so many of its messages have no counterpart.
+OpenReliant follows the original's messages and their flow: a pilot asks for a slot and the host
+gives it one, a pilot sends its ship and its team, says it is ready, asks to jump, land or eject,
+and the host answers as the original's host does. Its messages (`wire.Message`) take the original's
+names where they do the same work, such as `set_player` for `DPIMESSAGE_SETPLAYER`.
+
+The protocol under them is modern and OpenReliant's own, with nothing of DirectPlay. Connections
+are encrypted UDP through GameNetworkingSockets, with reliable and unreliable messages and
+connections through a directory or a relay ([Multiplayer transport probe](../port/transport-probe.md)).
+The host flies every ship and decides every hit ([Players](players.md)), so the original's messages
+that let each pilot fly its own ship and run its own copy of the mission have no counterpart. Nor do
+DirectPlay's own services, such as its system messages, its host migration and its chat.
 
 ## Framing
 
