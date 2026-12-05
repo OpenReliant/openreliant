@@ -122,7 +122,7 @@ pub const Data = extern struct {
 };
 
 /// `order_explode_init` (`0x00408610`) picks the mode by what the object is (`Mode.of`) and runs
-/// that mode's init (`explode_modes`).
+/// that mode's init (`explode_modes`), then what the start shows (`seen`).
 ///
 /// In an arena, the scenario releases the ship's power-up or drops its carried objectives first
 /// (`mp_pilot_release_powerup`, 0x004AF120).
@@ -134,10 +134,93 @@ pub fn init(ctx: Context, index: u16) void {
     state.mode = .of(&slot.object, slot.orders[0].target.resolve(ctx.world.objects));
     switch (state.mode) {
         .ship => shipInit(ctx, index),
-        .hull => hullInit(ctx, index),
-        .component => componentInit(ctx, index),
+        .hull, .component => {},
         .asteroid => asteroidInit(ctx, index),
         .limpet_car => limpetCarInit(ctx, index),
+    }
+    seen(ctx.world, index);
+}
+
+// --- What the order shows ----------------------------------------------------------------------
+
+// OpenReliant's: the order splits into what it decides, which its init and update do, and what it
+// shows, which they run through `heard`, `seen`, `trail` and `ended`. A network client decides
+// nothing: it takes the order's state from the host and runs only what it shows (`started`,
+// `shows`), by the same code.
+
+/// What the start of the order is heard as: a ship's explosion, where the camera is close. The
+/// game plays it before anything else of the ship's end.
+fn heard(world: gameobj.World, index: u16) void {
+    const slot = &world.objects.slots[index];
+    if (slot.state.explode.mode != .ship) return;
+    const at = slot.drawn.position;
+    if (explode.soundClass(world, at) == .guaranteed) explode.sound(world, at, .guaranteed);
+}
+
+/// What the start of the order shows once its state is decided. A ship that goes up, as a
+/// spinning or halting one does, and the limpet car, set off a bang of their size; a halting
+/// torpedo also sets off its chain of fireballs and its shockwave. A hull's or a component's
+/// parts run out of armour, for the component losses to take them away.
+fn seen(world: gameobj.World, index: u16) void {
+    const slot = &world.objects.slots[index];
+    const state = &slot.state.explode;
+    switch (state.mode) {
+        .ship => {
+            if (state.style == .burst) return;
+            explode.fireballAt(world, slot.drawn.position, .{ .size = slot.object.radius });
+            if (state.style == .halt and slot.object.type.base().isTorpedo()) torpedoGoes(world, index);
+        },
+        .limpet_car => explode.fireballAt(world, slot.drawn.position, .{ .size = slot.object.radius }),
+        .hull => hullInit(world, index),
+        .component => componentInit(world, index),
+        .asteroid => {},
+    }
+}
+
+/// What the start of the order shows and is heard as, on a machine that learns from another that
+/// the order began (`heard`, `seen`).
+pub fn started(world: gameobj.World, index: u16) void {
+    heard(world, index);
+    seen(world, index);
+}
+
+/// What the running order shows in a frame, on a machine that decides none of it: a spinning or
+/// halting ship's trail until its end (`trail`), then the end itself (`ended`), and a rock's or the
+/// limpet car's end at once. Returns whether the end has shown; the order then retires the object
+/// where it decides.
+pub fn shows(world: gameobj.World, index: u16) bool {
+    const slot = &world.objects.slots[index];
+    const state = &slot.state.explode;
+    const now = world.clock.frame_start;
+    switch (state.mode) {
+        .ship => {
+            if (now <= state.end) {
+                if (state.style != .burst) trail(world, slot, state.end - now, &state.trail);
+                return false;
+            }
+            ended(world, index);
+            return true;
+        },
+        .asteroid => {
+            if (!(state.end < now)) return false;
+            rockGoes(world, slot);
+            return true;
+        },
+        .limpet_car => {
+            carGoes(world, index);
+            return true;
+        },
+        .hull, .component => return false,
+    }
+}
+
+/// What a ship's end shows: a burst in its own way, a blast otherwise, and a torpedo nothing, having
+/// gone up as it stopped.
+fn ended(world: gameobj.World, index: u16) void {
+    const slot = &world.objects.slots[index];
+    switch (slot.state.explode.style) {
+        .burst => explode.burst(world, index),
+        .spin_out, .halt => if (!slot.object.type.base().isTorpedo()) explode.blast(world, index),
     }
 }
 
@@ -171,8 +254,8 @@ pub fn huge(ctx: Context, index: u16) void {
 /// `explode_hull_init` (`0x00409170`): each part of the hull in the root's child list, whatever it
 /// hangs from (`objects.Model.rootChildren`), but a part of a damaged model, runs out of armour,
 /// for the component losses to take its assembly away (`objects.loseComponents`).
-fn hullInit(ctx: Context, index: u16) void {
-    const slot = &ctx.world.objects.slots[index];
+fn hullInit(world: gameobj.World, index: u16) void {
+    const slot = &world.objects.slots[index];
     const model = if (slot.model) |*live| live else return;
     var children = model.rootChildren();
     while (children.next()) |child| {
@@ -191,8 +274,8 @@ fn hullUpdate(ctx: Context, index: u16) void {
 
 /// `explode_component_init` (`0x00409200`): the component the order is aimed at, where it is
 /// shown, runs out of armour, and the model holding it takes it away (`objects.loseComponents`).
-fn componentInit(ctx: Context, index: u16) void {
-    const slot = &ctx.world.objects.slots[index];
+fn componentInit(world: gameobj.World, index: u16) void {
+    const slot = &world.objects.slots[index];
     const model = if (slot.model) |*live| live else return;
     const part = slot.component(slot.orders[0].target.part() orelse return) orelse return;
     if (part.hidden) return;
@@ -246,7 +329,7 @@ fn asteroidUpdate(ctx: Context, index: u16) void {
     if (!(slot.state.explode.end < ctx.world.clock.frame_start)) return;
     const at = slot.drawn.position;
     const size = slot.object.visibility * fragment_share;
-    explode.fireballAt(world, at, .{ .size = slot.object.radius * rock_fireball, .light = true });
+    rockGoes(world, slot);
     create.retire(ctx, index);
     if (size < least_breaking) return;
     var turn_count: usize = fragments;
@@ -260,6 +343,11 @@ fn asteroidUpdate(ctx: Context, index: u16) void {
         piece.object.flags.no_collisions = true;
         piece.shrink(size);
     }
+}
+
+/// A rock's end: a fireball `rock_fireball` of its radius across, lighting what is round it.
+fn rockGoes(world: gameobj.World, slot: *create.Slot) void {
+    explode.fireballAt(world, slot.drawn.position, .{ .size = slot.object.radius * rock_fireball, .light = true });
 }
 
 // --- The limpet car ----------------------------------------------------------------------------
@@ -291,16 +379,22 @@ fn limpetCarUpdate(ctx: Context, index: u16) void {
     const all = world.objects;
     const slot = &all.slots[index];
     const model = shownModel(slot) orelse {
-        explode.blast(world, index);
+        carGoes(world, index);
         return create.retire(ctx, index);
     };
-    model.parts[0].hidden = true;
     const place = model.partPlace(0, .next).within(slot.object.placeAt(.next));
-    explode.blast(world, index);
+    carGoes(world, index);
     create.resetSlot(ctx, index);
     const pod = create.make(world, index, .of(.limpet_pod)) catch null orelse return;
     const replaced = &all.slots[pod];
     objects.setPlace(&replaced.object, &replaced.drawn, place);
+}
+
+/// The limpet car's end: its first part, where it still shows, is hidden, and the car blows up
+/// (`explode.blast`).
+fn carGoes(world: gameobj.World, index: u16) void {
+    if (shownModel(&world.objects.slots[index])) |model| model.parts[0].hidden = true;
+    explode.blast(world, index);
 }
 
 /// A ship moving slower than this as it is destroyed is watched from behind, pulling away; one
@@ -321,10 +415,9 @@ fn shipInit(ctx: Context, index: u16) void {
     const world = ctx.world;
     const slot = &world.objects.slots[index];
     const object = &slot.object;
-    const at = slot.drawn.position;
-    if (explode.soundClass(world, at) == .guaranteed) explode.sound(world, at, .guaranteed);
-
     const state = &slot.state.explode;
+    heard(world, index);
+
     const players = index == world.objects.player;
     const cutaway = world.player.showing != .everything;
     const stock_fighter = world.damage_rules == .arena and world.objects.arena_boundary != null and world.objects.playerBinding(index) != null;
@@ -426,10 +519,7 @@ fn shipUpdate(ctx: Context, index: u16) void {
         return;
     }
     if (ctx.world.damage_rules == .arena) deathmatch.Wreck.emit(ctx.world, index);
-    switch (state.style) {
-        .burst => explode.burst(ctx.world, index),
-        .spin_out, .halt => if (!slot.object.type.base().isTorpedo()) explode.blast(ctx.world, index),
-    }
+    ended(ctx.world, index);
     const all = ctx.world.objects;
     if (ctx.world.damage_rules == .arena) {
         if (all.playerBinding(index)) |pilot| {
@@ -481,12 +571,11 @@ fn halt(world: gameobj.World, slot: *create.Slot) void {
     goesUp(world, slot);
 }
 
-/// The ship goes unpowered with a random turn a step (`randomSpin`), and sets off a bang of its
-/// size where it is: how a spinning or halting ship, and the limpet car, begin to go.
+/// The ship goes unpowered with a random turn a step (`randomSpin`): how a spinning or halting
+/// ship, and the limpet car, begin to go. Its bang is what the start shows (`seen`).
 fn goesUp(world: gameobj.World, slot: *create.Slot) void {
     slot.object.flags.unpowered = true;
     slot.state.explode.spin = randomSpin(world.random);
-    explode.fireballAt(world, slot.drawn.position, .{ .size = slot.object.radius });
 }
 
 /// `explode_burst_init` (`0x004090F0`): a bursting ship drifts on unpowered, no longer turning.
@@ -498,19 +587,22 @@ fn burstInit(object: *GameObject, state: *State) void {
 }
 
 /// `explode_halt_init` (`0x00408D20`): a halting ship stops dead and blows up at once (`halt`); a
-/// torpedo sets off its chain of fireballs where it is drawn, and a shockwave that harms the player
-/// it passes from where its next step takes it.
+/// torpedo's chain of fireballs and shockwave are what its start shows (`seen`, `torpedoGoes`).
 fn haltInit(ctx: Context, index: u16) void {
-    const slot = &ctx.world.objects.slots[index];
-    halt(ctx.world, slot);
-    if (!slot.object.type.base().isTorpedo()) return;
-    chain(ctx.world, slot.drawn.position);
-    shockwave.setOff(ctx.world, slot.object.placeAt(.next), .{
+    halt(ctx.world, &ctx.world.objects.slots[index]);
+}
+
+/// A halting torpedo's chain of fireballs where it is drawn, and a shockwave that harms the player
+/// it passes from where its next step takes it.
+fn torpedoGoes(world: gameobj.World, index: u16) void {
+    const slot = &world.objects.slots[index];
+    chain(world, slot.drawn.position);
+    shockwave.setOff(world, slot.object.placeAt(.next), .{
         .kind = .torpedo,
         .size = torpedo_shockwave_size,
         .life = torpedo_shockwave_life,
         .velocity = slot.object.velocity.vector(),
-        .owner = .of(ctx.world.objects, index),
+        .owner = .of(world.objects, index),
     });
 }
 
@@ -531,8 +623,12 @@ const chain_size: f32 = 1000;
 const chain_size_range: f32 = 500;
 
 /// A torpedo's chain of lit fireballs about `at`, each a little later than the last.
+///
+/// **Improvement:** the game draws them from its own random numbers; OpenReliant draws them from
+/// the effects' (`gameobj.World.effects_random`), so that a machine that only shows them draws the
+/// same game numbers.
 fn chain(world: gameobj.World, at: Vector) void {
-    const random = world.random;
+    const random = world.effectsRandom();
     for (0..chain_length) |n| {
         const offset = random.centredVector(@splat(chain_spread));
         const lag: i32 = @intFromFloat(random.fraction() * chain_lag);
@@ -564,16 +660,25 @@ fn spin(world: gameobj.World, slot: *create.Slot) void {
 }
 
 /// The step of `explode_spin` for a ship with `left` ticks to go, `turn` a step at the full
-/// length of its spin and `trail` bits yet to leave.
-fn carryOn(world: gameobj.World, slot: *create.Slot, left: i32, turn: Vector, trail: *i16) void {
-    if (left < @as(i32, trail.*) * trail_ticks) {
-        const at = world.random.centredVector(@splat(trail_spread)) + slot.drawn.position;
-        const behind = -math.forward(slot.drawn.orientation);
-        if (!slot.object.flags.abandoned or @rem(trail.*, 2) == 0) explode.throwBit(world, at, behind, trail_throw);
-        trail.* -= 1;
-    }
+/// length of its spin and `bits` yet to leave (`trail`).
+fn carryOn(world: gameobj.World, slot: *create.Slot, left: i32, turn: Vector, bits: *i16) void {
+    trail(world, slot, left, bits);
     const share = @as(f32, @floatFromInt(left)) * spin_fade;
     slot.object.rotation = math.fromAngleVector(turn * @as(Vector, @splat(share)));
+}
+
+/// A spinning ship's trail, with `left` ticks to go and `bits` yet to leave: a bit of debris a
+/// frame once it has less than `trail_ticks` a bit left, a ship a pilot has left
+/// (`gameobj.GameObject.Flags.abandoned`) only every other bit.
+///
+/// **Improvement:** the game places the bits by its own random numbers; OpenReliant by the
+/// effects' (`gameobj.World.effects_random`), as `chain` does.
+fn trail(world: gameobj.World, slot: *create.Slot, left: i32, bits: *i16) void {
+    if (left >= @as(i32, bits.*) * trail_ticks) return;
+    const at = world.effectsRandom().centredVector(@splat(trail_spread)) + slot.drawn.position;
+    const behind = -math.forward(slot.drawn.orientation);
+    if (!slot.object.flags.abandoned or @rem(bits.*, 2) == 0) explode.throwBit(world, at, behind, trail_throw);
+    bits.* -= 1;
 }
 
 /// OpenReliant's: what a client needs to carry a ship's spin-out on between the host's views of

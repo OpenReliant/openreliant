@@ -25,10 +25,8 @@ const max_objects = gameobj.max_objects;
 /// The fields of a slot (`create.Slot`) that the host sends. The others are what each machine
 /// keeps for itself: what its type gives the object, its model and how it is drawn. The motion
 /// routine travels, and a client runs it where it needs no order's state (`clientMotion`).
-/// The current order's own state stays too: which of its kinds it holds depends on the order, and
-/// some kinds point at what a machine keeps for itself. Clients don't run orders yet
-/// ([#1699](https://github.com/OpenReliant/openreliant/issues/1699)). What a launching ship rides
-/// travels apart from it (`Record.seat`).
+/// The current order's own state travels apart from them (`OrderState`), and so does what a
+/// launching ship rides (`Record.seat`).
 const copied = [_][]const u8{ "object", "landing", "specials", "orders", "last_attacker", "last_attacker_generation", "escort_target", "queued", "cloak", "motion" };
 const kept = [_][]const u8{ "state", "combat", "flight", "cloaking_parts", "type", "model", "motion_aside", "glide", "glided", "drawn_glide", "drawn", "riding", "guns", "gun_groups", "components", "shield", "smoke", "extra" };
 
@@ -109,6 +107,8 @@ pub const Record = struct {
     /// Where a launching ship rides its carrier (`launch.Seat`), which the client holds it at as
     /// the host's launch does, from the order's state and the slot's `riding`.
     seat: ?game.launch.Seat,
+    /// The current order's own state, which a client shows the order by (`OrderState`).
+    state: OrderState,
 
     /// A record whose bytes are all zero. A state the client doesn't hold yet goes as the change
     /// from it: most of an object's fields are zero, so they cost a bit each.
@@ -120,6 +120,7 @@ pub const Record = struct {
         var record: Record = undefined;
         inline for (copied) |name| @field(record, name) = @field(slot, name);
         record.seat = .of(slot);
+        record.state = .of(&slot.state);
         return record;
     }
 
@@ -130,6 +131,70 @@ pub const Record = struct {
         inline for (copied) |name| Codec(@FieldType(Record, name)).copy(&@field(slot, name), &@field(record, name));
         slot.motion = clientMotion(record.motion);
         game.launch.Seat.take(record.seat, slot);
+        record.state.copyTo(&slot.state);
+    }
+};
+
+/// The current order's own state (`create.Slot.state`) as a record carries it: its bytes as words.
+/// Which of its kinds the state holds depends on the order, and a few kinds hold pointers into a
+/// machine's own memory (`local`). Their bytes stay the receiver's own and travel as zero, whatever
+/// the kind, so no table of orders and kinds is needed. The kinds a client reads keep clear of
+/// those bytes (`client_kinds`).
+pub const OrderState = struct {
+    words: [word_count]u32,
+
+    const State = game.aigeneric.State;
+    const word_count = game.aigeneric.state_size / @sizeOf(u32);
+
+    fn of(state: *const State) OrderState {
+        var held: OrderState = undefined;
+        const bytes = std.mem.asBytes(&held.words);
+        for (bytes, &state.bytes, local_bytes) |*into, from, local_byte| into.* = if (local_byte) 0 else from;
+        return held;
+    }
+
+    fn copyTo(held: *const OrderState, state: *State) void {
+        for (&state.bytes, std.mem.asBytes(&held.words), local_bytes) |*into, from, local_byte| {
+            if (!local_byte) into.* = from;
+        }
+    }
+
+    /// The bytes of the state that hold a local value in any of its kinds.
+    const local_bytes: [game.aigeneric.state_size]bool = blk: {
+        @setEvalBranchQuota(100_000);
+        var marks: [game.aigeneric.state_size]bool = @splat(false);
+        for (@typeInfo(State).@"union".field_types) |Kind| markLocal(Kind, 0, &marks);
+        break :blk marks;
+    };
+
+    fn markLocal(comptime T: type, comptime at: usize, comptime marks: *[game.aigeneric.state_size]bool) void {
+        if (local(T)) {
+            for (at..at + @sizeOf(T)) |byte| marks[byte] = true;
+            return;
+        }
+        switch (@typeInfo(T)) {
+            .@"struct" => |info| for (info.field_names, info.field_types) |name, F| markLocal(F, at + @offsetOf(T, name), marks),
+            .array => |array| for (0..array.len) |n| markLocal(array.child, at + n * @sizeOf(array.child), marks),
+            else => {},
+        }
+    }
+
+    /// The kinds of the state a client reads to show an order.
+    const client_kinds = [_][]const u8{"explode"};
+
+    comptime {
+        assert(@sizeOf(OrderState) == game.aigeneric.state_size);
+        // No named field of a kind a client reads lies in the bytes that stay local.
+        for (client_kinds) |kind| {
+            const Kind = @FieldType(State, kind);
+            for (@typeInfo(Kind).@"struct".field_names) |name| {
+                if (std.mem.startsWith(u8, name, "_unknown")) continue;
+                const start = @offsetOf(Kind, name);
+                for (start..start + @sizeOf(@FieldType(Kind, name))) |byte| {
+                    if (local_bytes[byte]) @compileError("the order state's " ++ kind ++ "." ++ name ++ " lies in bytes that stay local");
+                }
+            }
+        }
     }
 };
 
@@ -154,8 +219,8 @@ comptime {
         }
         if (found != 1) @compileError("create.Slot." ++ name ++ " is neither sent nor kept by the mirror");
     }
-    // The record holds the copied fields and the seat.
-    assert(@typeInfo(Record).@"struct".field_names.len == copied.len + 1);
+    // The record holds the copied fields, the seat and the order's state.
+    assert(@typeInfo(Record).@"struct".field_names.len == copied.len + 2);
 }
 
 // --- Bits ---------------------------------------------------------------------------------------
