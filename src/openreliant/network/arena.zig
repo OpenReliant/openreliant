@@ -395,7 +395,7 @@ const world_set_below = [_]game.gameobj.World.Field{
 
 /// What the host's world leaves out: it draws nothing and plays nothing.
 const world_left_out = [_]game.gameobj.World.Field{
-    .presentation_only, .spin_outs, .hangar_beacons, .launch_steam, .arrival_sound, .light_maps, .effects_random, .sounds, .particles, .capital_shields, .rays, .tractors, .jump_effects, .extras, .flash, .forces, .sparks, .smoke, .gun_particles,
+    .moments, .replay, .presentation_only, .spin_outs, .hangar_beacons, .launch_steam, .arrival_sound, .light_maps, .effects_random, .sounds, .particles, .capital_shields, .rays, .tractors, .jump_effects, .extras, .flash, .forces, .sparks, .smoke, .gun_particles,
 };
 
 /// How many pilots' effects a step keeps. A step past it drops the rest, which are shakes and

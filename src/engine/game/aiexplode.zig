@@ -39,6 +39,7 @@ const deathmatch = @import("deathmatch.zig");
 const events = @import("mission/events.zig");
 const explode = @import("explode.zig");
 const gameobj = @import("gameobj.zig");
+const moments = @import("moments.zig");
 const objects = @import("objects.zig");
 const shockwave = @import("shockwave.zig");
 const GameObject = gameobj.GameObject;
@@ -139,14 +140,15 @@ pub fn init(ctx: Context, index: u16) void {
         .limpet_car => limpetCarInit(ctx, index),
     }
     seen(ctx.world, index);
+    moments.note(ctx.world, index, .{ .started = .explode });
 }
 
 // --- What the order shows ----------------------------------------------------------------------
 
 // OpenReliant's: the order splits into what it decides, which its init and update do, and what it
 // shows, which they run through `heard`, `seen`, `trail` and `ended`. A network client decides
-// nothing: it takes the order's state from the host and runs only what it shows (`started`,
-// `shows`), by the same code.
+// nothing: it takes the order's state from the host, and the host's moments (`moments`), and runs
+// only what the order shows (`started`, `frameShown`, `endShown`), by the same code.
 
 /// What the start of the order is heard as: a ship's explosion, where the camera is close. The
 /// game plays it before anything else of the ship's end.
@@ -185,32 +187,21 @@ pub fn started(world: gameobj.World, index: u16) void {
 }
 
 /// What the running order shows in a frame, on a machine that decides none of it: a spinning or
-/// halting ship's trail until its end (`trail`), then the end itself (`ended`), and a rock's or the
-/// limpet car's end at once. Returns whether the end has shown; the order then retires the object
-/// where it decides.
-pub fn shows(world: gameobj.World, index: u16) bool {
+/// halting ship spins on and leaves its trail until its end (`goesOn`).
+pub fn frameShown(world: gameobj.World, index: u16) void {
     const slot = &world.objects.slots[index];
-    const state = &slot.state.explode;
-    const now = world.clock.frame_start;
-    switch (state.mode) {
-        .ship => {
-            if (now <= state.end) {
-                if (state.style != .burst) trail(world, slot, state.end - now, &state.trail);
-                return false;
-            }
-            ended(world, index);
-            return true;
-        },
-        .asteroid => {
-            if (!(state.end < now)) return false;
-            rockGoes(world, slot);
-            return true;
-        },
-        .limpet_car => {
-            carGoes(world, index);
-            return true;
-        },
-        .hull, .component => return false,
+    if (slot.state.explode.mode == .ship) _ = goesOn(world, slot);
+}
+
+/// What the order's end shows, on a machine that learns from another that it ended: a ship's end
+/// (`ended`), a rock's fireball (`rockGoes`) or the limpet car's blast (`carGoes`).
+pub fn endShown(world: gameobj.World, index: u16) void {
+    const slot = &world.objects.slots[index];
+    switch (slot.state.explode.mode) {
+        .ship => ended(world, index),
+        .asteroid => rockGoes(world, slot),
+        .limpet_car => carGoes(world, index),
+        .hull, .component => {},
     }
 }
 
@@ -246,7 +237,17 @@ const huge_duration = 1500;
 /// and pops.
 pub fn huge(ctx: Context, index: u16) void {
     explode.uberExplode(ctx.world, index, ctx.world.objects.slots[index].drawn, huge_size, huge_duration);
+    moments.note(ctx.world, index, .{ .started = .huuuuuuuge_explosion });
     aigeneric.end(ctx, index);
+}
+
+/// What the Huuuuuuuge Explosion shows on a machine that learns from another that it went off at
+/// tick `at`: the Uber Explode's look, its age the host's (`explode.Uber.replay`). The ships
+/// it catches are the host's to decide.
+pub fn hugeShown(world: gameobj.World, index: u16, at: i32) void {
+    const explosions = world.explosions orelse return;
+    const place = world.objects.slots[index].drawn;
+    explosions.uber.replay(world, .{ .owner = index, .place = place, .size = huge_size, .started = at, .duration = huge_duration }, explosions.settings.uber);
 }
 
 // --- A ship that lists components --------------------------------------------------------------
@@ -330,6 +331,7 @@ fn asteroidUpdate(ctx: Context, index: u16) void {
     const at = slot.drawn.position;
     const size = slot.object.visibility * fragment_share;
     rockGoes(world, slot);
+    moments.note(world, index, .{ .ended = .explode });
     create.retire(ctx, index);
     if (size < least_breaking) return;
     var turn_count: usize = fragments;
@@ -380,10 +382,12 @@ fn limpetCarUpdate(ctx: Context, index: u16) void {
     const slot = &all.slots[index];
     const model = shownModel(slot) orelse {
         carGoes(world, index);
+        moments.note(world, index, .{ .ended = .explode });
         return create.retire(ctx, index);
     };
     const place = model.partPlace(0, .next).within(slot.object.placeAt(.next));
     carGoes(world, index);
+    moments.note(world, index, .{ .ended = .explode });
     create.resetSlot(ctx, index);
     const pod = create.make(world, index, .of(.limpet_pod)) catch null orelse return;
     const replaced = &all.slots[pod];
@@ -510,16 +514,10 @@ pub fn movingSlowly(slot: *const create.Slot, view: camera.View) bool {
 /// under the same admission.
 fn shipUpdate(ctx: Context, index: u16) void {
     const slot = &ctx.world.objects.slots[index];
-    const state = &slot.state.explode;
-    if (ctx.world.clock.frame_start <= state.end) {
-        switch (state.style) {
-            .spin_out, .halt => spin(ctx.world, slot),
-            .burst => {},
-        }
-        return;
-    }
+    if (goesOn(ctx.world, slot)) return;
     if (ctx.world.damage_rules == .arena) deathmatch.Wreck.emit(ctx.world, index);
     ended(ctx.world, index);
+    moments.note(ctx.world, index, .{ .ended = .explode });
     const all = ctx.world.objects;
     if (ctx.world.damage_rules == .arena) {
         if (all.playerBinding(index)) |pilot| {
@@ -531,6 +529,18 @@ fn shipUpdate(ctx: Context, index: u16) void {
 }
 
 const respawn_pickup_delay = 100;
+
+/// A ship's explosion before its end: a spinning or halting ship spins on (`spin`). Returns
+/// whether the end is still to come.
+fn goesOn(world: gameobj.World, slot: *create.Slot) bool {
+    const state = &slot.state.explode;
+    if (world.clock.frame_start > state.end) return false;
+    switch (state.style) {
+        .spin_out, .halt => spin(world, slot),
+        .burst => {},
+    }
+    return true;
+}
 
 /// The trail a spinning ship leaves: `trail_bits` bits (`0x00408BD4`, `0x00408D34`, `0x00409100`,
 /// `0x004094F3`), a small bit of debris a frame while it has less than `trail_ticks` a bit left

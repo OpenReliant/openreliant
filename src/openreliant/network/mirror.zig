@@ -25,10 +25,11 @@ const max_objects = gameobj.max_objects;
 /// The fields of a slot (`create.Slot`) that the host sends. The others are what each machine
 /// keeps for itself: what its type gives the object, its model and how it is drawn. The motion
 /// routine travels, and a client runs it where it needs no order's state (`clientMotion`).
-/// The current order's own state travels apart from them (`OrderState`), and so does what a
-/// launching ship rides (`Record.seat`).
-const copied = [_][]const u8{ "object", "landing", "specials", "orders", "last_attacker", "last_attacker_generation", "escort_target", "queued", "cloak", "motion" };
-const kept = [_][]const u8{ "state", "combat", "flight", "cloaking_parts", "type", "model", "motion_aside", "glide", "glided", "drawn_glide", "drawn", "riding", "guns", "gun_groups", "components", "shield", "smoke", "extra" };
+/// The current order's own state travels apart from them (`OrderState`), and so do what a
+/// launching ship rides (`Record.seat`) and whether it cloaks (`Record.cloaking`): each machine
+/// shows its own cloak coming on and going (`game.cloak.follow`).
+const copied = [_][]const u8{ "object", "landing", "specials", "orders", "last_attacker", "last_attacker_generation", "escort_target", "queued", "motion" };
+const kept = [_][]const u8{ "state", "cloak", "combat", "flight", "cloaking_parts", "type", "model", "motion_aside", "glide", "glided", "drawn_glide", "drawn", "riding", "guns", "gun_groups", "components", "shield", "smoke", "extra" };
 
 /// The fields of an object that change as it moves. They don't travel in its record: its pose
 /// carries them (`Pose`), and each machine's simulation moves the object between poses.
@@ -102,13 +103,15 @@ pub const Record = struct {
     last_attacker_generation: @FieldType(create.Slot, "last_attacker_generation"),
     escort_target: @FieldType(create.Slot, "escort_target"),
     queued: @FieldType(create.Slot, "queued"),
-    cloak: @FieldType(create.Slot, "cloak"),
     motion: @FieldType(create.Slot, "motion"),
     /// Where a launching ship rides its carrier (`launch.Seat`), which the client holds it at as
     /// the host's launch does, from the order's state and the slot's `riding`.
     seat: ?game.launch.Seat,
-    /// The current order's own state, which a client shows the order by (`OrderState`).
+    /// The current order's own state, where a client shows the order (`game.moments.shown`); all
+    /// zero otherwise, so that an order whose state changes each step costs nothing.
     state: OrderState,
+    /// Whether its cloak is on or coming on.
+    cloaking: bool,
 
     /// A record whose bytes are all zero. A state the client doesn't hold yet goes as the change
     /// from it: most of an object's fields are zero, so they cost a bit each.
@@ -120,7 +123,9 @@ pub const Record = struct {
         var record: Record = undefined;
         inline for (copied) |name| @field(record, name) = @field(slot, name);
         record.seat = .of(slot);
-        record.state = .of(&slot.state);
+        const entry = slot.current();
+        record.state = if (entry != null and game.moments.shown(entry.?.order)) .of(&slot.state) else .none;
+        record.cloaking = if (slot.cloak) |cloak| !cloak.going else false;
         return record;
     }
 
@@ -146,14 +151,17 @@ pub const OrderState = struct {
     const State = game.aigeneric.State;
     const word_count = game.aigeneric.state_size / @sizeOf(u32);
 
-    fn of(state: *const State) OrderState {
+    /// The state of an order a client doesn't show.
+    pub const none: OrderState = .{ .words = @splat(0) };
+
+    pub fn of(state: *const State) OrderState {
         var held: OrderState = undefined;
         const bytes = std.mem.asBytes(&held.words);
         for (bytes, &state.bytes, local_bytes) |*into, from, local_byte| into.* = if (local_byte) 0 else from;
         return held;
     }
 
-    fn copyTo(held: *const OrderState, state: *State) void {
+    pub fn copyTo(held: *const OrderState, state: *State) void {
         for (&state.bytes, std.mem.asBytes(&held.words), local_bytes) |*into, from, local_byte| {
             if (!local_byte) into.* = from;
         }
@@ -180,7 +188,7 @@ pub const OrderState = struct {
     }
 
     /// The kinds of the state a client reads to show an order.
-    const client_kinds = [_][]const u8{"explode"};
+    const client_kinds = [_][]const u8{ "explode", "lights", "eject", "disrupted" };
 
     comptime {
         assert(@sizeOf(OrderState) == game.aigeneric.state_size);
@@ -219,8 +227,8 @@ comptime {
         }
         if (found != 1) @compileError("create.Slot." ++ name ++ " is neither sent nor kept by the mirror");
     }
-    // The record holds the copied fields, the seat and the order's state.
-    assert(@typeInfo(Record).@"struct".field_names.len == copied.len + 2);
+    // The record holds the copied fields, the seat, the order's state and the cloak.
+    assert(@typeInfo(Record).@"struct".field_names.len == copied.len + 3);
 }
 
 // --- Bits ---------------------------------------------------------------------------------------
@@ -748,6 +756,73 @@ fn shown(all: *const create.Objects, slot: usize) bool {
 
 const slot_bits = std.math.log2_int_ceil(usize, max_objects);
 
+// --- Moments ------------------------------------------------------------------------------------
+
+/// A moment of the object in a slot as the host noted it (`game.moments`), which each client shows
+/// once: its serial, the host's count of the moments it noted, from 1; the host's tick and clock
+/// at the moment; and what it is (`Body`).
+pub const Noted = struct {
+    serial: u32,
+    tick: u32,
+    clock: i32,
+    body: Body,
+
+    /// What a moment says: the slot and the host's reuse of it, what happened, the order and its
+    /// state as they stood (`OrderState`), and the objects made in it.
+    pub const Body = struct {
+        slot: u16,
+        reuse: u32,
+        kind: game.moments.Kind,
+        order: game.aigeneric.OrderState,
+        state: OrderState,
+        made: [game.moments.max_made]?Made,
+
+        /// What a moment goes as the change from, so that what it doesn't use costs a bit.
+        const blank: Body = .{ .slot = 0, .reuse = 0, .kind = .{ .part_lost = 0 }, .order = .{}, .state = .none, .made = @splat(null) };
+    };
+
+    /// An object a moment made: its slot and the host's reuse of it.
+    pub const Made = struct { slot: u16, reuse: u32 };
+
+    pub fn of(all: *const create.Objects, index: u16, moment: *const game.moments.Moment) Body {
+        var body: Body = .{ .slot = index, .reuse = all.reuses[index], .kind = moment.kind, .order = moment.order, .state = .of(&moment.state), .made = @splat(null) };
+        for (moment.made, &body.made) |entry, *into| {
+            const slot = entry orelse continue;
+            into.* = .{ .slot = slot, .reuse = all.reuses[slot] };
+        }
+        return body;
+    }
+
+    /// The moment, for the client to show (`game.moments.show`).
+    pub fn asMoment(noted: *const Noted) game.moments.Moment {
+        var moment: game.moments.Moment = .{ .kind = noted.body.kind, .order = noted.body.order };
+        noted.body.state.copyTo(&moment.state);
+        for (noted.body.made, &moment.made) |entry, *into| into.* = if (entry) |made| made.slot else null;
+        return moment;
+    }
+
+    fn write(noted: *const Noted, w: *Writer, header: *const Header) error{NoSpaceLeft}!void {
+        try w.bits(noted.serial, 32);
+        try w.number(header.tick - noted.tick);
+        try w.number(@bitCast(header.clock -% noted.clock));
+        try Codec(Body).encode(w, &noted.body, &Body.blank);
+    }
+
+    fn read(r: *Reader, header: *const Header) Error!Noted {
+        const serial: u32 = @intCast(try r.bits(32));
+        const before = try r.number();
+        if (serial == 0 or before >= header.tick) return error.InvalidMirror;
+        var noted: Noted = .{ .serial = serial, .tick = header.tick - before, .clock = header.clock -% @as(i32, @bitCast(try r.number())), .body = Body.blank };
+        try Codec(Body).decode(r, &noted.body, &Body.blank);
+        if (noted.body.slot >= max_objects or noted.body.reuse == 0) return error.InvalidMirror;
+        for (noted.body.made) |entry| if (entry) |made| if (made.slot >= max_objects) return error.InvalidMirror;
+        return noted;
+    }
+};
+
+/// How many of the latest moments the host keeps to send, and the client to show.
+pub const moment_memory = 64;
+
 // --- The host -----------------------------------------------------------------------------------
 
 /// What the host keeps to send its objects: the states it last took of each slot, and for each
@@ -757,6 +832,9 @@ pub const Sender = struct {
     ghosts: [max_objects]Ghost,
     blank: Record,
     peers: [peer_count]Peer,
+    /// The latest moments noted (`note`), by serial, and the serial of the newest; 0 for none.
+    moments: [moment_memory]Noted,
+    moment_serial: u32,
 
     const peer_count = wire.slots;
 
@@ -780,6 +858,12 @@ pub const Sender = struct {
         /// How many times the host started over for this client, which the client sends back when
         /// it asks to (`Replica.lost`), so that one request starts over once.
         epoch: u8 = 0,
+        /// The newest moment the client said it holds, the newest sent to it, and the host's tick
+        /// that went at. Moments the client doesn't hold go with each message, and again once the
+        /// client should have said it holds them.
+        moments_held: u32 = 0,
+        moments_sent: u32 = 0,
+        moments_sent_at: u32 = 0,
 
         const page_memory = 64;
 
@@ -789,6 +873,8 @@ pub const Sender = struct {
             serial: u16 = 0,
             /// The host's tick it went at.
             tick: u32 = 0,
+            /// The newest moment it carried; 0 for none.
+            moments_upto: u32 = 0,
             count: u16 = 0,
             entries: [max_entries]Entry = undefined,
 
@@ -896,11 +982,21 @@ pub const Sender = struct {
     pub fn reset(sender: *Sender) void {
         for (&sender.history) |*history| history.* = .{};
         for (&sender.peers) |*peer| peer.* = .{};
+        sender.moment_serial = 0;
     }
 
-    /// Forgets what the client of pilot slot `index` holds, as the pilot joins or leaves.
+    /// Forgets what the client of pilot slot `index` holds, as the pilot joins or leaves. A pilot
+    /// who joins shows none of the moments before.
     pub fn forget(sender: *Sender, index: usize) void {
-        sender.peers[index] = .{};
+        sender.peers[index] = .{ .moments_held = sender.moment_serial, .moments_sent = sender.moment_serial };
+    }
+
+    /// Keeps the moment `moment` of the object in slot `index`, noted at the host's tick `tick`
+    /// and mission clock `clock`, for every client to show (`game.moments.note`).
+    pub fn note(sender: *Sender, all: *const create.Objects, index: u16, moment: *const game.moments.Moment, tick: u32, clock: i32) void {
+        const serial = sender.moment_serial + 1;
+        sender.moments[serial % moment_memory] = .{ .serial = serial, .tick = tick, .clock = clock, .body = .of(all, index, moment) };
+        sender.moment_serial = serial;
     }
 
     /// Starts over for the client of pilot slot `index`, which lost track of the states the host
@@ -909,7 +1005,15 @@ pub const Sender = struct {
     pub fn startOver(sender: *Sender, index: usize, epoch: u8) void {
         const peer = &sender.peers[index];
         if (epoch != peer.epoch) return;
-        peer.* = .{ .next_serial = peer.next_serial, .epoch = epoch +% 1, .round_trip = peer.round_trip };
+        // The moments go on: the client takes each once, whatever the states.
+        peer.* = .{
+            .next_serial = peer.next_serial,
+            .epoch = epoch +% 1,
+            .round_trip = peer.round_trip,
+            .moments_held = peer.moments_held,
+            .moments_sent = peer.moments_sent,
+            .moments_sent_at = peer.moments_sent_at,
+        };
     }
 
     /// The client of pilot slot `index` holds the message `serial`, as the host learns at its
@@ -920,6 +1024,7 @@ pub const Sender = struct {
         const page_sent = &peer.pages[serial % Peer.page_memory];
         if (page_sent.serial != serial) return;
         peer.round_trip = tick -| page_sent.tick;
+        peer.moments_held = @max(peer.moments_held, page_sent.moments_upto);
         for (page_sent.entries[0..page_sent.count]) |entry| {
             const held = &peer.held[entry.slot];
             if (entry.tick > held.tick) held.* = .{ .tick = entry.tick, .reuse = entry.reuse };
@@ -977,7 +1082,12 @@ pub const Sender = struct {
             order[waiting] = @intCast(slot);
             waiting += 1;
         }
-        if (waiting == 0) return null;
+        // The moments the client doesn't hold, which the host still keeps, go with a message when
+        // one is new, or once the client should have said it holds them.
+        const first_moment = @max(peer.moments_held + 1, sender.moment_serial -| (moment_memory - 1), 1);
+        const moments_owed = sender.moment_serial >= first_moment and
+            (sender.moment_serial > peer.moments_sent or tick -% peer.moments_sent_at > peer.round_trip);
+        if (waiting == 0 and !moments_owed) return null;
         const Order = struct {
             fn before(waited: *const [max_objects]f32, a: u16, b: u16) bool {
                 return waited[a] > waited[b];
@@ -991,6 +1101,33 @@ pub const Sender = struct {
         try header.write(&w);
         const memory = &peer.pages[serial % Peer.page_memory];
         memory.* = .{ .serial = serial, .tick = tick };
+        // Each moment, oldest first, while there is room, with a bit kept for the moments' end and
+        // one for the entries' end.
+        if (moments_owed) {
+            var at = first_moment;
+            while (at <= sender.moment_serial) : (at += 1) {
+                const mark = w.bit;
+                (struct {
+                    fn put(into: *Writer, noted: *const Noted, head: *const Header) error{NoSpaceLeft}!void {
+                        try into.flag(true);
+                        try noted.write(into, head);
+                    }
+                }).put(&w, &sender.moments[at % moment_memory], &header) catch {
+                    w.bit = mark;
+                    break;
+                };
+                if (w.bit + 2 > buffer.len * 8) {
+                    w.bit = mark;
+                    break;
+                }
+                memory.moments_upto = at;
+            }
+            if (memory.moments_upto != 0) {
+                peer.moments_sent = @max(peer.moments_sent, memory.moments_upto);
+                peer.moments_sent_at = tick;
+            }
+        }
+        try w.flag(false);
         // The last bit of the buffer is kept for the end.
         var entries: Writer = .{ .bytes = buffer, .bit = w.bit };
         for (order[0..waiting]) |slot| {
@@ -1013,7 +1150,7 @@ pub const Sender = struct {
             memory.entries[memory.count] = .{ .slot = slot, .tick = taken, .reuse = reuse };
             memory.count += 1;
         }
-        if (memory.count == 0) {
+        if (memory.count == 0 and memory.moments_upto == 0) {
             memory.serial = 0;
             return null;
         }
@@ -1072,6 +1209,11 @@ pub const Replica = struct {
     /// epoch comes.
     lost: ?u8,
     blank: Record,
+    /// The moments taken and not shown yet, oldest first (`Noted`), and the serial of the newest
+    /// taken, so that each is taken once.
+    moments: [moment_memory]Noted,
+    moment_count: usize,
+    moments_seen: u32,
 
     const Wings = struct { tick: u32, wing: Wing };
 
@@ -1087,6 +1229,30 @@ pub const Replica = struct {
         replica.serials = @splat(0);
         replica.wings = @splat(.{ .tick = 0, .wing = @splat(null) });
         replica.lost = null;
+        replica.moment_count = 0;
+        replica.moments_seen = 0;
+    }
+
+    /// The moments taken and not shown yet, oldest first.
+    pub fn pendingMoments(replica: *const Replica) []const Noted {
+        return replica.moments[0..replica.moment_count];
+    }
+
+    /// Lets the moment at `at` among the pending ones go, shown or too old to show.
+    pub fn dropMoment(replica: *Replica, place: usize) void {
+        std.mem.copyForwards(Noted, replica.moments[place .. replica.moment_count - 1], replica.moments[place + 1 .. replica.moment_count]);
+        replica.moment_count -= 1;
+    }
+
+    fn takeMoment(replica: *Replica, noted: Noted) void {
+        if (noted.serial <= replica.moments_seen) return;
+        replica.moments_seen = noted.serial;
+        if (replica.moment_count == moment_memory) {
+            std.log.warn("the moment {d} of object {d} is not shown: too many wait", .{ replica.moments[0].serial, replica.moments[0].body.slot });
+            replica.dropMoment(0);
+        }
+        replica.moments[replica.moment_count] = noted;
+        replica.moment_count += 1;
     }
 
     /// Takes a message's states into the history, and notes its serial to send back.
@@ -1102,6 +1268,7 @@ pub const Replica = struct {
             if (entry.tick < replica.wings[oldest].tick) oldest = place;
         }
         replica.wings[oldest] = .{ .tick = header.tick, .wing = header.wing };
+        while (try r.flag()) replica.takeMoment(try Noted.read(&r, &header));
         while (try r.flag()) {
             const slot: usize = @intCast(try r.bits(slot_bits));
             if (slot >= max_objects) return error.InvalidMirror;

@@ -36,22 +36,24 @@ const low_generator = "Ulysses Low gen";
 /// Where the part is its top, the front's wreck shows, the top starts coming away (`Top.start`),
 /// component 0 has its Destroyed, and the ship is lost (`ai.hullLost`). Then, where the part
 /// is its top or its fin and the fin is still on, the fin is thrown off (`throwFin`).
-pub fn componentLost(ctx: aigeneric.Context, index: u16, part: objects.PartRef) void {
+pub fn componentLost(ctx: aigeneric.Context, index: u16, part: objects.PartRef, role: objects.Role) void {
     const world = ctx.world;
     const object = &world.objects.slots[index].object;
     const name = if (part.data()) |data| data.part.name() else "";
-    object.flags.unpowered = true;
+    if (role == .decides) object.flags.unpowered = true;
     const top_lost = std.mem.eql(u8, name, top);
     if (top_lost) {
         if (world.objects.slots[index].model) |*model| model.showNamed(front_wreck);
         Top.start(world, index);
-        destroyed(world, index, 0);
-        ai.hullLost(ctx, index);
+        if (role == .decides) {
+            destroyed(world, index, 0);
+            ai.hullLost(ctx, index);
+        }
     }
     if (object.ends.fin_lost) return;
     if (!top_lost and !std.mem.eql(u8, name, fin)) return;
     object.ends.fin_lost = true;
-    throwFin(world, index, top_lost);
+    throwFin(world, index, top_lost, role);
 }
 
 /// The fin thrown off: a piece of it (`ulysses_fin`) made where the ship stands, unpowered and
@@ -59,7 +61,7 @@ pub fn componentLost(ctx: aigeneric.Context, index: u16, part: objects.PartRef) 
 /// the second of them late; the middle's wreck shown where the middle, the low generator and the
 /// fin were; the view flashing where the camera is near, and the ship's explosion heard, unless
 /// the top went with it; the piece's wreck burning; and component 1's Destroyed.
-fn throwFin(world: gameobj.World, index: u16, with_top: bool) void {
+fn throwFin(world: gameobj.World, index: u16, with_top: bool, role: objects.Role) void {
     const all = world.objects;
     const slot = &all.slots[index];
     const thrown = split.makePiece(world, index, .of(.ulysses_fin));
@@ -80,7 +82,7 @@ fn throwFin(world: gameobj.World, index: u16, with_top: bool) void {
         sound3d.playIn(world, null, null, index, .capexp, 1, .player_fx);
     }
     if (thrown) |made| explode.burnPart(world, made, fin_wreck, wreck_burn);
-    destroyed(world, index, 1);
+    if (role == .decides) destroyed(world, index, 1);
 }
 
 /// How the thrown fin turns, a step, and drifts, a step, in the world's axes.
@@ -315,12 +317,12 @@ test "the Ulysses throws off its fin, then its top comes away" {
     object.radius = 1000;
 
     // A part that is neither its top nor its fin only leaves the ship unpowered.
-    componentLost(ctx, ship, model.partNamed(middle).?);
+    componentLost(ctx, ship, model.partNamed(middle).?, .decides);
     try std.testing.expect(object.flags.unpowered and !object.ends.fin_lost);
 
     // Its fin goes: a piece of it drifts away, two fireballs go off at each of its points, its
     // middle's wreck shows in place of the fin and the middle, and the view flashes.
-    componentLost(ctx, ship, model.partNamed(fin).?);
+    componentLost(ctx, ship, model.partNamed(fin).?, .decides);
     try std.testing.expect(object.ends.fin_lost);
     const thrown = &mission.objects.slots[mission.objects.count - 1].object;
     try std.testing.expectEqual(.ulysses_fin, thrown.type.base());
@@ -335,7 +337,7 @@ test "the Ulysses throws off its fin, then its top comes away" {
 
     // Its top goes: the ship is lost, its back is thrown off, and the top starts coming away, cut
     // by the first portal, the front's wreck and the back's by the second.
-    componentLost(ctx, ship, model.partNamed(top).?);
+    componentLost(ctx, ship, model.partNamed(top).?, .decides);
     try std.testing.expect(object.flags.exploding and !model.partNamed(front_wreck).?.part().hidden);
     const splits = &stage.explosions.splits;
     try std.testing.expect(splits.splitting(ship));

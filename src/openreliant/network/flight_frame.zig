@@ -950,6 +950,9 @@ const world_left_out = [_]game.gameobj.World.Field{
     .spawn,            .music_output,     .hit_feedback,
     .arena_wrecks,     .tag_bomb_notices, .shadow_notices,
     .vampires_notices, .beacon_notices,   .uber_kills,
+    .moments,
+    // Set only while the client shows one of the host's moments (`moments.show`).
+    .replay,
     // A client's effects draw from its one random: nothing here has to repeat.
     .effects_random,
 };
@@ -1187,7 +1190,7 @@ pub fn present(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: w
     shows.particles(scene);
     shows.effects(scene);
     shows.blasts(scene);
-    for (all.slots[0..wire.slots]) |*slot| {
+    for (all.slots[0..all.count]) |*slot| {
         if (slot.cloak != null) game.cloak.frame(slot, clock.frame_start);
     }
     const timing: game.objects.Timing = .of(clock, true, .together);
@@ -1722,10 +1725,7 @@ pub fn apply(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: wir
         all.player_states[index].membership.joined.kills.count = ship.kills;
         all.player_states[index].membership.joined.deaths = ship.deaths;
         all.player_states[index].membership.joined.ping_ms = ship.ping_ms;
-        const cloaking = if (slot.cloak) |effect| !effect.going else false;
-        if (ship.cloaked != cloaking) {
-            if (ship.cloaked) game.cloak.beginPowerUp(scene, index) else game.cloak.uncloak(scene, index);
-        }
+        game.cloak.follow(scene, index, ship.cloaked);
     }
     all.arena_scores = if (snapshot.teams) |teams| .{ .teams = teams } else .free_for_all;
     const local_ship = snapshot.ships[admission.slot];

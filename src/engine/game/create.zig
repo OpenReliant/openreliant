@@ -31,6 +31,7 @@ const cloak = @import("cloak.zig");
 const aigeneric = @import("aigeneric.zig");
 const collision = @import("collision.zig");
 const gameobj = @import("gameobj.zig");
+const moments = @import("moments.zig");
 const gameflow = @import("gameflow.zig");
 const guns = @import("guns.zig");
 const missiles = @import("missiles.zig");
@@ -1761,8 +1762,13 @@ fn recentreMesh(mesh: *@import("../surrender/surrenderlib/srapiext.zig").Mesh) v
 /// `object_type`, in slot `wanted` or the next free, of tier 0 at the origin; null where the world
 /// makes none.
 pub fn make(world: gameobj.World, wanted: ?u16, object_type: gameobj.Type) Error!?u16 {
+    // A client showing one of the host's moments takes the object the host made, which it holds
+    // as the host sent it.
+    if (world.replay) |replay| return replay.take();
     const spawn = world.spawn orelse return null;
-    return try createObject(world.objects, spawn.tables, spawn.types, wanted, object_type, 0, @splat(0), world.random);
+    const made = try createObject(world.objects, spawn.tables, spawn.types, wanted, object_type, 0, @splat(0), world.random);
+    moments.made(world, made);
+    return made;
 }
 
 /// `create_object` (`0x00466C10`): fills slot `wanted`, or the next where null, with an object of

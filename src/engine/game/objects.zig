@@ -25,6 +25,7 @@ const Random = @import("../random.zig").Random;
 const xtrabits = @import("xtrabits.zig");
 const Clock = @import("main.zig").Clock;
 const aigeneric = @import("aigeneric.zig");
+const moments = @import("moments.zig");
 const events = @import("mission/events.zig");
 const explode = @import("explode.zig");
 const sound3d = @import("sound3d.zig");
@@ -1089,41 +1090,96 @@ fn loseIn(ctx: aigeneric.Context, index: u16, model: *Model, root: math.Place) v
 
 fn loseRoot(ctx: aigeneric.Context, index: u16, model: *Model, root: math.Place) void {
     const world = ctx.world;
-    const slot = &world.objects.slots[index];
-    const object = &slot.object;
-    const shown = if (world.display) |display| &display.subtarget else null;
-    const highlighted: ?gameobj.ObjectRef = if (shown) |subtarget|
-        if (subtarget.belongsTo(world.objects, index)) subtarget.target.?.object else null
-    else
-        null;
-    if (highlighted != null) shown.?.clear(world.objects);
+    const shown = Highlight.drop(world, index);
     for (model.parts, 0..) |*part, n| {
         if (part.removed or part.spent or !(part.armor < 0)) continue;
         part.spent = true;
-        if (part.class == .engine) loseEngine(object);
-        if (part.class == .shield_generator) {
-            // A shield generator going down: `SHLDDOWN` from where it stands, facing its way.
-            if (object.flags.shield_generator) sound3d.playFrom(world, part.drawn(), .shlddown, .not_reserved);
-            object.flags.shield_generator = false;
-        } else if (explode.ComponentLoss.of(object.type)) |routine| {
-            if (!explode.loseComponent(ctx, index, routine, .{ .model = model, .index = n })) return;
+        const whole = if (world.objects.slots[index].model) |*live| live else model;
+        const number = whole.numberOf(.{ .model = model, .index = n });
+        moments.open(world);
+        const goes_on = losePart(ctx, index, model, root, n, .decides);
+        if (number) |at| moments.note(world, index, .{ .part_lost = @intCast(at) });
+        if (!goes_on) return;
+    }
+    shown.restore(world);
+    model.destroyed = false;
+}
+
+/// The highlight of the target display's subtarget on one of an object's parts, which a part's
+/// loss takes away and puts back after, while the object is still there.
+const Highlight = struct {
+    display: ?*@import("hud.zig").State = null,
+    held: ?gameobj.ObjectRef = null,
+
+    fn drop(world: gameobj.World, index: u16) Highlight {
+        const display = world.display orelse return .{};
+        const subtarget = &display.subtarget;
+        if (!subtarget.belongsTo(world.objects, index)) return .{};
+        const held = subtarget.target.?.object;
+        subtarget.clear(world.objects);
+        return .{ .display = display, .held = held };
+    }
+
+    fn restore(highlight: Highlight, world: gameobj.World) void {
+        const held = highlight.held orelse return;
+        if (held.valid(world.objects)) highlight.display.?.subtarget.pick(world.objects);
+    }
+};
+
+/// Whether a part's loss is decided on this machine and shown, or only shown, as a network client
+/// shows what the host decided (`moments`).
+pub const Role = enum { decides, shows };
+
+/// Part `n` of `model`, an object's model or one it carries, with its root at `root`, lost: an
+/// engine takes its share off the ship's engines, a shield generator going down is heard
+/// (`SHLDDOWN`, from where it stands, facing its way) and the ship's shield generator is out, and
+/// another component runs the type's routine (`explode.loseComponent`), which may end the pass.
+/// Otherwise it bursts (`explode.componentLost`) and the parts of its assembly go: each hidden one
+/// is shown, each other one posts its Destroyed event where it is a component, a hull takes the
+/// ship with it (`explode.loseHull`), and it is taken out (`destroyPart`). Returns whether the pass
+/// goes on. Where the role only shows, the decisions are the other machine's.
+pub fn losePart(ctx: aigeneric.Context, index: u16, model: *Model, root: math.Place, n: usize, role: Role) bool {
+    const world = ctx.world;
+    const slot = &world.objects.slots[index];
+    const object = &slot.object;
+    const part = &model.parts[n];
+    if (part.class == .engine and role == .decides) loseEngine(object);
+    if (part.class == .shield_generator) {
+        if (object.flags.shield_generator) sound3d.playFrom(world, part.drawn(), .shlddown, .not_reserved);
+        if (role == .decides) object.flags.shield_generator = false;
+    } else if (explode.ComponentLoss.of(object.type)) |routine| {
+        if (!explode.loseComponent(ctx, index, routine, .{ .model = model, .index = n }, role)) return false;
+    }
+    const link = part.link_id;
+    explode.componentLost(world, index, model, root, link);
+    var each = model.assembly(link);
+    while (each.next()) |at| {
+        const piece = &model.parts[at];
+        if (piece.hidden) {
+            piece.hidden = false;
+            continue;
         }
-        const link = part.link_id;
-        explode.componentLost(world, index, model, root, link);
-        var each = model.assembly(link);
-        while (each.next()) |at| {
-            const piece = &model.parts[at];
-            if (piece.hidden) {
-                piece.hidden = false;
-                continue;
-            }
+        if (role == .decides) {
             if (slot.componentIndex(piece)) |component| events.destroyed(world, index, component);
             if (piece.class == .hull) explode.loseHull(ctx, index);
-            destroyPart(slot, .{ .model = model, .index = at });
         }
+        destroyPart(slot, .{ .model = model, .index = at });
     }
-    if (highlighted) |held| if (held.valid(world.objects)) shown.?.pick(world.objects);
-    model.destroyed = false;
+    return true;
+}
+
+/// What the loss of part `number` of the object in slot `index` shows (`Model.numbered`), on a
+/// machine that learns from another that the part was lost (`losePart`).
+pub fn partLostShown(world: gameobj.World, index: u16, number: u16) void {
+    const slot = &world.objects.slots[index];
+    const whole = if (slot.model) |*live| live else return;
+    const ref = whole.numbered(number) orelse return;
+    const part = ref.part();
+    if (part.removed or part.spent) return;
+    part.spent = true;
+    const root = if (ref.model == whole) slot.drawn else whole.placeOf(slot.drawn, part, .now) orelse slot.drawn;
+    const shown = Highlight.drop(world, index);
+    if (losePart(.{ .world = world }, index, ref.model, root, ref.index, .shows)) shown.restore(world);
 }
 
 /// One of `object`'s engines taken out, which takes its share off `engines_intact`.

@@ -127,6 +127,15 @@ pub fn beginPowerUp(world: gameobj.World, index: u16) void {
     cloakOn(world, index);
 }
 
+/// OpenReliant's: on a machine that decides nothing, the cloak of the object in slot `index`
+/// follows the one of the machine that decides, which is on or coming on where `on` says: it
+/// starts to come on (`cloakOn`) or to go (`uncloak`) where it differs.
+pub fn follow(world: gameobj.World, index: u16, on: bool) void {
+    const showing = if (world.objects.slots[index].cloak) |cloak| !cloak.going else false;
+    if (on == showing) return;
+    if (on) cloakOn(world, index) else uncloak(world, index);
+}
+
 /// `object_uncloak` (`0x00463780`): the cloak of the object in slot `index`, where it has one,
 /// starts to go, its Decloaked event posted first (`events.cloaked`), and it sounds `CLOAK01` as it
 /// does coming on.

@@ -862,7 +862,9 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         // What a host sends its pilots, which nobody listens for here.
         .music_output,     .hit_feedback,      .gun_effects,      .arena_wrecks,
         .tag_bomb_notices, .shadow_notices,    .vampires_notices, .beacon_notices,
-        .uber_kills,
+        .uber_kills,       .moments,
+        // A client's alone.
+        .replay,
         // Set below, once they exist.
               .launch_steam,      .display,          .mission,
         .events,           .variables,

@@ -2219,6 +2219,12 @@ pub const World = struct {
     /// the host's views. It decides nothing: no shots, collisions, shield recharge, missiles or
     /// scripts run, since the host's views bring their outcomes.
     presentation_only: bool = false,
+    /// OpenReliant's: where the host notes the moments that clients show (`moments.note`); null
+    /// where no client watches.
+    moments: ?*@import("moments.zig").Recorder = null,
+    /// OpenReliant's: on a client, the objects the host made in the moment being shown, which
+    /// `create.make` takes in their place (`moments.show`); null otherwise.
+    replay: ?*@import("moments.zig").Replay = null,
     /// OpenReliant's: the spin-outs a client carries on (`aiexplode.SpinOuts`).
     spin_outs: ?*@import("aiexplode.zig").SpinOuts = null,
     arena_options: @import("deathmatch.zig").Options = .{},
