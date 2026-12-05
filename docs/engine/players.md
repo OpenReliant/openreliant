@@ -212,10 +212,10 @@ up to sixteen a frame, since the host sends 75 of those a second.
 A client's clock runs ahead of the host's views by its round trip and its margin: about three
 steps on a LAN, about ten on a 120 ms link. At every view the client puts each other pilot's ship
 at the host's place and flies it on to its own clock by the commands the host echoed
-(`FlightFrame.resimulate`). The drawn ship holds its place and the difference fades over a tenth
-of a second, so a ship never jumps, however far ahead the clock runs. Only a difference beyond
-the ship's flight over that lead and three steps more, such as a ship back at a spawn point,
-moves the drawn ship at once.
+(`FlightFrame.resimulate`, `FlightFrame.flyToNow`). The drawn ship holds its place and the
+difference fades over a tenth of a second, so a ship never jumps, however far ahead the clock
+runs. Only a difference beyond the ship's flight over that lead and three steps more, such as a
+ship back at a spawn point, moves the drawn ship at once.
 
 A co-op mission's other objects, such as its AI fighters and capital ships, are copied to each
 client slot for slot (`mirror`), so a client holds the same state of each object as the host:
@@ -225,9 +225,18 @@ or kept by each machine, and a field added to the slot fails the build until it 
 the two. A machine keeps what points into its own memory, the object's model and how it is drawn,
 and the current order's own state, which clients have no use for while they run no orders.
 
-The host takes the state of each object that changed with each view (`mirror.Sender.take`), and
-sends each client what it doesn't hold yet, the nearest and the longest waiting objects first, in
-up to three messages of 1,100 bytes per view (`mirror.Sender.page`). Each state goes as the change
+The host sends an object again only when the client would no longer show it right, as dead
+reckoning does (Fiedler, "State Synchronization"). For each object it keeps the last state it
+took, flown on step by step as a client flies it (`mirror.Sender.Ghost`). With each view it
+compares the real object with that copy, and takes a new state when anything else in the record
+changed, or when the place drifted by more than a unit, the facing by about a tenth of a degree or
+the velocity by a unit a step (`mirror.Sender.take`). Its inputs and throttle count by the drift
+they cause, so an order that nudges the controls every step doesn't send the object every view.
+It sends each client what it doesn't hold yet, the nearest and the longest waiting objects first,
+in up to three messages of 1,100 bytes per view (`mirror.Sender.page`). A state on its way goes
+again only once the client should have said it holds it, after the round trip the host last
+measured, and at most six states of an object are on their way at once, so the client still holds
+the one the next change comes from. Each state goes as the change
 from the last one the client said it holds, so an object that doesn't change costs nothing and
 one whose armour drops costs a few bytes (Quake 3's snapshots, as Fiedler describes them in
 "Snapshot Compression"). A state the client doesn't hold yet goes as the change from an object
@@ -239,16 +248,18 @@ the pilot's own ship leads it, as `mission_start` puts the player's ship first, 
 window shows the same ships as in single player.
 
 An object's motion, its place, its facing, its velocity and its turn each tick, doesn't go in its
-state but as a pose (`mirror.Pose`), with the facing in the precision of the pilots' ships. The
-client moves the object by that velocity and turn every step (`motion.move`), so it flies on
-between messages, and the lead aim box has a velocity to lead. The client matches each pose
-against where it carried the object at the host's mission clock, and the difference fades as a
-ship's does (`FlightFrame.correctLane`). Only a difference beyond the object's flight between two
-of its poses and three steps more moves it at once. Every object slot has a lane of its own, so
-pilots' ships, an arena's rocks and a mission's objects are corrected by the same code.
+state but as a pose (`mirror.Pose`), with the facing in the precision of the pilots' ships. Its
+motion routine goes in its state. The client flies the object by that routine and the inputs
+and throttle it holds every step (`motion.move`), so it flies on between messages as it does on
+the host, and the lead aim box has a velocity to lead. A routine that reads its order's state, a
+jump's or a path's, stays on the host; such an object goes on by its velocity and turn
+(`mirror.clientMotion`). Each new state is flown on from the host's mission clock to the
+client's by the same code as another pilot's ship (`FlightFrame.flyToNow`), the drawn object
+holds its place, and the difference fades.
 
 Not done yet: the client runs none of the objects' orders, so it shows no explosion, spin-out or
-cloak from them ([#1699](https://github.com/OpenReliant/openreliant/issues/1699)). Pilots' ships
+cloak from them, and it can't hold a fighter that rides its carrier's bay, which the host sends
+again as it drifts ([#1699](https://github.com/OpenReliant/openreliant/issues/1699)). Pilots' ships
 and an arena's rocks still travel their own way, in the views
 ([#1700](https://github.com/OpenReliant/openreliant/issues/1700)).
 
