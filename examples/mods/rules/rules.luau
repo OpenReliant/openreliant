@@ -32,6 +32,23 @@ for _, name in { "object_damage", "object_armor_damage", "component_damage" } do
     end)
 end
 
+-- Show the target of orders pushed for the player's ship. The target table can
+-- also name a flight group or a squadron, and every field is nil without one.
+hooks.add("order_push", function(e)
+    if e.object.is_player then
+        local target = e.target.object and "a ship" or "no ship object"
+        print("Order pushed: " .. tostring(e.order) .. "; target: " .. target)
+    end
+end)
+
+-- order_pop has no order or target fields. It runs when an order ends, and its
+-- result says whether the object had an order to pop.
+hooks.add("order_pop", function(e)
+    if e.object.is_player then
+        print("Order popped for the player's ship")
+    end
+end)
+
 -- The player's kill streak in this mission, from the mission's event destroyed.
 local streak = 0
 hooks.add("destroyed", function(e)
