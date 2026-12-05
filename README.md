@@ -151,6 +151,8 @@ Strict guidelines keep the code from turning into vibecoded slop:
 
 We expect the same care from every contributor. You can use AI tools, but you are responsible for every line you submit: understand it, check it against the original, and make sure it meets the project's standards.
 
+Everyone who takes part follows the [code of conduct](CODE_OF_CONDUCT.md).
+
 ---
 
 ## License
