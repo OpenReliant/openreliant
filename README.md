@@ -9,6 +9,7 @@ OpenReliant is written in **Zig** and uses **SDL3**. It renders with Vulkan (Met
 <p align="center">
   <a href="https://recompendium.com/en/port/starlancer-openreliant/"><img src="https://recompendium.com/insignias/port/starlancer-openreliant.svg" alt="Recompendium"></a>
   <a href="https://gamerbrowser.com/story/openreliant-starlancer"><img src="https://gamerbrowser.com/badge.svg" alt="Featured on GamerBrowser"></a>
+  <a href="https://playported.com/ports/3018-starlancer/"><img src="https://playported.com/badge.svg" alt="Listed on PlayPorted" width="168" height="24"></a>
 </p>
 <p align="center">
   <a href="https://trendshift.io/repositories/253488?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-253488" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/253488/daily?language=Zig" alt="OpenReliant%2Fopenreliant | Trendshift" width="250" height="55"/></a>
