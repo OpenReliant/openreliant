@@ -296,9 +296,10 @@ A cloak follows the object's flag (`cloak.follow`), for pilots and other objects
 shockwave on a client only shakes the view: the host decides the damage it does.
 
 The original's machines each run the orders of the objects they own and tell the others what
-happens, in gameplay messages named in `net_message_names` (`0x0050CA94`). Each object keeps its
-updates for the other players (`GameObject.net_updates`, up to 20, `net_update_slot`) until the
-next round of updates sends and empties them (`net_update_frame`, `net_update_send`); the
+happens, in gameplay messages named in `net_message_names` (`0x0050CA94`,
+[Network messages](network.md)). Each object keeps its updates for the other players
+(`GameObject.net_updates`, up to 20, `net_update_slot`) until the next round of updates sends and
+empties them (`net_update_frame`, `net_update_send`); the
 receiver handles each message as it comes (`net_receive_game_message`, `0x004B6F80`). The moments
 take the place of these messages:
 

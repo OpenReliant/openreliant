@@ -1219,54 +1219,124 @@ fn readCombat(r: *std.Io.Reader) !Combat {
     return combat;
 }
 
+/// A message between the host and a pilot. The transport, its encryption and the host's authority
+/// are OpenReliant's own; `docs/engine/network.md` lists the original's messages. A message that does
+/// what one of the original's gameplay messages does takes its name (`net_message_names`,
+/// `0x0050CA94`), such as `set_player` for `DPIMESSAGE_SETPLAYER`; the others say what they replace.
+/// The tag is the message's first byte, in the order declared here.
 pub const Message = union(enum(u8)) {
-    join: Version,
+    /// A pilot asks the host for a ship slot, with its protocol revision, as
+    /// `DPIMESSAGE_REQGAMEINDEX` (6) asks for one.
+    req_game_index: Version,
+    /// The host refuses a pilot whose protocol revision differs. OpenReliant's.
     wrong_protocol: Version,
-    joined: Joined,
+    /// The host gives a pilot its slot, as `DPIMESSAGE_SETPLAYER` (2) does.
+    set_player: Joined,
+    /// A pilot's flight commands for the host to fly. The original sends each ship's own state in
+    /// `DPGMESSAGE_POSITION` (0x1D); OpenReliant's host flies every ship.
     input: Input,
+    /// The host's view of a deathmatch or co-op flight, in place of the pilots'
+    /// `DPGMESSAGE_POSITION`, `DPGMESSAGE_SHIELDSTRENGTH` (0x23) and `DPGMESSAGE_KILLS` (0x3B).
     view: Snapshot,
+    /// The last view of a flight that ended.
     finished: Snapshot,
+    /// A pilot leaves. The original learns it from DirectPlay.
     leave,
+    /// A pilot took the last view of its flight.
     received_final: u32,
+    /// A pilot's flight presses, which go reliably.
     flight_press: flight_input.Presses,
+    /// The lobby's pilots and their readiness, which the original keeps from DirectPlay's players
+    /// and `DPIMESSAGE_SETINMAINGAME` (0x1B).
     roster: Roster,
+    /// A pilot's new name. The original renames the DirectPlay player (`mp_set_player_name`).
     call_sign: CallSign,
-    pick_ship: Fighter,
-    pick_team: Team,
+    /// The ship a pilot flies, as `DPIMESSAGE_SENDPLAYERSHIP` (0x13) sends it.
+    send_player_ship: Fighter,
+    /// The team a pilot takes, as `DPIMESSAGE_SETTEAMCOLOUR` (0x19) sends it.
+    set_team_colour: Team,
+    /// Six Beacons' events, in place of `DPGMESSAGE_DEATHSPEWBEACONS` (0x34) and
+    /// `DPGMESSAGE_TRIGGERNUKE` (0x36).
     beacon_notice: BeaconNotice,
+    /// The flight's hits and blasts the pilots see, in place of `DPGMESSAGE_SUBOBJHIT` (0x20) and
+    /// `DPGMESSAGE_SHIELDHIT` (0x22).
     combat: Combat,
+    /// A pilot's weapon and device keys, in place of `DPGMESSAGE_LAUNCHMISSILE` (0x46),
+    /// `DPGMESSAGE_CHAFF` (0x1F), `DPGMESSAGE_ECMACTIVE` (0x42), `DPGMESSAGE_CLOAKACTIVE` (0x44)
+    /// and `DPGMESSAGE_SPECTRALSHIELDSACTIVE` (0x43).
     weapon_order: ordnance.Order,
+    /// The shots and missiles in flight, in place of `DPGMESSAGE_CREATEBULLET` (0x1E) and
+    /// `DPGMESSAGE_MISSILEPOSITION` (0x24).
     projectiles: ordnance.Page,
+    /// A pilot joined or left the flight or the lobby. The original learns it from DirectPlay.
     pilot_notice: PilotNotice,
+    /// A pilot's ship's wreck. OpenReliant's.
     wreck: Wreck,
+    /// A pilot's chat line for the host to pass on. The original sends DirectPlay chat
+    /// (`net_send_chat`).
     chat_request: ChatRequest,
+    /// A chat line the host passes on.
     chat_line: ChatLine,
+    /// Tag Bomb's events, in place of `DPGMESSAGE_TAGBOMBOWNER` (0x2D) and
+    /// `DPGMESSAGE_TAGBOMBEXPLODES` (0x2E).
     tag_bomb_notice: TagBombNotice,
+    /// Hunt the Shadow's events, in place of `DPGMESSAGE_SETSHADOW` (0x32) and
+    /// `DPGMESSAGE_KILLEDBYSHADOW` (0x33).
     shadow_notice: ShadowNotice,
+    /// Vampires' events, in place of `DPGMESSAGE_DISEASED` (0x31).
     vampires_notice: VampiresNotice,
+    /// A kill by an Uber Explode's blast. OpenReliant's.
     uber_kill: UberKillNotice,
-    /// The host's objects, for one client (`mirror.Sender.page`): the rest of the message.
+    /// The host's objects, for one client (`mirror.Sender.page`): the rest of the message. It
+    /// takes the place of `DPGMESSAGE_AI_DECISION` (0x39), `DPGMESSAGE_HOJ` (0x3A),
+    /// `DPGMESSAGE_SUBOBJSTRENGTH` (0x21) and the objects' `DPGMESSAGE_POSITION`.
     mirror: []const u8,
-    crew_jump: CrewRequest,
-    crew_land: CrewRequest,
-    crew_eject: CrewRequest,
+    /// A pilot is ready to jump, as `DPGMESSAGE_JUMPOUT_REQ` (0x25) says.
+    jump_out_req: CrewRequest,
+    /// The mission lead asks to land the crew, as `DPGMESSAGE_LANDING` (0x1C) does.
+    landing: CrewRequest,
+    /// A pilot ejects, as `DPGMESSAGE_PLAYEREJECTED` (0x45) says.
+    player_ejected: CrewRequest,
+    /// A pilot finished the briefing, with its loadout, in place of `DPIMESSAGE_SENDLOADOUT` (0x0F).
     briefed: ?CampaignLoadout,
+    /// The host gives a co-op pilot its seat for the mission.
     campaign_seat: Admission,
+    /// The arena's shared objects. OpenReliant's.
     scenery: Scenery,
+    /// A radio line of the mission's script, for the pilots it reaches. OpenReliant's: the
+    /// original's pilots each run the script.
     campaign_line: CampaignLine,
+    /// More pilot slots for the view.
     pilot_page: PilotPage,
+    /// The last view of a co-op mission, for its debriefing, with the campaign's shared state, in
+    /// place of `DPIMESSAGE_SENDEXTRAMISSSPEC` (9).
     campaign_result: Snapshot,
+    /// The debriefing's crew and their choices. The original's host sends each step of the
+    /// debriefing as `DPIMESSAGE_START` (1).
     debrief: Debrief,
+    /// A pilot's choice on the debriefing screen, for the host to decide on.
     debrief_choice: DebriefChoice,
+    /// The next co-op mission, as `DPIMESSAGE_SENDMISSSPEC` (8) sends the selected mission.
     campaign_next: NextMission,
+    /// The co-op campaign ended.
     campaign_end: u32,
-    lobby_ready: bool,
-    campaign_retired: u32,
+    /// A pilot is ready or no longer ready, as `DPIMESSAGE_READY_TO_START` (3) and
+    /// `DPIMESSAGE_UNREADY_TO_START` (4) say.
+    ready_to_start: bool,
+    /// A pilot is out of the campaign, as `DPIMESSAGE_IAMDEAD` (0x17) says.
+    i_am_dead: u32,
+    /// A campaign movie starts. OpenReliant's.
     campaign_movie: u32,
+    /// A pilot finished the campaign movie. OpenReliant's.
     campaign_movie_done: u32,
+    /// The mission's music. OpenReliant's.
     mission_music: MissionMusic,
+    /// A pilot finished opening the flight. The original's host sends `DPIMESSAGE_SYNC_START`
+    /// (0x0E) once every pilot is ready.
     flight_ready: u32,
+    /// The host's state of a pilot's own ship. OpenReliant's.
     own_flight: OwnFlight,
+    /// Every pilot's command as the host flew it. OpenReliant's.
     commands: Commands,
     /// What happened to this pilot's ship, for this pilot alone (`Feedback`).
     hit_feedback: Feedback,
@@ -1279,14 +1349,14 @@ pub const Message = union(enum(u8)) {
         var w = std.Io.Writer.fixed(buffer);
         try w.writeByte(@backingInt(std.meta.activeTag(message)));
         switch (message) {
-            .join, .wrong_protocol => |peer| {
+            .req_game_index, .wrong_protocol => |peer| {
                 if (peer.release.len == 0 or peer.release.len > max_release) return error.InvalidVersion;
                 try w.writeInt(u16, peer.protocol, .little);
                 try w.writeByte(@intCast(peer.release.len));
                 try w.writeAll(peer.release);
-                if (message == .join) if (peer.session) |session| try w.writeAll(&session);
+                if (message == .req_game_index) if (peer.session) |session| try w.writeAll(&session);
             },
-            .joined => |entry| {
+            .set_player => |entry| {
                 try writeAdmission(&w, entry.admission);
                 try w.writeInt(u32, entry.arena_floor, .little);
             },
@@ -1357,7 +1427,7 @@ pub const Message = union(enum(u8)) {
                 }
             },
             .leave => {},
-            .received_final, .campaign_end, .campaign_retired, .campaign_movie, .campaign_movie_done, .flight_ready => |tick| try w.writeInt(u32, tick, .little),
+            .received_final, .campaign_end, .i_am_dead, .campaign_movie, .campaign_movie_done, .flight_ready => |tick| try w.writeInt(u32, tick, .little),
             .own_flight => |own| try writeOwnFlight(&w, own),
             .commands => |commands| {
                 try w.writeInt(i32, commands.tick, .little);
@@ -1388,9 +1458,9 @@ pub const Message = union(enum(u8)) {
                 }
             },
             .call_sign => |name| try writeCallSign(&w, &name),
-            .lobby_ready => |ready| try w.writeByte(@intFromBool(ready)),
-            .pick_ship => |fighter| try w.writeByte(@backingInt(fighter)),
-            .pick_team => |team| try w.writeByte(@backingInt(team)),
+            .ready_to_start => |ready| try w.writeByte(@intFromBool(ready)),
+            .send_player_ship => |fighter| try w.writeByte(@backingInt(fighter)),
+            .set_team_colour => |team| try w.writeByte(@backingInt(team)),
             .scenery => |scenery| try scenery.write(&w),
             .pilot_page => |page| try page.write(&w),
             .debrief => |state| try state.write(&w),
@@ -1430,7 +1500,7 @@ pub const Message = union(enum(u8)) {
                 if (bytes.len > mirror.capacity) return error.InvalidMirror;
                 try w.writeAll(bytes);
             },
-            .crew_jump, .crew_land, .crew_eject => |request| {
+            .jump_out_req, .landing, .player_ejected => |request| {
                 try w.writeInt(u32, request.view_tick, .little);
                 try w.writeInt(u32, request.reuse, .little);
             },
@@ -1494,17 +1564,17 @@ pub const Message = union(enum(u8)) {
         var r = std.Io.Reader.fixed(bytes);
         const tag = try r.takeEnum(std.meta.Tag(Message), .little);
         const message: Message = switch (tag) {
-            .join, .wrong_protocol => pair: {
+            .req_game_index, .wrong_protocol => pair: {
                 const protocol = try r.takeInt(u16, .little);
                 const length = try r.takeByte();
                 if (length == 0 or length > max_release) return error.InvalidVersion;
                 const release = try r.take(length);
                 for (release) |byte| if (!std.ascii.isPrint(byte)) return error.InvalidVersion;
-                const session: ?[16]u8 = if (tag == .join and r.bufferedLen() != 0) (try r.take(16))[0..16].* else null;
+                const session: ?[16]u8 = if (tag == .req_game_index and r.bufferedLen() != 0) (try r.take(16))[0..16].* else null;
                 const peer: Version = .{ .protocol = protocol, .release = release, .session = session };
-                break :pair if (tag == .join) .{ .join = peer } else .{ .wrong_protocol = peer };
+                break :pair if (tag == .req_game_index) .{ .req_game_index = peer } else .{ .wrong_protocol = peer };
             },
-            .joined => .{ .joined = .{ .admission = try readAdmission(&r), .arena_floor = try r.takeInt(u32, .little) } },
+            .set_player => .{ .set_player = .{ .admission = try readAdmission(&r), .arena_floor = try r.takeInt(u32, .little) } },
             .campaign_seat => .{ .campaign_seat = try readAdmission(&r) },
             .input => input: {
                 var input: Input = .{
@@ -1612,7 +1682,7 @@ pub const Message = union(enum(u8)) {
             .leave => .leave,
             .received_final => .{ .received_final = try r.takeInt(u32, .little) },
             .campaign_end => .{ .campaign_end = try r.takeInt(u32, .little) },
-            .campaign_retired => .{ .campaign_retired = try r.takeInt(u32, .little) },
+            .i_am_dead => .{ .i_am_dead = try r.takeInt(u32, .little) },
             .campaign_movie => .{ .campaign_movie = try r.takeInt(u32, .little) },
             .campaign_movie_done => .{ .campaign_movie_done = try r.takeInt(u32, .little) },
             .flight_ready => .{ .flight_ready = try r.takeInt(u32, .little) },
@@ -1665,13 +1735,13 @@ pub const Message = union(enum(u8)) {
                 break :roster .{ .roster = view };
             },
             .call_sign => .{ .call_sign = try readCallSign(&r) },
-            .lobby_ready => .{ .lobby_ready = switch (try r.takeByte()) {
+            .ready_to_start => .{ .ready_to_start = switch (try r.takeByte()) {
                 0 => false,
                 1 => true,
                 else => return error.InvalidRoster,
             } },
-            .pick_ship => .{ .pick_ship = try r.takeEnum(Fighter, .little) },
-            .pick_team => .{ .pick_team = try readTeam(&r) },
+            .send_player_ship => .{ .send_player_ship = try r.takeEnum(Fighter, .little) },
+            .set_team_colour => .{ .set_team_colour = try readTeam(&r) },
             .scenery => .{ .scenery = try .read(&r) },
             .pilot_page => .{ .pilot_page = try .read(&r) },
             .debrief => .{ .debrief = try .read(&r) },
@@ -1716,9 +1786,9 @@ pub const Message = union(enum(u8)) {
             .weapon_order => .{ .weapon_order = try ordnance.readOrder(&r, engine.game.gameobj.max_objects) },
             .projectiles => .{ .projectiles = try ordnance.Page.read(&r) },
             .mirror => .{ .mirror = try r.take(r.bufferedLen()) },
-            .crew_jump => .{ .crew_jump = .{ .view_tick = try r.takeInt(u32, .little), .reuse = try r.takeInt(u32, .little) } },
-            .crew_land => .{ .crew_land = .{ .view_tick = try r.takeInt(u32, .little), .reuse = try r.takeInt(u32, .little) } },
-            .crew_eject => .{ .crew_eject = .{ .view_tick = try r.takeInt(u32, .little), .reuse = try r.takeInt(u32, .little) } },
+            .jump_out_req => .{ .jump_out_req = .{ .view_tick = try r.takeInt(u32, .little), .reuse = try r.takeInt(u32, .little) } },
+            .landing => .{ .landing = .{ .view_tick = try r.takeInt(u32, .little), .reuse = try r.takeInt(u32, .little) } },
+            .player_ejected => .{ .player_ejected = .{ .view_tick = try r.takeInt(u32, .little), .reuse = try r.takeInt(u32, .little) } },
             .pilot_notice => notice: {
                 const slot = try r.takeByte();
                 const generation = try r.takeInt(u64, .little);
@@ -1832,12 +1902,12 @@ test "the split campaign leg and in-flight movie use reliable phase records" {
 
 test "versions compare by protocol and snapshots retain slot identities" {
     var buffer: [capacity]u8 = undefined;
-    const local: Message = .{ .join = .{ .protocol = revision, .release = "1.0.1" } };
-    try std.testing.expect((try Message.decode(try local.encode(&buffer))).join.compatible());
-    const old: Message = .{ .join = .{ .protocol = revision - 1, .release = "next" } };
-    try std.testing.expect(!(try Message.decode(try old.encode(&buffer))).join.compatible());
-    const listing: Message = .{ .join = .{ .protocol = revision, .release = "1.0.1", .session = @splat(9) } };
-    try std.testing.expectEqualDeep(listing.join.session, (try Message.decode(try listing.encode(&buffer))).join.session);
+    const local: Message = .{ .req_game_index = .{ .protocol = revision, .release = "1.0.1" } };
+    try std.testing.expect((try Message.decode(try local.encode(&buffer))).req_game_index.compatible());
+    const old: Message = .{ .req_game_index = .{ .protocol = revision - 1, .release = "next" } };
+    try std.testing.expect(!(try Message.decode(try old.encode(&buffer))).req_game_index.compatible());
+    const listing: Message = .{ .req_game_index = .{ .protocol = revision, .release = "1.0.1", .session = @splat(9) } };
+    try std.testing.expectEqualDeep(listing.req_game_index.session, (try Message.decode(try listing.encode(&buffer))).req_game_index.session);
     var view: Message = .{ .view = .{ .tick = 12, .ships = @splat(null) } };
     view.view.ships[0] = .{
         .generation = 4,
@@ -1861,8 +1931,8 @@ test "co-op lobby readiness round-trips and requires a present seat" {
     try std.testing.expect(decoded.ready.isSet(2));
     message.roster.ready.set(1);
     try std.testing.expectError(error.InvalidRoster, Message.decode(try message.encode(&buffer)));
-    const click: Message = .{ .lobby_ready = true };
-    try std.testing.expect((try Message.decode(try click.encode(&buffer))).lobby_ready);
+    const click: Message = .{ .ready_to_start = true };
+    try std.testing.expect((try Message.decode(try click.encode(&buffer))).ready_to_start);
 }
 
 test "a fighter breakup retains the destroyed ship even after a slot is reused" {
@@ -1953,9 +2023,9 @@ test "a lobby preserves occupied slots and treats callsigns as bounded display t
 
 test "fighter choices and reliable beacon notices have bounded wire fields" {
     var buffer: [capacity]u8 = undefined;
-    const select: Message = .{ .pick_ship = .shroud };
-    try std.testing.expectEqual(.shroud, (try Message.decode(try select.encode(&buffer))).pick_ship);
-    try std.testing.expectError(error.InvalidEnumTag, Message.decode(&.{ @backingInt(std.meta.Tag(Message).pick_ship), 255 }));
+    const select: Message = .{ .send_player_ship = .shroud };
+    try std.testing.expectEqual(.shroud, (try Message.decode(try select.encode(&buffer))).send_player_ship);
+    try std.testing.expectError(error.InvalidEnumTag, Message.decode(&.{ @backingInt(std.meta.Tag(Message).send_player_ship), 255 }));
     const sent: Message = .{ .beacon_notice = .{
         .event = .{ .pilot = .{ .slot = 1, .generation = 3 }, .tick = 120, .kind = .triggered },
         .name = lobbyName("Viper"),
@@ -2007,7 +2077,7 @@ test "flight updates fit the direct-IP payload budget" {
 
 test "stock team scores and a new lobby preserve the round boundary" {
     var buffer: [capacity]u8 = undefined;
-    const admitted: Message = .{ .joined = .{ .admission = .{ .slot = 0, .generation = 3 }, .arena_floor = 155 } };
+    const admitted: Message = .{ .set_player = .{ .admission = .{ .slot = 0, .generation = 3 }, .arena_floor = 155 } };
     try std.testing.expectEqualDeep(admitted, try Message.decode(try admitted.encode(&buffer)));
     var roster: Message = .{ .roster = .{
         .lobby = .dark_reign,

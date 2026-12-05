@@ -743,22 +743,22 @@ fn admit(host: *Host, index: usize, message: wire.Message, time: i64) !enum { wa
     if (message == .leave or host.final_tick != null) return .refused;
     switch (peer.state) {
         .joining => {
-            if (message != .join) return .refused;
-            if (!message.join.compatible()) {
+            if (message != .req_game_index) return .refused;
+            if (!message.req_game_index.compatible()) {
                 try host.channel().send(peer.conn, .{ .wrong_protocol = .local });
                 peer.state = .closing;
                 peer.expires = time + timeout;
                 return .waiting;
             }
-            if (!host.acceptsSession(message.join.session)) return .refused;
+            if (!host.acceptsSession(message.req_game_index.session)) return .refused;
             peer.state = .choosing;
             return .waiting;
         },
         .choosing => {
-            if (host.arena.campaign != null or host.campaign_briefing or message != .pick_ship) return .refused;
+            if (host.arena.campaign != null or host.campaign_briefing or message != .send_player_ship) return .refused;
             const slot = host.freeSlot(peer.local) orelse return .refused;
             // Whatever keeps this pilot's ship from being made, it is this pilot who is refused.
-            const admitted = host.arena.join(slot, message.pick_ship) catch |err| {
+            const admitted = host.arena.join(slot, message.send_player_ship) catch |err| {
                 switch (err) {
                     error.NoFreeSpawn, error.JoinFailed, error.BindFailed => {},
                     else => log.warn("could not make a ship for a joining pilot: {t}", .{err}),
@@ -786,7 +786,7 @@ fn welcome(host: *Host, slot: u8, admitted: wire.Admission, time: i64) !void {
     host.joinOutcome(.admitted);
     peer.announce_join = host.start != .lobby and host.tick != host.arena_floor;
     peer.expires = time + timeout;
-    try host.channel().send(peer.conn, .{ .joined = .{ .admission = admitted, .arena_floor = host.arena_floor } });
+    try host.channel().send(peer.conn, .{ .set_player = .{ .admission = admitted, .arena_floor = host.arena_floor } });
     host.launch_wait.reset();
     if (host.arena_teams and host.start != .lobby) host.arena.pickTeam(slot, host.arena.leastPopulatedTeam(slot));
     if (host.tick != 0) if (host.arena.last_music) |last| {
@@ -818,7 +818,7 @@ fn receive(host: *Host, slot: u8, peer: *Peer, message: wire.Message, time: i64)
             if (host.final_tick) |tick| {
                 if (message == .received_final and message.received_final == tick) host.final_receipts += 1;
                 return switch (message) {
-                    .input, .flight_press, .weapon_order, .call_sign, .chat_request, .crew_jump, .crew_land, .crew_eject, .debrief_choice, .lobby_ready, .flight_ready => true,
+                    .input, .flight_press, .weapon_order, .call_sign, .chat_request, .jump_out_req, .landing, .player_ejected, .debrief_choice, .ready_to_start, .flight_ready => true,
                     else => false,
                 };
             }
@@ -838,10 +838,10 @@ fn receive(host: *Host, slot: u8, peer: *Peer, message: wire.Message, time: i64)
                     peer.loading_until = 0;
                     peer.expires = time + timeout;
                 },
-                .lobby_ready => |ready| host.markLobbyReady(slot, peer, ready),
-                .crew_jump => |request| if (host.acceptsFlight()) host.arena.crewJump(slot, host.tick, request),
-                .crew_land => |request| if (host.acceptsFlight()) host.arena.crewLand(slot, host.tick, request),
-                .crew_eject => |request| if (host.acceptsFlight()) host.arena.crewEject(slot, host.tick, request),
+                .ready_to_start => |ready| host.markLobbyReady(slot, peer, ready),
+                .jump_out_req => |request| if (host.acceptsFlight()) host.arena.crewJump(slot, host.tick, request),
+                .landing => |request| if (host.acceptsFlight()) host.arena.crewLand(slot, host.tick, request),
+                .player_ejected => |request| if (host.acceptsFlight()) host.arena.crewEject(slot, host.tick, request),
                 .briefed => |loadout| if (host.campaign_briefing and !peer.briefed) {
                     host.arena.pilots[slot].?.loadout = loadout;
                     peer.briefed = true;
@@ -860,10 +860,10 @@ fn receive(host: *Host, slot: u8, peer: *Peer, message: wire.Message, time: i64)
                         }
                     }
                 },
-                .pick_ship => |fighter| if (host.start == .lobby) {
+                .send_player_ship => |fighter| if (host.start == .lobby) {
                     host.arena.pilots[slot].?.fighter = fighter;
                 },
-                .pick_team => |team| if (host.start == .lobby and host.arena_teams) {
+                .set_team_colour => |team| if (host.start == .lobby and host.arena_teams) {
                     host.arena.pickTeam(slot, team);
                     host.roster_dirty = true;
                 },
@@ -1640,7 +1640,7 @@ fn stageCampaign(host: *Host, time: i64, number: u16, second_part: bool, advance
         while (excluded.next()) |slot| {
             const index: u8 = @intCast(slot);
             const peer = host.peers[index].?;
-            if (host.channel().send(peer.conn, .{ .campaign_retired = host.tick })) |_| {
+            if (host.channel().send(peer.conn, .{ .i_am_dead = host.tick })) |_| {
                 if (host.retiring[index]) |retired| net.session_close(retired.conn);
                 host.retiring[index] = .{ .conn = peer.conn, .until = time + wire.campaign_movie_timeout };
                 host.remove(index, false, .retired);

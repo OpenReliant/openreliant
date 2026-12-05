@@ -161,7 +161,7 @@ uses the pilot's profile callsign and the original translated New Session name.
 The host opens a fresh campaign when choosing Co-op. **New** resets the selection and **Load**
 opens the saved game screen over the lobby (0x0043D555 and 0x0043D586). Loading selects the
 saved mission and checkpoint on the host. The host sends the selected mission to the waiting crew
-through the roster, as the original does with message 8 (`net_send_coop_session`, 0x004BA2D0).
+through the roster, as the original does with `DPIMESSAGE_SENDMISSSPEC` (8, `net_send_mission_spec`, 0x004BA2D0).
 The deathmatch host can change **AI Turrets**, **Target Players** and, in modes that support it,
 **Teamplay**. The first two switches use the original positions and installed labels from
 `session_loadout_draw` (0x0044D022 onward). AI Turrets starts off and Target Players starts on
