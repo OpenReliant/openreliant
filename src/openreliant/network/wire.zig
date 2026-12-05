@@ -4,7 +4,7 @@ const version = @import("version");
 const flight_input = @import("flight_input.zig");
 const engine = @import("openreliant").engine;
 pub const ordnance = @import("ordnance.zig");
-pub const ScenePage = @import("scene_page.zig");
+pub const mirror = @import("mirror.zig");
 pub const GatesPage = @import("gates_page.zig");
 pub const JumpPage = @import("jump_page.zig");
 const flight = engine.input.flight;
@@ -22,7 +22,7 @@ pub const Debrief = campaign.Debrief;
 pub const DebriefChoice = campaign.DebriefChoice;
 pub const NextMission = campaign.NextMission;
 pub const CampaignCheckpoint = campaign.Checkpoint;
-pub const revision: u16 = 47;
+pub const revision: u16 = 48;
 pub const Team = engine.game.players.ArenaTeam;
 
 fn readTeam(reader: *std.Io.Reader) !Team {
@@ -58,7 +58,7 @@ const team_scores_capacity = 1 + std.enums.values(Team).len * (@sizeOf(i32) + @s
 const arena_capacity = snapshot_header + team_scores_capacity + @max(DarkReign.encoded_size, Blast.encoded_size) + power_capacity;
 const campaign_capacity = snapshot_header - (inline_pilots - cooperative_slots) * (Ship.encoded_size - @sizeOf(u64)) + MissionView.capacity + CampaignCheckpoint.capacity;
 const roster_capacity = 8 + @sizeOf(u32) + slots * (@sizeOf(u64) + 2 + @as(CallSign, .{}).bytes.len);
-pub const capacity = @max(@max(beacon_snapshot_capacity, arena_capacity, campaign_capacity) + ordnance.Status.capacity, roster_capacity, PilotPage.capacity, Combat.capacity, ordnance.Page.capacity, ScenePage.capacity, GatesPage.capacity, JumpPage.capacity, Scenery.capacity, Commands.capacity);
+pub const capacity = @max(@max(beacon_snapshot_capacity, arena_capacity, campaign_capacity) + ordnance.Status.capacity, roster_capacity, PilotPage.capacity, Combat.capacity, ordnance.Page.capacity, 1 + mirror.capacity, GatesPage.capacity, JumpPage.capacity, Scenery.capacity, Commands.capacity);
 comptime {
     std.debug.assert(capacity < 1200);
     std.debug.assert(slots <= PilotPage.width * (PilotPage.max_extra + 1));
@@ -89,6 +89,12 @@ pub const Input = struct {
     /// acknowledged).
     earlier: [max_earlier]Flown = @splat(.{ .tick = 0, .command = .{} }),
     earlier_count: u8 = 0,
+    /// The serials of the latest object messages the client holds, newest first, 0 for none
+    /// (`mirror.Replica.serials`).
+    mirror_acks: [mirror.acks]u16 = @splat(0),
+    /// The host's epoch at which the client lost track of the host's objects, which asks the
+    /// host to start over (`mirror.Replica.lost`).
+    mirror_lost: ?u8 = null,
 
     /// Six steps and sixteen in all: the 120 ms and 320 ms that three and eight of the original's
     /// steps covered.
@@ -1239,7 +1245,8 @@ pub const Message = union(enum(u8)) {
     shadow_notice: ShadowNotice,
     vampires_notice: VampiresNotice,
     uber_kill: UberKillNotice,
-    scene_page: ScenePage,
+    /// The host's objects, for one client (`mirror.Sender.page`): the rest of the message.
+    mirror: []const u8,
     crew_jump: CrewRequest,
     crew_land: CrewRequest,
     crew_eject: CrewRequest,
@@ -1298,6 +1305,9 @@ pub const Message = union(enum(u8)) {
                 }
                 try flight_input.write(&w, input.command);
                 try w.writeByte(@bitCast(input.step));
+                for (input.mirror_acks) |serial| try w.writeInt(u16, serial, .little);
+                try w.writeByte(@intFromBool(input.mirror_lost != null));
+                if (input.mirror_lost) |epoch| try w.writeByte(epoch);
                 if (input.fire_for) |reuse| try w.writeInt(u32, reuse, .little);
             },
             .view, .finished, .campaign_result => |view| {
@@ -1416,7 +1426,10 @@ pub const Message = union(enum(u8)) {
             .combat => |combat| try writeCombat(&w, &combat),
             .weapon_order => |order| try ordnance.writeOrder(&w, order),
             .projectiles => |page| try page.write(&w),
-            .scene_page => |*page| try page.write(&w),
+            .mirror => |bytes| {
+                if (bytes.len > mirror.capacity) return error.InvalidMirror;
+                try w.writeAll(bytes);
+            },
             .crew_jump, .crew_land, .crew_eject => |request| {
                 try w.writeInt(u32, request.view_tick, .little);
                 try w.writeInt(u32, request.reuse, .little);
@@ -1515,6 +1528,12 @@ pub const Message = union(enum(u8)) {
                 input.step = try readStep(&r);
                 // Only an input with a tick can be told from its repeat, so only it may carry presses.
                 if (input.tick == null and input.step.pressed()) return error.InvalidInput;
+                for (&input.mirror_acks) |*serial| serial.* = try r.takeInt(u16, .little);
+                input.mirror_lost = switch (try r.takeByte()) {
+                    0 => null,
+                    1 => try r.takeByte(),
+                    else => return error.InvalidInput,
+                };
                 input.fire_for = if (r.bufferedLen() == 0) null else try r.takeInt(u32, .little);
                 break :input .{ .input = input };
             },
@@ -1696,7 +1715,7 @@ pub const Message = union(enum(u8)) {
             .combat => .{ .combat = try readCombat(&r) },
             .weapon_order => .{ .weapon_order = try ordnance.readOrder(&r, engine.game.gameobj.max_objects) },
             .projectiles => .{ .projectiles = try ordnance.Page.read(&r) },
-            .scene_page => .{ .scene_page = try ScenePage.read(&r) },
+            .mirror => .{ .mirror = try r.take(r.bufferedLen()) },
             .crew_jump => .{ .crew_jump = .{ .view_tick = try r.takeInt(u32, .little), .reuse = try r.takeInt(u32, .little) } },
             .crew_land => .{ .crew_land = .{ .view_tick = try r.takeInt(u32, .little), .reuse = try r.takeInt(u32, .little) } },
             .crew_eject => .{ .crew_eject = .{ .view_tick = try r.takeInt(u32, .little), .reuse = try r.takeInt(u32, .little) } },
@@ -1953,8 +1972,9 @@ test "a final receipt names the applied tick" {
 }
 
 test "flight updates fit the direct-IP payload budget" {
-    // The command, and a byte for the step's presses and trigger.
-    const input_bytes = 32;
+    // The command, a byte for the step's presses and trigger, and what the client holds of the
+    // mission's objects.
+    const input_bytes = 41;
     // A fighter byte and a ship reuse count distinguish a respawn from a new admission.
     const full_snapshot_bytes = 13 + 113 * inline_pilots;
     const objective_snapshot_budget = full_snapshot_bytes + 79;

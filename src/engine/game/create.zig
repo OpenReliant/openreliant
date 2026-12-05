@@ -1623,8 +1623,8 @@ fn standStill(object: *GameObject) void {
 const saladin_spin = "middle spin";
 
 /// What an object needs once it is made where the world can see it, whoever made it: a mission's
-/// script on the game's side (`executor.createShip`) or a host's scene page on a network client's
-/// (`scene_page.Replica.apply`). Drawing hears of a planet for its atmosphere, and the planet, the
+/// script on the game's side (`executor.createShip`), or a host's message of its objects on a
+/// network client (`FlightFrame.presentMirror`). Drawing hears of a planet for its atmosphere, and the planet, the
 /// gate, the wreck or the Dark Reign's hat is set up as `create_object` sets it up (`planetMade`,
 /// `gateMade`, `wreckMade`, `extra.hatMade`).
 pub fn madeInWorld(world: gameobj.World, index: u16) void {

@@ -89,7 +89,8 @@ acked: ?i32 = null,
 weapons: ?wire.ordnance.Order = null,
 sent_aim: ?wire.ordnance.Aim = null,
 projectiles: [wire.ordnance.Page.pages]?wire.ordnance.Page = @splat(null),
-scene: [wire.ScenePage.count]?wire.ScenePage = @splat(null),
+/// The host's messages of the mission's objects, until the flight takes them.
+mirror: wire.mirror.Inbox = .{},
 gates: ?wire.GatesPage = null,
 jumps: ?wire.JumpPage = null,
 presses: Presses = .{},
@@ -216,7 +217,8 @@ pub const Event = union(enum) {
     wreck: wire.Wreck,
     combat: wire.Combat,
     projectiles,
-    scene_page,
+    /// A page of what a mission shows, or a message of its objects.
+    mission_page,
     scenery,
     campaign_line: wire.CampaignLine,
     /// What happened to the pilot's own ship, for the flight to show (`wire.Feedback`).
@@ -280,6 +282,8 @@ fn sendInput(client: *Client, now: i64, command: flight.Command, tick: ?i32) !vo
         // A step with a tick carries its own presses and trigger. Without one, the trigger is
         // as it holds now, and the presses go by `flight_press` below.
         .step = if (tick != null) client.flown_step else .{ .fire = client.fire_primary },
+        .mirror_acks = client.mirror.serials,
+        .mirror_lost = client.mirror.lost,
     };
     // Each input carries the steps before it, so the host loses none to a dropped packet
     // (Overwatch GDC 2017).
@@ -368,7 +372,7 @@ fn clearFlightView(client: *Client) void {
     client.pending_view = null;
     client.pilot_pages = @splat(null);
     client.projectiles = @splat(null);
-    client.scene = @splat(null);
+    client.mirror = .{};
     client.gates = null;
     client.jumps = null;
     client.scenery = null;
@@ -435,7 +439,7 @@ fn keepMissionPage(client: *Client, kept: anytype, page: @typeInfo(@TypeOf(kept.
     const view = &(client.latest orelse return .idle);
     if (client.leaving or view.mission == null or page.tick <= client.campaign_floor) return .idle;
     if (kept.* == null or page.tick > kept.*.?.tick) kept.* = page;
-    return .scene_page;
+    return .mission_page;
 }
 
 fn take(client: *Client, message: wire.Message, now: i64) !Event {
@@ -497,13 +501,12 @@ fn take(client: *Client, message: wire.Message, now: i64) !Event {
             if (entry.* == null or page.tick > entry.*.?.tick) entry.* = page;
             return .projectiles;
         },
-        .scene_page => |page| {
+        .mirror => |bytes| {
             const view = &(client.latest orelse return .idle);
-            // A reliable empty page can arrive before the matching pilot view.
-            if (client.leaving or view.mission == null or page.tick <= client.campaign_floor) return .idle;
-            const entry = &client.scene[page.number];
-            if (entry.* == null or page.tick > entry.*.?.tick) entry.* = page;
-            return .scene_page;
+            const tick = wire.mirror.Header.tickOf(bytes) orelse return error.InvalidMirror;
+            if (client.leaving or view.mission == null or tick <= client.campaign_floor) return .idle;
+            client.mirror.keep(bytes);
+            return .mission_page;
         },
         .gates_page => |page| return client.keepMissionPage(&client.gates, page),
         .jump_page => |page| return client.keepMissionPage(&client.jumps, page),
@@ -818,7 +821,7 @@ pub fn drive(client: *Client, io: Io, controls: Controls, leave_after: ?u32) !vo
         switch (event) {
             .combat => std.debug.print("combat page\n", .{}),
             .projectiles => std.debug.print("projectiles page\n", .{}),
-            .idle, .taken, .scene_page, .scenery, .campaign_line, .hit_feedback => {},
+            .idle, .taken, .mission_page, .scenery, .campaign_line, .hit_feedback => {},
             .mission_music => |cue| {
                 _ = client.music.take();
                 std.debug.print("mission music {s} {s}\n", .{ if (cue.now) "now" else "fade", cue.track.slice() });
