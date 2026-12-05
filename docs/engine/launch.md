@@ -381,6 +381,8 @@ passes through the Zakov.
 
 OpenReliant stores a riding node as an object slot and optional part index
 (`create.Slot.riding`). The original stores the node's address.
+A co-op client takes that node and the ship's place on it from the host (`launch.Seat`), and
+holds the ship there by `hold` as the host does ([Players](players.md)).
 
 The player's carrier uses `ObjectRef`, captured when a launch or `world.set_player_carrier`
 selects it. **Fix:** a replacement in that slot cannot receive landing requests or backup calls,

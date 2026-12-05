@@ -2312,9 +2312,11 @@ pub const World = struct {
     /// The guns' pools, a flak shell's burst's and the spent cases'; null where none are sent out.
     gun_particles: ?*@import("guns.zig").effects.Pools = null,
     /// What objects are made from while the mission runs, as a capital ship's split makes its
-    /// other half (`create_object`), and the ship types' flight models, which the plain motions fly
-    /// fighters by (`motion.Flight`); null where none are made.
+    /// other half (`create_object`); null where none are made.
     spawn: ?Spawn = null,
+    /// The ship types' stats, which the plain motions fly fighters by (`shipStats`). Every game's
+    /// world has them, also one that makes no objects, as a network client's.
+    stats: ?*const create.Stats = null,
     /// The mission's records, through which an order aimed at a flight group or a squad reaches
     /// their ships (`ai.eachShip`); null where no mission is bound, as in a test.
     mission: ?*const @import("mission/bind.zig").Mission = null,
@@ -2328,6 +2330,12 @@ pub const World = struct {
     variables: ?*@import("../vm.zig").Variables = null,
     /// The radio, whose lines the pilots say (`radio`); null where nothing is heard.
     radio: ?*@import("radio.zig").Radio = null,
+
+    /// The ship types' stats, which the plain motions fly fighters by (`motion.flightOf`):
+    /// `stats`, or in a test's world those objects are made from (`spawn`).
+    pub fn shipStats(world: World) ?*const create.Stats {
+        return world.stats orelse if (world.spawn) |spawn| spawn.tables else null;
+    }
 
     /// The ship types' stats and their models.
     pub const Spawn = struct {

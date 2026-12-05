@@ -458,6 +458,36 @@ pub fn hold(all: *create.Objects, index: u16) bool {
     return true;
 }
 
+/// OpenReliant's: where a launching ship rides a node (`hold`), all that a machine that doesn't
+/// run the launch needs to hold the ship there too: the node, and the ship's place on it.
+pub const Seat = struct {
+    node: objects.NodeOf,
+    position: shp.Vec3,
+    orientation: math.Matrix,
+
+    /// Where the ship in `slot` rides, while its current order is Launch and it rides a node;
+    /// null otherwise.
+    pub fn of(slot: *const create.Slot) ?Seat {
+        if (slot.running(.launch) == null) return null;
+        const state = &slot.state.launch;
+        if (!state.attached) return null;
+        const node = slot.riding orelse return null;
+        return .{ .node = node, .position = state.position, .orientation = state.orientation };
+    }
+
+    /// Has the ship in `slot` ride as `seat` says, or ride nothing, so that `hold` places it as it
+    /// does where its launch runs. A network client takes it from the host so.
+    pub fn take(seat: ?Seat, slot: *create.Slot) void {
+        slot.riding = if (seat) |held| held.node else null;
+        if (slot.running(.launch) == null) return;
+        const state = &slot.state.launch;
+        state.attached = seat != null;
+        const held = seat orelse return;
+        state.position = held.position;
+        state.orientation = held.orientation;
+    }
+};
+
 // --- Launch points ------------------------------------------------------------------------------
 
 /// The launch points of a model (`launch_find_gate`, `launch_attach`), part by part in the order of

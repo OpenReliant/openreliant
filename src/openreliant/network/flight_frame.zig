@@ -725,8 +725,9 @@ fn showMirrored(frame: *FlightFrame, scene: game.gameobj.World, index: u16, held
     held.pose.put(&slot.object, &slot.drawn);
     if (made) game.create.madeInWorld(scene, index);
     frame.flyToNow(index, before, drawn, held.clock, false);
-    // A new object is drawn where it is from the first.
-    if (made) {
+    // A new object is drawn where it is from the first, and a ship riding its carrier where the
+    // carrier is (`launch.hold`).
+    if (made or held.record.seat != null) {
         frame.offsets[index] = .{};
         slot.drawn = .{ .position = slot.object.root.next_position.vector(), .orientation = slot.object.root.next_orientation };
         if (slot.model) |*model| model.place(slot.drawn.position, slot.drawn.orientation);
@@ -923,6 +924,8 @@ pub fn world(frame: *FlightFrame) game.gameobj.World {
         .presentation_only = true,
         .forces = frame.forces,
         .spin_outs = &frame.spin_outs,
+        // The host makes the objects, but the client flies them by the same stats.
+        .stats = &frame.tables,
         .shake = &frame.drawn.shake,
         .sounds = if (frame.audio) |audio| audio.commands else null,
         .radio = if (frame.drawn.radio) |*radio| radio else null,
@@ -1187,8 +1190,11 @@ pub fn present(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: w
     for (all.slots[0..wire.slots]) |*slot| {
         if (slot.cloak != null) game.cloak.frame(slot, clock.frame_start);
     }
-    game.main.frameDrawn(all, .of(clock, true, .together), clock.frame_start);
+    const timing: game.objects.Timing = .of(clock, true, .together);
+    game.main.frameDrawn(all, timing, clock.frame_start);
     frame.drawOffsets(@as(f32, @floatFromInt(clock.frame_duration)) / game.main.ticks_per_second);
+    // A ship riding its carrier stands where the carrier is drawn, correction and all.
+    game.main.holdRiders(all, timing, clock.frame_start);
     // Drawing's portals stand for the respawn sweeps' and the gates', and cut the ships
     // (`main.Drawn.take`).
     frame.drawn.portals.begin();
@@ -2062,7 +2068,7 @@ test "a planet the host's objects bring is set up as a mission's script sets it 
     defer gpa.destroy(sender);
     var inbox: wire.mirror.Inbox = .{};
     var bytes: [wire.mirror.capacity]u8 = undefined;
-    sender.take(objects, 1, snapshot.clock);
+    sender.take(objects, null, 1, snapshot.clock);
     inbox.keep((try sender.page(objects, 0, 1, snapshot.clock, &bytes)).?);
     frame.cues.list.clearRetainingCapacity();
     try frame.presentMirror(&inbox, no_models);
@@ -2074,7 +2080,7 @@ test "a planet the host's objects bring is set up as a mission's script sets it 
     // Once the host's planet is gone, drawing hears of it.
     objects.slots[index].object.created = false;
     sender.ack(0, inbox.serials[0], 2);
-    sender.take(objects, 2, snapshot.clock);
+    sender.take(objects, null, 2, snapshot.clock);
     snapshot.tick = 2;
     try frame.present(&snapshot, .{ .slot = 0, .generation = 1 }, local, no_models, 5 * tick_us);
     inbox.keep((try sender.page(objects, 0, 2, snapshot.clock, &bytes)).?);
@@ -2116,7 +2122,7 @@ test "a mission's object moves every step between the host's messages and takes 
     defer gpa.destroy(sender);
     var inbox: wire.mirror.Inbox = .{};
     var bytes: [wire.mirror.capacity]u8 = undefined;
-    sender.take(objects, 1, snapshot.clock);
+    sender.take(objects, null, 1, snapshot.clock);
     inbox.keep((try sender.page(objects, 0, 1, snapshot.clock, &bytes)).?);
     try frame.presentMirror(&inbox, no_models);
     const slot = &all.slots[index];
@@ -2149,7 +2155,7 @@ test "a mission's object moves every step between the host's messages and takes 
     game.objects.setPlace(ship, &objects.slots[index].drawn, .{ .position = carried + Vector{ 0, 30, 0 }, .orientation = math.identity });
     ship.armor.fore = 12;
     sender.ack(0, inbox.serials[0], 3);
-    sender.take(objects, 2, clock);
+    sender.take(objects, null, 2, clock);
     inbox.keep((try sender.page(objects, 0, 2, snapshot.clock, &bytes)).?);
     const drawn = slot.drawn.position;
     try frame.presentMirror(&inbox, no_models);
@@ -2166,7 +2172,7 @@ test "a mission's object moves every step between the host's messages and takes 
     ship.created = false;
     snapshot.tick = 3;
     try frame.present(&snapshot, admission, local, no_models, now);
-    sender.take(objects, 3, clock);
+    sender.take(objects, null, 3, clock);
     inbox.keep((try sender.page(objects, 0, 3, snapshot.clock, &bytes)).?);
     try frame.presentMirror(&inbox, no_models);
     try std.testing.expect(!slot.object.created);
@@ -2580,16 +2586,38 @@ test "another pilot's ship never jumps, however far the client's clock runs ahea
     }
 }
 
-test "a mission's object a host steers through a lossy link is drawn near the host's and never jumps" {
-    const gpa = std.testing.allocator;
+/// A link between the host and a client in the tests below: its one-way delay in ticks, which
+/// swings by `swing` over `period` ticks and varies by up to `jitter` from message to message, and
+/// one message in `lost` that never arrives, either way.
+const TestLink = struct {
+    delay: i32,
+    swing: i32 = 0,
+    period: f32 = 1,
+    jitter: i32,
+    lost: u8,
+
+    /// The one-way delay of a message sent at `tick`.
+    fn delayAt(link: TestLink, tick: i32, chance: std.Random) i32 {
+        const at: f32 = @floatFromInt(tick);
+        const swung: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(link.swing)) * @sin(at / link.period * 2 * std.math.pi)));
+        return link.delay + swung + chance.intRangeAtMost(i32, 0, link.jitter);
+    }
+
+    fn drops(link: TestLink, chance: std.Random) bool {
+        return chance.uintLessThan(u8, link.lost) == 0;
+    }
+};
+
+/// How a mission's object that a host steers is drawn on a client over `link`: how far it is on
+/// average from the host's, the most a drawn frame bends its course, and the host's fastest step.
+const LinkRun = struct { apart: f32, worst_bend: f32, fastest: f32, start_overs: u32 };
+
+fn flyOverLink(gpa: std.mem.Allocator, link: TestLink, seed: u64) !LinkRun {
     const math = engine.surrender.math;
     const no_models = game.create.testing.no_models;
     const admission: wire.Admission = .{ .slot = 0, .generation = 1 };
     const step = game.gameobj.ticks_per_step;
     const index = wire.slots + 2;
-    // A link of 200 ms each way give or take 60, losing one message in twenty.
-    const lead = 20;
-    const jitter = 6;
     var random: engine.random.Random = .{};
     const local = try game.create.Objects.create(gpa, &random);
     defer local.destroy();
@@ -2611,18 +2639,21 @@ test "a mission's object a host steers through a lossy link is drawn near the ho
     const sender = try wire.mirror.Sender.allocate(gpa);
     defer gpa.destroy(sender);
     var inbox: wire.mirror.Inbox = .{};
+    // The host's messages on their way to the client, and the client's acks and requests to start
+    // over on their way back.
     const Message = struct { arrive: i32, len: usize, bytes: [wire.mirror.capacity]u8 };
-    var queue: std.ArrayList(Message) = .empty;
-    defer queue.deinit(gpa);
+    const Reply = struct { arrive: i32, serials: @TypeOf(inbox.serials), lost: ?u8 };
+    var messages: std.ArrayList(Message) = .empty;
+    defer messages.deinit(gpa);
+    var replies: std.ArrayList(Reply) = .empty;
+    defer replies.deinit(gpa);
     var path: [1600]Vector = undefined;
     var host_steps: i32 = 0;
     var host_tick: u32 = 1;
-    var prng = std.Random.DefaultPrng.init(7);
+    var prng = std.Random.DefaultPrng.init(seed);
     const chance = prng.random();
-    var apart: f32 = 0;
+    var run: LinkRun = .{ .apart = 0, .worst_bend = 0, .fastest = 0, .start_overs = 0 };
     var samples: f32 = 0;
-    var worst_bend: f32 = 0;
-    var fastest: f32 = 0;
     var drawn: [2]?Vector = .{ null, null };
     for (0..1500) |shown| {
         now += tick_us * 5 / 3;
@@ -2639,49 +2670,96 @@ test "a mission's object a host steers through a lossy link is drawn near the ho
             game.gameobj.updateTree(&ship.root, null, null);
             game.motion.moveSlot(host.world(), index);
             path[@intCast(host_steps)] = ship.root.next_position.vector();
-            if (host_steps > 0) fastest = @max(fastest, math.length(path[@intCast(host_steps)] - path[@intCast(host_steps - 1)]));
+            if (host_steps > 0) run.fastest = @max(run.fastest, math.length(path[@intCast(host_steps)] - path[@intCast(host_steps - 1)]));
             const tick = (host_steps + 1) * step;
             if (@mod(tick, game.gameobj.original_ticks_per_step) != 0) continue;
             host_tick += 1;
-            sender.take(objects, host_tick, tick);
+            var reply: usize = 0;
+            while (reply < replies.items.len) {
+                const back = replies.items[reply];
+                if (back.arrive > tick) {
+                    reply += 1;
+                    continue;
+                }
+                for (back.serials) |serial| sender.ack(0, serial, host_tick);
+                if (back.lost) |epoch| sender.startOver(0, epoch);
+                _ = replies.orderedRemove(reply);
+            }
+            sender.take(objects, null, host_tick, tick);
             var buffer: [wire.mirror.capacity]u8 = undefined;
             while (try sender.page(objects, 0, host_tick, tick, &buffer)) |page| {
-                if (chance.uintLessThan(u8, 20) == 0) continue;
-                var message: Message = .{ .arrive = tick + lead + chance.intRangeAtMost(i32, 0, jitter), .len = page.len, .bytes = undefined };
+                if (link.drops(chance)) continue;
+                var message: Message = .{ .arrive = tick + link.delayAt(tick, chance), .len = page.len, .bytes = undefined };
                 @memcpy(message.bytes[0..page.len], page);
-                try queue.append(gpa, message);
+                try messages.append(gpa, message);
             }
         }
-        // The snapshots hold the clock at its lead.
-        const delivered = client_tick - lead;
+        // The snapshots hold the clock at the link's lead.
+        const delivered = client_tick - link.delayAt(client_tick, chance);
         if (delivered > snapshot.clock) {
             snapshot.tick += 1;
             snapshot.clock = delivered - @mod(delivered, game.gameobj.original_ticks_per_step);
         }
         var at: usize = 0;
-        while (at < queue.items.len) {
-            if (queue.items[at].arrive > client_tick) {
+        while (at < messages.items.len) {
+            if (messages.items[at].arrive > client_tick) {
                 at += 1;
                 continue;
             }
-            inbox.keep(queue.items[at].bytes[0..queue.items[at].len]);
-            _ = queue.orderedRemove(at);
+            inbox.keep(messages.items[at].bytes[0..messages.items[at].len]);
+            _ = messages.orderedRemove(at);
         }
         try frame.present(&snapshot, admission, local, no_models, now);
         try frame.presentMirror(&inbox, no_models);
-        for (inbox.serials) |serial| sender.ack(0, serial, host_tick);
+        // The client's input carries its acks back.
+        if (inbox.lost != null) run.start_overs += 1;
+        if (!link.drops(chance)) try replies.append(gpa, .{ .arrive = client_tick + link.delayAt(client_tick, chance), .serials = inbox.serials, .lost = inbox.lost });
         const slot = &frame.drawn.objects.slots[index];
         if (!slot.object.created or shown < 200) continue;
-        apart += math.length(slot.object.root.next_position.vector() - path[@intCast(@divTrunc(frame.drawn.clock.mission_ticks, step) - 1)]);
+        run.apart += math.length(slot.object.root.next_position.vector() - path[@intCast(@divTrunc(frame.drawn.clock.mission_ticks, step) - 1)]);
         samples += 1;
-        if (drawn[0] != null and drawn[1] != null) worst_bend = @max(worst_bend, math.length(slot.drawn.position - drawn[0].? * @as(Vector, @splat(2)) + drawn[1].?));
+        if (drawn[0] != null and drawn[1] != null) run.worst_bend = @max(run.worst_bend, math.length(slot.drawn.position - drawn[0].? * @as(Vector, @splat(2)) + drawn[1].?));
         drawn = .{ slot.drawn.position, drawn[0] };
     }
-    // On average the client's ship stays within a step of the host's, whose fastest step is over a
-    // hundred units.
-    try std.testing.expect(fastest > 100);
-    try std.testing.expect(apart / samples < fastest);
-    // A frame here shows one step or none, which bends a drawn course by up to a step; the
-    // corrections add less than another. A correction placed outright bends it by thousands.
-    try std.testing.expect(worst_bend < 2 * fastest);
+    run.apart /= samples;
+    return run;
+}
+
+test "a mission's object a host steers is drawn near the host's and never jumps, however the link's ping varies and it loses messages" {
+    // Links whose one-way delay is 100 ms give or take 50, swinging slowly over five seconds or
+    // fast over 1.2 seconds, plus up to 60 ms of jitter, losing one message in a hundred, in fifty
+    // and in twenty, both ways.
+    const links = [_]TestLink{
+        .{ .delay = 10, .swing = 5, .period = 500, .jitter = 6, .lost = 100 },
+        .{ .delay = 10, .swing = 5, .period = 500, .jitter = 6, .lost = 50 },
+        .{ .delay = 10, .swing = 5, .period = 500, .jitter = 6, .lost = 20 },
+        .{ .delay = 10, .swing = 5, .period = 120, .jitter = 6, .lost = 20 },
+    };
+    for (links, 0..) |link, seed| {
+        const run = try flyOverLink(std.testing.allocator, link, seed + 7);
+        // On average the client's ship stays within a step of the host's, whose fastest step is
+        // over a hundred units.
+        try std.testing.expect(run.fastest > 100);
+        try std.testing.expect(run.apart < run.fastest);
+        // A frame here shows one step or none, which bends a drawn course by up to a step; the
+        // corrections add less than another. A correction placed outright bends it by thousands.
+        try std.testing.expect(run.worst_bend < 2 * run.fastest);
+        // The host never has to send it whole again.
+        try std.testing.expectEqual(0, run.start_overs);
+    }
+    // Long links: a steady 200 ms each way give or take 60 losing one message in twenty, and a
+    // ping that swings between 40 and 360 ms each way losing one in fifty. The client flies the
+    // host's states on for up to 18 steps by inputs this ship changes every step, so its
+    // corrections grow to more than ten steps. They still fade rather than jump, and the ship stays
+    // as near.
+    const long_links = [_]TestLink{
+        .{ .delay = 20, .jitter = 6, .lost = 20 },
+        .{ .delay = 20, .swing = 16, .period = 500, .jitter = 4, .lost = 50 },
+    };
+    for (long_links, 0..) |link, seed| {
+        const run = try flyOverLink(std.testing.allocator, link, seed + 3);
+        try std.testing.expect(run.apart < run.fastest);
+        try std.testing.expect(run.worst_bend < 3 * run.fastest);
+        try std.testing.expectEqual(0, run.start_overs);
+    }
 }

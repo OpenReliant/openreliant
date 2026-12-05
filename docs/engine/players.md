@@ -255,11 +255,19 @@ the host, and the lead aim box has a velocity to lead. A routine that reads its 
 jump's or a path's, stays on the host; such an object goes on by its velocity and turn
 (`mirror.clientMotion`). Each new state is flown on from the host's mission clock to the
 client's by the same code as another pilot's ship (`FlightFrame.flyToNow`), the drawn object
-holds its place, and the difference fades.
+holds its place, and the difference fades. Every machine flies a fighter's launch motions by the
+first ship type's flight model, as single player does: a client's world has the ship types' stats
+without making objects (`gameobj.World.stats`), and so does a host that draws nothing
+(`motion.flightOf`).
+
+A ship riding its carrier while it launches goes with its node and its place on it
+(`launch.Seat`). The client puts them in the slot and the launch order's state, and its own pass
+that places riders holds the ship on its carrier, once more after the drawn objects take their
+corrections, so it keeps with the carrier as it is drawn (`main.holdRiders`). The host doesn't
+send such a ship again while only its place changes.
 
 Not done yet: the client runs none of the objects' orders, so it shows no explosion, spin-out or
-cloak from them, and it can't hold a fighter that rides its carrier's bay, which the host sends
-again as it drifts ([#1699](https://github.com/OpenReliant/openreliant/issues/1699)). Pilots' ships
+cloak from them ([#1699](https://github.com/OpenReliant/openreliant/issues/1699)). Pilots' ships
 and an arena's rocks still travel their own way, in the views
 ([#1700](https://github.com/OpenReliant/openreliant/issues/1700)).
 

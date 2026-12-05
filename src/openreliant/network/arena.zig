@@ -356,6 +356,8 @@ fn world(arena: *Arena) game.gameobj.World {
         .shockwaves = if (arena.waves) |*waves| waves else null,
         .ion_cannons = if (arena.cannons) |*cannons| cannons else null,
         .spawn = if (arena.assets) |assets| game.gameobj.World.Spawn{ .tables = &mission.tables, .types = assets.library.types() } else null,
+        // A headless host has no models to make objects from, but flies them by the same stats.
+        .stats = &mission.tables,
         .hit_feedback = game.collision.HitFeedback.Sink{ .context = arena, .enqueue = noteFeedback },
     }, &world_set_below ++ world_left_out);
     if (arena.campaign) |campaign| {
