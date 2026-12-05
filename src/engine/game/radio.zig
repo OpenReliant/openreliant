@@ -176,7 +176,7 @@ fn reportBridge(world: gameobj.World, radio: *Radio, carrier: u16, lines: []cons
 }
 
 /// The pilot's own line asking for backup (`0x004F0E98`).
-const backup_request_line = "hud_013.ut";
+pub const backup_request_line = "hud_013.ut";
 
 /// The ends of the bridge's lines sending backup (`0x004EF7A4`) and refusing it (`0x004EF7C0`).
 const backup_lines = struct {
@@ -195,7 +195,14 @@ const backup_lines = struct {
 /// **Fix:** the game reads through a null pointer where the player's ship launched from no
 /// carrier; OpenReliant makes no report.
 pub fn requestBackup(world: gameobj.World) void {
-    playerSays(world, backup_request_line);
+    requestBackupBy(world, true);
+}
+
+/// `requestBackup`, with the pilot's own line said here where `says` is set. The host asks for a
+/// joined pilot, whose machine says the line. The crew shares the mission's backup, as it shares
+/// the mission's script.
+pub fn requestBackupBy(world: gameobj.World, says: bool) void {
+    if (says) playerSays(world, backup_request_line);
     const remarks = &world.player.remarks;
     const available = if (world.variables) |variables| variables.backup_available != 0 else false;
     const sent = available and !remarks.backup_called;

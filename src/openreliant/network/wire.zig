@@ -22,7 +22,7 @@ pub const Debrief = campaign.Debrief;
 pub const DebriefChoice = campaign.DebriefChoice;
 pub const NextMission = campaign.NextMission;
 pub const CampaignCheckpoint = campaign.Checkpoint;
-pub const revision: u16 = 51;
+pub const revision: u16 = 52;
 pub const Team = engine.game.players.ArenaTeam;
 
 fn readTeam(reader: *std.Io.Reader) !Team {
@@ -165,6 +165,48 @@ pub const ChatRequest = struct {
     to: union(ChatScope) { lobby, flight, private: Admission },
     text: chat.Line,
 };
+/// A pilot's choice in the flight's COMMS window that the host does for the pilot's ship
+/// (`radio.menu.act`): a taunt, a wingmen's command, What's your status?, a remark or Request
+/// backup, about the ship that `addressed` names, or `radio.menu.picked` for the wingman the host
+/// picks. `reuse` is the pilot's ship when the pilot chose.
+pub const CommsChoice = struct {
+    page: engine.game.radio.menu.Page,
+    addressed: i16,
+    reuse: u32,
+};
+
+/// A request from one pilot to another, or to all of them: Attack my target, Back off or Help me
+/// out (`net_send_attack_my_target`, `0x004BA040`, and the two after it). As a pilot sends it,
+/// `pilot` is the pilot it is for, or null for all of them; as the host passes it on, the pilot
+/// who asked. `target` is the target of the pilot who asked, which Help me out leaves out.
+pub const PilotRequest = struct {
+    pilot: ?Admission = null,
+    target: ?engine.game.gameobj.ObjectRef = null,
+
+    fn write(request: PilotRequest, w: *std.Io.Writer) !void {
+        try w.writeByte(@intFromBool(request.pilot != null));
+        if (request.pilot) |pilot| try writeAdmission(w, pilot);
+        try w.writeByte(@intFromBool(request.target != null));
+        if (request.target) |target| try writeObject(w, target);
+    }
+
+    fn read(r: *std.Io.Reader) !PilotRequest {
+        var request: PilotRequest = .{};
+        request.pilot = switch (try r.takeByte()) {
+            0 => null,
+            1 => try readAdmission(r),
+            else => return error.InvalidPilotRequest,
+        };
+        request.target = switch (try r.takeByte()) {
+            0 => null,
+            1 => try readObject(r),
+            else => return error.InvalidPilotRequest,
+        };
+        if (request.target) |target| if (target.slot >= engine.game.gameobj.max_objects) return error.InvalidPilotRequest;
+        return request;
+    }
+};
+
 pub const ChatLine = struct {
     scope: ChatScope,
     sender: u8,
@@ -1277,6 +1319,18 @@ pub const Message = union(enum(u8)) {
     chat_request: ChatRequest,
     /// A chat line the host passes on.
     chat_line: ChatLine,
+    /// A pilot's choice in the flight's COMMS window that the host does for the pilot. OpenReliant's:
+    /// each of the original's machines did what its own pilot chose.
+    comms_choice: CommsChoice,
+    /// A pilot asks another pilot, or all of them, to attack the asking pilot's target, as
+    /// `DPGMESSAGE_ATTACKMYTARGET` (0x3F) does. The host passes it on.
+    attack_my_target: PilotRequest,
+    /// A pilot asks another pilot, or all of them, to leave the asking pilot's target, as
+    /// `DPGMESSAGE_BACKOFF` (0x40) does. The host passes it on.
+    back_off: PilotRequest,
+    /// A pilot asks another pilot, or all of them, for help, as `DPGMESSAGE_HELPMEOUT` (0x41) does.
+    /// The host passes it on.
+    help_me_out: PilotRequest,
     /// Tag Bomb's events, in place of `DPGMESSAGE_TAGBOMBOWNER` (0x2D) and
     /// `DPGMESSAGE_TAGBOMBEXPLODES` (0x2E).
     tag_bomb_notice: TagBombNotice,
@@ -1519,6 +1573,13 @@ pub const Message = union(enum(u8)) {
                 }
                 try writeChat(&w, &request.text);
             },
+            .comms_choice => |choice| {
+                if (!engine.game.radio.menu.forHost(choice.page) or choice.addressed < engine.game.radio.menu.picked) return error.InvalidCommsChoice;
+                try w.writeInt(i16, @backingInt(choice.page), .little);
+                try w.writeInt(i16, choice.addressed, .little);
+                try w.writeInt(u32, choice.reuse, .little);
+            },
+            .attack_my_target, .back_off, .help_me_out => |request| try request.write(&w),
             .chat_line => |line| {
                 try w.writeByte(@backingInt(line.scope));
                 try w.writeByte(line.sender);
@@ -1815,6 +1876,15 @@ pub const Message = union(enum(u8)) {
                 };
                 break :request .{ .chat_request = .{ .to = to, .text = try readChat(&r) } };
             },
+            .comms_choice => choice: {
+                const page = std.enums.fromInt(engine.game.radio.menu.Page, try r.takeInt(i16, .little)) orelse return error.InvalidCommsChoice;
+                const addressed = try r.takeInt(i16, .little);
+                if (!engine.game.radio.menu.forHost(page) or addressed < engine.game.radio.menu.picked or addressed >= engine.game.gameobj.max_objects) return error.InvalidCommsChoice;
+                break :choice .{ .comms_choice = .{ .page = page, .addressed = addressed, .reuse = try r.takeInt(u32, .little) } };
+            },
+            .attack_my_target => .{ .attack_my_target = try PilotRequest.read(&r) },
+            .back_off => .{ .back_off = try PilotRequest.read(&r) },
+            .help_me_out => .{ .help_me_out = try PilotRequest.read(&r) },
             .chat_line => line: {
                 const scope = try r.takeEnum(ChatScope, .little);
                 const sender = try r.takeByte();
@@ -2250,6 +2320,34 @@ test "ordnance orders address both ship lifetimes and carry bounded cockpit comm
     try std.testing.expectError(error.InvalidWeaponOrder, Message.decode(bytes));
     buffer[presses_at] = 0xff;
     try std.testing.expectError(error.InvalidWeaponOrder, Message.decode(bytes));
+}
+
+test "COMMS choices and the requests between pilots round-trip and refuse the rest" {
+    var buffer: [capacity]u8 = undefined;
+    const choice: Message = .{ .comms_choice = .{ .page = .attack_my_target, .addressed = 9, .reuse = 4 } };
+    try std.testing.expectEqualDeep(choice, try Message.decode(try choice.encode(&buffer)));
+    // The host does only what a pilot's ship could ask for itself.
+    const message: Message = .{ .comms_choice = .{ .page = .open_channels, .addressed = 0, .reuse = 4 } };
+    try std.testing.expectError(error.InvalidCommsChoice, message.encode(&buffer));
+    const bytes = try choice.encode(&buffer);
+    buffer[1] = @intCast(@backingInt(engine.game.radio.menu.Page.permission_to_land));
+    try std.testing.expectError(error.InvalidCommsChoice, Message.decode(bytes));
+    buffer[1] = @intCast(@backingInt(engine.game.radio.menu.Page.attack_my_target));
+    std.mem.writeInt(i16, buffer[3..5], -2, .little);
+    try std.testing.expectError(error.InvalidCommsChoice, Message.decode(bytes));
+
+    const requests = [_]Message{
+        .{ .attack_my_target = .{ .pilot = .{ .slot = 3, .generation = 8 }, .target = .{ .slot = 40, .reuse = 2 } } },
+        .{ .back_off = .{ .target = .{ .slot = 41, .reuse = 1 } } },
+        .{ .help_me_out = .{ .pilot = .{ .slot = 0, .generation = 1 } } },
+    };
+    for (requests) |request| try std.testing.expectEqualDeep(request, try Message.decode(try request.encode(&buffer)));
+    const sent = try requests[1].encode(&buffer);
+    buffer[2] = 2;
+    try std.testing.expectError(error.InvalidPilotRequest, Message.decode(sent));
+    buffer[2] = 1;
+    std.mem.writeInt(u16, buffer[3..5], engine.game.gameobj.max_objects, .little);
+    try std.testing.expectError(error.InvalidPilotRequest, Message.decode(sent));
 }
 
 test "a view can carry private ordnance and cockpit panel readings" {

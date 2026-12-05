@@ -4,8 +4,10 @@
 //!
 //! The radio's menu (`radio.menu`) names the wingman, or the whole wing.
 //!
-//! In a network game the original also sends the command to the other players (`0x004BA040`,
-//! `0x004BA080`, `0x004BA0C0`). OpenReliant's host runs the wingmen for every pilot.
+//! In a network game the same commands, addressed to another pilot or to all of them, are requests
+//! between pilots (`DPGMESSAGE_ATTACKMYTARGET`, `DPGMESSAGE_BACKOFF` and `DPGMESSAGE_HELPMEOUT`),
+//! which `radio.menu` makes. OpenReliant's host gives the wingmen's commands for every pilot
+//! (`giveFor`).
 
 const std = @import("std");
 
@@ -28,7 +30,7 @@ pub const Command = enum {
     help_me,
 
     /// The pilot's own line asking it (`0x004F0E68`, `0x004F0E74`, `0x004F0E80`).
-    fn request(command: Command) []const u8 {
+    pub fn request(command: Command) []const u8 {
         return switch (command) {
             .attack_my_target => "hud_001.ut",
             .back_off => "hud_002.ut",
@@ -103,20 +105,38 @@ const most_attackers = gameobj.max_objects;
 /// (`radio.reportShip`). A wingman named that cannot now says so; one that has it in hand
 /// already says it does it, a wingman told to back off leaving the target be all the same.
 pub fn give(world: gameobj.World, command: Command, to: Addressee) void {
-    radio.playerSays(world, command.request());
+    giveFor(world, command, to, .local(world.objects));
+}
+
+/// Who gives a command: the ship of the pilot who gives it, and whether this machine says the
+/// pilot's own line. The host gives a joined pilot's commands, and that pilot's machine says the
+/// line (`radio.menu.Menu.ownLine`).
+pub const Commander = struct {
+    ship: u16,
+    says: bool,
+
+    /// The pilot at this machine.
+    pub fn local(all: *const create.Objects) Commander {
+        return .{ .ship = all.player, .says = true };
+    }
+};
+
+/// `give`, for the pilot `by` names.
+pub fn giveFor(world: gameobj.World, command: Command, to: Addressee, by: Commander) void {
+    if (by.says) radio.playerSays(world, command.request());
     const all = world.objects;
     var found: [most_attackers]u16 = undefined;
     const aim: Aim = switch (command) {
-        .attack_my_target, .back_off => .{ .target = (ai.playerControlEntry(all) orelse return).target.resolve(all) },
-        .help_me => .{ .attackers = attackers(all, &found) orelse return },
+        .attack_my_target, .back_off => .{ .target = (ai.controlEntry(all, by.ship) orelse return).target.resolve(all) },
+        .help_me => .{ .attackers = attackers(all, by.ship, &found) orelse return },
     };
     const wingman = switch (to) {
-        .picked => pick(world, command, aim) orelse return,
+        .picked => pick(world, command, aim, by.ship) orelse return,
         .wingman => |slot| switch (standing(all, command, slot, aim)) {
             .free => slot,
             .busy => return answer(world, slot, command, .busy),
             .done => {
-                if (command == .back_off) setAside(world, slot);
+                if (command == .back_off) setAside(world, slot, by.ship);
                 return answer(world, slot, command, .done);
             },
         },
@@ -127,7 +147,7 @@ pub fn give(world: gameobj.World, command: Command, to: Addressee) void {
         .attack_my_target => _ = aigeneric.give(ctx, wingman, .fight, aim.target),
         .back_off => {
             _ = aigeneric.pop(ctx, wingman);
-            setAside(world, wingman);
+            setAside(world, wingman, by.ship);
         },
         .help_me => {
             const attacker = world.random.pick(aim.attackers);
@@ -137,10 +157,11 @@ pub fn give(world: gameobj.World, command: Command, to: Addressee) void {
     answer(world, wingman, command, .done);
 }
 
-/// The wingman in slot `wingman` leaves the player's current target be for `back_off_ticks`.
-fn setAside(world: gameobj.World, wingman: u16) void {
+/// The wingman in slot `wingman` leaves the current target of the pilot's ship `ship` be for
+/// `back_off_ticks`.
+fn setAside(world: gameobj.World, wingman: u16, ship: u16) void {
     const all = world.objects;
-    const current = all.slots[all.player].current() orelse return;
+    const current = all.slots[ship].current() orelse return;
     const object = &all.slots[wingman].object;
     object.set_aside = .from(std.math.cast(u16, current.target.resolve(all).index));
     object.set_aside_until = world.clock.game_ticks + back_off_ticks;
@@ -167,16 +188,19 @@ fn drawForNothing(world: gameobj.World, wingman: u16) void {
     if (all.pilots.get(all.slots[wingman].object.pilot)._unknown_20 <= 2) _ = world.random.rand();
 }
 
-/// The wingman the game picks for `command`, from the player's wing but the player, not exploding
-/// and free to take it: for BACK OFF one at random; for the others one the likelier the farther it
-/// is from the player's ship. Null for none.
-fn pick(world: gameobj.World, command: Command, aim: Aim) ?u16 {
+/// The wingman the game picks for `command`, from the player's wing but the ships pilots fly, not
+/// exploding and free to take it: for BACK OFF one at random; for the others one the likelier the
+/// farther it is from the pilot's ship. Null for none.
+///
+/// **Fix:** in a network game the game can pick another pilot's ship, and push the order on a ship
+/// its pilot flies. OpenReliant picks from the wingmen alone.
+fn pick(world: gameobj.World, command: Command, aim: Aim, ship: u16) ?u16 {
     const all = world.objects;
     var found: [mission.wing_size]u16 = undefined;
     var count: usize = 0;
     for (all.wing) |listed| {
         const slot = listed orelse continue;
-        if (slot == all.player or all.slots[slot].object.flags.exploding) continue;
+        if (slot == ship or all.flownByPlayer(slot) or all.slots[slot].object.flags.exploding) continue;
         if (standing(all, command, slot, aim) != .free) continue;
         found[count] = slot;
         count += 1;
@@ -184,7 +208,7 @@ fn pick(world: gameobj.World, command: Command, aim: Aim) ?u16 {
     const free = found[0..count];
     if (free.len == 0) return null;
     if (command == .back_off) return world.random.pick(free);
-    const player = all.slots[all.player].object.nextPosition();
+    const player = all.slots[ship].object.nextPosition();
     var reach: [mission.wing_size]f32 = undefined;
     var total: f32 = 0;
     for (free, reach[0..free.len]) |slot, *upto| {
@@ -217,27 +241,32 @@ fn standing(all: *const create.Objects, command: Command, index: u16, aim: Aim) 
 /// The player's target where it is a hostile ship that can be aimed at (`ai.targetValid`), as the
 /// wingmen's keys need one (`frame_controls`, `0x0041457D`) and HELP ME takes one; or null.
 pub fn hostileTarget(all: *create.Objects) ?u16 {
-    const entry = ai.playerControlEntry(all) orelse return null;
+    return hostileTargetOf(all, all.player);
+}
+
+/// `hostileTarget` of the pilot's ship `ship`.
+pub fn hostileTargetOf(all: *create.Objects, ship: u16) ?u16 {
+    const entry = ai.controlEntry(all, ship) orelse return null;
     if (!ai.targetValid(all, entry.target.resolve(all), .{})) return null;
     const target = entry.target.slotIn(all) orelse return null;
     return if (all.slots[target].object.side == .hostile) target else null;
 }
 
 /// HELP ME's attackers, into `out`: each hostile ship that can be aimed at whose current order is
-/// Fight aimed at the player's ship; with none, the player's hostile target (`hostileTarget`); or
-/// null for neither.
-fn attackers(all: *create.Objects, out: *[most_attackers]u16) ?[]const u16 {
+/// Fight aimed at the pilot's ship `ship`; with none, that pilot's hostile target
+/// (`hostileTargetOf`); or null for neither.
+fn attackers(all: *create.Objects, ship: u16, out: *[most_attackers]u16) ?[]const u16 {
     var count: usize = 0;
     for (all.slots[0..all.count], 0..) |*slot, index| {
         const current = slot.current() orelse continue;
-        if (current.order != .fight or current.target.resolve(all).index != all.player) continue;
+        if (current.order != .fight or current.target.resolve(all).index != ship) continue;
         const whole: aigeneric.Target = .at(@intCast(index), null);
         if (!ai.targetValid(all, whole, .{}) or slot.object.side != .hostile) continue;
         out[count] = @intCast(index);
         count += 1;
     }
     if (count > 0) return out[0..count];
-    out[0] = hostileTarget(all) orelse return null;
+    out[0] = hostileTargetOf(all, ship) orelse return null;
     return out[0..1];
 }
 

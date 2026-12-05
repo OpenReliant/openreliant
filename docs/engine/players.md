@@ -729,8 +729,8 @@ pilot's ship (`Objects.flownByPlayer`):
 - The jump drive, warp and gates follow the player's rules ([Jump](jump.md#in-a-network-game)).
 
 The other places that compare a ship with `Objects.player` are about what the pilot at this
-machine sees and hears: the camera, the display, the sounds and the controller. The wingmen's
-commands are single player only, since the comms window of a network game has only its
-multiplayer pages.
+machine sees and hears: the camera, the display, the sounds and the controller. The comms window
+is the pilot's own too: the host does what a pilot chooses in it for that pilot's ship
+([The menu](radio.md#the-menu)), and the wingmen's commands pick from the ships no pilot flies.
 
 Single player is the case with one player, running the same simulation and presentation paths.

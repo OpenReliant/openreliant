@@ -214,6 +214,8 @@ pub const Event = union(enum) {
     uber_kill: wire.UberKillNotice,
     pilot_notice: wire.PilotNotice,
     chat_line: wire.ChatLine,
+    /// Another pilot's request to this pilot, for the flight's COMMS window to answer.
+    pilot_request: PilotAsk,
     wreck: wire.Wreck,
     combat: wire.Combat,
     projectiles,
@@ -239,6 +241,33 @@ pub const Event = union(enum) {
 pub fn sendChat(client: *Client, request: wire.ChatRequest) void {
     if (client.joined == null or client.leaving or wire.chat.trim(request.text.slice()).len == 0) return;
     net.send(client.conn, .{ .chat_request = request }) catch return;
+}
+
+/// A request between pilots: what it asks, and the request as the host passed it on, which names
+/// the pilot who asked.
+pub const PilotAsk = struct {
+    kind: Kind,
+    request: wire.PilotRequest,
+
+    pub const Kind = enum { attack_my_target, back_off, help_me_out };
+};
+
+/// Sends a COMMS choice for the host to do for this pilot's ship (`wire.CommsChoice`).
+pub fn sendCommsChoice(client: *Client, page: game.radio.menu.Page, addressed: i16) void {
+    const admission = client.joined orelse return;
+    const view = &(client.latest orelse return);
+    const ship = view.ships[admission.slot] orelse return;
+    if (client.leaving or client.result_tick != null or client.roster.paused or client.movie_tick != null) return;
+    net.send(client.conn, .{ .comms_choice = .{ .page = page, .addressed = addressed, .reuse = ship.reuse } }) catch return;
+}
+
+/// Sends a request to another pilot, or to all of them, for the host to pass on.
+pub fn sendPilotRequest(client: *Client, kind: PilotAsk.Kind, request: wire.PilotRequest) void {
+    if (client.joined == null or client.latest == null or client.leaving or client.result_tick != null or client.roster.paused) return;
+    const message: wire.Message = switch (kind) {
+        inline else => |tag| @unionInit(wire.Message, @tagName(tag), request),
+    };
+    net.send(client.conn, message) catch return;
 }
 
 pub fn setLobbyReady(client: *Client, ready: bool) void {
@@ -492,6 +521,12 @@ fn take(client: *Client, message: wire.Message, now: i64) !Event {
             return .{ .pilot_notice = notice };
         },
         .chat_line => |line| return if (client.joined != null and !client.leaving) .{ .chat_line = line } else .idle,
+        inline .attack_my_target, .back_off, .help_me_out => |request, tag| {
+            const own = client.joined orelse return .idle;
+            const asking = request.pilot orelse return error.UnexpectedMessage;
+            if (client.leaving or client.latest == null or client.result_tick != null or asking.slot == own.slot) return .idle;
+            return .{ .pilot_request = .{ .kind = @field(PilotAsk.Kind, @tagName(tag)), .request = request } };
+        },
         .wreck => |wreck| return if (client.joined != null and !client.leaving) .{ .wreck = wreck } else .idle,
         .combat => |effects| return if (client.latest != null and !client.leaving and effects.arena_floor == client.roster.arena_floor) .{ .combat = effects } else .idle,
         .projectiles => |page| {
@@ -827,6 +862,7 @@ pub fn drive(client: *Client, io: Io, controls: Controls, leave_after: ?u32) !vo
                 std.debug.print("mission music {s} {s}\n", .{ if (cue.now) "now" else "fade", cue.track.slice() });
             },
             .chat_line => |line| std.debug.print("chat {t} {d} {s}\n", .{ line.scope, line.sender, line.text.slice() }),
+            .pilot_request => |asked| std.debug.print("pilot request {t} {d}\n", .{ asked.kind, asked.request.pilot.?.slot }),
             .lobby => {
                 if (client.roster.briefing) try client.finishBriefing(null);
                 // The pilot is ready at once in a co-op lobby, as it finishes the briefing at once.

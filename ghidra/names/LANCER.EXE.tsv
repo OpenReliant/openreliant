@@ -1499,6 +1499,11 @@ address	kind	name	type	comment
 00529540	data	comms_menu_items	byte[80]	The radio menu's page's items, ten of 8 bytes: the words, the page each leads to and whom that page is about
 00529cbc	data	comms_menu_count	short	How many items the radio menu's page has
 00529fb4	data	comms_menu_title	char *	The title each page of the radio's menu names, which nothing draws
+00529fbc	data	comms_menu_pilot	int	The pilot the radio menu's pilot page is about, which a request to that pilot (-2) goes to
+0052959c	data	mp_request_answer	int	The player's answer to another pilot's request, 1 for Accept and 2 for Deny, which mp_frame_update acts on and clears
+005dcd04	data	mp_request_kind	int	Another pilot's request waiting for an answer: 1 Attack my target, 2 Back off, 3 Help me out
+005dcd08	data	mp_request_sender	int	The slot of the pilot who sent the request waiting for an answer
+005dcd0c	data	mp_request_target	int	The target the request waiting for an answer names, -1 for none; Help me out leaves it as it was
 00529cb0	data	backup_called	int	Set as REQUEST BACKUP brings the mission's backup, so that only the first request does; radio_reset clears it
 004b2d30	function	dm_scenario_mission	bool (void)	Whether mission_number is the mission of one of dm_scenarios, which mission_start keeps as multiplayer_mission
 0050c790	data	dm_scenarios	byte[384]	Six arena records of 0x40 bytes. Offsets 0, 2 and 4 hold the name, description and team help string IDs. Offset 8 holds the mission number and byte 0x0C enables the team option in the lobby.
@@ -1594,7 +1599,7 @@ address	kind	name	type	comment
 004ba6b0	function	net_update_slot	int __fastcall (GameObject *object, uint kind, int rank)	A free record in the object's updates for the other players of a network game (GameObject.net_updates, counted by net_update_count), for gameplay message kind, its rank set to rank: the first marked -1, else a new one up to 20, else the first whose rank is above rank; -1 for none
 004ba750	function	net_update_find	int __fastcall (GameObject *object, int kind, int tick)	The object's update record of kind for the other players of a network game, or a free one (net_update_slot)
 004ba780	function	net_queue_fire	void __fastcall (GameObject *object, uint word1, uint word2)	Queues update 0x1E (DPGMESSAGE_CREATEBULLET), ranked 0x14, with two words for the other players of a network game (net_update_find); object_fire_guns calls it last for the player's own ship
-00477670	function	mp_frame_update	void (void)	Once a frame: applies a target choice another machine asked for, moves the spectating camera on with COCKPIT CAMERA (camera_watch_next_player), and keeps a network game's machines in step
+00477670	function	mp_frame_update	void (void)	Once a frame: answers another pilot's request as mp_request_answer says (Accept: Attack my target sets the player's target to mp_request_target, Back off steps it to the next hostile one, Help me out sets it to mp_request_target too, which that request never set), moves the spectating camera on with COCKPIT CAMERA (camera_watch_next_player), and keeps a network game's machines in step
 004baae0	function	net_send_app_pause	void __fastcall (bool pause)	Sends DPGMESSAGE_APP_PAUSE (0x27): the pause flag in a bit and pause_reason in 4 bits; the receiver pauses or resumes, keeping the lowest pausing pilot (pause_player)
 0049cfd0	function	frame_timing_hold	void __fastcall (bool hold)	Stops (1) or restarts (0) the timing of the frame's current section, nesting
 004aada0	function	typed_keys_clear	void (void)	Empties the queue of typed characters at 0x005D547C
@@ -3296,7 +3301,7 @@ address	kind	name	type	comment
 0050de30	data	mp_joined_flight_format	char[23]	Format string for the HUD notice when a pilot joins a mission already in flight
 005db100	data	arena_wall_bands	int	Number of animated bands in a wall flash, set to eight
 004545d0	function	comms_menu_multiplayer	void (void)	Lists the remote pilots in COMMS and adds All players as the final choice
-00454640	function	comms_menu_multiplayer_pilot	void (void)	Lists the commands for the selected pilot or All players, including Type message
+00454640	function	comms_menu_multiplayer_pilot	void (void)	The radio menu's page about one pilot or all of them: for All players the three requests to all (-3) and Type message; for a pilot whose ship is of the wing, where the player's target is hostile, the three requests addressed to that pilot's ship, then the scolding and the praise to the pilot (-2) and Type message
 005d761c	data	lobby_chat_focused	int	Set when the pilot clicks the multiplayer lobby or pause chat field
 005d7620	data	lobby_chat_input	char[80]	The draft typed in the multiplayer chat panel
 005d7670	data	lobby_chat_caret	int	The chat panel toggles this every 25 ticks to blink the entry caret
@@ -3421,9 +3426,9 @@ address	kind	name	type	comment
 004ba0f0	function	net_send_picked_up_object	void __fastcall (int pilot, int slot)	Sends DPGMESSAGE_PICKEDUP_OBJECT (0x3C): the pilot in 3 bits and the pickup's slot in 9 bits (pickup_collect)
 004ba140	function	net_send_powerup_triggered	void __fastcall (int pilot, int kind)	Sends DPGMESSAGE_POWERUP_TRIGGERED (0x3D): the pilot in 3 bits and the power-up in 4 bits (powerup_use)
 004ba180	function	net_send_respawn_pickup	void __fastcall (int pickup, int unused)	Sends DPGMESSAGE_RESPAWN_PICKUP (0x3E): the pickup in 5 bits, which comes back (pickup_enable)
-004ba040	function	net_send_attack_my_target	void __fastcall (int network_id, int target)	Sends DPGMESSAGE_ATTACKMYTARGET (0x3F) to a wingman: the target's slot in 9 bits (0x1FF for none); the receiver says hud_001_ut and opens the comms menu's answer page
-004ba080	function	net_send_back_off	void __fastcall (int network_id, int target)	Sends DPGMESSAGE_BACKOFF (0x40) to a wingman: the target's slot in 9 bits (0x1FF for none); the receiver says hud_002_ut and opens the comms menu's answer page
-004ba0c0	function	net_send_help_me_out	void __fastcall (int network_id)	Sends DPGMESSAGE_HELPMEOUT (0x41) to a wingman; the receiver says hud_003_ut and opens the comms menu's answer page
+004ba040	function	net_send_attack_my_target	void __fastcall (int target, int pilot)	Sends DPGMESSAGE_ATTACKMYTARGET (0x3F) to one pilot, or to all for -1: the target's slot in 9 bits (0x1FF for none); the receiver says hud_001_ut and opens the comms menu's answer page
+004ba080	function	net_send_back_off	void __fastcall (int target, int pilot)	Sends DPGMESSAGE_BACKOFF (0x40) to one pilot, or to all for -1: the target's slot in 9 bits (0x1FF for none); the receiver says hud_002_ut and opens the comms menu's answer page
+004ba0c0	function	net_send_help_me_out	void __fastcall (int pilot)	Sends DPGMESSAGE_HELPMEOUT (0x41) to one pilot, or to all for -1; the receiver says hud_003_ut and opens the comms menu's answer page
 004bab90	function	net_send_ecm_active	void (void)	Sends DPGMESSAGE_ECMACTIVE (0x42): whether the local ship's ECM is on, in a bit; the receiver sets the sender's ship's ecm flag
 004babc0	function	net_send_spectral_shields_active	void __fastcall (char on)	Sends DPGMESSAGE_SPECTRALSHIELDSACTIVE (0x43): whether the spectral shields are on, in a bit, and where they are, the gun type they take in 5 bits
 004bab60	function	net_send_cloak_active	void (void)	Sends DPGMESSAGE_CLOAKACTIVE (0x44): whether the local ship cloaks, in a bit; the receiver calls object_set_cloak for the sender's ship

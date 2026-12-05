@@ -123,7 +123,8 @@ Then the loading (`0x004AD0A0`) puts a stand-in in every object's slot
 4. keeps the ships' records where their objects are (`mission_ships_sync`), sets the script's clock
    back to 0 and the object count to the mission's ship count, so that the objects and the mission's
    ships share their numbers, and runs the frame's mission work once (`process_mission`)
-5. puts the player's slot first in the player's wing and gives each of its ships its wing icon
+5. puts slot 0 first in the player's wing, the player's ship in single player and the host's in a
+   network game, and gives each of its ships its wing icon
 6. makes the camera's marker (`0x00588390`), a marker at (0, 0, -8000) in the next slot, which the
    flyby and target views move about, and the Yamato's launch moves beside the player's bay
    ([Launches](launch.md#the-yamatos-launch)); the marker keeps that slot
@@ -175,7 +176,7 @@ moves nothing.
 player's and 1 and 2 two more, in that wing's list of six slots: `player_wing` (`0x00515D88`),
 `0x00515D7C` and `0x00515D94`. Each of the group's ships, in the mission's order, takes the next
 slot from the first and joins the wing (`GameObject.wing`). The slot after the last is set to -1.
-The mission's start then puts the player's slot first in the player's wing.
+The mission's start then puts slot 0 first in the player's wing.
 
 **Fix:** the game lists a group of more ships than the wing holds past the list's end, and takes the
 list of a wing past the third from past the lists. OpenReliant lists as many as fit, every ship

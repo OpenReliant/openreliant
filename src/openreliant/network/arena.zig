@@ -108,6 +108,9 @@ feedback_count: usize = 0,
 /// Whether this round has logged that an objective is gone (`missingObjective`).
 objective_missing: bool = false,
 wrecks: [wire.slots]?wire.Wreck = @splat(null),
+/// Each pilot's latest COMMS choice, which the next step does after the pilots' commands, so
+/// that the host knows the target the pilot chose it with (`commsChoice`).
+comms: [wire.slots]?wire.CommsChoice = @splat(null),
 combat: [2 * game.guns.max_bullets + wire.slots]game.guns.FlightEffect = undefined,
 combat_count: usize = 0,
 decoys: ?game.cloak.Countermeasures = null,
@@ -637,6 +640,7 @@ pub fn step(arena: *Arena, tick: u32) !wire.Snapshot {
             entry.*.?.first_spawn = false;
         }
     }
+    arena.doCommsChoices();
     if (arena.campaign) |campaign| {
         arena.campaignPresentation(campaign);
         const ready = arena.loaded.?.script.variables.ready;
@@ -844,6 +848,30 @@ pub fn crewLand(arena: *Arena, slot: u8, tick: u32, request: wire.CrewRequest) v
     const lead = engine.input.missionLead(arena.mission.objects) orelse return;
     if (lead.participant.slot != slot or lead.ship.reuse != request.reuse) return;
     game.radio.crewLanding(arena.world(), slot);
+}
+
+/// Keeps a pilot's COMMS choice for the next step (`doCommsChoices`).
+pub fn commsChoice(arena: *Arena, slot: u8, choice: wire.CommsChoice) void {
+    if (arena.pilots[slot] == null) return;
+    arena.comms[slot] = choice;
+}
+
+/// Does each pilot's COMMS choice for the pilot's ship, as the pilot's menu would in single
+/// player (`radio.menu.act`), where the pilot's ship could choose it as the game stands
+/// (`radio.menu.offered`). The pilot's machine says the pilot's own line, so the host says
+/// none; what the ships answer goes out as the radio's other lines do.
+fn doCommsChoices(arena: *Arena) void {
+    const scene = arena.world();
+    const all = scene.objects;
+    for (&arena.comms, 0..) |*entry, index| {
+        const choice = entry.* orelse continue;
+        entry.* = null;
+        const slot: u16 = @intCast(index);
+        const pilot = all.playerBinding(slot) orelse continue;
+        if (pilot.ship.reuse != choice.reuse) continue;
+        if (!game.radio.menu.offered(all, slot, choice.page, choice.addressed)) continue;
+        game.radio.menu.act(.of(scene), choice.page, choice.addressed, .{ .ship = slot, .says = false });
+    }
 }
 
 pub fn crewEject(arena: *Arena, slot: u8, tick: u32, request: wire.CrewRequest) void {
