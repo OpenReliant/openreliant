@@ -941,7 +941,7 @@ test "an input's margin is how long before its step it arrived" {
 fn acceptMirrorAcks(host: *const Host, slot: usize, input: wire.Input) void {
     const sender = host.mirror orelse return;
     if (input.arena_floor != host.arena_floor) return;
-    for (input.mirror_acks) |serial| sender.ack(slot, serial);
+    for (input.mirror_acks) |serial| sender.ack(slot, serial, host.tick);
     if (input.mirror_lost) |epoch| sender.startOver(slot, epoch);
 }
 

@@ -57,8 +57,8 @@ applied_clock: i32 = 0,
 /// How far each ship is drawn from where its simulation flies it, taken away over the next
 /// frames so a correction never moves a drawn ship at once (Fiedler, "Networked Physics"):
 /// `position` in world space, `turn` applied after the ship's orientation. The pilot's own ship
-/// is one of these: its offset is the camera's.
-offsets: [wire.slots]struct { position: Vector = @splat(0), turn: engine.surrender.math.Matrix = engine.surrender.math.identity } = @splat(.{}),
+/// is one of these: its offset is the camera's. A mission's objects have them too.
+offsets: [lanes]struct { position: Vector = @splat(0), turn: engine.surrender.math.Matrix = engine.surrender.math.identity } = @splat(.{}),
 /// The host's echo of every pilot's command, step by step, which the simulation flies the
 /// other pilots' ships by (Rocket League GDC 2018).
 commands: CommandRing = .{},
@@ -95,9 +95,8 @@ frame_us: i64 = 0,
 mirror: *wire.mirror.Replica,
 /// The host's reuse of each slot the client shows one of the host's objects in.
 mirror_reuses: [lanes]?u32 = @splat(null),
-/// The tick and the mission clock of the host's state each slot shows.
+/// The tick of the host's state each slot shows.
 mirror_ticks: [lanes]u32 = @splat(0),
-mirror_clocks: [lanes]?i32 = @splat(null),
 /// The host's wing as it last came (`mirror.Replica.wingAt`).
 mirror_wing: game.mission.WingSlots = @splat(null),
 lead_announced: bool = false,
@@ -672,10 +671,10 @@ pub fn presentGuide(frame: *FlightFrame, guide: wire.MissionView.Guide) void {
 
 /// Takes up the host's mission objects once the client's views reach them (`mirror.Replica`).
 /// Each slot holds what the host's object holds (`mirror.Record`): its damage, its orders, its
-/// flags and the rest. Where it is stays the client's: its simulation carries the object by the
-/// velocity and turn the host last sent, and the host's place is eased in (`correctLane`), as
-/// another pilot's ship is, so it moves every frame rather than only when a message comes. The
-/// wing comes with the objects.
+/// flags and the rest. The client's simulation flies each object between the host's states, and
+/// each new state is flown on to the present as another pilot's ship is (`flyToNow`), so the
+/// object moves every frame and a correction only fades in where it is drawn. The wing comes with
+/// the objects.
 pub fn presentMirror(frame: *FlightFrame, inbox: *wire.mirror.Inbox, types: game.create.Types) !void {
     try inbox.deliver(frame.mirror);
     const tick = frame.tick orelse return;
@@ -692,13 +691,16 @@ pub fn presentMirror(frame: *FlightFrame, inbox: *wire.mirror.Inbox, types: game
     for (all.players..lanes) |index| {
         const held = frame.mirror.at(index, tick) orelse continue;
         if (held.tick <= frame.mirror_ticks[index]) continue;
+        // A state from ahead of the simulation is taken up once the clock reaches it.
+        if (held.reuse != 0 and frame.drawn.clock.mission_ticks -% held.clock < 0) continue;
         frame.mirror_ticks[index] = held.tick;
         try frame.showMirrored(scene, @intCast(index), held);
     }
 }
 
 /// Shows the host's state `held` in slot `index`: makes the object where the slot holds none
-/// or another, removes it where the host's slot is empty, and otherwise takes the state in.
+/// or another, removes it where the host's slot is empty, and otherwise takes the state in and
+/// flies it on to the present (`flyToNow`).
 fn showMirrored(frame: *FlightFrame, scene: game.gameobj.World, index: u16, held: wire.mirror.Replica.Held) !void {
     const all = scene.objects;
     const shown = &frame.mirror_reuses[index];
@@ -706,41 +708,29 @@ fn showMirrored(frame: *FlightFrame, scene: game.gameobj.World, index: u16, held
         game.create.leavesWorld(scene, index);
         game.create.resetSlot(.of(scene), index);
         shown.* = null;
-        frame.mirror_clocks[index] = null;
     }
     if (held.reuse == 0) return;
-    const pose = held.pose;
-    const seen: Seen = .{
-        .position = pose.position,
-        .orientation = pose.orientation(),
-        .velocity = pose.velocity,
-        .clock = held.clock,
-    };
     const slot = &all.slots[index];
-    if (shown.* == null) {
+    const made = shown.* == null;
+    if (made) {
         const spawn = scene.spawn orelse return error.MissingSceneModels;
-        _ = try game.create.createObject(all, spawn.tables, spawn.types, index, held.record.object.type, 0, seen.position, scene.random);
+        _ = try game.create.createObject(all, spawn.tables, spawn.types, index, held.record.object.type, 0, held.pose.position, scene.random);
         all.count = @max(all.count, index + 1);
         shown.* = held.reuse;
-        held.record.copyTo(slot);
         all.reuses[index] = held.reuse;
-        game.objects.setPlace(&slot.object, &slot.drawn, .{ .position = seen.position, .orientation = seen.orientation });
-        if (slot.model) |*model| model.place(slot.drawn.position, slot.drawn.orientation);
-        slot.motion = null;
-        slot.object.velocity = .of(seen.velocity);
-        slot.object.rotation = pose.rotation();
-        game.create.madeInWorld(scene, index);
-        frame.mirror_clocks[index] = held.clock;
-        return;
     }
-    // The record leaves the place, the facing and the velocity the client's simulation carried
-    // the object to, and the host's are eased in. The turn is taken at once.
+    const before = motion.Kinematics.of(&slot.object);
+    const drawn = slot.drawn;
     held.record.copyTo(slot);
-    slot.object.rotation = pose.rotation();
-    const last = frame.mirror_clocks[index];
-    frame.mirror_clocks[index] = held.clock;
-    const between: f32 = if (last) |clock| @floatFromInt(@divTrunc(@max(held.clock -% clock, 0), game.gameobj.ticks_per_step)) else 0;
-    frame.correctLane(index, seen, between);
+    held.pose.put(&slot.object, &slot.drawn);
+    if (made) game.create.madeInWorld(scene, index);
+    frame.flyToNow(index, before, drawn, held.clock, false);
+    // A new object is drawn where it is from the first.
+    if (made) {
+        frame.offsets[index] = .{};
+        slot.drawn = .{ .position = slot.object.root.next_position.vector(), .orientation = slot.object.root.next_orientation };
+        if (slot.model) |*model| model.place(slot.drawn.position, slot.drawn.orientation);
+    }
 }
 
 /// Takes what the host's fixed gates show, which each frame gives the client's own tunnels
@@ -1381,31 +1371,19 @@ const reach_slack = 25;
 /// commands (a rock, or a pilot before the first echo) beyond `reach_steps` of its flight from
 /// the host's place is placed where that place has reached by now.
 ///
-/// Another pilot's ship is flown on from the host's place at every snapshot (`resimulate`). It
-/// was once flown on only when the simulation still held the step of the snapshot's tick, which
-/// a fresh flight forgets: with the clock ten steps ahead of the host, as on a 120 ms link, the
-/// ship was corrected once every ten steps, drifted past the reach meanwhile and was then
-/// placed outright, which showed as a ship that stutters and jumps.
+/// Another pilot's ship with echoed commands is flown on from the host's place at every snapshot
+/// (`resimulate`), however far ahead of the host the client's clock runs.
 fn correct(frame: *FlightFrame, index: u16, ship: wire.Ship, own: bool, snapshot: *const wire.Snapshot) void {
     // The pilot's own ship takes the host's state from `reconcile`.
     if (own) return;
-    const math = engine.surrender.math;
     const slot = &frame.drawn.objects.slots[index];
     const orientation = ship.orientationMatrix();
     const velocity: Vector = ship.velocity;
-    // With the host's echoed commands the ship is flown on from the host's place at every
-    // snapshot, however far ahead of the host the client's clock runs (Rocket League GDC 2018).
-    // The drawn ship holds its place while the difference fades (Fiedler, "Networked Physics").
-    // Only a difference no flight explains, such as a ship put back at a spawn point, moves the
-    // drawn ship at once.
     if (slot.object.created and frame.commands.held(index, snapshot.clock) != null) {
         frame.resimulate(index, ship, snapshot);
-        const ahead: f32 = @floatFromInt(@divTrunc(frame.drawn.clock.mission_ticks -% snapshot.clock, game.gameobj.ticks_per_step));
-        const reach = math.length(velocity) * (ahead + reach_steps) + reach_slack;
-        if (math.length(frame.offsets[index].position) > reach) frame.offsets[index] = .{};
         return;
     }
-    frame.correctLane(index, .{ .position = ship.position, .orientation = orientation, .velocity = velocity, .clock = snapshot.clock }, 0);
+    frame.correctLane(index, .{ .position = ship.position, .orientation = orientation, .velocity = velocity, .clock = snapshot.clock });
 }
 
 /// Where the host had an object at a step of its mission clock.
@@ -1418,16 +1396,15 @@ const Seen = struct {
 
 /// Matches where the host had the object in slot `index` against where the client's simulation
 /// carried it at the same step, and leaves the difference to `ease` over the steps that follow.
-/// `between` is how many steps lie between two places the host sends of it. A difference larger
-/// than the object travels in those steps and `reach_steps` more moves it at once, as a ship put
+/// A difference larger than the object travels in `reach_steps` moves it at once, as a ship put
 /// back at a spawn point does.
-fn correctLane(frame: *FlightFrame, index: u16, seen: Seen, between: f32) void {
+fn correctLane(frame: *FlightFrame, index: u16, seen: Seen) void {
     const math = engine.surrender.math;
     const slot = &frame.drawn.objects.slots[index];
     const track = &frame.tracks[index];
     if (track.byTick(seen.clock)) |entry| {
         const travel = math.length(entry.velocity);
-        const reach = travel * (between + reach_steps) + reach_slack;
+        const reach = travel * reach_steps + reach_slack;
         const apart = seen.position - entry.position;
         if (math.dot(apart, apart) <= reach * reach) {
             frame.easing[index] = .{
@@ -1446,33 +1423,48 @@ fn correctLane(frame: *FlightFrame, index: u16, seen: Seen, between: f32) void {
     frame.easing[index] = .{};
 }
 
-/// Rewinds another pilot's ship to the host's state at the snapshot's tick and flies the steps
-/// since by the host's echoed commands, through the code every ship flies with (Rocket League
-/// GDC 2018). The drawn ship keeps its place; the difference goes to its offset, which fades
-/// (Fiedler, "Networked Physics").
+/// Rewinds another pilot's ship to the host's state at the snapshot's tick and flies it to the
+/// present by the host's echoed commands (`flyToNow`).
 fn resimulate(frame: *FlightFrame, index: u16, ship: wire.Ship, snapshot: *const wire.Snapshot) void {
-    const math = engine.surrender.math;
-    const all = frame.drawn.objects;
-    const slot = &all.slots[index];
-    const clock = &frame.drawn.clock;
-    const orientation = ship.orientationMatrix();
-    const velocity: Vector = ship.velocity;
+    const slot = &frame.drawn.objects.slots[index];
     const before = motion.Kinematics.of(&slot.object);
-    const seen = math.product(before.orientation, frame.offsets[index].turn);
-    game.objects.setPlace(&slot.object, &slot.drawn, .{ .position = ship.position, .orientation = orientation });
-    slot.object.velocity = .of(velocity);
+    const drawn = slot.drawn;
+    game.objects.setPlace(&slot.object, &slot.drawn, .{ .position = ship.position, .orientation = ship.orientationMatrix() });
+    slot.object.velocity = .of(ship.velocity);
     slot.object.speed = ship.speed;
     slot.object.pitch_rate = ship.rates[0];
     slot.object.yaw_rate = ship.rates[1];
     slot.object.roll_rate = ship.rates[2];
+    frame.flyToNow(index, before, drawn, snapshot.clock, true);
+}
+
+/// Flies the object in slot `index`, which holds the host's state at `clock`, through the steps
+/// since, by the code every ship flies with (`engine.input.stepShip`): another pilot's ship by the
+/// host's echo of its commands when `commanded`, any other object by the inputs it holds (Rocket
+/// League GDC 2018 brings every object to the present so). The drawn object keeps its place
+/// `drawn` this frame, and the simulation's difference from `before` goes to its offset, which
+/// fades (Fiedler, "Networked Physics"). Only a difference no flight explains, larger than the
+/// object travels in those steps and `reach_steps` more, such as a ship put back at a spawn
+/// point, moves the drawn object at once.
+fn flyToNow(frame: *FlightFrame, index: u16, before: motion.Kinematics, drawn: game.objects.Model.Local, clock: i32, commanded: bool) void {
+    const math = engine.surrender.math;
+    const slot = &frame.drawn.objects.slots[index];
+    const now = frame.drawn.clock.mission_ticks;
+    const seen = math.product(before.orientation, frame.offsets[index].turn);
     const scene = frame.world();
-    var tick = snapshot.clock + game.gameobj.ticks_per_step;
-    while (clock.mission_ticks -% tick >= 0) : (tick += game.gameobj.ticks_per_step) {
-        engine.input.stepShip(scene, index, frame.commands.held(index, tick), game.gameobj.ticks_per_step);
+    var tick = clock + game.gameobj.ticks_per_step;
+    while (now -% tick >= 0) : (tick += game.gameobj.ticks_per_step) {
+        engine.input.stepShip(scene, index, if (commanded) frame.commands.held(index, tick) else null, game.gameobj.ticks_per_step);
     }
     const after = &slot.object.root;
-    frame.offsets[index].position += before.position - after.next_position.vector();
-    frame.offsets[index].turn = math.product(math.transpose(after.next_orientation), seen);
+    const offset = &frame.offsets[index];
+    offset.position += before.position - after.next_position.vector();
+    offset.turn = math.product(math.transpose(after.next_orientation), seen);
+    const ahead: f32 = @floatFromInt(@divTrunc(now -% clock, game.gameobj.ticks_per_step));
+    const speed = @max(math.length(slot.object.velocity.vector()), math.length(@as(Vector, before.velocity)));
+    const reach = speed * (ahead + reach_steps) + reach_slack;
+    if (math.length(offset.position) > reach) offset.* = .{};
+    slot.drawn = drawn;
     frame.tracks[index] = .{};
     frame.easing[index] = .{};
 }
@@ -1539,7 +1531,7 @@ pub fn reconcile(frame: *FlightFrame, own: wire.OwnFlight, replay: []const wire.
 /// camera least of all (Fiedler, "Networked Physics").
 fn drawOffsets(frame: *FlightFrame, seconds: f32) void {
     const math = engine.surrender.math;
-    for (frame.drawn.objects.slots[0..wire.slots], &frame.offsets) |*slot, *offset| {
+    for (frame.drawn.objects.slots[0..lanes], &frame.offsets) |*slot, *offset| {
         if (!slot.object.created) {
             offset.* = .{};
             continue;
@@ -2081,7 +2073,7 @@ test "a planet the host's objects bring is set up as a mission's script sets it 
 
     // Once the host's planet is gone, drawing hears of it.
     objects.slots[index].object.created = false;
-    sender.ack(0, inbox.serials[0]);
+    sender.ack(0, inbox.serials[0], 2);
     sender.take(objects, 2, snapshot.clock);
     snapshot.tick = 2;
     try frame.present(&snapshot, .{ .slot = 0, .generation = 1 }, local, no_models, 5 * tick_us);
@@ -2147,8 +2139,8 @@ test "a mission's object moves every step between the host's messages and takes 
     try std.testing.expect(steps > 10);
 
     // The next message has it a little off where the client carried it, and damaged. The damage
-    // shows at once. The place doesn't jump: the difference is taken in over the steps that
-    // follow.
+    // shows at once. The simulation takes the host's place, flown on to the present, but the drawn
+    // object doesn't jump: the difference fades over the frames that follow.
     const clock = frame.drawn.clock.mission_ticks - 2 * game.gameobj.ticks_per_step;
     const carried = frame.tracks[index].byTick(clock).?.position;
     snapshot.tick = 2;
@@ -2156,18 +2148,19 @@ test "a mission's object moves every step between the host's messages and takes 
     try frame.present(&snapshot, admission, local, no_models, now);
     game.objects.setPlace(ship, &objects.slots[index].drawn, .{ .position = carried + Vector{ 0, 30, 0 }, .orientation = math.identity });
     ship.armor.fore = 12;
-    sender.ack(0, inbox.serials[0]);
+    sender.ack(0, inbox.serials[0], 3);
     sender.take(objects, 2, clock);
     inbox.keep((try sender.page(objects, 0, 2, snapshot.clock, &bytes)).?);
-    const before = slot.object.root.next_position.vector();
+    const drawn = slot.drawn.position;
     try frame.presentMirror(&inbox, no_models);
-    try std.testing.expectEqual(before, slot.object.root.next_position.vector());
+    try std.testing.expectEqual(drawn, slot.drawn.position);
+    try std.testing.expectApproxEqAbs(30, slot.object.root.next_position.vector()[1], 1);
     try std.testing.expectEqual(12, slot.object.armor.fore);
     for (0..40) |_| {
         now += 5 * tick_us;
         try frame.present(&snapshot, admission, local, no_models, now);
     }
-    try std.testing.expectApproxEqAbs(30, slot.object.root.next_position.vector()[1], 1);
+    try std.testing.expectApproxEqAbs(30, slot.drawn.position[1], 1);
 
     // Once the host's object is gone, so is the client's.
     ship.created = false;
@@ -2585,4 +2578,110 @@ test "another pilot's ship never jumps, however far the client's clock runs ahea
         try std.testing.expect(fastest > 100);
         try std.testing.expect(worst_move < fastest);
     }
+}
+
+test "a mission's object a host steers through a lossy link is drawn near the host's and never jumps" {
+    const gpa = std.testing.allocator;
+    const math = engine.surrender.math;
+    const no_models = game.create.testing.no_models;
+    const admission: wire.Admission = .{ .slot = 0, .generation = 1 };
+    const step = game.gameobj.ticks_per_step;
+    const index = wire.slots + 2;
+    // A link of 200 ms each way give or take 60, losing one message in twenty.
+    const lead = 20;
+    const jitter = 6;
+    var random: engine.random.Random = .{};
+    const local = try game.create.Objects.create(gpa, &random);
+    defer local.destroy();
+    const tables = game.create.testing.tables();
+    const frame = try create(gpa, local, &tables);
+    defer frame.destroy();
+    var snapshot: wire.Snapshot = .{ .tick = 1, .ships = @splat(null) };
+    snapshot.ships[0] = .{ .generation = 1, .position = @splat(0) };
+    var now: i64 = 0;
+    try frame.present(&snapshot, admission, local, no_models, now);
+    var host: game.gameobj.testing.Mission = undefined;
+    try host.init(gpa);
+    defer host.deinit();
+    const objects = host.objects;
+    objects.players = wire.slots;
+    _ = try game.create.createObject(objects, &host.tables, no_models, index, .of(.predator), 0, .{ 0, 0, 0 }, &host.random);
+    objects.count = index + 1;
+    const ship = &objects.slots[index].object;
+    const sender = try wire.mirror.Sender.allocate(gpa);
+    defer gpa.destroy(sender);
+    var inbox: wire.mirror.Inbox = .{};
+    const Message = struct { arrive: i32, len: usize, bytes: [wire.mirror.capacity]u8 };
+    var queue: std.ArrayList(Message) = .empty;
+    defer queue.deinit(gpa);
+    var path: [1600]Vector = undefined;
+    var host_steps: i32 = 0;
+    var host_tick: u32 = 1;
+    var prng = std.Random.DefaultPrng.init(7);
+    const chance = prng.random();
+    var apart: f32 = 0;
+    var samples: f32 = 0;
+    var worst_bend: f32 = 0;
+    var fastest: f32 = 0;
+    var drawn: [2]?Vector = .{ null, null };
+    for (0..1500) |shown| {
+        now += tick_us * 5 / 3;
+        frame.margin = target_margin;
+        frame.margin_tick = frame.drawn.clock.mission_ticks;
+        frame.owed_us = 0;
+        const client_tick = frame.drawn.clock.mission_ticks;
+        // The host steers the ship as an order would, with inputs that change every step.
+        while (host_steps * step <= client_tick) : (host_steps += 1) {
+            const at: f32 = @floatFromInt(host_steps * step);
+            ship.pitch_input = 0.6 * @sin(at / 80);
+            ship.yaw_input = 0.8 * @sin(at / 53);
+            ship.throttle = 0.65 + 0.35 * @sin(at / 97);
+            game.gameobj.updateTree(&ship.root, null, null);
+            game.motion.moveSlot(host.world(), index);
+            path[@intCast(host_steps)] = ship.root.next_position.vector();
+            if (host_steps > 0) fastest = @max(fastest, math.length(path[@intCast(host_steps)] - path[@intCast(host_steps - 1)]));
+            const tick = (host_steps + 1) * step;
+            if (@mod(tick, game.gameobj.original_ticks_per_step) != 0) continue;
+            host_tick += 1;
+            sender.take(objects, host_tick, tick);
+            var buffer: [wire.mirror.capacity]u8 = undefined;
+            while (try sender.page(objects, 0, host_tick, tick, &buffer)) |page| {
+                if (chance.uintLessThan(u8, 20) == 0) continue;
+                var message: Message = .{ .arrive = tick + lead + chance.intRangeAtMost(i32, 0, jitter), .len = page.len, .bytes = undefined };
+                @memcpy(message.bytes[0..page.len], page);
+                try queue.append(gpa, message);
+            }
+        }
+        // The snapshots hold the clock at its lead.
+        const delivered = client_tick - lead;
+        if (delivered > snapshot.clock) {
+            snapshot.tick += 1;
+            snapshot.clock = delivered - @mod(delivered, game.gameobj.original_ticks_per_step);
+        }
+        var at: usize = 0;
+        while (at < queue.items.len) {
+            if (queue.items[at].arrive > client_tick) {
+                at += 1;
+                continue;
+            }
+            inbox.keep(queue.items[at].bytes[0..queue.items[at].len]);
+            _ = queue.orderedRemove(at);
+        }
+        try frame.present(&snapshot, admission, local, no_models, now);
+        try frame.presentMirror(&inbox, no_models);
+        for (inbox.serials) |serial| sender.ack(0, serial, host_tick);
+        const slot = &frame.drawn.objects.slots[index];
+        if (!slot.object.created or shown < 200) continue;
+        apart += math.length(slot.object.root.next_position.vector() - path[@intCast(@divTrunc(frame.drawn.clock.mission_ticks, step) - 1)]);
+        samples += 1;
+        if (drawn[0] != null and drawn[1] != null) worst_bend = @max(worst_bend, math.length(slot.drawn.position - drawn[0].? * @as(Vector, @splat(2)) + drawn[1].?));
+        drawn = .{ slot.drawn.position, drawn[0] };
+    }
+    // On average the client's ship stays within a step of the host's, whose fastest step is over a
+    // hundred units.
+    try std.testing.expect(fastest > 100);
+    try std.testing.expect(apart / samples < fastest);
+    // A frame here shows one step or none, which bends a drawn course by up to a step; the
+    // corrections add less than another. A correction placed outright bends it by thousands.
+    try std.testing.expect(worst_bend < 2 * fastest);
 }

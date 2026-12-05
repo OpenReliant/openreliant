@@ -60,6 +60,16 @@ pub const Motion = enum {
     /// ship flying tail first.
     follow_backwards,
 
+    /// Whether the routine moves an object by the object and its flight model alone. A jump's and
+    /// a path's routines also read their order's state (`By`), which only the machine that runs
+    /// the order holds.
+    pub fn standsAlone(motion: Motion) bool {
+        return switch (motion) {
+            .forward, .backward, .downward, .plain, .brake, .drift => true,
+            .jump_out, .jump_in, .follow, .follow_backwards => false,
+        };
+    }
+
     /// Moves `object` for one update, by `flight` in `view` where it flies; a jump by its order's
     /// state and the clock, and a path by the order's own (`By`).
     pub fn run(motion: Motion, object: *GameObject, flight: Flight, view: camera.View, by: By) void {
@@ -500,6 +510,14 @@ test steer {
     full.pitch_input = 1;
     for (0..200) |_| steer(&full, &gameobj.testing.flight, false);
     try std.testing.expectApproxEqAbs(gameobj.testing.flight.pitch_rate, full.pitch_rate, 1e-4);
+}
+
+test "Motion.standsAlone" {
+    // The flight model's routines need only the object; a jump's and a path's read their order.
+    try std.testing.expect(Motion.forward.standsAlone());
+    try std.testing.expect(Motion.drift.standsAlone());
+    try std.testing.expect(!Motion.jump_out.standsAlone());
+    try std.testing.expect(!Motion.follow.standsAlone());
 }
 
 test "the throttle settles between 0 and 1, and the burns take it past both ends" {
