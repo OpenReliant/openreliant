@@ -126,9 +126,9 @@ pilots are in the session and the local ship isn't landing. A round:
 | `0x3C` | `DPGMESSAGE_PICKEDUP_OBJECT` | pilot (3), slot (9) | `net_send_picked_up_object` (`0x004BA0F0`) | Collects the pickup (`pickup_collect`) | `view` (`pickups`) |
 | `0x3D` | `DPGMESSAGE_POWERUP_TRIGGERED` | pilot (3), power-up (4) | `net_send_powerup_triggered` (`0x004BA140`) | Uses the power-up (`powerup_use`) | `view`: the host uses power-ups |
 | `0x3E` | `DPGMESSAGE_RESPAWN_PICKUP` | pickup (5) | `net_send_respawn_pickup` (`0x004BA180`) | Brings the pickup back (`pickup_enable`) | `view` (`pickups`) |
-| `0x3F` | `DPGMESSAGE_ATTACKMYTARGET` | target (9, `0x1FF` for none) | `net_send_attack_my_target` (`0x004BA040`) | Says line `hud_001` and opens comms page `0x1A` | none: the arena has no wingmen |
-| `0x40` | `DPGMESSAGE_BACKOFF` | target (9, `0x1FF` for none) | `net_send_back_off` (`0x004BA080`) | Says line `hud_002` and opens comms page `0x1A` | none |
-| `0x41` | `DPGMESSAGE_HELPMEOUT` | none | `net_send_help_me_out` (`0x004BA0C0`) | Says line `hud_003` and opens comms page `0x1A` | none |
+| `0x3F` | `DPGMESSAGE_ATTACKMYTARGET` | target (9, `0x1FF` for none) | `net_send_attack_my_target` (`0x004BA040`) | Says line `hud_001` and opens comms page `0x1A` | `attack_my_target`, which the host passes on |
+| `0x40` | `DPGMESSAGE_BACKOFF` | target (9, `0x1FF` for none) | `net_send_back_off` (`0x004BA080`) | Says line `hud_002` and opens comms page `0x1A` | `back_off`, which the host passes on |
+| `0x41` | `DPGMESSAGE_HELPMEOUT` | none | `net_send_help_me_out` (`0x004BA0C0`) | Says line `hud_003` and opens comms page `0x1A` | `help_me_out`, which the host passes on |
 | `0x42` | `DPGMESSAGE_ECMACTIVE` | on (1) | `net_send_ecm_active` (`0x004BAB90`) | Sets the sender's ECM flag | `weapon_order`, then `view` |
 | `0x43` | `DPGMESSAGE_SPECTRALSHIELDSACTIVE` | on (1), and when on the gun type (5) | `net_send_spectral_shields_active` (`0x004BABC0`) | Sets the sender's spectral shields | `weapon_order`, then `view` |
 | `0x44` | `DPGMESSAGE_CLOAKACTIVE` | on (1) | `net_send_cloak_active` (`0x004BAB60`) | Cloaks the sender's ship (`object_set_cloak`) | `weapon_order`, then the cloak flag in the views |
@@ -159,6 +159,7 @@ These have no counterpart in the original:
 | `flight_press` | A pilot's flight presses, sent reliably |
 | `call_sign` | A pilot's new name; the original renames the DirectPlay player (`mp_set_player_name`) |
 | `chat_request`, `chat_line` | Chat through the host; the original sends DirectPlay chat (`net_send_chat`) |
+| `comms_choice` | A pilot's choice in the comms window that the host does for the pilot's ship; each of the original's machines did its own pilot's |
 | `uber_kill` | A kill by an Uber Explode's blast |
 | `wreck` | A pilot's ship's wreck |
 | `campaign_seat` | A co-op pilot's seat for the mission |

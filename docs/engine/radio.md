@@ -194,7 +194,7 @@ mod's carrier too ([#1340](https://github.com/OpenReliant/openreliant/issues/134
 ATTACK MY TARGET (`0x00454C20`), BACK OFF (`0x00454FA0`) and HELP ME (`0x00455330`) go to the
 wingman `0x00529596` names: -1, as the keys give them ([Controls](controls.md)), for one the game
 picks. A slot, as the radio's menu names one, or -2 and -3, which send the command to another
-player of a multiplayer game. The pilot asks first, `hud_001`, `hud_002` and `hud_003`.
+pilot of a network game, or to all of them ([In a network game](#in-a-network-game)). The pilot asks first, `hud_001`, `hud_002` and `hud_003`.
 
 ATTACK MY TARGET and BACK OFF are about the player's target (`player_control_entry`), and do
 nothing without one. HELP ME is about its attackers: the hostile ships that can be aimed at whose
@@ -264,7 +264,11 @@ nothing else. Each page also names a title (`0x00529FB4`), which nothing draws.
 | 18 | PERMISSION TO LAND ([Reports](#reports)) |
 | 19 | REQUEST BACKUP (`0x004558D0`) |
 | 20 and 21 | Kills credited and remarked on, and no longer (`kill_credit_on`, `0x00529C6C`, which a mission's start sets) |
-| 22 to 28 | A multiplayer game's: the other players, messages and the commands to them, and another player's request |
+| 22, Multiplayer (`comms_menu_multiplayer`, `0x004545D0`) | Each other pilot by name, then All players (`0x16E`), to page 23. The top page leads here in a network game (`0x16D`) |
+| 23, a pilot (`0x00454640`) | For All players: Attack my target, Back off and Help me out to all of them (-3), and Type message (`0x176`), to page 25. For one pilot: the three requests, where that pilot's ship is of the player's wing and the player's target is a hostile ship that can be aimed at; then the scolding and the praise (-2), and Type message, to page 24 |
+| 24 and 25 | A chat line to the pilot, or to all of them (`chat_line_open`, `0x004547A0`) |
+| 26 | Another pilot's request: Accept (`0x174`) and Deny (`0x175`), to pages 27 and 28 |
+| 27 and 28 | The answer to the request, which `mp_frame_update` (`0x00477670`) acts on |
 
 `0x00453A70` draws the menu from 2, 2 of the window's place in the view ahead: COMMS in the
 display's font, then from 24 below each item, 12 below the one before, in `newfont.fnt`: its
@@ -308,15 +312,44 @@ pointer. OpenReliant names it by its call sign alone. It reads the armour class 
 type's stats through a null pointer for What's your status?, and the carrier for REQUEST BACKUP
 where the ship launched from none. OpenReliant makes no report.
 
-In multiplayer, open COMMS and select Multiplayer (0x16D), a pilot or All players (0x16E),
-then Type message (0x176). The player list comes from `comms_menu_multiplayer` (0x004545D0).
-`chat_line_open` (0x004547A0) clears pending characters. `chat_line_frame` (0x004547C0) sends
-on Enter and closes COMMS. SEND COMMS MESSAGE opens a draft addressed to all pilots, in
-flight (0x00492935) and in the pause menu (0x004920A9). OpenReliant also lets Escape cancel
-the flight draft.
+### In a network game
 
-The host relays a direct message to the selected pilot and echoes it to the sender. The
-original sends direct chat through `net_send_chat` (0x004B9F60).
+A network game has every page of single player, and the top page leads to Multiplayer too. Each
+pilot's machine lists the pages for its own ship. The pilot says the pilot's own line there, as
+`pilot_says` (`0x004566C0`) does, and an arena says none. What the item does, the host does for
+the pilot's ship, in place of the pilot's machine: a taunt turns the ship on that pilot, and a
+wingmen's command takes that pilot's target and picks from the wingmen no pilot flies. The host
+first checks that the pilot's own pages list the item. The ships' answers reach every pilot of
+the crew, as the mission's other radio lines do. Permission to land is the mission lead's, and
+asks the host to land the crew (`landing`, [Network messages](network.md#the-messages)).
+
+**Improvement:** each of the original's machines did what its own pilot chose, so only that pilot
+heard the wingman answer. OpenReliant's host does it, and the whole crew hears the answer.
+
+**Fix:** the game offers the wingmen's commands and What's your status? for another pilot's ship
+too, and turns a ship another pilot flies on a pilot who taunts it, orders its pilot doesn't fly.
+OpenReliant offers them for the wingmen alone, and leaves a pilot's ship alone.
+
+A request to the other pilots says the pilot's line, `hud_001` to `hud_003`, and goes to them
+with the pilot's target (`net_send_attack_my_target`, `0x004BA040`, and the two after it). The
+receiver says the same line in its own voice and opens the window at page 26. On Accept, Attack my
+target sets the receiver's target to the asking pilot's (`player_target_set`), Back off steps it to
+the next hostile target (`player_target_cycle`), and Help me out sets it to the asking pilot's
+ship. The scolding and the praise to a pilot are the pilot's line alone (`0x004983A0`, which does
+nothing).
+
+**Fix:** the game addresses the requests to one pilot to that pilot's ship, as orders to a
+wingman, so they never reach the pilot. Its code that sends them to the pilot
+(`comms_menu_pilot`, `0x00529FBC`) is left unused. OpenReliant sends them to the pilot. Help me
+out carries no target, and the game sets the receiver's target to the one the request before it
+named, or object 0. OpenReliant sets it to the asking pilot's ship.
+
+Type message opens a chat line. `chat_line_open` (`0x004547A0`) clears pending characters.
+`chat_line_frame` (`0x004547C0`) sends it on Enter and closes COMMS. SEND COMMS MESSAGE opens a
+draft addressed to all pilots, in flight (`0x00492935`) and in the pause menu (`0x004920A9`).
+OpenReliant also lets Escape cancel the flight draft. The host passes a line to one pilot on to
+that pilot, and back to the sender. The original sends it through `net_send_chat`
+(`0x004B9F60`).
 
 ## Remarks
 

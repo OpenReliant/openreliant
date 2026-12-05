@@ -337,6 +337,25 @@ fn relayChat(host: *Host, slot: u8, peer: *Peer, request: wire.ChatRequest, time
     }
 }
 
+/// Passes a request between pilots on to the pilot it is for, or to every other pilot, with the
+/// pilot who asked in place of the one it is for, as the original's pilots sent it
+/// (`net_send_attack_my_target`, `0x004BA040`). It shares the chat's limits (`chatRoute`).
+fn relayPilotRequest(host: *Host, slot: u8, peer: *Peer, message: wire.Message, time: i64) void {
+    const asking = host.arena.pilots[slot] orelse return;
+    var relayed = message;
+    const request = switch (relayed) {
+        .attack_my_target, .back_off, .help_me_out => |*request| request,
+        else => return,
+    };
+    const to: @FieldType(wire.ChatRequest, "to") = if (request.pilot) |pilot| .{ .private = pilot } else .flight;
+    const route = host.chatRoute(slot, peer, to, time) orelse return;
+    request.pilot = .{ .slot = slot, .generation = asking.participant.generation };
+    switch (route) {
+        .broadcast => host.sendPlaying(relayed, slot),
+        .private => |recipient| host.channel().send(recipient, relayed) catch return,
+    }
+}
+
 fn slotFor(host: *const Host, conn: net.Connection) ?u8 {
     for (host.peers, 0..) |entry, slot| {
         if (entry) |peer| if (peer.conn == conn) return @intCast(slot);
@@ -818,7 +837,7 @@ fn receive(host: *Host, slot: u8, peer: *Peer, message: wire.Message, time: i64)
             if (host.final_tick) |tick| {
                 if (message == .received_final and message.received_final == tick) host.final_receipts += 1;
                 return switch (message) {
-                    .input, .flight_press, .weapon_order, .call_sign, .chat_request, .jump_out_req, .landing, .player_ejected, .debrief_choice, .ready_to_start, .flight_ready => true,
+                    .input, .flight_press, .weapon_order, .call_sign, .chat_request, .comms_choice, .attack_my_target, .back_off, .help_me_out, .jump_out_req, .landing, .player_ejected, .debrief_choice, .ready_to_start, .flight_ready => true,
                     else => false,
                 };
             }
@@ -832,6 +851,8 @@ fn receive(host: *Host, slot: u8, peer: *Peer, message: wire.Message, time: i64)
                     if (peer.weapons) |*pending| pending.merge(order) else peer.weapons = order;
                 },
                 .chat_request => |request| host.relayChat(slot, peer, request, time),
+                .comms_choice => |choice| if (host.acceptsFlight()) host.arena.commsChoice(slot, choice),
+                .attack_my_target, .back_off, .help_me_out => if (host.acceptsFlight()) host.relayPilotRequest(slot, peer, message, time),
                 .debrief_choice => |choice| host.takeDebriefChoice(slot, choice),
                 .campaign_movie_done => |tick| host.acknowledgeMovie(slot, tick),
                 .flight_ready => |floor| if (host.start == .launched and floor == host.arena_floor) {

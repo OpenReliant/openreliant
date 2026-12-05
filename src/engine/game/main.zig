@@ -2559,11 +2559,12 @@ fn giveOwn(ship: *PlayerShip, added: *const additions.ships.Added) void {
     if (added.extra.spectral_shields) |own| ship.spectral_shields = own;
 }
 
-/// `mission_start`'s part in the player's wing, once the mission has listed it: the player's ship
-/// takes the wing's first slot, and each ship in the wing the icon of its type
-/// (`PlayerShip.wing_icon`), or none for a type the player can't fly.
+/// `mission_start`'s part in the player's wing, once the mission has listed it: slot 0 takes the
+/// wing's first place, and each ship in the wing the icon of its type (`PlayerShip.wing_icon`), or
+/// none for a type the player can't fly. Slot 0 is the player's ship in single player, and the
+/// host's in a network game, so every pilot's machine lists the wing in the same order.
 pub fn startWing(all: *create.Objects) void {
-    all.wing[0] = all.player;
+    all.wing[0] = 0;
     for (all.wing) |listed| {
         const index = listed orelse continue;
         const object = &all.slots[index].object;
@@ -2589,6 +2590,12 @@ test startWing {
     try std.testing.expectEqual(0xFC, all.slots[wingman].object.wing_icon);
     try std.testing.expectEqual(0x104, all.slots[twin].object.wing_icon);
     try std.testing.expectEqual(0, all.slots[capital].object.wing_icon);
+    // A joined pilot's machine lists the wing as the host does: slot 0 first, and its own ship in
+    // its place, once.
+    all.player = wingman;
+    all.wing = .{ player, wingman, twin, null, null, null };
+    startWing(all);
+    try std.testing.expectEqualSlices(?u16, &.{ player, wingman, twin, null, null, null }, &all.wing);
 }
 
 /// What a mission's start readies the mission in, and starts it with.

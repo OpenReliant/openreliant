@@ -615,7 +615,7 @@ pub fn weaponAim(frame: *FlightFrame) wire.ordnance.Aim {
     return aim;
 }
 
-fn seenObject(frame: *const FlightFrame, ref: ?game.gameobj.ObjectRef) ?u16 {
+pub fn seenObject(frame: *const FlightFrame, ref: ?game.gameobj.ObjectRef) ?u16 {
     const object = ref orelse return null;
     const all = frame.drawn.objects;
     if (!all.slots[object.slot].object.created) return null;
@@ -682,7 +682,7 @@ pub fn presentMirror(frame: *FlightFrame, inbox: *wire.mirror.Inbox, types: game
     scene.spawn = .{ .tables = &frame.tables, .types = types };
     const all = scene.objects;
     if (frame.mirror.wingAt(tick)) |wing| if (!std.meta.eql(wing, frame.mirror_wing)) {
-        // The pilot's own ship leads the wing on each machine, as `mission_start` puts it there.
+        // Every machine lists the wing in the host's order, slot 0 first, as `mission_start` does.
         frame.mirror_wing = wing;
         all.wing = wing;
         all.slots[all.player].object.wing = .player;

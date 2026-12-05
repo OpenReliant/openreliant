@@ -4,9 +4,10 @@
 //! what they do lie among the radio's code, from `0x00453A70` to `0x00455D40`. **Unknown:** their
 //! file, as for the rest of the radio.
 //!
-//! The network flight view uses the same menu to address chat to other pilots.
-//! Multiplayer radio requests and wing commands are tracked in
-//! [#1368](https://github.com/OpenReliant/openreliant/issues/1368).
+//! A network game uses the same menu. Its top page leads to the multiplayer pages too, which the
+//! network flight lists: the other pilots, a message to them, and the requests between pilots. The
+//! host does what a pilot's item says for that pilot (`act`, `offered`), and the pilot's machine
+//! says the pilot's own line (`ownLine`).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -237,12 +238,21 @@ pub const Menu = struct {
     /// The page's work (`0x00455D66`): its items, or what its item says. Whether it did something,
     /// which closes the window.
     fn make(menu: *Menu, ctx: aigeneric.Context) bool {
-        const world = ctx.world;
-        const all = world.objects;
+        if (acts(menu.page)) {
+            act(ctx, menu.page, menu.addressed, .local(ctx.world.objects));
+            return true;
+        }
+        menu.list(ctx.world.objects, ctx.world.objects.player, false);
+        return false;
+    }
+
+    /// The items of a page that lists them, for the pilot whose ship is `ship`. In a network game
+    /// (`network`) the top page leads to the multiplayer pages too, which the network flight lists.
+    pub fn list(menu: *Menu, all: *create.Objects, ship: u16, network: bool) void {
         switch (menu.page) {
-            .top => menu.makeTop(all),
-            .ship, .ship_again => menu.makeShip(all),
-            .pilots => menu.makePilots(all),
+            .top => menu.makeTop(all, ship, network),
+            .ship, .ship_again => menu.makeShip(all, ship),
+            .pilots => menu.makePilots(all, ship),
             .base => {
                 menu.add(.{ .string = strings.permission_to_land }, .permission_to_land, 0);
                 menu.add(.{ .string = strings.request_backup }, .request_backup, 0);
@@ -252,68 +262,40 @@ pub const Menu = struct {
                 menu.add(.{ .string = strings.close_channels }, .close_channels, 0);
             },
             .wing => for (strings.commands, command_pages) |string, page| menu.add(.{ .string = string }, page, menu.addressed),
-            .taunt_1, .taunt_2, .taunt_3, .taunt_4, .taunt_5 => {
-                taunt(ctx, @intCast(@backingInt(menu.page) - @backingInt(Page.taunt_1)), menu.addressed);
-                return true;
-            },
-            .attack_my_target, .back_off, .help_me => {
-                const command: wingmen.Command = switch (menu.page) {
-                    .attack_my_target => .attack_my_target,
-                    .back_off => .back_off,
-                    else => .help_me,
-                };
-                wingmen.give(world, command, if (std.math.cast(u16, menu.addressed)) |slot| .{ .wingman = slot } else .picked);
-                return true;
-            },
-            .status => {
-                status(world, menu.addressed);
-                return true;
-            },
-            .scold, .praise => {
-                remark(world, if (menu.page == .scold) scolding else praise, menu.addressed);
-                return true;
-            },
-            .nothing => return true,
-            .permission_to_land => {
-                radio.permissionToLand(world, world.clock.game_ticks);
-                return true;
-            },
-            .request_backup => {
-                radio.requestBackup(world);
-                return true;
-            },
-            .open_channels, .close_channels => {
-                world.player.remarks.kill_credit = menu.page == .open_channels;
-                return true;
-            },
-            .multiplayer, .player, .message, .message_all, .request, .accept, .deny => {},
+            .multiplayer, .player, .request => {},
+            .taunt_1, .taunt_2, .taunt_3, .taunt_4, .taunt_5, .attack_my_target, .back_off, .help_me, .status, .scold, .praise, .nothing, .permission_to_land, .request_backup, .open_channels, .close_channels, .message, .message_all, .accept, .deny => {},
         }
-        return false;
     }
 
     /// COMMS (`0x00453B90`): Target, where the player's target is a hostile ship that can be aimed
     /// at (`wingmen.hostileTarget`) and a fighter, a capital ship or one between by its type's
     /// class; Alpha Wing, where a ship of the player's wing but the player's is not exploding;
-    /// and Base, but in a map of the multiplayer game's scenarios (`dmscenarios.isScenario`).
-    fn makeTop(menu: *Menu, all: *create.Objects) void {
-        if (wingmen.hostileTarget(all)) |target| if (all.slots[target].combat) |combat| switch (combat.class) {
+    /// and Base, but in a map of the multiplayer game's scenarios (`dmscenarios.isScenario`); then,
+    /// in a network game, Multiplayer.
+    fn makeTop(menu: *Menu, all: *create.Objects, ship: u16, network: bool) void {
+        if (wingmen.hostileTargetOf(all, ship)) |target| if (all.slots[target].combat) |combat| switch (combat.class) {
             .fighter, .capital, .support => menu.add(.{ .string = strings.target }, .ship, @intCast(target)),
             else => {},
         };
         for (all.wing) |listed| {
             const slot = listed orelse continue;
-            if (slot == all.player or all.slots[slot].object.flags.exploding) continue;
+            if (slot == ship or all.slots[slot].object.flags.exploding) continue;
             menu.add(.{ .string = strings.pilots }, .pilots, 0);
             break;
         }
         if (!dmscenarios.isScenario(all.mission_number)) menu.add(.{ .string = strings.base }, .base, 0);
+        if (network) menu.add(multiplayer_label, .multiplayer, picked);
     }
 
     /// The ship the menu is about (`0x00454370`), unless it is exploding: for a hostile ship the
     /// five taunts. For a ship of the player's wing, the wingmen's commands where the player's
     /// target is a hostile ship that can be aimed at, and What's your status?; then, for it and any
     /// other friend, the scolding and the praise.
-    fn makeShip(menu: *Menu, all: *create.Objects) void {
+    ///
+    /// **Fix:** in a network game the game offers the wingmen's commands and the status for another
+    /// pilot's ship too, and pushes the order on that ship, which its pilot flies. OpenReliant
+    /// offers them for the wingmen alone; the requests between pilots are for the pilots.
+    fn makeShip(menu: *Menu, all: *create.Objects, ship: u16) void {
         const index = std.math.cast(u16, menu.addressed) orelse return;
         const object = &all.slots[index].object;
         if (object.flags.exploding) return;
@@ -321,8 +303,8 @@ pub const Menu = struct {
             for (strings.taunts, taunt_pages) |string, page| menu.add(.{ .string = string }, page, menu.addressed);
             return;
         }
-        if (object.wing == .player) {
-            if (wingmen.hostileTarget(all) != null) {
+        if (object.wing == .player and !all.flownByPlayer(index)) {
+            if (wingmen.hostileTargetOf(all, ship) != null) {
                 for (strings.commands, command_pages) |string, page| menu.add(.{ .string = string }, page, menu.addressed);
             }
             menu.add(.{ .string = strings.status }, .status, menu.addressed);
@@ -334,10 +316,10 @@ pub const Menu = struct {
     /// Alpha Pilots (`0x00453C80`): each ship of the player's wing but the player's that is not
     /// exploding, by its pilot and the call sign of its place in the wing; then, for more than one,
     /// the whole wing.
-    fn makePilots(menu: *Menu, all: *create.Objects) void {
+    fn makePilots(menu: *Menu, all: *create.Objects, ship: u16) void {
         for (all.wing, strings.call_signs) |listed, call_sign| {
             const slot = listed orelse continue;
-            if (slot == all.player) continue;
+            if (slot == ship) continue;
             const object = &all.slots[slot].object;
             if (object.flags.exploding) continue;
             const name = all.faces.nameOf(object.pilot);
@@ -346,6 +328,133 @@ pub const Menu = struct {
         if (menu.count > 1) menu.add(.{ .string = strings.whole_wing }, .wing, picked);
     }
 };
+
+/// The label of the top page's Multiplayer item (`0x16D`).
+pub const multiplayer_label: Label = .{ .network = .{ .label = .{ .id = 0x16D, .english = "Multiplayer" } } };
+
+/// The label of Type message (`0x176`), which opens a chat line to a pilot or to all of them.
+pub const type_message_label: Label = .{ .network = .{ .label = .{ .id = 0x176, .english = "Type message" } } };
+
+/// `comms_menu_multiplayer_pilot` (`0x00454640`): the page about the pilot whose ship is `pilot`,
+/// for the pilot whose ship is `ship`, or about all the other pilots for null. For all of them:
+/// the three requests, and Type message. For one: the requests, where that pilot's ship is of the
+/// wing and the pilot's own target is a hostile ship that can be aimed at
+/// (`wingmen.hostileTargetOf`); then the scolding, the praise, and Type message.
+///
+/// **Fix:** the game addresses the requests to one pilot to that pilot's ship, as orders to a
+/// wingman, so they never reach the pilot; its code that sends them to the pilot
+/// (`addressed_pilot`) is left unused. OpenReliant sends them to the pilot.
+pub fn listPilot(menu: *Menu, all: *create.Objects, ship: u16, pilot: ?u16) void {
+    menu.count = 0;
+    const about = pilot orelse {
+        for (strings.commands, command_pages) |string, page| menu.add(.{ .string = string }, page, addressed_all_pilots);
+        menu.add(type_message_label, .message_all, picked);
+        return;
+    };
+    if (about < all.count and all.slots[about].object.wing == .player and wingmen.hostileTargetOf(all, ship) != null) {
+        for (strings.commands, command_pages) |string, page| menu.add(.{ .string = string }, page, addressed_pilot);
+    }
+    menu.add(.{ .string = strings.scold }, .scold, addressed_pilot);
+    menu.add(.{ .string = strings.praise }, .praise, addressed_pilot);
+    menu.add(type_message_label, .message, @intCast(about));
+}
+
+/// The request page (`0x00455EF1`): Accept and Deny (`0x174`, `0x175`).
+pub fn listRequest(menu: *Menu) void {
+    menu.* = .{ .page = .request };
+    menu.add(.{ .network = .{ .label = .{ .id = 0x174, .english = "Accept" } } }, .accept, 0);
+    menu.add(.{ .network = .{ .label = .{ .id = 0x175, .english = "Deny" } } }, .deny, 0);
+}
+
+/// Whom a multiplayer page is about: another pilot, whom the network flight keeps
+/// (`0x00529FBC`), or all of them (`wingman_addressed` -2 and -3).
+pub const addressed_pilot: i16 = -2;
+pub const addressed_all_pilots: i16 = -3;
+
+/// Whether choosing `page` does what its item says and closes the window, rather than list items.
+pub fn acts(page: Page) bool {
+    return switch (page) {
+        .top, .ship, .pilots, .base, .channels, .ship_again, .wing, .multiplayer, .player, .request => false,
+        .taunt_1, .taunt_2, .taunt_3, .taunt_4, .taunt_5, .attack_my_target, .back_off, .help_me, .status, .scold, .praise, .nothing, .permission_to_land, .request_backup, .open_channels, .close_channels, .message, .message_all, .accept, .deny => true,
+    };
+}
+
+/// The wingmen's command a page gives, if it gives one.
+pub fn command(page: Page) ?wingmen.Command {
+    return switch (page) {
+        .attack_my_target => .attack_my_target,
+        .back_off => .back_off,
+        .help_me => .help_me,
+        else => null,
+    };
+}
+
+/// Whether the host does what the item that leads to `page` says, for a pilot of a network game
+/// (`act`): a taunt, a wingmen's command, What's your status?, a remark or Request backup. The
+/// rest of a network flight's items are the pilot's own.
+pub fn forHost(page: Page) bool {
+    return switch (page) {
+        .taunt_1, .taunt_2, .taunt_3, .taunt_4, .taunt_5, .attack_my_target, .back_off, .help_me, .status, .scold, .praise, .request_backup => true,
+        else => false,
+    };
+}
+
+/// What the item that leads to `page` does, about `addressed`, for the pilot `by` names: a taunt,
+/// a wingmen's command, What's your status?, a remark, the base's two, or the channels. The
+/// network flight's own pages do nothing here.
+pub fn act(ctx: aigeneric.Context, page: Page, addressed: i16, by: wingmen.Commander) void {
+    const world = ctx.world;
+    switch (page) {
+        .taunt_1, .taunt_2, .taunt_3, .taunt_4, .taunt_5 => taunt(ctx, @intCast(@backingInt(page) - @backingInt(Page.taunt_1)), addressed, by),
+        .attack_my_target, .back_off, .help_me => wingmen.giveFor(world, command(page).?, if (std.math.cast(u16, addressed)) |slot| .{ .wingman = slot } else .picked, by),
+        .status => status(world, addressed, by),
+        .scold, .praise => remark(world, if (page == .scold) scolding else praise, addressed, by),
+        .permission_to_land => radio.permissionToLand(world, world.clock.game_ticks),
+        .request_backup => radio.requestBackupBy(world, by.says),
+        .open_channels, .close_channels => world.player.remarks.kill_credit = page == .open_channels,
+        .nothing, .message, .message_all, .accept, .deny => {},
+        .top, .ship, .pilots, .base, .channels, .ship_again, .wing, .multiplayer, .player, .request => {},
+    }
+}
+
+/// The pilot's own line for the item that leads to `page`, which the pilot's machine says as the
+/// host does what it says for that pilot (`act`); null for none.
+pub fn ownLine(page: Page) ?[]const u8 {
+    return switch (page) {
+        .taunt_1, .taunt_2, .taunt_3, .taunt_4, .taunt_5 => taunt_lines[@intCast(@backingInt(page) - @backingInt(Page.taunt_1))],
+        .attack_my_target, .back_off, .help_me => command(page).?.request(),
+        .status => status_line,
+        .scold => scolding.line,
+        .praise => praise.line,
+        .request_backup => radio.backup_request_line,
+        else => null,
+    };
+}
+
+/// Whether the pilot whose ship is `ship` could choose `page` about `addressed` from the menu as
+/// the pilot's game stands: whether a page the top page leads to, or one that page leads to, lists
+/// that item (`Menu.list`). The host does what a pilot asks only where it could (`act`), and only
+/// for the items it does (`forHost`).
+pub fn offered(all: *create.Objects, ship: u16, page: Page, addressed: i16) bool {
+    if (!forHost(page)) return false;
+    var reached: [3]Menu = undefined;
+    reached[0] = .{ .page = .top };
+    reached[0].list(all, ship, true);
+    for (reached[0].shown()) |first| {
+        if (first.page == page and first.addressed == addressed) return true;
+        reached[1] = .{ .page = first.page, .addressed = first.addressed };
+        reached[1].list(all, ship, true);
+        for (reached[1].shown()) |second| {
+            if (second.page == page and second.addressed == addressed) return true;
+            reached[2] = .{ .page = second.page, .addressed = second.addressed };
+            reached[2].list(all, ship, true);
+            for (reached[2].shown()) |third| {
+                if (third.page == page and third.addressed == addressed) return true;
+            }
+        }
+    }
+    return false;
+}
 
 /// The pilot's own taunts (`0x004F0E5C`, `0x004F0E50`, `0x004F0E44`, `0x004F0E38`, `0x004F0E2C`).
 const taunt_lines = [_][]const u8{ "hud_007.ut", "hud_008.ut", "hud_009.ut", "hud_010.ut", "hud_011.ut" };
@@ -385,24 +494,28 @@ const ace_answers = struct {
 /// on the player's ship (Fight), and answers in `radio.report_delay` ticks: one of an ace's
 /// own lines (`aceAnswers`), or one of `taunt_answers` in its pilot's voice. Before it turns, the
 /// game draws a random number it doesn't use if the pilot's `pilots.Pilot._unknown_20` is 0 or 1.
-fn taunt(ctx: aigeneric.Context, which: usize, addressed: i16) void {
+///
+/// **Fix:** in an arena the game turns another pilot's ship on the pilot who taunts it, an order
+/// that ship's pilot doesn't fly. OpenReliant leaves a ship that a pilot flies alone.
+fn taunt(ctx: aigeneric.Context, which: usize, addressed: i16, by: wingmen.Commander) void {
     const world = ctx.world;
-    radio.playerSays(world, taunt_lines[which]);
+    if (by.says) radio.playerSays(world, taunt_lines[which]);
     const all = world.objects;
     const index = std.math.cast(u16, addressed) orelse return;
+    if (index >= all.count or all.flownByPlayer(index)) return;
     const slot = &all.slots[index];
     const object = &slot.object;
     if (object.flags.do_not_disturb) return;
     const combat = slot.combat orelse return;
     if (combat.class != .fighter) return;
     if (slot.current()) |current| {
-        if (aigeneric.prioritised(all, current.order) or current.target.resolve(all).index == @as(i16, @intCast(all.player))) return;
+        if (aigeneric.prioritised(all, current.order) or current.target.resolve(all).index == @as(i16, @intCast(by.ship))) return;
     }
     switch (all.pilots.get(object.pilot)._unknown_20) {
         0, 1 => _ = world.random.rand(),
         else => {},
     }
-    _ = aigeneric.giveShip(ctx, index, .fight, all.player, null);
+    _ = aigeneric.giveShip(ctx, index, .fight, by.ship, null);
     const own = aceAnswers(object.pilot);
     const lines: radio.Lines = if (own) |named| .{ .named = named } else .{ .voiced = &taunt_answers };
     radio.reportShipIn(world, index, lines, radio.report_delay);
@@ -444,10 +557,11 @@ fn condition(armour: gameobj.Quadrants, class: i32) usize {
 ///
 /// **Fix:** the game reads the armour class of a ship with no type's stats through a null pointer;
 /// OpenReliant makes no report.
-fn status(world: gameobj.World, addressed: i16) void {
-    radio.playerSays(world, status_line);
+fn status(world: gameobj.World, addressed: i16, by: wingmen.Commander) void {
+    if (by.says) radio.playerSays(world, status_line);
     const all = world.objects;
     const index = std.math.cast(u16, addressed) orelse return;
+    if (index >= all.count) return;
     const slot = &all.slots[index];
     const face = all.faces.of(slot.object.pilot) orelse return;
     if (@as(i16, @bitCast(all.pilots.get(slot.object.pilot)._unknown_1e)) <= 0) return;
@@ -473,9 +587,10 @@ const praise: Remark = .{ .line = "hud_006.ut", .full = &numbered("_iou_", 1, 8)
 /// `0x00455B00` and `0x00455C20`: `said` to the ship `addressed` names. The pilot says it
 /// (`radio.playerSays`), and the ship answers in `radio.report_delay` ticks
 /// (`radio.reportShip`), from the fuller set of replies or the other.
-fn remark(world: gameobj.World, said: Remark, addressed: i16) void {
-    radio.playerSays(world, said.line);
+fn remark(world: gameobj.World, said: Remark, addressed: i16, by: wingmen.Commander) void {
+    if (by.says) radio.playerSays(world, said.line);
     const index = std.math.cast(u16, addressed) orelse return;
+    if (index >= world.objects.count) return;
     radio.reportShip(world, index, if (wingmen.fullReplies(world.objects, index)) said.full else said.most);
 }
 
@@ -696,4 +811,70 @@ test "the wingman's status" {
     menu.page = .status;
     menu.run(ctx);
     try std.testing.expectEqual(null, heard.radio.reports[0]);
+}
+
+test "a network game's pages, and what the host does for each pilot" {
+    var test_menu: TestMenu = undefined;
+    const ctx = try test_menu.init();
+    defer test_menu.deinit();
+    const heard = &test_menu.heard;
+    const all = ctx.world.objects;
+    // The wingman's ship is a joined pilot's, aiming at the enemy too, and a second wingman flies
+    // under the game.
+    const pilot = heard.wingman;
+    all.players = 2;
+    const joined = all.joinParticipant(pilot).?;
+    _ = all.bindParticipant(joined, .of(all, pilot)).?;
+    _ = try aigeneric.pushShip(heard.mission.orders(), pilot, .multiplayer_control, heard.enemy, null);
+    const wingman = try heard.mission.add(.of(.predator), .{ 0, 0, 1500 });
+    all.slots[wingman].object.wing = .player;
+    all.slots[wingman].object.pilot = radio.testing.Heard.bandit;
+    all.wing[2] = wingman;
+
+    // The top page leads to Multiplayer too.
+    var menu: Menu = .{};
+    menu.list(all, pilot, true);
+    try std.testing.expectEqual(4, menu.count);
+    try std.testing.expectEqual(Page.multiplayer, menu.items[3].page);
+    // A pilot's ship takes no wingmen's commands and no status; a wingman's does.
+    menu = .{ .page = .ship, .addressed = @intCast(pilot) };
+    menu.list(all, all.player, true);
+    try std.testing.expectEqual(2, menu.count);
+    try std.testing.expectEqual(Page.scold, menu.items[0].page);
+    try std.testing.expect(!offered(all, all.player, .attack_my_target, @intCast(pilot)));
+    try std.testing.expect(!offered(all, all.player, .status, @intCast(pilot)));
+    try std.testing.expect(offered(all, pilot, .attack_my_target, @intCast(wingman)));
+    try std.testing.expect(offered(all, pilot, .taunt_2, @intCast(heard.enemy)));
+    try std.testing.expect(!offered(all, pilot, .taunt_2, @intCast(wingman)));
+    // The host gives no command the pilot's own menu wouldn't list.
+    try std.testing.expect(!offered(all, pilot, .open_channels, 0));
+
+    // The host does the pilot's command for the pilot: the wingman fights the pilot's target,
+    // and the pilot's own line is left to the pilot's machine.
+    act(ctx, .attack_my_target, @intCast(wingman), .{ .ship = pilot, .says = false });
+    try std.testing.expectEqual(.fight, all.slots[wingman].current().?.order);
+    try std.testing.expectEqual(heard.enemy, all.slots[wingman].current().?.target.slotIn(all).?);
+    // A taunt turns the enemy on the pilot who taunted it.
+    act(ctx, .taunt_1, @intCast(heard.enemy), .{ .ship = pilot, .says = false });
+    try std.testing.expectEqual(@as(i16, @intCast(pilot)), all.slots[heard.enemy].current().?.target.resolve(all).index);
+    // A ship a pilot flies takes no taunt.
+    const orders = all.slots[all.player].object.order_count;
+    act(ctx, .taunt_1, 0, .{ .ship = pilot, .says = false });
+    try std.testing.expectEqual(orders, all.slots[all.player].object.order_count);
+
+    // The page about another pilot: the requests, where that pilot's ship is of the wing and the
+    // player has a hostile target, then the remarks and Type message; about all of them, the
+    // requests and Type message.
+    listPilot(&menu, all, all.player, pilot);
+    try std.testing.expectEqual(6, menu.count);
+    try std.testing.expectEqual(Item{ .label = .{ .string = strings.commands[0] }, .page = .attack_my_target, .addressed = addressed_pilot }, menu.items[0]);
+    try std.testing.expectEqual(Page.message, menu.items[5].page);
+    try std.testing.expectEqual(@as(i16, @intCast(pilot)), menu.items[5].addressed);
+    all.slots[pilot].object.wing = .none;
+    listPilot(&menu, all, all.player, pilot);
+    try std.testing.expectEqual(3, menu.count);
+    listPilot(&menu, all, all.player, null);
+    try std.testing.expectEqual(4, menu.count);
+    try std.testing.expectEqual(addressed_all_pilots, menu.items[2].addressed);
+    try std.testing.expectEqual(Page.message_all, menu.items[3].page);
 }

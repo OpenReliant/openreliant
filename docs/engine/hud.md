@@ -25,7 +25,7 @@ The display's elements as the game's manual names them, with where the code that
 | Damage display | top, right | D | a segmented bar each for the weapons, the engines and the shields, shortening with damage | [Window](#the-windows) 4, [The damage display](#the-damage-display) |
 | Power distribution | left | P | the guns, the shields and the engines round a ball, each with its share of the power, a third each at first. P held with the stick moves power toward one; U, I and O give all of it to the guns, the engines or the shields, and `[` shares it out again | [Window](#the-windows) 7, [The power distribution](#the-power-distribution) |
 | Communications | top, left | C | the units in range, numbered, which the number keys call. Landing, rearming and a nanny ship are asked of the base ship | [Window](#the-windows) 11: the radio's menu ([The menu](radio.md#the-menu)) |
-| Wing status | right | X | the fighters of the player's wing in a grid, the player first, each with a bar for its damage | [Window](#the-windows) 13, [The wing status](#the-wing-status) |
+| Wing status | right | X | the fighters of the player's wing in a grid, slot 0 first, each with a bar for its damage | [Window](#the-windows) 13, [The wing status](#the-wing-status) |
 | Readouts | top, right of middle | | the seconds of afterburner fuel, the pilot's kills under a skull, and the countermeasures left | [The readouts](#the-readouts) |
 | Status lights | top, left of middle | | the systems that are on: match speed, blind fire, smart targeting, which makes any ship fired on the target, reverse thrust, the spectral shields and the cloak with a bar for the time left, the ECM | [The status lights](#the-status-lights) |
 | Clock | foot, middle, over the radar | | the time played | [`hud.zig`](../../src/engine/game/hud.zig) |
@@ -1015,8 +1015,9 @@ wings, six slots each (`mission_wings_build`, `0x0045AC60`): each group whose by
 a wing, 0 to 2, has its `+0x09` ships, from its first in the mission's ship list (`+0x0C`), take
 that wing's slots from the first, each object keeping the wing's number at `+0x74C`, and the slot
 after the last set to -1. The player's wing is `player_wing` (`0x00515D88`). The other two
-(`0x00515D7C`, `0x00515D94`) nothing reads. `mission_start` (`0x004934F0`) then puts the player's
-slot first, and gives each ship of the wing, at `+0x24`, its type's icon from the table at
+(`0x00515D7C`, `0x00515D94`) nothing reads. `mission_start` (`0x004934F0`) then puts slot 0
+first: the player's ship in single player, and the host's on every machine of a network game, so
+that every pilot sees the wing in the same order. It gives each ship of the wing, at `+0x24`, its type's icon from the table at
 `0x004F8890`, 24 pairs of a type and a shape: `0xFC`, `0xFA`, `0x101`, `0xFF`, `0x102`, `0xFB`,
 `0x100`, `0x103`, `0xFE`, `0x105`, `0xFD` and `0x104` for the twelve ships the player can fly and
 their twins, none for the rest.

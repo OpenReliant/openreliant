@@ -499,7 +499,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
             };
         } else {
             // COMMS and its active draft get Escape before the match menu.
-            consumed = pilot.chat.frame(client, &flight.drawn, devices, typed, chat_font, reads_controls);
+            consumed = pilot.chat.frame(client, flight, devices, typed, chat_font, reads_controls);
             if (reads_controls and !consumed and devices.keyboard.pressed(engine.input.scan.escape, .none, true)) {
                 pilot.menu_open = true;
                 pilot.pause_menu = .{};
@@ -744,6 +744,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
                     pilot.queueNotice(.{ .chat = line });
                 },
             },
+            .pilot_request => |asked| pilot.chat.receive(asked),
             .wreck => |wreck| {
                 if (pilot.wreck_count < pilot.wrecks.len) {
                     pilot.wrecks[pilot.wreck_count] = wreck;
