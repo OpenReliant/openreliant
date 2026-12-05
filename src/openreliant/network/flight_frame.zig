@@ -91,9 +91,15 @@ owed_us: f32 = 0,
 lead: ?f32 = null,
 /// The real time of the last frame, in microseconds.
 frame_us: i64 = 0,
-scene_replica: wire.ScenePage.Replica = .{},
-/// The mission clock of the last scene page taken up of each number.
-scene_clocks: [wire.ScenePage.count]?i32 = @splat(null),
+/// The host's mission objects, as its messages brought them (`mirror.Replica`).
+mirror: *wire.mirror.Replica,
+/// The host's reuse of each slot the client shows one of the host's objects in.
+mirror_reuses: [lanes]?u32 = @splat(null),
+/// The tick and the mission clock of the host's state each slot shows.
+mirror_ticks: [lanes]u32 = @splat(0),
+mirror_clocks: [lanes]?i32 = @splat(null),
+/// The host's wing as it last came (`mirror.Replica.wingAt`).
+mirror_wing: game.mission.WingSlots = @splat(null),
 lead_announced: bool = false,
 script_aim: u32 = 0,
 scanner_command: u32 = 0,
@@ -318,6 +324,8 @@ pub fn watchNext(frame: *FlightFrame, own: u16) void {
 pub fn create(gpa: std.mem.Allocator, local: *const game.create.Objects, tables: *const game.create.Stats) !*FlightFrame {
     const frame = try gpa.create(FlightFrame);
     errdefer gpa.destroy(frame);
+    const mirrored = try wire.mirror.Replica.allocate(gpa);
+    errdefer gpa.destroy(mirrored);
     var random: engine.random.Random = .{};
     const objects = try game.create.Objects.create(gpa, &random);
     objects.count = wire.slots;
@@ -339,6 +347,7 @@ pub fn create(gpa: std.mem.Allocator, local: *const game.create.Objects, tables:
         .tables = tables.*,
         .random = random,
         .cues = .{ .gpa = gpa },
+        .mirror = mirrored,
     };
     // Drawing starts the flight as it starts a mission: without the last one's atmospheres.
     frame.cues.add(.mission_started);
@@ -478,6 +487,7 @@ pub fn destroy(frame: *FlightFrame) void {
     if (frame.wall_mesh) |*mesh| mesh.deinit(gpa);
     frame.drawn.objects.destroy();
     frame.drawn.arena.deinit();
+    gpa.destroy(frame.mirror);
     gpa.destroy(frame);
 }
 
@@ -600,7 +610,7 @@ pub fn weaponAim(frame: *FlightFrame) wire.ordnance.Aim {
     const target = entry.target.slotIn(all) orelse return aim;
     if (target != all.player and target < wire.slots and all.playerBinding(target) != null)
         aim.target = .{ .slot = target, .reuse = frame.host_ship_reuse[target] };
-    if (frame.scene_replica.reuses[target]) |reuse| aim.target = .{ .slot = target, .reuse = reuse };
+    if (frame.mirror_reuses[target]) |reuse| aim.target = .{ .slot = target, .reuse = reuse };
     const component = entry.target.resolve(all).component;
     if (aim.target != null and component >= 0) aim.component = @intCast(component);
     return aim;
@@ -610,7 +620,7 @@ fn seenObject(frame: *const FlightFrame, ref: ?game.gameobj.ObjectRef) ?u16 {
     const object = ref orelse return null;
     const all = frame.drawn.objects;
     if (!all.slots[object.slot].object.created) return null;
-    const reuse = if (object.slot < all.players) frame.host_ship_reuse[object.slot] else frame.scene_replica.reuses[object.slot];
+    const reuse = if (object.slot < all.players) frame.host_ship_reuse[object.slot] else frame.mirror_reuses[object.slot];
     return if (reuse == object.reuse) object.slot else null;
 }
 
@@ -660,43 +670,77 @@ pub fn presentGuide(frame: *FlightFrame, guide: wire.MissionView.Guide) void {
     frame.landing_camera = game.camera.reliantLanding(landing.tube, carrier.drawn.orientation, ship.drawn.position, view);
 }
 
-/// Takes up the host's scene pages once the client's views reach them. A page makes and removes
-/// the mission's objects (`ScenePage.Replica`), and each object the client already has is
-/// corrected as another pilot's ship is (`correctLane`): the client's simulation carries it by
-/// the velocity and turn the host last sent, and the host's place is eased in, so it moves every
-/// frame rather than only when its page comes round again.
-pub fn presentScene(frame: *FlightFrame, pages: *const [wire.ScenePage.count]?wire.ScenePage, types: game.create.Types) !void {
+/// Takes up the host's mission objects once the client's views reach them (`mirror.Replica`).
+/// Each slot holds what the host's object holds (`mirror.Record`): its damage, its orders, its
+/// flags and the rest. Where it is stays the client's: its simulation carries the object by the
+/// velocity and turn the host last sent, and the host's place is eased in (`correctLane`), as
+/// another pilot's ship is, so it moves every frame rather than only when a message comes. The
+/// wing comes with the objects.
+pub fn presentMirror(frame: *FlightFrame, inbox: *wire.mirror.Inbox, types: game.create.Types) !void {
+    try inbox.deliver(frame.mirror);
     const tick = frame.tick orelse return;
     var scene = frame.world();
     scene.spawn = .{ .tables = &frame.tables, .types = types };
-    for (pages, &frame.scene_clocks) |entry, *last| {
-        const page = entry orelse continue;
-        if (page.tick > tick) continue;
-        const made = try frame.scene_replica.apply(scene, &page) orelse continue;
-        const between: f32 = if (last.*) |clock| @floatFromInt(@divTrunc(@max(page.clock -% clock, 0), game.gameobj.ticks_per_step)) else 0;
-        last.* = page.clock;
-        frame.correctScene(&page, made, between);
+    const all = scene.objects;
+    if (frame.mirror.wingAt(tick)) |wing| if (!std.meta.eql(wing, frame.mirror_wing)) {
+        // The pilot's own ship leads the wing on each machine, as `mission_start` puts it there.
+        frame.mirror_wing = wing;
+        all.wing = wing;
+        all.slots[all.player].object.wing = .player;
+        game.main.startWing(all);
+    };
+    for (all.players..lanes) |index| {
+        const held = frame.mirror.at(index, tick) orelse continue;
+        if (held.tick <= frame.mirror_ticks[index]) continue;
+        frame.mirror_ticks[index] = held.tick;
+        try frame.showMirrored(scene, @intCast(index), held);
     }
 }
 
-/// Corrects the objects of `page` that it didn't make (`made`), each by its lane, and gives them
-/// the turn the host's step gave them.
-fn correctScene(frame: *FlightFrame, page: *const wire.ScenePage, made: wire.ScenePage.Mask, between: f32) void {
-    const all = frame.drawn.objects;
-    for (page.objects, page.first().., 0..) |entry, index, place| {
-        const seen = entry orelse continue;
-        if (index >= lanes or made >> @intCast(place) & 1 != 0) continue;
-        const slot = &all.slots[index];
-        if (!slot.object.created) continue;
-        // The turn is taken at once. The velocity is eased in with the place.
-        slot.object.rotation = seen.rotation();
-        frame.correctLane(@intCast(index), .{
-            .position = seen.position,
-            .orientation = wire.unpackFacing(seen.angles),
-            .velocity = seen.velocity,
-            .clock = page.clock,
-        }, between);
+/// Shows the host's state `held` in slot `index`: makes the object where the slot holds none
+/// or another, removes it where the host's slot is empty, and otherwise takes the state in.
+fn showMirrored(frame: *FlightFrame, scene: game.gameobj.World, index: u16, held: wire.mirror.Replica.Held) !void {
+    const all = scene.objects;
+    const shown = &frame.mirror_reuses[index];
+    if (shown.* != null and shown.* != held.reuse) {
+        game.create.leavesWorld(scene, index);
+        game.create.resetSlot(.of(scene), index);
+        shown.* = null;
+        frame.mirror_clocks[index] = null;
     }
+    if (held.reuse == 0) return;
+    const pose = held.pose;
+    const seen: Seen = .{
+        .position = pose.position,
+        .orientation = pose.orientation(),
+        .velocity = pose.velocity,
+        .clock = held.clock,
+    };
+    const slot = &all.slots[index];
+    if (shown.* == null) {
+        const spawn = scene.spawn orelse return error.MissingSceneModels;
+        _ = try game.create.createObject(all, spawn.tables, spawn.types, index, held.record.object.type, 0, seen.position, scene.random);
+        all.count = @max(all.count, index + 1);
+        shown.* = held.reuse;
+        held.record.copyTo(slot);
+        all.reuses[index] = held.reuse;
+        game.objects.setPlace(&slot.object, &slot.drawn, .{ .position = seen.position, .orientation = seen.orientation });
+        if (slot.model) |*model| model.place(slot.drawn.position, slot.drawn.orientation);
+        slot.motion = null;
+        slot.object.velocity = .of(seen.velocity);
+        slot.object.rotation = pose.rotation();
+        game.create.madeInWorld(scene, index);
+        frame.mirror_clocks[index] = held.clock;
+        return;
+    }
+    // The record leaves the place, the facing and the velocity the client's simulation carried
+    // the object to, and the host's are eased in. The turn is taken at once.
+    held.record.copyTo(slot);
+    slot.object.rotation = pose.rotation();
+    const last = frame.mirror_clocks[index];
+    frame.mirror_clocks[index] = held.clock;
+    const between: f32 = if (last) |clock| @floatFromInt(@divTrunc(@max(held.clock -% clock, 0), game.gameobj.ticks_per_step)) else 0;
+    frame.correctLane(index, seen, between);
 }
 
 /// Takes what the host's fixed gates show, which each frame gives the client's own tunnels
@@ -2001,7 +2045,52 @@ test "the pilot's own ship flies the held command and takes up the host's state 
     try std.testing.expect(math.length(frame.offsets[0].position) < owed / 10);
 }
 
-test "a mission's object moves every step between its pages and takes up the next without a jump" {
+test "a planet the host's objects bring is set up as a mission's script sets it up" {
+    const gpa = std.testing.allocator;
+    var random: engine.random.Random = .{};
+    const local = try game.create.Objects.create(gpa, &random);
+    defer local.destroy();
+    const tables = game.create.testing.tables();
+    const frame = try create(gpa, local, &tables);
+    defer frame.destroy();
+    const no_models = game.create.testing.no_models;
+    var snapshot: wire.Snapshot = .{ .tick = 1, .ships = @splat(null) };
+    snapshot.ships[0] = .{ .generation = 1, .position = @splat(0) };
+    try frame.present(&snapshot, .{ .slot = 0, .generation = 1 }, local, no_models, 0);
+
+    var host: game.gameobj.testing.Mission = undefined;
+    try host.init(gpa);
+    defer host.deinit();
+    const objects = host.objects;
+    objects.players = wire.slots;
+    const index = wire.slots;
+    _ = try game.create.createObject(objects, &host.tables, no_models, index, .of(.jupiter_hi), 0, .{ 100, 200, 300 }, &host.random);
+    objects.count = index + 1;
+    const sender = try wire.mirror.Sender.allocate(gpa);
+    defer gpa.destroy(sender);
+    var inbox: wire.mirror.Inbox = .{};
+    var bytes: [wire.mirror.capacity]u8 = undefined;
+    sender.take(objects, 1, snapshot.clock);
+    inbox.keep((try sender.page(objects, 0, 1, snapshot.clock, &bytes)).?);
+    frame.cues.list.clearRetainingCapacity();
+    try frame.presentMirror(&inbox, no_models);
+    const planet = &frame.drawn.objects.slots[index].object;
+    try std.testing.expect(planet.flags.frozen);
+    try std.testing.expect(planet.flags.no_collisions);
+    try std.testing.expectEqual(index, frame.cues.list.items[0].planet_made.slot);
+
+    // Once the host's planet is gone, drawing hears of it.
+    objects.slots[index].object.created = false;
+    sender.ack(0, inbox.serials[0]);
+    sender.take(objects, 2, snapshot.clock);
+    snapshot.tick = 2;
+    try frame.present(&snapshot, .{ .slot = 0, .generation = 1 }, local, no_models, 5 * tick_us);
+    inbox.keep((try sender.page(objects, 0, 2, snapshot.clock, &bytes)).?);
+    try frame.presentMirror(&inbox, no_models);
+    try std.testing.expectEqual(index, frame.cues.list.items[1].planet_gone);
+}
+
+test "a mission's object moves every step between the host's messages and takes up the next without a jump" {
     const gpa = std.testing.allocator;
     const math = engine.surrender.math;
     var random: engine.random.Random = .{};
@@ -2019,23 +2108,33 @@ test "a mission's object moves every step between its pages and takes up the nex
     try frame.present(&snapshot, admission, local, no_models, now);
 
     // The host's object flies along x.
+    var host: game.gameobj.testing.Mission = undefined;
+    try host.init(gpa);
+    defer host.deinit();
+    const objects = host.objects;
+    objects.players = wire.slots;
     const index = wire.slots + 2;
-    var pages: [wire.ScenePage.count]?wire.ScenePage = @splat(null);
-    var page: wire.ScenePage = .{ .tick = 1, .clock = snapshot.clock, .number = 0 };
-    page.objects[index] = .{
-        .reuse = 1,
-        .kind = .of(.predator),
-        .position = .{ 0, 0, 0 },
-        .angles = wire.packFacing(math.identity),
-        .velocity = .{ 100, 0, 0 },
-        .flags = .{ .targetable = true, .exploding = false },
-    };
-    pages[0] = page;
-    try frame.presentScene(&pages, no_models);
+    _ = try game.create.createObject(objects, &host.tables, no_models, index, .of(.predator), 0, .{ 0, 0, 0 }, &host.random);
+    objects.count = index + 1;
+    const ship = &objects.slots[index].object;
+    ship.velocity = .of(.{ 100, 0, 0 });
+    ship.armor = .all(30);
+    objects.wing = .{ 1, index, null, null, null, null };
+    const sender = try wire.mirror.Sender.allocate(gpa);
+    defer gpa.destroy(sender);
+    var inbox: wire.mirror.Inbox = .{};
+    var bytes: [wire.mirror.capacity]u8 = undefined;
+    sender.take(objects, 1, snapshot.clock);
+    inbox.keep((try sender.page(objects, 0, 1, snapshot.clock, &bytes)).?);
+    try frame.presentMirror(&inbox, no_models);
     const slot = &all.slots[index];
     try std.testing.expect(slot.object.created);
+    try std.testing.expectEqual(30, slot.object.armor.fore);
+    try std.testing.expectEqual(objects.reuses[index], all.reuses[index]);
+    // The host's wing, with the pilot's own ship first.
+    try std.testing.expectEqual(game.mission.WingSlots{ all.player, index, null, null, null, null }, all.wing);
 
-    // Between pages, the client's simulation carries it on every step.
+    // Between messages, the client's simulation carries it on every step.
     var steps: usize = 0;
     var last = slot.object.root.next_position.vector()[0];
     for (0..20) |_| {
@@ -2047,25 +2146,37 @@ test "a mission's object moves every step between its pages and takes up the nex
     }
     try std.testing.expect(steps > 10);
 
-    // The next page has it a little off where the client carried it. It doesn't jump there: the
-    // difference is taken in over the steps that follow.
+    // The next message has it a little off where the client carried it, and damaged. The damage
+    // shows at once. The place doesn't jump: the difference is taken in over the steps that
+    // follow.
     const clock = frame.drawn.clock.mission_ticks - 2 * game.gameobj.ticks_per_step;
     const carried = frame.tracks[index].byTick(clock).?.position;
     snapshot.tick = 2;
     snapshot.clock = clock;
     try frame.present(&snapshot, admission, local, no_models, now);
-    page.tick = 2;
-    page.clock = clock;
-    page.objects[index].?.position = carried + Vector{ 0, 30, 0 };
-    pages[0] = page;
+    game.objects.setPlace(ship, &objects.slots[index].drawn, .{ .position = carried + Vector{ 0, 30, 0 }, .orientation = math.identity });
+    ship.armor.fore = 12;
+    sender.ack(0, inbox.serials[0]);
+    sender.take(objects, 2, clock);
+    inbox.keep((try sender.page(objects, 0, 2, snapshot.clock, &bytes)).?);
     const before = slot.object.root.next_position.vector();
-    try frame.presentScene(&pages, no_models);
+    try frame.presentMirror(&inbox, no_models);
     try std.testing.expectEqual(before, slot.object.root.next_position.vector());
+    try std.testing.expectEqual(12, slot.object.armor.fore);
     for (0..40) |_| {
         now += 5 * tick_us;
         try frame.present(&snapshot, admission, local, no_models, now);
     }
     try std.testing.expectApproxEqAbs(30, slot.object.root.next_position.vector()[1], 1);
+
+    // Once the host's object is gone, so is the client's.
+    ship.created = false;
+    snapshot.tick = 3;
+    try frame.present(&snapshot, admission, local, no_models, now);
+    sender.take(objects, 3, clock);
+    inbox.keep((try sender.page(objects, 0, 3, snapshot.clock, &bytes)).?);
+    try frame.presentMirror(&inbox, no_models);
+    try std.testing.expect(!slot.object.created);
 }
 
 test "a remote ship sweeps smoothly under the client's own simulation" {

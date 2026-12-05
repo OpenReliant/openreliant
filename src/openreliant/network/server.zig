@@ -47,7 +47,8 @@ const paused_roster_interval = std.time.us_per_s;
 // pause_screen_multiplayer (0x0048E62D) shows a drop control past 100 game ticks of round-trip time.
 const slow_round_trip = 100 * std.time.ms_per_s / game.main.ticks_per_second;
 const packets_per_tick = 4;
-const scene_pages_per_view = 3;
+/// The most object messages (`mirror.Sender.page`) each client gets with a view.
+const mirror_messages_per_view = 3;
 const max_identity = 32;
 /// The most connections that may wait to be admitted at once. They wait apart from the pilots'
 /// slots, so a connection that never joins keeps no pilot out.
@@ -137,8 +138,8 @@ paused: bool = false,
 paused_view_pending: bool = false,
 next_paused_roster: i64 = 0,
 projectile_pages: [ProjectilePage.pages]bool = @splat(false),
-scene_pages: [wire.ScenePage.count]bool = @splat(false),
-next_scene_page: u8 = 0,
+/// The mission's objects as each client holds them, made with the first mission's view.
+mirror: ?*wire.mirror.Sender = null,
 /// Whether the last gates page sent held a tunnel, so an empty one still has to go out.
 gates_sent: bool = false,
 /// Whether the last jump page sent held a jump, so an empty one still has to go out.
@@ -209,6 +210,7 @@ fn remove(host: *Host, slot: u8, announce: bool, departure: Departure) void {
         host.roster_dirty = true;
     }
     host.peers[slot] = null;
+    if (host.mirror) |sender| sender.forget(slot);
     if (host.campaign_movie) |*movie| if (slot < wire.cooperative_slots) {
         movie.waiting.unset(slot);
     };
@@ -536,6 +538,10 @@ fn seatCampaignCrew(host: *Host) !void {
             host.arena.leave(@intCast(index));
             host.peers[seat] = peer;
             host.peers[index] = null;
+            if (host.mirror) |sender| {
+                sender.forget(seat);
+                sender.forget(index);
+            }
             host.channel().send(peer.conn, .{ .campaign_seat = admission }) catch {
                 host.release(seat);
                 continue;
@@ -761,6 +767,7 @@ fn admit(host: *Host, index: usize, message: wire.Message, time: i64) !enum { wa
             };
             host.peers[slot] = peer.*;
             host.pending[index] = null;
+            if (host.mirror) |sender| sender.forget(slot);
             host.welcome(slot, admitted, time) catch |err| {
                 log.warn("could not welcome the pilot in slot {d}: {t}", .{ slot, err });
                 host.remove(slot, false, .rejected);
@@ -816,7 +823,10 @@ fn receive(host: *Host, slot: u8, peer: *Peer, message: wire.Message, time: i64)
                 };
             }
             switch (message) {
-                .input => |input| host.acceptInput(peer, input, time),
+                .input => |input| {
+                    host.acceptInput(peer, input, time);
+                    host.acceptMirrorAcks(slot, input);
+                },
                 .flight_press => |presses| if (host.acceptsFlight()) peer.presses.merge(presses),
                 .weapon_order => |order| if (host.acceptsFlight()) {
                     if (peer.weapons) |*pending| pending.merge(order) else peer.weapons = order;
@@ -924,6 +934,15 @@ test "an input's margin is how long before its step it arrived" {
     try std.testing.expectEqual(6, arrivalMargin(due, 400, 404, due - 25_000));
     try std.testing.expectEqual(-2, arrivalMargin(due, 400, 396, due - 25_000));
     try std.testing.expectEqual(std.math.maxInt(i8), arrivalMargin(due, 400, 4000, due));
+}
+
+/// Takes what an input says the pilot's client holds of the mission's objects
+/// (`mirror.Sender.ack`), and starts over when it lost track of them.
+fn acceptMirrorAcks(host: *const Host, slot: usize, input: wire.Input) void {
+    const sender = host.mirror orelse return;
+    if (input.arena_floor != host.arena_floor) return;
+    for (input.mirror_acks) |serial| sender.ack(slot, serial);
+    if (input.mirror_lost) |epoch| sender.startOver(slot, epoch);
 }
 
 fn acceptInput(host: *const Host, peer: *Peer, input: wire.Input, time: i64) void {
@@ -1109,8 +1128,8 @@ fn publishRoster(host: *Host) !void {
 /// the view of every second step, 25 a second as the original's steps came, so its upload stays
 /// what it was. Each client flies the steps between two views itself, from its own inputs and
 /// the others' last commands, by the same code (Rocket League GDC 2018). A paused, final or
-/// debrief view is always sent. The scenery, the ordnance pages and the scene pages go with the
-/// flight views, since a client shows them as of its last view (`FlightFrame.tick`). The combat
+/// debrief view is always sent. The scenery, the ordnance pages and the mission's objects go with
+/// the flight views, since a client shows them as of its last view (`FlightFrame.tick`). The combat
 /// effects and the pilots' commands go out every step.
 fn sendsFlightView(tick: u32) bool {
     return tick % steps_per_flight_view == 0;
@@ -1421,6 +1440,10 @@ pub fn close(host: *Host) void {
         if (entry.*) |pilot| net.session_close(pilot.conn);
         entry.* = null;
     }
+    if (host.mirror) |sender| {
+        host.arena.mission.objects.gpa.destroy(sender);
+        host.mirror = null;
+    }
     if (host.listener != 0) {
         net.session_listen_close(host.listener);
         host.listener = 0;
@@ -1652,9 +1675,8 @@ fn enterCampaignStage(host: *Host, staging: *Arena, time: i64, number: u16, seco
     host.beginBriefing(number, directory);
     host.campaign_start.?.second_part = second_part;
     host.campaign_briefing = !second_part;
-    host.scene_pages = @splat(false);
+    if (host.mirror) |sender| sender.reset();
     host.projectile_pages = @splat(false);
-    host.next_scene_page = 0;
     host.gates_sent = false;
     host.jumps_sent = false;
     host.clearFlightControls();
@@ -1861,7 +1883,7 @@ pub fn pump(host: *Host) !Pumped {
             try host.broadcastScenery();
             if (view.hasOrdnance()) try host.broadcastProjectiles();
             if (view.mission != null) {
-                try host.broadcastScene();
+                try host.sendMirror();
                 try host.broadcastGates();
                 try host.broadcastJumps();
             }
@@ -1930,29 +1952,26 @@ fn broadcastPage(host: *Host, message: wire.Message, active: bool, sent: *bool) 
     sent.* = active or retry_clear;
 }
 
-fn broadcastScene(host: *Host) !void {
-    var sent: usize = 0;
+/// Sends each client the mission's objects it doesn't hold as the host has them
+/// (`mirror.Sender`), with each view.
+fn sendMirror(host: *Host) !void {
+    const all = host.arena.mission.objects;
+    const sender = host.mirror orelse made: {
+        const made = try wire.mirror.Sender.allocate(all.gpa);
+        host.mirror = made;
+        break :made made;
+    };
+    sender.take(all, host.tick, host.arena.mission.clock.mission_ticks);
     var buffer: [wire.capacity]u8 = undefined;
-    for (0..wire.ScenePage.count) |_| {
-        const number = host.next_scene_page;
-        host.next_scene_page = @intCast((@as(usize, number) + 1) % wire.ScenePage.count);
-        const page = wire.ScenePage.capture(host.arena.mission.objects, host.tick, host.arena.mission.clock.mission_ticks, number);
-        const active = page.mask() != 0;
-        const previous = &host.scene_pages[number];
-        if (!active and !previous.*) continue;
-        const bytes = try (wire.Message{ .scene_page = page }).encode(&buffer);
-        var retry_clear = false;
-        for (host.peers) |entry| {
-            const peer = entry orelse continue;
-            if (peer.state != .playing) continue;
-            // Keep the empty page if an unreliable final position is lost.
-            host.channel().sendBytes(peer.conn, bytes, !active) catch {
-                retry_clear = !active;
-            };
+    var bytes: [wire.mirror.capacity]u8 = undefined;
+    for (host.peers, 0..) |entry, slot| {
+        const peer = entry orelse continue;
+        if (peer.state != .playing) continue;
+        for (0..mirror_messages_per_view) |_| {
+            const page = try sender.page(all, slot, host.tick, host.arena.mission.clock.mission_ticks, &bytes) orelse break;
+            const message = try (wire.Message{ .mirror = page }).encode(&buffer);
+            host.channel().sendBytes(peer.conn, message, false) catch break;
         }
-        previous.* = active or retry_clear;
-        sent += 1;
-        if (sent == scene_pages_per_view) break;
     }
 }
 

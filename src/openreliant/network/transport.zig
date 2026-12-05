@@ -57,7 +57,7 @@ pub const Channel = struct {
         var buf: [wire.capacity]u8 = undefined;
         const bytes = try message.encode(&buf);
         const reliable = switch (message) {
-            .input, .view, .combat, .projectiles, .scene_page, .gates_page, .jump_page, .pilot_page, .own_flight => false,
+            .input, .view, .combat, .projectiles, .mirror, .gates_page, .jump_page, .pilot_page, .own_flight => false,
             else => true,
         };
         try channel.sendBytes(conn, bytes, reliable);

@@ -637,7 +637,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
         if (event == .taken) quiet += 1 else events += 1;
         switch (event) {
             .idle => break,
-            .taken, .projectiles, .scene_page, .scenery, .campaign_movie, .mission_music => {},
+            .taken, .projectiles, .mission_page, .scenery, .campaign_movie, .mission_music => {},
             .campaign_result => {
                 const mission = client.latest.?.mission.?;
                 if (mission.ending_scene != .none) {
@@ -976,7 +976,7 @@ fn applyFrame(pilot: *Graphical, flight: *FlightFrame, local: *game.create.Objec
             try flight.presentScenery(scenery, types);
     }
     if (client.latest.?.mission) |mission| {
-        try flight.presentScene(&client.scene, types);
+        try flight.presentMirror(&client.mirror, types);
         if (client.gates) |*page| flight.presentGates(page);
         if (client.jumps) |*page| flight.presentJumps(page);
         flight.presentGuide(mission.guide);
