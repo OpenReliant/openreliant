@@ -402,10 +402,21 @@ const speed_shake: f32 = 0.2;
 /// `ship_flight_stats` itself.
 const fighters_flight_type = 0;
 
-/// `object_move` for the object in slot `index` of `world`, by its type's flight model, where it
-/// has one (`move`), and for a fighter the first ship type's too, where the ship types' stats are
-/// at hand (`gameobj.World.spawn`): the player's ship shakes the camera. `objects_update` moves
-/// each object so, and `objects_collide` moves a pair again once it has shoved them.
+/// The flight models the object in `slot` moves by (`Flight`): its type's own, and for a fighter
+/// the first ship type's from `stats`, the ship types' stats where they are at hand
+/// (`gameobj.World.shipStats`). Null for an object without a flight model.
+pub fn flightOf(slot: *const create.Slot, stats: ?*const create.Stats) ?Flight {
+    const own = slot.flight orelse return null;
+    const fighter = if (slot.combat) |combat| combat.class == .fighter else false;
+    return .{
+        .own = own,
+        .fighter = if (fighter) if (stats) |tables| &tables.flight[fighters_flight_type] else null else null,
+    };
+}
+
+/// `object_move` for the object in slot `index` of `world`, by its flight models (`flightOf`),
+/// where it has them (`move`): the player's ship shakes the camera. `objects_update` moves each
+/// object so, and `objects_collide` moves a pair again once it has shoved them.
 pub fn moveSlot(world: gameobj.World, index: u16) void {
     moveSlotWith(world, index, true);
 }
@@ -415,12 +426,7 @@ pub fn moveSlot(world: gameobj.World, index: u16) void {
 pub fn moveSlotWith(world: gameobj.World, index: u16, shaking: bool) void {
     const all = world.objects;
     const slot = &all.slots[index];
-    const own = slot.flight orelse return;
-    const fighter = if (slot.combat) |combat| combat.class == .fighter else false;
-    const flight: Flight = .{
-        .own = own,
-        .fighter = if (fighter) if (world.spawn) |spawn| &spawn.tables.flight[fighters_flight_type] else null else null,
-    };
+    const flight = flightOf(slot, world.shipStats()) orelse return;
     const by: By = .{
         .jumping = .{ .state = &slot.state.jump, .clock = world.clock },
         .following = .{ .world = world, .index = index },
@@ -666,6 +672,12 @@ test "a fighter moves by the first ship type's flight where the stats are at han
     // Without the stats, even a fighter flies by its own.
     for (0..400) |_| moveSlot(mission.world(), other);
     try std.testing.expectApproxEqAbs(320, mission.slot(other).object.velocity.y, 0.5);
+    // A world that makes no objects, as a network client's, flies it by the same stats.
+    var client = mission.world();
+    client.stats = &mission.tables;
+    mission.slot(other).object.velocity = .{ .x = 0, .y = 0, .z = 0 };
+    for (0..400) |_| moveSlot(client, other);
+    try std.testing.expectApproxEqAbs(100, mission.slot(other).object.velocity.y, 0.5);
 }
 
 test "an object travels from step to step" {

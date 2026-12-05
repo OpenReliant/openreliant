@@ -1379,8 +1379,9 @@ fn placeObject(all: *create.Objects, index: u16, timing: objects.Timing, now: i3
 }
 
 /// `frameObjects`' second pass, with `timing.riders` `together`: each ship riding a node stands on
-/// it again, and is framed again (`objects.Riders`).
-fn holdRiders(all: *create.Objects, timing: objects.Timing, now: i32) void {
+/// it again, and is framed again (`objects.Riders`). A network client runs it once more after it
+/// moves the drawn objects by their corrections, so that a ship keeps with its drawn carrier.
+pub fn holdRiders(all: *create.Objects, timing: objects.Timing, now: i32) void {
     if (timing.riders == .in_turn) return;
     var riders = all.walk();
     while (riders.next()) |index| {

@@ -27,7 +27,8 @@ const max_objects = gameobj.max_objects;
 /// routine travels, and a client runs it where it needs no order's state (`clientMotion`).
 /// The current order's own state stays too: which of its kinds it holds depends on the order, and
 /// some kinds point at what a machine keeps for itself. Clients don't run orders yet
-/// ([#1699](https://github.com/OpenReliant/openreliant/issues/1699)).
+/// ([#1699](https://github.com/OpenReliant/openreliant/issues/1699)). What a launching ship rides
+/// travels apart from it (`Record.seat`).
 const copied = [_][]const u8{ "object", "landing", "specials", "orders", "last_attacker", "last_attacker_generation", "escort_target", "queued", "cloak", "motion" };
 const kept = [_][]const u8{ "state", "combat", "flight", "cloaking_parts", "type", "model", "motion_aside", "glide", "glided", "drawn_glide", "drawn", "riding", "guns", "gun_groups", "components", "shield", "smoke", "extra" };
 
@@ -105,6 +106,9 @@ pub const Record = struct {
     queued: @FieldType(create.Slot, "queued"),
     cloak: @FieldType(create.Slot, "cloak"),
     motion: @FieldType(create.Slot, "motion"),
+    /// Where a launching ship rides its carrier (`launch.Seat`), which the client holds it at as
+    /// the host's launch does, from the order's state and the slot's `riding`.
+    seat: ?game.launch.Seat,
 
     /// A record whose bytes are all zero. A state the client doesn't hold yet goes as the change
     /// from it: most of an object's fields are zero, so they cost a bit each.
@@ -115,15 +119,17 @@ pub const Record = struct {
     pub fn of(slot: *const create.Slot) Record {
         var record: Record = undefined;
         inline for (copied) |name| @field(record, name) = @field(slot, name);
+        record.seat = .of(slot);
         return record;
     }
 
     /// Writes the record into `slot`, but for the pointers it holds and the object's motion, which
     /// stay the slot's own. The slot's motion routine is the one a client can run
-    /// (`clientMotion`).
+    /// (`clientMotion`), and a launching ship rides where the seat says (`launch.Seat.take`).
     pub fn copyTo(record: *const Record, slot: *create.Slot) void {
         inline for (copied) |name| Codec(@FieldType(Record, name)).copy(&@field(slot, name), &@field(record, name));
         slot.motion = clientMotion(record.motion);
+        game.launch.Seat.take(record.seat, slot);
     }
 };
 
@@ -148,7 +154,8 @@ comptime {
         }
         if (found != 1) @compileError("create.Slot." ++ name ++ " is neither sent nor kept by the mirror");
     }
-    assert(@typeInfo(Record).@"struct".field_names.len == copied.len);
+    // The record holds the copied fields and the seat.
+    assert(@typeInfo(Record).@"struct".field_names.len == copied.len + 1);
 }
 
 // --- Bits ---------------------------------------------------------------------------------------
@@ -766,27 +773,28 @@ pub const Sender = struct {
         }
 
         /// Flies the copy on to `clock`, a step at a time, as `engine.input.stepShip` flies an
-        /// object without a pilot's command on a client: by its own flight model in the cockpit's
-        /// view. A client flies a fighter's launch motions by that model too, where the host flies
-        /// them by the first ship type's
-        /// ([#1705](https://github.com/OpenReliant/openreliant/issues/1705)).
-        fn fly(ghost: *Ghost, flight: ?*const create.FlightModel, clock: i32) void {
+        /// object without a pilot's command on a client: by its flight models (`flight`,
+        /// `motion.flightOf`) in the cockpit's view.
+        fn fly(ghost: *Ghost, flight: ?game.motion.Flight, clock: i32) void {
             const object = &ghost.record.object;
             while (clock -% ghost.clock >= gameobj.ticks_per_step) : (ghost.clock +%= gameobj.ticks_per_step) {
                 object.root.commitNext();
-                const own = flight orelse continue;
-                game.motion.move(object, .{ .own = own }, .cockpit, clientMotion(ghost.record.motion), null, .{});
+                const models = flight orelse continue;
+                game.motion.move(object, models, .cockpit, clientMotion(ghost.record.motion), null, .{});
             }
         }
 
         /// Whether the client's copy still holds the object as it is: its record the same but for
         /// how it steers (`steering`), and its place, facing and velocity within
-        /// `drift_reach`, `drift_turn` and `drift_speed`.
+        /// `drift_reach`, `drift_turn` and `drift_speed`. A ship that rides its carrier needs only
+        /// the record: the client holds it on the carrier (`launch.hold`).
         fn holds(ghost: *const Ghost, now: *const Record, pose: *const Pose) bool {
             const math = engine.surrender.math;
             var expected = ghost.record;
             inline for (steering) |name| @field(expected.object, name) = @field(now.object, name);
             if (!Codec(Record).same(now, &expected)) return false;
+            // A ship riding its carrier goes where the carrier goes, on the client as on the host.
+            if (now.seat != null) return true;
             const carried: Pose = .of(&ghost.record.object);
             for (pose.facing, carried.facing) |at, held| {
                 if (@abs(at -% held) > drift_turn) return false;
@@ -856,8 +864,9 @@ pub const Sender = struct {
 
     /// Takes each slot's state at `tick` where the client's copy no longer holds it (`Ghost`), once
     /// before the messages of a view. A state's tick is the one it was taken at, and it holds until
-    /// the next.
-    pub fn take(sender: *Sender, all: *const create.Objects, tick: u32, clock: i32) void {
+    /// the next. `stats` are the ship types' stats the client flies fighters by too
+    /// (`gameobj.World.shipStats`).
+    pub fn take(sender: *Sender, all: *const create.Objects, stats: ?*const create.Stats, tick: u32, clock: i32) void {
         for (&sender.history, 0..) |*history, slot| {
             const newest = history.reuses[history.newest];
             if (!shown(all, slot)) {
@@ -868,7 +877,7 @@ pub const Sender = struct {
             const pose: Pose = .of(&all.slots[slot].object);
             const ghost = &sender.ghosts[slot];
             if (newest == all.reuses[slot] and history.newestTick() != 0) {
-                ghost.fly(all.slots[slot].flight, clock);
+                ghost.fly(game.motion.flightOf(&all.slots[slot], stats), clock);
                 if (ghost.holds(&now, &pose)) continue;
             }
             const place = history.push(tick, clock, all.reuses[slot]);
@@ -1159,7 +1168,7 @@ test "a client holds what the host sends, and then takes only what changed" {
     var buffer: [1400]u8 = undefined;
 
     // The first message carries the whole object.
-    sender.take(all, 10, 100);
+    sender.take(all, null, 10, 100);
     const first = (try sender.page(all, 0, 10, 100, &buffer)).?;
     const whole = first.len;
     try replica.receive(first);
@@ -1171,7 +1180,7 @@ test "a client holds what the host sends, and then takes only what changed" {
 
     // Until the client says it holds it, the host sends it whole again.
     all.slots[enemy].object.armor.fore = 25;
-    sender.take(all, 11, 110);
+    sender.take(all, null, 11, 110);
     const again = (try sender.page(all, 0, 11, 110, &buffer)).?;
     try std.testing.expect(again.len + 8 >= whole);
     try replica.receive(again);
@@ -1179,7 +1188,7 @@ test "a client holds what the host sends, and then takes only what changed" {
     // Once it does, only the change travels.
     sender.ack(0, replica.serials[0], 11);
     all.slots[enemy].object.armor.fore = 10;
-    sender.take(all, 12, 120);
+    sender.take(all, null, 12, 120);
     const change = (try sender.page(all, 0, 12, 120, &buffer)).?;
     try std.testing.expect(change.len < whole / 4);
     try replica.receive(change);
@@ -1188,17 +1197,17 @@ test "a client holds what the host sends, and then takes only what changed" {
 
     // An object that doesn't change isn't sent again.
     sender.ack(0, replica.serials[0], 12);
-    sender.take(all, 13, 130);
+    sender.take(all, null, 13, 130);
     try std.testing.expectEqual(null, try sender.page(all, 0, 13, 130, &buffer));
 
     // An object gone from the host is gone from the client.
     all.slots[enemy].object.created = false;
-    sender.take(all, 14, 140);
+    sender.take(all, null, 14, 140);
     const gone = (try sender.page(all, 0, 14, 140, &buffer)).?;
     try replica.receive(gone);
     try std.testing.expectEqual(0, replica.at(enemy, 14).?.reuse);
     sender.ack(0, replica.serials[0], 14);
-    sender.take(all, 15, 150);
+    sender.take(all, null, 15, 150);
     try std.testing.expectEqual(null, try sender.page(all, 0, 15, 150, &buffer));
 }
 
@@ -1221,7 +1230,7 @@ test "the host sends an object again only once it drifts from where the client c
     var buffer: [capacity]u8 = undefined;
     var tick: u32 = 10;
     var clock: i32 = 100;
-    sender.take(all, tick, clock);
+    sender.take(all, null, tick, clock);
     try replica.receive((try sender.page(all, 0, tick, clock, &buffer)).?);
     sender.ack(0, replica.serials[0], tick);
     // It turns and speeds up as its inputs say, as the client flies it: nothing goes.
@@ -1232,24 +1241,102 @@ test "the host sends an object again only once it drifts from where the client c
         }
         tick += 1;
         clock += 2 * gameobj.ticks_per_step;
-        sender.take(all, tick, clock);
+        sender.take(all, null, tick, clock);
         try std.testing.expectEqual(null, try sender.page(all, 0, tick, clock, &buffer));
     }
     // A knock the client can't know of moves it aside: it goes again.
     game.objects.setPlace(ship, &all.slots[enemy].drawn, .{ .position = ship.nextPosition() + engine.surrender.math.Vector{ 0, 10, 0 }, .orientation = ship.root.next_orientation });
     tick += 1;
-    sender.take(all, tick, clock);
+    sender.take(all, null, tick, clock);
     const moved = (try sender.page(all, 0, tick, clock, &buffer)).?;
     try replica.receive(moved);
     // Until the client could have said it holds it, it doesn't go again.
     sender.peers[0].round_trip = 3;
     ship.armor.fore = 5;
     tick += 1;
-    sender.take(all, tick, clock);
+    sender.take(all, null, tick, clock);
     try std.testing.expect(try sender.page(all, 0, tick, clock, &buffer) != null);
     tick += 1;
-    sender.take(all, tick, clock);
+    sender.take(all, null, tick, clock);
     try std.testing.expectEqual(null, try sender.page(all, 0, tick, clock, &buffer));
+}
+
+test "the host's copy flies a fighter's launch motion by the ship types' stats, as the client does" {
+    const gpa = std.testing.allocator;
+    var mission: gameobj.testing.Mission = undefined;
+    try mission.init(gpa);
+    defer mission.deinit();
+    const all = mission.objects;
+    // The first ship type's flight model is slower than the fighter's own.
+    mission.tables.flight[0].max_speed = 100;
+    mission.tables.combat[@backingInt(gameobj.GameType.sabre)].class = .fighter;
+    _ = try mission.add(.of(.predator), .{ 0, 0, 0 });
+    all.players = 1;
+    const fighter = try mission.add(.of(.sabre), .{ 100, 0, 0 });
+    all.slots[fighter].motion = .downward;
+    all.slots[fighter].object.throttle = 1;
+    var world = mission.world();
+    world.spawn = mission.spawn(create.testing.no_models);
+    const sender = try Sender.allocate(gpa);
+    defer gpa.destroy(sender);
+    const replica = try Replica.allocate(gpa);
+    defer gpa.destroy(replica);
+    var buffer: [capacity]u8 = undefined;
+    var tick: u32 = 10;
+    var clock: i32 = 100;
+    sender.take(all, world.shipStats(), tick, clock);
+    try replica.receive((try sender.page(all, 0, tick, clock, &buffer)).?);
+    sender.ack(0, replica.serials[0], tick);
+    // It drops out by the first ship type's model on the host and in the copy: nothing goes.
+    for (0..20) |_| {
+        for (0..2) |_| {
+            all.slots[fighter].object.root.commitNext();
+            game.motion.moveSlot(world, fighter);
+        }
+        tick += 1;
+        clock += 2 * gameobj.ticks_per_step;
+        sender.take(all, world.shipStats(), tick, clock);
+        try std.testing.expectEqual(null, try sender.page(all, 0, tick, clock, &buffer));
+    }
+}
+
+test "a client holds a launching ship on its carrier as the host's launch does" {
+    const gpa = std.testing.allocator;
+    const math = engine.surrender.math;
+    var host: gameobj.testing.Mission = undefined;
+    try host.init(gpa);
+    defer host.deinit();
+    var client: gameobj.testing.Mission = undefined;
+    try client.init(gpa);
+    defer client.deinit();
+    var ships: [2]u16 = undefined;
+    var carriers: [2]u16 = undefined;
+    for ([_]*gameobj.testing.Mission{ &host, &client }, &ships, &carriers) |mission, *ship, *carrier| {
+        _ = try mission.add(.of(.predator), .{ 0, 0, 0 });
+        mission.objects.players = 1;
+        carrier.* = try mission.add(.of(.reliant), .{ 0, 0, 1000 });
+        ship.* = try mission.add(.of(.predator), .{ 0, -20, 1000 });
+    }
+    // The host's launch has the ship ride the carrier's root, 20 below it.
+    _ = try game.aigeneric.pushShip(host.orders(), ships[0], .launch, carriers[0], 0);
+    const riding = host.slot(ships[0]);
+    riding.riding = .{ .object = .of(host.objects, carriers[0]) };
+    riding.state.launch.attached = true;
+    riding.state.launch.position = .of(.{ 0, -20, 0 });
+    riding.state.launch.orientation = math.identity;
+    const record: Record = .of(riding);
+    try std.testing.expect(record.seat != null);
+    // The client takes it, and holds it under its own carrier wherever that is drawn.
+    record.copyTo(client.slot(ships[1]));
+    client.slot(carriers[1]).drawn.position = .{ 50, 0, 1000 };
+    try std.testing.expect(game.launch.hold(client.objects, ships[1]));
+    try std.testing.expectEqual(math.Vector{ 50, -20, 1000 }, client.slot(ships[1]).drawn.position);
+    // Once the host lets it go, the client does too.
+    riding.state.launch.attached = false;
+    const released: Record = .of(riding);
+    try std.testing.expectEqual(null, released.seat);
+    released.copyTo(client.slot(ships[1]));
+    try std.testing.expect(!game.launch.hold(client.objects, ships[1]));
 }
 
 test "a change from a state the client no longer has asks the host to start over" {
@@ -1266,12 +1353,12 @@ test "a change from a state the client no longer has asks the host to start over
     const replica = try Replica.allocate(gpa);
     defer gpa.destroy(replica);
     var buffer: [1400]u8 = undefined;
-    sender.take(all, 10, 100);
+    sender.take(all, null, 10, 100);
     try replica.receive((try sender.page(all, 0, 10, 100, &buffer)).?);
     sender.ack(0, replica.serials[0], 10);
     replica.reset();
     all.slots[enemy].object.armor.fore = 1;
-    sender.take(all, 11, 110);
+    sender.take(all, null, 11, 110);
     try replica.receive((try sender.page(all, 0, 11, 110, &buffer)).?);
     try std.testing.expectEqual(0, replica.lost);
     try std.testing.expectEqual(0, replica.serials[0]);
@@ -1279,7 +1366,7 @@ test "a change from a state the client no longer has asks the host to start over
     sender.startOver(0, replica.lost.?);
     sender.startOver(0, replica.lost.?);
     try std.testing.expectEqual(1, sender.peers[0].epoch);
-    sender.take(all, 12, 120);
+    sender.take(all, null, 12, 120);
     try replica.receive((try sender.page(all, 0, 12, 120, &buffer)).?);
     try std.testing.expectEqual(null, replica.lost);
     try std.testing.expectEqual(1, replica.at(enemy, 12).?.record.object.armor.fore);
