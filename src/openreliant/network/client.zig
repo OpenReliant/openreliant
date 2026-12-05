@@ -244,7 +244,7 @@ pub fn sendChat(client: *Client, request: wire.ChatRequest) void {
 pub fn setLobbyReady(client: *Client, ready: bool) void {
     const pilot = client.joined orelse return;
     if ((pilot.slot == 0 and !client.roster.dedicated) or client.leaving or client.latest != null or client.roster.mission == null or client.roster.briefing) return;
-    net.send(client.conn, .{ .lobby_ready = ready }) catch return;
+    net.send(client.conn, .{ .ready_to_start = ready }) catch return;
 }
 
 pub fn requestCrewAction(client: *Client, action: enum { jump, land, eject }) void {
@@ -256,9 +256,9 @@ pub fn requestCrewAction(client: *Client, action: enum { jump, land, eject }) vo
     if (action != .eject and mission.lead != admission.slot) return;
     const request: wire.CrewRequest = .{ .view_tick = view.tick, .reuse = ship.reuse };
     const message: wire.Message = switch (action) {
-        .jump => if (mission.travel.any()) .{ .crew_jump = request } else return,
-        .land => .{ .crew_land = request },
-        .eject => .{ .crew_eject = request },
+        .jump => if (mission.travel.any()) .{ .jump_out_req = request } else return,
+        .land => .{ .landing = request },
+        .eject => .{ .player_ejected = request },
     };
     net.send(client.conn, message) catch return;
 }
@@ -339,13 +339,13 @@ pub fn setWeapons(client: *Client, order: wire.ordnance.Order) void {
 
 pub fn selectShip(client: *Client, ship: wire.Fighter) !void {
     if (client.latest != null or client.fighter == ship) return;
-    if (client.sent_join) try net.send(client.conn, .{ .pick_ship = ship });
+    if (client.sent_join) try net.send(client.conn, .{ .send_player_ship = ship });
     client.fighter = ship;
 }
 
 pub fn selectTeam(client: *Client, team: wire.Team) void {
     if (client.joined == null or client.leaving or client.roster.lobby == null or !client.roster.teams) return;
-    net.send(client.conn, .{ .pick_team = team }) catch return;
+    net.send(client.conn, .{ .set_team_colour = team }) catch return;
 }
 
 pub fn chooseDebrief(client: *Client, action: @FieldType(wire.DebriefChoice, "action")) void {
@@ -417,8 +417,8 @@ pub fn poll(client: *Client, io: Io) !Event {
     if (client.state == .connected and !client.sent_join) {
         var version = wire.Version.local;
         version.session = client.expected_session;
-        try net.send(client.conn, .{ .join = version });
-        try net.send(client.conn, .{ .pick_ship = client.fighter });
+        try net.send(client.conn, .{ .req_game_index = version });
+        try net.send(client.conn, .{ .send_player_ship = client.fighter });
         client.sent_join = true;
     }
     if (client.joined != null and !client.leaving and now >= client.next_input)
@@ -444,7 +444,7 @@ fn keepMissionPage(client: *Client, kept: anytype, page: @typeInfo(@TypeOf(kept.
 
 fn take(client: *Client, message: wire.Message, now: i64) !Event {
     switch (message) {
-        .joined => |entry| {
+        .set_player => |entry| {
             if (!client.sent_join or client.joined != null) return error.UnexpectedAdmission;
             client.joined = entry.admission;
             client.roster.arena_floor = entry.arena_floor;
@@ -574,7 +574,7 @@ fn take(client: *Client, message: wire.Message, now: i64) !Event {
             client.leaving = true;
             return .campaign_end;
         },
-        .campaign_retired => |tick| {
+        .i_am_dead => |tick| {
             if (tick != client.result_tick) return error.UnexpectedMessage;
             client.retired = true;
             client.leaving = true;

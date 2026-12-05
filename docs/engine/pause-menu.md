@@ -49,7 +49,7 @@ without the menu. In single player the window going inactive pauses only the sou
    the voices. **Unverified:** that the sample is the speech's.
 4. Puts `pause_menu_draw` in the overlay slot `sr + 0x88` and opens the menu (`pause_menu_open`).
 5. In a multiplayer session (`net_session`, `0x005DC1E8`), unless `quiet`, sends the pause
-   (`net_send_pause(1)`, `0x004BAAE0`: packet `0x27` with the flag and `pause_reason`).
+   (`net_send_app_pause(1)`, `0x004BAAE0`: `DPGMESSAGE_APP_PAUSE`, 0x27, with the flag and `pause_reason`).
 6. Sets `paused_clock` (`0x00587CC0`).
 
 It copies `cockpit_mode_setting` to `pause_view_setting` (`0x00582E88`) and sets the network
@@ -262,7 +262,7 @@ pane. Leaving destroys it. Title `0xA9` PAUSED.
 - The deathmatch scores (`0x004AF650`), with a drop button (shape `0x176`) at (0.5 W + 282, the
   row's y + 7) beside each player whose lag has passed 100 since the screen opened. Clicking one
   sets `drop_player_slot` at 0x0048E6A8. `mission_paused_frame` sends the drop with
-  `net_send_drop_player` (0x004BB950), flushes the network queue and removes the pilot.
+  `net_send_player_gone` (0x004BB950, `DPGMESSAGE_PLAYERGONE`), flushes the network queue and removes the pilot.
 - The message log uses `hud_messages_draw` at 0x0048E6ED. When `chat_typing` is set, the screen
   reads `chat_input` and draws it with an underscore caret. SEND COMMS MESSAGE opens a
   broadcast draft in `mission_paused_frame` (0x004920A9).

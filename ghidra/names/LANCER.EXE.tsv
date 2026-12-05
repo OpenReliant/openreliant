@@ -1445,7 +1445,7 @@ address	kind	name	type	comment
 00415270	function	player_target_set	void __fastcall (short index, short component, int unused)	Aims the player's Player Control order at an object and a component, then has the display follow it (hud_target_changed) and tells a multiplayer game (player_target_send)
 004150d0	function	player_target_cycle	bool __fastcall (short next, short among, int unused)	Steps the player's target round the objects, the next where next is 1 and the previous otherwise, to one it can aim at, ejected ones included and cloaked friendly ones, not the player's: hostile within twice pick_range for among 1, friendly within it for 2, any for 0. None found leaves no target. The display follows either way. Returns whether one was found
 00414f90	function	player_subtarget_cycle	bool __fastcall (short next)	Gives both forms of the target display their full time again, then for a target that lists components and is not friendly opens its form if shut and steps its component round to the next targetable one not hidden, or to none
-004bb980	function	player_target_send	void (void)	Sends the player's target to the other players in a multiplayer game, message 3
+004bb980	function	net_send_player_target	void (void)	Sends DPGMESSAGE_PLAYERTARGET (0x4D): the local ship's target slot in 9 bits (0x1FF for none) and part in 7 bits (0x7F for none)
 004152a0	function	nav_point_next	void (void)	Takes as hud_object's nav point the first of the mission's nav points that the player's ship is still farther from than its reach, or none
 0048c580	function	hud_target_changed	void (void)	Follows a change of the player's target: copies it into hud_shown_target, points hud_target_object at it while it can be aimed at, and opens its form of the target display held, closing the other; with no target closes both
 00489c70	function	hud_target	void (void)	Draws the player's target in view 0. Off the screen or behind: an arrow from the middle, lines of palette 0x26 for a hostile target and 0x62 for the rest (0xB1 and 200 in software), none in the chase view, which shows chase_target_pointer instead; and a marker where a line its way leaves the screen, shapes 0x16C to 0x16F hostile or 0x170 to 0x173, with the range in font_small. On it: brackets 0x122, or 0x126 hostile, at the corners of its box as the camera sees it, dimmed by missile_lock_count; the range in font_new; and for a target that lists no components and is not friendly the lead cursor 0x12F at ai_lead_aim's point with a line toward the target, which sets hud_target_x and hud_target_y. Also marks the radio window's object (hud_comms_marker) and the nav point
@@ -1595,7 +1595,7 @@ address	kind	name	type	comment
 004ba750	function	net_update_find	int __fastcall (GameObject *object, int kind, int tick)	The object's update record of kind for the other players of a network game, or a free one (net_update_slot)
 004ba780	function	net_queue_fire	void __fastcall (GameObject *object, uint word1, uint word2)	Queues update 0x1E (DPGMESSAGE_CREATEBULLET), ranked 0x14, with two words for the other players of a network game (net_update_find); object_fire_guns calls it last for the player's own ship
 00477670	function	mp_frame_update	void (void)	Once a frame: applies a target choice another machine asked for, moves the spectating camera on with COCKPIT CAMERA (camera_watch_next_player), and keeps a network game's machines in step
-004baae0	function	net_send_pause	void __fastcall (bool pause)	Sends packet 0x27 to the other players: the pause flag and pause_reason
+004baae0	function	net_send_app_pause	void __fastcall (bool pause)	Sends DPGMESSAGE_APP_PAUSE (0x27): the pause flag in a bit and pause_reason in 4 bits; the receiver pauses or resumes, keeping the lowest pausing pilot (pause_player)
 0049cfd0	function	frame_timing_hold	void __fastcall (bool hold)	Stops (1) or restarts (0) the timing of the frame's current section, nesting
 004aada0	function	typed_keys_clear	void (void)	Empties the queue of typed characters at 0x005D547C
 0057daa4	data	pause_screen	int	The pause menu's screen: 1 main, 2 controls, 3 audio, 4 video, 9 multiplayer, 0 and 8 unreachable; 5, 6 and 7 are outcomes mission_paused_frame acts on: restart, resume, leave
@@ -1670,11 +1670,11 @@ address	kind	name	type	comment
 00566644	data	missile_lock_tone	int	The voice of the missile lock tone, stdsmp sound 0x15, held while a lock is complete in view 0; -1 for none
 00588734	data	mission_loaded	byte	Set from the end of mission_start to mission_end
 00588735	data	local_mission_lead	byte	Cleared at mission start. mission_frame sets it when the local pilot is the first player in slot order whose ship is not exploding, ejected or sent off
-004baac0	function	net_send_jump_request	void (void)	Sends a jump request in gameplay message 0x25
-004baad0	function	net_send_warp_request	void (void)	Sends a warp request in gameplay message 0x26
-004ba2b0	function	net_send_landing_clearance	void (void)	Sends gameplay message 0x1C from the mission lead after the script clears the crew to land
-004ba2d0	function	net_send_coop_session	void (void)	Sends message 8 with the host's callsign, the session name and the selected mission number
-004ba310	function	net_send_coop_campaign_start	void (void)	Sends message 9 with the shared campaign state and the pilot records needed to start the mission
+004baac0	function	net_send_jump_out_request	void (void)	Sends DPGMESSAGE_JUMPOUT_REQ (0x25); the receiver closes the jump window and posts player_ready_to_jump
+004baad0	function	net_send_warp_out_request	void (void)	Sends DPGMESSAGE_WARPOUT_REQ (0x26); the receiver closes the warp window and posts player_ready_to_warp
+004ba2b0	function	net_send_landing	void (void)	Sends DPGMESSAGE_LANDING (0x1C) from the mission lead after the script clears the crew to land; the receiver gets permission to land (permission_to_land), or ends its mission where its ship is exploding, ejected or sent off
+004ba2d0	function	net_send_mission_spec	void (void)	Sends DPIMESSAGE_SENDMISSSPEC (8): the host's callsign (0x100 bits), the session name (0x640 bits) and the selected mission number (8 bits)
+004ba310	function	net_send_extra_mission_spec	void (void)	Sends DPIMESSAGE_SENDEXTRAMISSSPEC (9): the shared campaign state from jump_ready (0x800 bits), pilot_pool (0x20 bits) and alpha_pilots (0x60 bits), which a co-op mission starts from
 00524a58	data	mp_lobby_mission	int	The mission the co-op lobby selects with New or Load and shows to the crew
 005dc1e8	data	net_session	int	Nonzero in a multiplayer session
 005ddd28	data	window_suspended	int	Set while the game's window is put away, from 0x004A8260 until input_init clears it; the message pump pauses the sound, and in a multiplayer session the mission, while it is set and the renderer runs. Unverified: what putting the window away is
@@ -2212,7 +2212,7 @@ address	kind	name	type	comment
 00500820	data	friendly_fire_warnings	char *[3][4]	Moose's warnings of the player's hits on friends, a set of four for each count: ff_001 to ff_012
 00500850	data	friendly_fire_home_lines	char *[11]	Moose's words as the player is sent home, ff_013 to ff_023
 00500990	data	friendly_fire_abort_line	char[12]	The carrier's mission abort line, abrt_001.ut
-004bb920	function	net_send_friendly_fire	void __fastcall (int abort_mission)	Sends message 0x49. At 0x004B933E, a clear flag marks the sender for recall, and a set flag marks each player who has no recall mark for a mission abort
+004bb920	function	net_send_friendly_fire	void __fastcall (int abort_mission)	Sends DPGMESSAGE_FRIENDLYFIRE (0x49) with a bit. At 0x004B933E, a clear flag marks the sender for recall, and a set flag marks each player who has no recall mark for a mission abort
 005dcc98	data	net_message_sender_slot	int	The player slot matched to the incoming message's sender ID, used by message 0x49 for an individual recall
 004b6f20	function	net_read_unsigned_bits	uint __fastcall (int count)	Reads count bits from the message into a zeroed 32-bit integer and returns the unsigned value
 004b6e50	function	net_read_bits	int __fastcall (byte *out, int count)	Copies count bits from the received message to out and advances the read position
@@ -2811,9 +2811,9 @@ address	kind	name	type	comment
 004b9830	function	net_write_bits		Appends an arbitrary number of bits to the outgoing message, including writes that start between bytes.
 004b9b40	function	net_begin_message		Selects the outgoing buffer and writes a message kind into it.
 004b9b80	function	net_finish_message		Finishes and sends the outgoing message, then resets its bit count.
-004b9da0	function	net_mark_campaign_out	void (void)	Marks the local pilot as out of the campaign after a fatal, recalled or failed mission or a third rescue. The pilot can ready for a replay.
-004ba1d0	function	net_mark_ready	void __fastcall (byte stage)	Sends local readiness and sets that stage's bit in the local pilot's lobby record.
-004bb160	function	net_send_eject	void __fastcall (int slot)	Sends gameplay message 0x45 (DPGMESSAGE_PLAYEREJECTED) with the ejecting object's 9-bit slot. The receiver pushes order 30.
+004b9da0	function	net_mark_campaign_out	void (void)	Sends DPIMESSAGE_IAMDEAD (0x17) and marks the local pilot as out of the campaign after a fatal, recalled or failed mission or a third rescue; the receivers mark the sender's lobby record the same way (flag 2). The pilot can ready for a replay.
+004ba1d0	function	net_mark_ready	void __fastcall (byte stage)	Sends DPIMESSAGE_READY_TO_START (3) with the stage in 5 bits, and sets that stage's bit in the local pilot's lobby record; the receivers set the bit too and post language string 0x575 when it was clear
+004bb160	function	net_send_player_ejected	void __fastcall (int slot)	Sends DPGMESSAGE_PLAYEREJECTED (0x45) with the ejecting object's 9-bit slot. The receiver pushes order 30 (Eject).
 0051d7b8	data	mp_debrief_lead	int	The pilot who can advance or replay. Prefer the session owner among those who can advance, then the lowest eligible slot. When none can advance, pick the lowest remaining slot for replay.
 0052025c	data	mp_debrief_replay_only	byte	Set when nobody remaining can advance the campaign.
 0051d9e0	data	mp_debrief_leave	int	Set when the pilot leaves the co-op debrief or the first part of mission 25 cannot continue. WinMain leaves the session when this is set.
@@ -3159,7 +3159,7 @@ address	kind	name	type	comment
 005d76dc	data	mp_team_deaths	int[4]	The four arena teams' death counts, updated by deaths_add
 004b15e0	function	mp_reset_team_tallies	void __fastcall (int team)	Clears the kill and death counts for one arena team
 004b1600	function	mp_player_is_opponent	int __fastcall (int slot)	Returns 1 in a free-for-all or when the slot belongs to a different team from the local pilot
-004b9f20	function	mp_report_local_tallies	void __cdecl (void)	Writes the local pilot's kill and death counts as two 32-bit values in multiplayer message 0x3B
+004b9f20	function	net_send_kills	void __cdecl (void)	Sends DPGMESSAGE_KILLS (0x3B): the local pilot's kills and deaths, 32 bits each; the receiver adds the difference from what it holds (kills_add, deaths_add)
 004ae860	function	mp_arena_init	void (void)	Initialises the arena, clears individual and team scores, and loads team assignments and the team game option
 004b1470	function	mp_get_team_kills	int __fastcall (int team)	Reads the team kill count when 0x0050C2E4 is -1 and returns 999 otherwise
 004b1490	function	mp_get_team_deaths	int __fastcall (int team)	Reads the team death count when 0x0050C2E4 is -1 and returns 999 otherwise
@@ -3182,7 +3182,7 @@ address	kind	name	type	comment
 004b3180	function	six_beacons_trigger_nuke	void __fastcall (int slot, bool report)	Starts an Uber blast at the Six Beacons gate, announces its owner with string 0x300, resets the beacons and optionally reports the trigger
 004b32c0	function	six_beacons_check_nuke	void __fastcall (int slot)	On gate contact, fires the nuke if the pilot carries all six beacons and sends the new counts
 004b2ff0	function	six_beacons_reset	void (void)	Clears every admitted pilot's count and places six beacons at free beacon markers
-004bb130	function	mp_report_six_beacons_nuke	void __fastcall (int slot)	Sends the triggering pilot slot in Six Beacons message 0x36
+004bb130	function	net_send_trigger_nuke	void __fastcall (int slot)	Sends DPGMESSAGE_TRIGGERNUKE (0x36): the triggering pilot in 3 bits (six_beacons_trigger_nuke)
 004b1880	function	mp_arena_free_pickup_effects	void (void)	Frees the three ring meshes for each random pickup and the scenario sprite sets
 004b18e0	function	mp_arena_pickups_frame	void (void)	Checks pickup contact and expired power-ups, checks the scenario gate on the host, and draws the pickup rings
 004b1d10	function	mp_random_pickup_create_rings	void __fastcall (int slot)	Attaches three additive squares to a random power-up, centred between its first two model points
@@ -3291,8 +3291,8 @@ address	kind	name	type	comment
 004b5740	function	mp_bind_lobby_player	void __fastcall (int slot, int lobby_index)	Copies a lobby admission into a vacant flight slot and zeros the arena scores
 004b5900	function	mp_remove_lobby_player	void __fastcall (int network_id)	Removes a player's lobby and flight entries and frees the flight entry's message buffers
 004b6f80	function	net_receive_game_message	void (void)	Dispatches gameplay messages, announces changes to lobby readiness and binds pilots joining during flight
-004b9df0	function	mp_send_join_request	void (void)	Queues and sends the join request when a new player appears during an arena mission
-004ba610	function	mp_send_player_slot	void __fastcall (int network_id, int slot)	Sends the player slot to the joining pilot and includes the slot count in a co-op mission
+004b9df0	function	net_send_req_team_colour	void (void)	Sends DPIMESSAGE_REQTEAMCOLOUR (0x18) when a new pilot appears during an arena mission; the receiver answers with DPIMESSAGE_SETTEAMCOLOUR (net_send_team_colour)
+004ba610	function	net_send_set_player	void __fastcall (int network_id, int slot)	Sends DPIMESSAGE_SETPLAYER (2) to a joining pilot: its slot in 4 bits, and in a co-op mission the count of pilot slots in 4 bits, which the receiver passes to the script (script_set_players)
 0050de30	data	mp_joined_flight_format	char[23]	Format string for the HUD notice when a pilot joins a mission already in flight
 005db100	data	arena_wall_bands	int	Number of animated bands in a wall flash, set to eight
 004545d0	function	comms_menu_multiplayer	void (void)	Lists the remote pilots in COMMS and adds All players as the final choice
@@ -3302,7 +3302,7 @@ address	kind	name	type	comment
 005d7670	data	lobby_chat_caret	int	The chat panel toggles this every 25 ticks to blink the entry caret
 005d6cb0	data	lobby_chat_caret_due	int	The next game tick after which the chat panel toggles the caret
 005dc0d4	data	received_chat_line		The formatted callsign and message passed to the flight HUD by net_handle_system_message
-004bb950	function	net_send_drop_player	void __fastcall (int slot)	Queues packet 0x4C with the slot of the pilot selected for removal in the pause menu
+004bb950	function	net_send_player_gone	void __fastcall (int slot)	Queues DPGMESSAGE_PLAYERGONE (0x4C) with the slot of the pilot selected for removal in the pause menu, in 4 bits; the removed pilot ends its mission (ending 9), the others drop it (mp_player_departed)
 004b2420	function	dark_reign_collect	void __fastcall (int pilot, int pickup)	Hides the relay, gives it to the pilot, updates their target if it was the relay and plays the pickup sound
 004b3ae0	function	dark_reign_init	void (void)	Finds the relay and restores its carrier when joining a round already in progress
 004b3ba0	function	dark_reign_write_join_state	void (void)	Writes the relay carrier's pilot slot or eight for a loose relay
@@ -3361,7 +3361,7 @@ address	kind	name	type	comment
 004b4fe0	function	vampires_target_text	bool __fastcall (GameObject *target, char *text)	Writes language string 0x2DB for Vampire or 0x2DC for Human
 004b5060	function	vampires_draw_target_badge	void __fastcall (int pilot, int x, int y)	Draws shape 0x12 at x minus 33 and y plus 2 beside a vampire's brackets
 004b5090	function	vampires_set_role	void __fastcall (int pilot, bool infected, bool report)	Sets the pilot's role and awards the last human five frags before clearing all infections
-004baff0	function	net_send_vampire_role	void __fastcall (int pilot, bool infected)	Tells session peers that a pilot's vampire role changed
+004baff0	function	net_send_diseased	void __fastcall (int pilot, bool infected)	Sends DPGMESSAGE_DISEASED (0x31): a pilot in 3 bits and whether it is a vampire, in a bit (vampires_set_role)
 005db4f8	data	vampires_join_roles	byte[8]	The eight roles read from the join packet
 005db600	data	vampires_roles	byte[8]	Whether each pilot is infected
 0044cb30	function	mp_update_team_option	void (void)	Reads the selected scenario at 0x00524978, copies its team flag to 0x00524A64 and clears mp_team_game_option when teams are unavailable
@@ -3380,3 +3380,75 @@ address	kind	name	type	comment
 004ba8b0	function	net_queue_subobj_strength	void __fastcall (GameObject *object, ModelNode *node)	Queues update 0x21 (DPGMESSAGE_SUBOBJSTRENGTH) for the part node's number (+0xFC): its armour as a share of the part's component armour, ranked 10, or -1 for destroyed, ranked 0x14, once its armour is gone; net_component_damage calls it on the machine that owns the object
 004ba980	function	net_queue_subobj_destroyed	void __fastcall (GameObject *object, int number)	Queues update 0x21 (DPGMESSAGE_SUBOBJSTRENGTH) saying the object's part node numbered number is destroyed (armour -1), ranked 0x14; the receiver of message 0x20 calls it for a node the object no longer has
 004baa80	function	net_queue_shield_strength	void __fastcall (GameObject *object)	Queues update 0x23 (DPGMESSAGE_SHIELDSTRENGTH), ranked 0x14, for the object's shields and armour; asserts hmmmm for an object without combat stats
+004b9c40	function	net_send_start	void (void)	Sends DPIMESSAGE_START (1): the host starts the debriefing's next step, the action in 5 bits (mp_debrief_action)
+004ba240	function	net_mark_unready	void __fastcall (byte stage)	Sends DPIMESSAGE_UNREADY_TO_START (4) with the stage in 5 bits, and clears that stage's bit in the local pilot's lobby record; the receivers clear it too and post language string 0x5A6 when it was set
+004b9cc0	function	net_send_req_game_index	void (void)	Sends DPIMESSAGE_REQGAMEINDEX (6): a pilot asks the host for a free ship slot; the host answers with DPIMESSAGE_SETPLAYER (net_send_set_player), binds the pilot and announces that they joined
+004ba1b0	function	net_send_req_mission_spec	void (void)	Sends DPIMESSAGE_REQMISSPEC (7): a pilot asks the host for the session; the host answers with DPIMESSAGE_SENDMISSSPEC (net_send_mission_spec)
+004bac10	function	net_send_req_world_state	void (void)	Sends DPIMESSAGE_REQWORLDSTATE (0x0A): a pilot joining a game under way asks the host for the arena's state; the receiver answers with DPIMESSAGE_SENDWORLDSTATE (net_send_world_state)
+004bac30	function	net_send_world_state	void (void)	Sends DPIMESSAGE_SENDWORLDSTATE (0x0B), the arena's state for a pilot joining a game under way: a count in 8 bits and that many 9-bit slots; eight pilot records (3, 8 and 9 bits, a flag and 32 bits, 10 and 10 bits); a count in 9 bits and that many 9-bit slots with 4-bit values; each of four teams' kills and deaths in 10 bits; eight records of six 32-bit values; and twenty points, each a flag, 3 bits and a place. The receiver frees the old state first (mp_world_state_free) and runs the scenario's resync handler last (dm_scenario_resync)
+004ba360	function	net_send_ping	void (void)	Sends DPIMESSAGE_sPING (0x0C) with the sample's number in 4 bits, every 100 timer ticks (net_ping_frame); the receiver answers with DPIMESSAGE_cPING (net_send_ping_reply)
+004ba3e0	function	net_send_ping_reply	void (void)	Sends DPIMESSAGE_cPING (0x0D), the answer to DPIMESSAGE_sPING with the sample's number in 4 bits; the receiver notes the timer tick the sample came back at
+004ba450	function	net_send_sync_start	void (void)	Sends DPIMESSAGE_SYNC_START (0x0E) with a byte: the host tells the pilots to start; the receiver keeps the byte and sets the start flag (0x005DCCF8)
+004ba490	function	net_send_loadout	void (void)	Sends DPIMESSAGE_SENDLOADOUT (0x0F): the local pilot's slot in 4 bits and its loadout (player_loadouts, 0x2A0 bits)
+004ba670	function	net_send_new_host	void __fastcall (int network_id)	Sends DPIMESSAGE_NEWHOST (0x10): the host's pilot slot in 3 bits and a 32-bit value; the receiver takes the sender as the host (mp_host_player_slot)
+004b9bc0	function	net_send_my_index	void __fastcall (int slot)	Sends DPIMESSAGE_SENDMYINDEX (0x11): the local pilot's slot in 4 bits and its kills in 32 bits, and binds the local lobby record to the slot; the receivers bind the sender's lobby record the same way
+004b9d00	function	net_send_req_player_ship	void (void)	Sends DPIMESSAGE_REQPLAYERSHIP (0x12): asks the others for their ships; each that has a mission loaded and a ship answers with DPIMESSAGE_SENDPLAYERSHIP (net_send_player_ship)
+004b9d20	function	net_send_player_ship	void (void)	Sends DPIMESSAGE_SENDPLAYERSHIP (0x13): the local pilot's slot and ship type in 4 bits each; the receiver remakes that pilot's ship (create_object), keeping its power-up, and pushes order 101 on it
+004b9ce0	function	net_send_who_is_host	void (void)	Sends DPIMESSAGE_WHOISHOST (0x14); the host answers with DPIMESSAGE_NEWHOST (net_send_new_host)
+004b9d60	function	net_send_are_you_ready	void (void)	Sends DPIMESSAGE_AREYOUREADY (0x15); a receiver whose lobby record is ready for the first stage answers with DPIMESSAGE_READY_TO_START (net_mark_ready)
+004b9d80	function	net_send_kick_out	void (void)	Sends DPIMESSAGE_KICKOUT (0x16); the receiver sets its kicked-out flag (0x005DC0D0)
+004b9e10	function	net_send_team_colour	void __fastcall (int network_id)	Sends DPIMESSAGE_SETTEAMCOLOUR (0x19): the local pilot's team in 4 bits, which the receiver sets in the sender's lobby record
+004b9e40	function	net_send_req_in_main_game	void (void)	Sends DPIMESSAGE_REQINMAINGAME (0x1A); a receiver answers with DPIMESSAGE_SETINMAINGAME (net_send_in_main_game)
+004b9e60	function	net_send_in_main_game	void __fastcall (int network_id)	Sends DPIMESSAGE_SETINMAINGAME (0x1B): whether the local pilot is in flight, in a bit; the receiver sets or clears flag 4 of the sender's lobby record, starts its ping samples again, and the host sends DPGMESSAGE_APP_PAUSE where the game is paused
+004bb2d0	function	net_send_position	void __fastcall (int slot, int pilot, char whole, char placed)	Sends DPGMESSAGE_POSITION (0x1D) for the object in slot: its slot in 10 bits, a 7-bit sequence number, then flags for its controls and motion (1 bit), its place (2 bits: none, absolute, absolute and set, or from the receiver's ship) and its orientation (1 bit), and whether to set them at once (1 bit), each followed by its values; the receiver skips them for an object it shows itself, such as one in a high-priority order or one the camera tracks
+004b9ed0	function	net_send_chaff	void __fastcall (int slot, int missile)	Sends DPGMESSAGE_CHAFF (0x1F): the ship's slot in 9 bits, the missile's owner in 4 bits (15 for none) and the missile's number in 8 bits (0xFF for none); the receiver spends a countermeasure (object_spend_countermeasure) against that missile
+004ba7c0	function	net_send_missile_position	void __fastcall (int pilot, int missile)	Sends DPGMESSAGE_MISSILEPOSITION (0x24): the missile's number in 8 bits and its place (0x60 bits), for a missile chasing another pilot's ship; net_update_frame sends it each round
+004bab30	function	net_send_act_sphere_hit	void (void)	Sends DPGMESSAGE_ACT_SPHERE_HIT (0x28): the pilot in 3 bits, whose ship struck the arena's wall (arena_wall_hit)
+004baef0	function	net_send_resync_dm_scenario	void (void)	Sends DPGMESSAGE_RESYNC_DMSCENARIO (0x2A) with the local pilot in 3 bits; the host answers with DPGMESSAGE_DM_REQUEST_RESYNC (net_send_dm_request_resync)
+004baf20	function	net_send_dm_request_resync	void __fastcall (int pilot)	Sends DPGMESSAGE_DM_REQUEST_RESYNC (0x2B); the receiver runs the deathmatch scenario's resync handler (dm_scenario_resync) and its handler at +0x10 of its record (0x004B2CF0)
+004baeb0	function	net_send_dm_send_resync	void __fastcall (int pilot, int slot)	Sends DPGMESSAGE_DM_SEND_RESYNC (0x2C): a pilot in 3 bits and a slot in 9 bits; the receiver resets its ship (multiplayer_reset_ship)
+004baf40	function	net_send_tag_bomb_owner	void __fastcall (int carrier, int previous)	Sends DPGMESSAGE_TAGBOMBOWNER (0x2D): the bomb's carrier and the one before, in 4 bits each (8 for none), for tag_bomb_set_carrier
+004baf80	function	net_send_tag_bomb_explodes	void (void)	Sends DPGMESSAGE_TAGBOMBEXPLODES (0x2E); the receiver sets off the bomb (tag_bomb_detonate)
+004bafc0	function	net_send_ion_cannon_state	void (void)	Sends DPGMESSAGE_IONCANNONSTATE (0x30): the Dark Reign ion cannon's state in 3 bits; at 7 the receiver cancels the shot (dark_reign_cancel_shot)
+004bb030	function	net_send_set_shadow	void __fastcall (int pilot)	Sends DPGMESSAGE_SETSHADOW (0x32): the pilot who is the Shadow, in 4 bits (8 for none), for shadow_assign
+004bb060	function	net_send_killed_by_shadow	void __fastcall (int pilot)	Sends DPGMESSAGE_KILLEDBYSHADOW (0x33): the pilot the Shadow killed, in 3 bits (shadow_killed_pilot)
+004bb090	function	net_send_death_spew_beacons	void __fastcall (int pilot)	Sends DPGMESSAGE_DEATHSPEWBEACONS (0x34): the pilot in 3 bits whose ship drops its beacons (six_beacons_drop)
+004bb0c0	function	net_send_dropped_comms_relay	void __fastcall (int pilot)	Sends DPGMESSAGE_DROPPEDCOMMSRELAY (0x35): the pilot in 3 bits whose ship drops the comms relay (dark_reign_drop)
+004ba410	function	net_send_script_sync	void __fastcall (int point)	Sends DPGMESSAGE_cSCRIPTSYNC (0x37) with the local pilot in 3 bits: it reached the script's sync point (MultiPlayerSync); the receiver sets that pilot's byte of 0x005DC1F0
+004ba520	function	net_send_sync_script_start	void __fastcall (int value)	Sends DPGMESSAGE_SYNC_SCRIPT_START (0x38) with a byte; the receiver handles it as DPIMESSAGE_SYNC_START
+004ba560	function	net_send_ai_decision	void __fastcall (int slot, short *entry)	Sends DPGMESSAGE_AI_DECISION (0x39): the slot in 9 bits, the delay in 11 bits, a byte, then the order entry: its order in 8 bits, and for Fight its target's slot (9 bits) and part (8 bits, 0xFF for none), its maneuver (5 bits) and its first data word (11 bits), or for any other order its target and data (0xC0 bits); the receiver queues it (order_queue)
+004b9c70	function	net_send_hoj	void (void)	Sends DPGMESSAGE_HOJ (0x3A): the destroyed object's slot in 9 bits, may_spin and no_eject in a bit each; the receiver runs object_destroyed
+004ba0f0	function	net_send_picked_up_object	void __fastcall (int pilot, int slot)	Sends DPGMESSAGE_PICKEDUP_OBJECT (0x3C): the pilot in 3 bits and the pickup's slot in 9 bits (pickup_collect)
+004ba140	function	net_send_powerup_triggered	void __fastcall (int pilot, int kind)	Sends DPGMESSAGE_POWERUP_TRIGGERED (0x3D): the pilot in 3 bits and the power-up in 4 bits (powerup_use)
+004ba180	function	net_send_respawn_pickup	void __fastcall (int pickup, int unused)	Sends DPGMESSAGE_RESPAWN_PICKUP (0x3E): the pickup in 5 bits, which comes back (pickup_enable)
+004ba040	function	net_send_attack_my_target	void __fastcall (int network_id, int target)	Sends DPGMESSAGE_ATTACKMYTARGET (0x3F) to a wingman: the target's slot in 9 bits (0x1FF for none); the receiver says hud_001_ut and opens the comms menu's answer page
+004ba080	function	net_send_back_off	void __fastcall (int network_id, int target)	Sends DPGMESSAGE_BACKOFF (0x40) to a wingman: the target's slot in 9 bits (0x1FF for none); the receiver says hud_002_ut and opens the comms menu's answer page
+004ba0c0	function	net_send_help_me_out	void __fastcall (int network_id)	Sends DPGMESSAGE_HELPMEOUT (0x41) to a wingman; the receiver says hud_003_ut and opens the comms menu's answer page
+004bab90	function	net_send_ecm_active	void (void)	Sends DPGMESSAGE_ECMACTIVE (0x42): whether the local ship's ECM is on, in a bit; the receiver sets the sender's ship's ecm flag
+004babc0	function	net_send_spectral_shields_active	void __fastcall (char on)	Sends DPGMESSAGE_SPECTRALSHIELDSACTIVE (0x43): whether the spectral shields are on, in a bit, and where they are, the gun type they take in 5 bits
+004bab60	function	net_send_cloak_active	void (void)	Sends DPGMESSAGE_CLOAKACTIVE (0x44): whether the local ship cloaks, in a bit; the receiver calls object_set_cloak for the sender's ship
+004bb190	function	net_send_launch_missile	void __fastcall (int slot, int rack)	Sends DPGMESSAGE_LAUNCHMISSILE (0x46): the ship's slot in 9 bits, then the missile type in 4 bits, its number in 8 bits, the target's slot in 9 bits (0x1FF for none) and part in 6 bits (0x3F for none); for a pilot's Kamov the receiver launches a fighter (launch_start) instead, and in an arena it fits the ship with one Screamer first
+004bb290	function	net_send_ripper_sync	void __fastcall (int slot, int point)	Sends DPGMESSAGE_RIPPERSYNC (0x4A): the object's slot in 9 bits and a sync point in 4 bits; the receiver sets the sender's bit of that point (GameObject.sync_points)
+004bb0f0	function	net_send_prox_mine	void __fastcall (int pilot, int slot)	Sends DPGMESSAGE_PROXMINE (0x4B): the pilot in 3 bits and the mine's slot in 9 bits (powerup_place_mine)
+004bb9c0	function	net_send_nova_cannon_fired	void (void)	Sends DPGMESSAGE_NOVACANNONFIRED (0x4E): the pilot in 3 bits and the charge as a 32-bit float; the receiver fires that pilot's Nova Cannon (nova_release)
+004baf90	function	net_send_drop_pickup	void (void)	Sends DPGMESSAGE_DROPPICKUP (0x4F): the slot in 9 bits where a pickup drops (pickup_drop)
+004b6f40	function	net_read_signed_bits	int __fastcall (int count)	Reads count bits from the message (net_read_bits) as a two's complement number
+004b9670	function	net_receive	int (void)	Takes each message waiting in DirectPlay's queue (Receive, vtable +0x64) into net_read_buffer, growing it where it is too small, and hands it to net_handle_system_message where DirectPlay sent it, or to net_receive_game_message with the sender's pilot slot (net_message_sender_slot)
+004b9800	function	net_reset_update_timers	void (void)	Clears the timers of the network rounds (net_update_frame) and the ping samples, and the bit count of the shared message buffer
+004bbe40	function	net_number_pilots	void (void)	Numbers the pilot slots that are taken, in order, and counts them
+004bbe80	function	net_ping_frame	void (void)	Sends a ping every 100 timer ticks (net_send_ping), and smooths each lobby pilot's ping: five parts of the old value to one of the new (net_ping_sample)
+004b6790	function	net_ping_sample	uint __fastcall (int network_id)	Half the round trip of a pilot's latest ping sample that came back, or of the time since the oldest one went out while none has; 0 for the local pilot or one not in flight
+004bc390	function	directplay_check_caps	void (void)	Asks DirectPlay for its capabilities (GetCaps, vtable +0x38) and turns asynchronous sending off (0x005DB648), logging that the game needs Winsock 2
+004bca00	function	directplay_disable_joining	void (void)	Outside an arena, sets DPSESSION_JOINDISABLED (0x20) in the session's description (GetSessionDesc, SetSessionDesc)
+004bca70	function	directplay_set_session_name	void __fastcall (char *name)	Sets the session's name in its description (GetSessionDesc, SetSessionDesc)
+004bcae0	function	directplay_session_byte	uint __fastcall (char index)	Byte index of the session description's dwUser3 word
+004bcb50	function	directplay_set_session_byte	void __fastcall (char index, int value)	Sets byte index of the session description's dwUser3 word
+004b6a10	function	net_receive_init	void (void)	Starts receiving: the read buffer is allocated as the first message needs it, 500 bytes at first
+004b6a40	function	net_receive_free	void (void)	Stops receiving and frees the read buffer
+004b5810	function	mp_set_player_name	undefined4 __fastcall (int network_id, char *name)	Copies a pilot's new name, up to 32 bytes, into its lobby record, and gives it to DirectPlay (SetPlayerName, vtable +0x78)
+004b5a00	function	directplay_address_callback	undefined4 (int *guid, uint size, char *data)	DirectPlay's callback for each part of a player's address: keeps the IP address (at 0x005DCC0C) and lists the modems
+004b5b20	function	directplay_player_address	void __fastcall (int network_id)	Asks DirectPlay for a player's address (GetPlayerAddress, vtable +0x48), the first lobby pilot's where network_id is 0, and reads it (directplay_address_callback), or clears the IP address where that fails
+004028b0	function	order_find_multiplayer_control	OrderEntry * __fastcall (int slot)	The entry of Multiplayer Control on the object's stack, or null; messages 0x1E and 0x4D set its target
+004b0bc0	function	mp_world_state_free	void (void)	Frees the arena state that DPIMESSAGE_SENDWORLDSTATE brought
+004b2e70	function	dm_scenario_resync	void (void)	Runs the current deathmatch scenario's resync handler, its record's word at +0x38 in dm_scenarios, where it has one
+004b2eb0	function	dm_scenario_spawn_notice	void (void)	Posts language string 0x59D where the current deathmatch scenario's record sets its word at +0x3C; the receiver of DPGMESSAGE_SPAWNPOSITION (0x29) calls it

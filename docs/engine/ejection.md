@@ -17,7 +17,7 @@ Control (100) or Eject Player (118). The key clears the ship's ejected flag (`0x
 camera to view 7 of the ship, locked and forced, uncloaks the ship, and pushes Eject (30).
 
 The check at `0x00413DB1` reads `multiplayer_mission`, the arena flag. In co-op
-`net_send_eject` (`0x004BB160`) sends the slot. Gameplay message `0x45` pushes Eject on that ship.
+`net_send_player_ejected` (`0x004BB160`) sends the slot in `DPGMESSAGE_PLAYEREJECTED` (0x45), whose receiver pushes Eject on that ship.
 The remote pod is disabled once clear (`0x00415CD6`). The local pod still calls and the mission's
 rescue odds settle the outcome. OpenReliant validates the co-op request against the pilot's
 current admission and ship and sends the resulting pod state.
