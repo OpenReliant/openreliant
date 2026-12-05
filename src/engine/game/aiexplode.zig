@@ -1092,9 +1092,10 @@ test "a halting torpedo's shockwave" {
     const torpedo = try mission.add(.of(.torpedo), .{ 0, 0, 1000 });
     mission.slot(torpedo).object.root.next_position.z = 1100;
 
-    // It halts, and sets off a shockwave that harms the player it passes, from where its next
+    // It halts, and goes up in a shockwave that harms the player it passes, from where its next
     // step takes it.
     haltInit(ctx, torpedo);
+    torpedoGoes(ctx.world, torpedo);
     const wave = built.waves.waves[0].?;
     try std.testing.expectEqual(shockwave.Kind.torpedo, wave.kind);
     try std.testing.expectEqual(torpedo_shockwave_size, wave.size);

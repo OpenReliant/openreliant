@@ -688,6 +688,9 @@ pub fn presentMirror(frame: *FlightFrame, inbox: *wire.mirror.Inbox, types: game
         all.slots[all.player].object.wing = .player;
         game.main.startWing(all);
     };
+    // The host's moments show as the clock reaches them, of the objects as the client holds them
+    // before and after their new states.
+    frame.showMoments(scene, null);
     for (all.players..lanes) |index| {
         const held = frame.mirror.at(index, tick) orelse continue;
         if (held.tick <= frame.mirror_ticks[index]) continue;
@@ -696,6 +699,63 @@ pub fn presentMirror(frame: *FlightFrame, inbox: *wire.mirror.Inbox, types: game
         frame.mirror_ticks[index] = held.tick;
         try frame.showMirrored(scene, @intCast(index), held);
     }
+    frame.showMoments(scene, null);
+}
+
+/// How long a moment waits for the objects it made to arrive, in mission ticks: a second. It then
+/// shows without them, or goes unshown where its own object never came.
+const moment_wait = game.main.ticks_per_second;
+
+/// Shows the host's moments the clock has reached (`game.moments.show`), each once and in order
+/// for each object, where the client holds the object as the host had it then and the objects the
+/// moment made. With `forced`, it shows at once every moment of the object the client holds in
+/// that slot, which is about to go.
+fn showMoments(frame: *FlightFrame, scene: game.gameobj.World, forced: ?u16) void {
+    const replica = frame.mirror;
+    const now = frame.drawn.clock.mission_ticks;
+    var waiting: std.StaticBitSet(lanes) = .empty;
+    var at: usize = 0;
+    while (at < replica.pendingMoments().len) {
+        const noted = replica.pendingMoments()[at];
+        const body = &noted.body;
+        const holds = frame.mirror_reuses[body.slot] == body.reuse;
+        if (forced) |slot| {
+            if (body.slot != slot or !holds) {
+                at += 1;
+                continue;
+            }
+        } else if (waiting.isSet(body.slot) or now -% noted.clock < 0) {
+            waiting.set(body.slot);
+            at += 1;
+            continue;
+        } else if (!holds or !frame.holdsMade(body)) {
+            if (now -% noted.clock > moment_wait) {
+                if (holds) frame.showMoment(scene, &noted);
+                replica.dropMoment(at);
+                continue;
+            }
+            waiting.set(body.slot);
+            at += 1;
+            continue;
+        }
+        frame.showMoment(scene, &noted);
+        replica.dropMoment(at);
+    }
+}
+
+/// Whether the client holds each object the moment made as the host made it.
+fn holdsMade(frame: *const FlightFrame, body: *const wire.mirror.Noted.Body) bool {
+    for (body.made) |entry| if (entry) |made| if (frame.mirror_reuses[made.slot] != made.reuse) return false;
+    return true;
+}
+
+fn showMoment(frame: *FlightFrame, scene: game.gameobj.World, noted: *const wire.mirror.Noted) void {
+    var moment = noted.asMoment();
+    // An object the moment made that the client doesn't hold is left out of the show.
+    for (noted.body.made, &moment.made) |entry, *slot| if (entry) |made| {
+        if (frame.mirror_reuses[made.slot] != made.reuse) slot.* = null;
+    };
+    game.moments.show(scene, noted.body.slot, &moment, noted.clock);
 }
 
 /// Shows the host's state `held` in slot `index`: makes the object where the slot holds none
@@ -705,6 +765,8 @@ fn showMirrored(frame: *FlightFrame, scene: game.gameobj.World, index: u16, held
     const all = scene.objects;
     const shown = &frame.mirror_reuses[index];
     if (shown.* != null and shown.* != held.reuse) {
+        // What the object still has to show of its end shows before it goes.
+        frame.showMoments(scene, index);
         game.create.leavesWorld(scene, index);
         game.create.resetSlot(.of(scene), index);
         shown.* = null;
@@ -724,6 +786,7 @@ fn showMirrored(frame: *FlightFrame, scene: game.gameobj.World, index: u16, held
     held.record.copyTo(slot);
     held.pose.put(&slot.object, &slot.drawn);
     if (made) game.create.madeInWorld(scene, index);
+    game.cloak.follow(scene, index, held.record.cloaking);
     frame.flyToNow(index, before, drawn, held.clock, false);
     // A new object is drawn where it is from the first, and a ship riding its carrier where the
     // carrier is (`launch.hold`).
@@ -1186,6 +1249,10 @@ pub fn present(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: w
     // The host runs the jumps too. Their effects, sounds and the pilot's own views follow the
     // steps it sends.
     game.jump.mirror(scene, if (frame.jump_page) |*page| page.items() else &.{});
+    // What the objects' orders show from frame to frame, as the host runs them.
+    for (all.players..all.count) |index| {
+        if (frame.mirror_reuses[index] != null) game.moments.frame(scene, @intCast(index));
+    }
     shows.begin(scene);
     shows.particles(scene);
     shows.effects(scene);

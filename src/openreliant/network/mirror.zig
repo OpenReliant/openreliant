@@ -135,8 +135,10 @@ pub const Record = struct {
     pub fn copyTo(record: *const Record, slot: *create.Slot) void {
         inline for (copied) |name| Codec(@FieldType(Record, name)).copy(&@field(slot, name), &@field(record, name));
         slot.motion = clientMotion(record.motion);
+        // The state of an order the client doesn't show stays the client's own, such as a
+        // launch's, which the seat fills.
+        if (slot.current()) |entry| if (game.moments.shown(entry.order)) record.state.copyTo(&slot.state);
         game.launch.Seat.take(record.seat, slot);
-        record.state.copyTo(&slot.state);
     }
 };
 
@@ -779,19 +781,21 @@ pub const Noted = struct {
 
         /// What a moment goes as the change from, so that what it doesn't use costs a bit.
         const blank: Body = .{ .slot = 0, .reuse = 0, .kind = .{ .part_lost = 0 }, .order = .{}, .state = .none, .made = @splat(null) };
+
+        /// The moment `moment` of the object in slot `index`, with the reuses of the slots as the
+        /// host's objects hold them now.
+        pub fn of(all: *const create.Objects, index: u16, moment: *const game.moments.Moment) Body {
+            var body: Body = .{ .slot = index, .reuse = all.reuses[index], .kind = moment.kind, .order = moment.order, .state = .of(&moment.state), .made = @splat(null) };
+            for (moment.made, &body.made) |entry, *into| {
+                const slot = entry orelse continue;
+                into.* = .{ .slot = slot, .reuse = all.reuses[slot] };
+            }
+            return body;
+        }
     };
 
     /// An object a moment made: its slot and the host's reuse of it.
     pub const Made = struct { slot: u16, reuse: u32 };
-
-    pub fn of(all: *const create.Objects, index: u16, moment: *const game.moments.Moment) Body {
-        var body: Body = .{ .slot = index, .reuse = all.reuses[index], .kind = moment.kind, .order = moment.order, .state = .of(&moment.state), .made = @splat(null) };
-        for (moment.made, &body.made) |entry, *into| {
-            const slot = entry orelse continue;
-            into.* = .{ .slot = slot, .reuse = all.reuses[slot] };
-        }
-        return body;
-    }
 
     /// The moment, for the client to show (`game.moments.show`).
     pub fn asMoment(noted: *const Noted) game.moments.Moment {
@@ -991,11 +995,11 @@ pub const Sender = struct {
         sender.peers[index] = .{ .moments_held = sender.moment_serial, .moments_sent = sender.moment_serial };
     }
 
-    /// Keeps the moment `moment` of the object in slot `index`, noted at the host's tick `tick`
-    /// and mission clock `clock`, for every client to show (`game.moments.note`).
-    pub fn note(sender: *Sender, all: *const create.Objects, index: u16, moment: *const game.moments.Moment, tick: u32, clock: i32) void {
+    /// Keeps a moment (`Noted.Body.of`), noted at the host's tick `tick` and mission clock `clock`, for
+    /// every client to show (`game.moments.note`).
+    pub fn note(sender: *Sender, body: *const Noted.Body, tick: u32, clock: i32) void {
         const serial = sender.moment_serial + 1;
-        sender.moments[serial % moment_memory] = .{ .serial = serial, .tick = tick, .clock = clock, .body = .of(all, index, moment) };
+        sender.moments[serial % moment_memory] = .{ .serial = serial, .tick = tick, .clock = clock, .body = body.* };
         sender.moment_serial = serial;
     }
 

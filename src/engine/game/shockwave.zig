@@ -375,7 +375,12 @@ pub const Shockwaves = struct {
             wave.done = done;
             wave.colours = @splat(@splat(1 - done));
             const reach = done * wave.size;
-            switch (wave.kind) {
+            // OpenReliant's: a network client's waves only shake its pilots' views, since what
+            // they harm is the host's to decide (`gameobj.World.presentation_only`).
+            if (world.presentation_only) switch (wave.kind) {
+                .blast_02, .blast_03, .blast_04, .torpedo, .split, .havoc, .imp => wave.passPilots(world, done, reach, .shake_only),
+                .uber, ._unknown_4 => {},
+            } else switch (wave.kind) {
                 .blast_02, .blast_03, .blast_04 => wave.passPilots(world, done, reach, .shake_only),
                 .torpedo, .split => wave.passPilots(world, done, reach, .damage),
                 .havoc => wave.strike(world, done, reach, .disrupt),
