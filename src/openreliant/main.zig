@@ -214,21 +214,25 @@ pub fn main(init: std.process.Init) !u8 {
 /// Opens the controllers the game should use, unless they are already open, and loads the input
 /// settings and bindings, which depend on the controller. The original does this once at startup in
 /// `input_init` and `load_key_config`; OpenReliant also does it whenever a controller is connected
-/// or disconnected. `platform.joystick.Lineup` selects the stick and, for a joystick, a separate
-/// throttle and pedals; the rest of `JoyConfig`'s setup (`platform.joystick.Setup`) configures
-/// their axes. The game reads them together as one joystick (`platform.joystick.Rig`).
+/// or disconnected. `platform.joystick.Lineup` selects the stick and, for a joystick, the other
+/// controllers that `Controllers` names, and a throttle that SDL knows; the rest of the setup
+/// (`platform.joystick.Setup`) configures their axes. The game reads them together as one joystick
+/// (`platform.joystick.Rig`).
 fn connectController(arena: Allocator, devices: *engine.input.Devices, rig: *?platform.joystick.Rig, settings_file: engine.profile.Profile) void {
     const joystick = platform.joystick;
+    const settings = engine.profile.settings_name;
     const setup: joystick.Setup = .read(settings_file);
     const found = joystick.attached(arena) catch &.{};
-    const lineup = joystick.Lineup.choose(found, setup);
+    const lineup = joystick.Lineup.choose(found, &setup);
     if (found.len > 0 and joystick.unmatched(found, setup.preference)) {
-        std.log.warn("no attached controller's name contains '{s}' (Joystick in {s}), so the game uses {s}", .{ setup.preference.?, engine.profile.settings_name, lineup.?.stick.name });
+        std.log.warn("no attached controller's name contains '{s}' (Joystick in {s}), so the game uses {s}", .{ setup.preference.?, settings, lineup.?.stick.name });
     }
     if (lineup) |chosen| {
-        const unmatched = chosen.unmatched(setup);
-        if (unmatched.throttle) std.log.warn("no other attached controller's name contains '{s}' (Throttle in {s})", .{ setup.throttle_device.?, engine.profile.settings_name });
-        if (unmatched.pedals) std.log.warn("no other attached controller's name contains '{s}' (Pedals in {s})", .{ setup.pedals.?, engine.profile.settings_name });
+        for (setup.names(), 0..) |named, index| {
+            if (chosen.unmatched.isSet(index)) std.log.warn("no attached controller matches {s} in [{s}] of {s}", .{ named.alias, joystick.controllers_section, settings });
+        }
+        if (chosen.throttle_missing) std.log.warn("ThrottleAxis in {s} takes the throttle from {s}, which isn't attached or named in [{s}]", .{ settings, setup.throttle.named.alias, joystick.controllers_section });
+        if (chosen.twist_missing) std.log.warn("TwistAxis in {s} takes the twist from {s}, which isn't attached or named in [{s}]", .{ settings, setup.twist.named.alias, joystick.controllers_section });
     }
     if (rig.*) |*open| {
         if (lineup != null and open.holds(lineup.?) and devices.joystick.device != null) return;
@@ -239,8 +243,15 @@ fn connectController(arena: Allocator, devices: *engine.input.Devices, rig: *?pl
     if (lineup) |chosen| {
         rig.* = joystick.Rig.open(chosen, setup) catch null;
         if (rig.*) |*open| {
-            if (open.throttle != null) std.log.info("{s} gives the throttle", .{chosen.throttle.?.name});
-            if (open.pedals != null) std.log.info("{s} give the twist", .{chosen.pedals.?.name});
+            for (chosen.list()) |other| {
+                const gives = chosen.partOf(other.found.id).?.other;
+                std.log.info("{s} is read as {s}{s}{s}", .{
+                    other.found.name,
+                    other.alias,
+                    if (gives.throttle) ", for the throttle" else "",
+                    if (gives.twist) ", for the twist" else "",
+                });
+            }
             devices.joystick.open(open.device(), game.interface.deadZone(settings_file));
         }
     }
