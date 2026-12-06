@@ -90,7 +90,7 @@ pub const State = struct {
     /// `pause_screen_multiplayer` (0x0048E510) handles Continue, Leave Mission and the chat field.
     /// `pause_session_lost` (0x0048E370) waits for acknowledgment before leaving.
     pub fn frame(state: *State, view: View, controls: ControlFrame) ?Action {
-        const placed: ui.Placement = .of(controls.window, controls.scale.share());
+        const placed = ui.placed(controls.window, controls.scale.share());
         if (placed.scale <= 0) return null;
         const mouse = &controls.devices.mouse;
         const was_down = state.pointer.down;
@@ -259,7 +259,7 @@ pub const State = struct {
 };
 
 fn screenRow(window: [2]u32, share: f32, fraction: f32) i32 {
-    const placed: ui.Placement = .of(window, share);
+    const placed = ui.placed(window, share);
     if (placed.scale <= 0) return 0;
     const row = @as(f32, @floatFromInt(window[1])) * fraction;
     return hud.round(placed.onScreen(.{ 0, row })[1]);

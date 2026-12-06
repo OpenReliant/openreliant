@@ -12,6 +12,7 @@ const srapi = @import("../../surrender/surrenderlib/srapi.zig");
 const srd3d = @import("../../surrender/srd3d/srd3d.zig");
 const srtexture = @import("../../surrender/surrenderlib/srtexture.zig");
 const input = @import("../../input.zig");
+const ui = @import("../../ui.zig");
 const hud = @import("../hud.zig");
 const language = @import("../language.zig");
 
@@ -76,12 +77,12 @@ pub const Canvas = struct {
 
     /// How many of the window's pixels one of the front end's spans.
     pub fn scale(canvas: Canvas) f32 {
-        return Placement.of(canvas.window, canvas.share).scale;
+        return placed(canvas.window, canvas.share).scale;
     }
 
     /// Where the front end's top left corner stands in the window.
     pub fn corner(canvas: Canvas) [2]f32 {
-        return Placement.of(canvas.window, canvas.share).corner;
+        return placed(canvas.window, canvas.share).corner;
     }
 
     /// Where `at`, a point of the front end's screen, stands in the window.
@@ -336,39 +337,25 @@ const box_inner = hud.rgb(0x0086CD);
 /// How many of a window's pixels one of the front end's spans in a window of `window`: as many as
 /// fit the front end in it.
 pub fn scaleFor(window: [2]u32) f32 {
-    return hud.fit(window, size);
+    return ui.screen.fit(window, size);
 }
 
 /// Where the front end's top left corner stands in a window of `window`, which centres it.
 pub fn cornerFor(window: [2]u32) [2]f32 {
-    return Placement.of(window, fitted).corner;
+    return placed(window, fitted).corner;
 }
 
 /// The share of the size that fits the window the front end's screens are drawn at: all of it.
 pub const fitted: f32 = 1;
 
-/// Where the front end's screen stands in a window: how many of the window's pixels one of the
-/// screen's spans, and where the screen's top left corner is.
-pub const Placement = struct {
-    scale: f32,
-    corner: [2]f32,
+/// Where the front end's screen stands in a window (`ui.screen.Placement`).
+pub const Placement = ui.screen.Placement;
 
-    /// In a window of `window`, `share` as large as fits in it (`scaleFor`), in its middle.
-    pub fn of(window: [2]u32, share: f32) Placement {
-        const scale = scaleFor(window) * share;
-        return .{ .scale = scale, .corner = hud.centred(window, size, scale) };
-    }
-
-    /// The window's pixel at the point `at` of the screen.
-    pub fn inWindow(placed: Placement, at: [2]f32) [2]f32 {
-        return @as(@Vector(2, f32), placed.corner) + @as(@Vector(2, f32), at) * @as(@Vector(2, f32), @splat(placed.scale));
-    }
-
-    /// The point of the screen at the window's pixel `at`.
-    pub fn onScreen(placed: Placement, at: [2]f32) [2]f32 {
-        return (@as(@Vector(2, f32), at) - @as(@Vector(2, f32), placed.corner)) / @as(@Vector(2, f32), @splat(placed.scale));
-    }
-};
+/// The front end's screen in a window of `window`, `share` as large as fits in it (`scaleFor`), in
+/// its middle.
+pub fn placed(window: [2]u32, share: f32) Placement {
+    return .of(size, window, share);
+}
 
 /// How the renderer projects onto the front end's screen (`renderer_start`, `0x004ACC6B`): over
 /// the whole of it, by `factors`, carried into the part of a window of `window` the screen fills
@@ -390,9 +377,9 @@ pub fn projection(window: [2]u32, factors: [2]f32) srapi.Projection {
 pub fn inWindow(window: [2]u32, at: [2]i32) [2]i32 {
     const scale = scaleFor(window);
     const corner = cornerFor(window);
-    var placed: [2]i32 = undefined;
-    for (&placed, at, corner) |*axis, point, start| axis.* = @intFromFloat(@round(start + @as(f32, @floatFromInt(point)) * scale));
-    return placed;
+    var pixel: [2]i32 = undefined;
+    for (&pixel, at, corner) |*axis, point, start| axis.* = @intFromFloat(@round(start + @as(f32, @floatFromInt(point)) * scale));
+    return pixel;
 }
 
 test projection {
@@ -652,7 +639,7 @@ pub const Pointer = struct {
     /// `share` is how large the screen is drawn, as the canvas has it (`Canvas.share`).
     pub fn update(pointer: *Pointer, mouse: *input.Mouse, window: [2]u32, share: f32, elapsed: i32) void {
         if (mouse.pixelsIn(window)) |pixels| {
-            const point = Placement.of(window, share).onScreen(pixels);
+            const point = placed(window, share).onScreen(pixels);
             for (&pointer.at, point, size) |*at, axis, across| at.* = std.math.clamp(hud.round(axis), 0, @as(i32, @intCast(across)) - 1);
         }
         pointer.down = mouse.buttons.left;
@@ -707,16 +694,16 @@ test scaleFor {
     try std.testing.expectEqual([2]f32{ 0, 180 }, cornerFor(.{ 960, 1080 }));
     try std.testing.expectEqual([2]f32{ 0, 0 }, cornerFor(.{ 640, 480 }));
     // Half as large, still centred.
-    const half: Placement = .of(.{ 1920, 1080 }, 0.5);
+    const half = placed(.{ 1920, 1080 }, 0.5);
     try std.testing.expectEqual(1.125, half.scale);
     try std.testing.expectEqual([2]f32{ 600, 270 }, half.corner);
 }
 
-test Placement {
+test placed {
     // In a window twice the screen's height and wider still, the screen doubled, in its middle.
-    const placed: Placement = .of(.{ 1920, 960 }, fitted);
-    try std.testing.expectEqual([2]f32{ 320 + 511 * 2, 417 * 2 }, placed.inWindow(.{ 511, 417 }));
-    try std.testing.expectEqual([2]f32{ 511, 417 }, placed.onScreen(placed.inWindow(.{ 511, 417 })));
+    const doubled = placed(.{ 1920, 960 }, fitted);
+    try std.testing.expectEqual([2]f32{ 320 + 511 * 2, 417 * 2 }, doubled.inWindow(.{ 511, 417 }));
+    try std.testing.expectEqual([2]f32{ 511, 417 }, doubled.onScreen(doubled.inWindow(.{ 511, 417 })));
 }
 
 test "Canvas.onScreen" {

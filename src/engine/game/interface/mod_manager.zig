@@ -46,7 +46,8 @@ const settings = @import("settings.zig");
 const widgets = settings.widgets;
 const mod_options = @import("mod_options.zig");
 const mod_catalogue = @import("mod_catalogue.zig");
-const connection_layout = @import("connection/layout.zig");
+const menus = @import("menus.zig");
+const templates = @import("../../ui.zig").layout;
 
 const Mod = bigfile.mods.Mod;
 const Order = bigfile.mods.Order;
@@ -61,20 +62,34 @@ pub const opening = settings.opening(.game_options, .controls).?;
 /// The most mods the list holds; a screen counts its rows in a byte, as the game's lists do.
 const capacity = std.math.maxInt(u8);
 
-/// The list's frame and the lists' arrows, where the controls tab has its first pane and its
-/// arrows (`0x0042CFC0`), and the frame beside it that the chosen mod's manifest is written in. They
-/// are taller than the controls tab's, down to the buttons.
-pub const frame_height = 250;
-pub const list_frame: widgets.Frame = .{ .at = .{ 45, 136 }, .extent = .{ 324, frame_height } };
-pub const details_frame: widgets.Frame = .{ .at = .{ 401, 136 }, .extent = .{ 195, frame_height } };
-pub const arrows: widgets.ListArrows = .{ .at = .{ 374, 136 } };
+/// The list's frame and the frame beside it that the chosen mod's manifest is written in, which
+/// are the `list` and `details` panels of the screen's template (`menus.lists`) at full size: where
+/// the controls tab has its panes (`0x0042CFC0`), but taller, down to the buttons. The lists'
+/// arrows stand in the middle of the gap between the frames, at the frames' top.
+pub const list_frame = Layout.frames(full_size)[0];
+pub const details_frame = Layout.frames(full_size)[1];
+pub const frame_height = list_frame.extent[1];
+pub const arrows = Layout.backdrop.arrows;
+
+/// How wide the shapes of the lists' arrows are.
+const arrows_width = 24;
+
+/// The template solved at full size, as it is in the smallest window (`menus.smallest_window`).
+const full_size = solved: {
+    @setEvalBranchQuota(10_000);
+    break :solved menus.lists.solveAt(canvas_module.size, 1, &.{});
+};
 
 /// The rows the list shows at once, and where they stand: the first row's check box, and how far
 /// apart the rows are.
 pub const shown_rows = 9;
-pub const box_x = 60;
-pub const first_row = 146;
+pub const box_x = list_frame.at[0] + menus.inset;
+pub const first_row = list_frame.at[1] + menus.inset;
 pub const row_spacing = 26;
+
+comptime {
+    std.debug.assert(row_spacing >= menus.least_target);
+}
 
 /// How far right of its check box a row's name starts (`widgets.Toggle.check_gap`), and how far
 /// before the list's arrows it ends.
@@ -84,7 +99,7 @@ const name_margin = 8;
 /// The note above the frames that says the changes need a restart, in gold. It ends where the
 /// frames do, as the video tab's note ends where its pane does.
 const restart_note = "RESTART TO APPLY";
-pub const restart_note_above = 18;
+pub const restart_note_above = 4 * menus.grid;
 
 /// The title, in the place of the settings screen's tabs.
 const title: Label = .{ .text = .{ .words = "MODS" }, .at = .{ 320, settings.title_y }, .alignment = .centre };
@@ -96,7 +111,7 @@ const empty_notes = [_][]const u8{ "NO MODS FOUND", "PUT MODS IN THE MODS FOLDER
 const choose_note = "CHOOSE A MOD";
 
 /// How the panel lays out the chosen mod's manifest, from the frame's corner.
-pub const details_inside = 10;
+pub const details_inside = menus.inset;
 pub const details_lines: Canvas.Lines = .{ .width = details_frame.extent[0] - 2 * details_inside, .height = 15, .most = 1 };
 pub const description_lines: Canvas.Lines = .{ .width = details_lines.width, .height = 15, .most = 9 };
 
@@ -108,10 +123,8 @@ pub const thumbnail_gap = 6;
 const most_thumbnail_bytes = std.fmt.parseIntSizeSuffix("16MiB", 10) catch unreachable;
 
 /// The box of up and down arrows that moves the chosen mod up or down the order. It is gold, unlike
-/// the list's arrows that scroll the list, and stands in the middle of the gap between the frames,
-/// `movers_above` above their foot.
-const movers_above = 7;
-
+/// the list's arrows that scroll the list, and stands under them in the middle of the gap between
+/// the frames, at the frames' foot.
 /// The buttons, which are the settings screen's, REFRESH standing where its RESET DEFAULTS does.
 const Button = enum {
     ok,
@@ -151,9 +164,9 @@ const options_label_from = 33;
 /// Where the list, the panel and their controls stand in a window, and how large they are drawn.
 ///
 /// **Improvement:** on a large window the frames stay where they are on the background, but what
-/// they hold is drawn smaller (`share`), as in the multiplayer browser
-/// (`connection/layout.zig`). The list then shows more rows and the panel holds longer lines. The
-/// title and the settings screen's buttons keep their size. In a 640 by 480 window the layout is
+/// they hold is drawn smaller (`share`), as the screen's template says (`menus.lists`), and as in
+/// the multiplayer browser. The list then shows more rows and the panel holds longer lines. The
+/// title and the settings screen's buttons keep their size. In an 800 by 600 window the layout is
 /// the screen's constants above (`backdrop`).
 pub const Layout = struct {
     /// How large the frames' contents are drawn, as a share of the size that fits the window
@@ -174,13 +187,28 @@ pub const Layout = struct {
 
     /// The layout in a window of `window`.
     pub fn forWindow(window: [2]u32) Layout {
-        return .of(connection_layout.shareFor(window));
+        return .from(menus.lists.solve(window, &.{}));
     }
 
     /// The layout with the frames' contents drawn at `share`.
     pub fn of(share: f32) Layout {
-        const list = mapped(list_frame, share);
-        const details = mapped(details_frame, share);
+        return .from(menus.lists.solveAt(canvas_module.size, share, &.{}));
+    }
+
+    /// The list's frame and the panel's, as the template is solved.
+    fn frames(solved: templates.Solved) [2]widgets.Frame {
+        var both: [2]widgets.Frame = undefined;
+        for (&both, [_]usize{ menus.panel(menus.lists, "list"), menus.panel(menus.lists, "details") }) |*frame, at| {
+            const area = solved.areas[at];
+            frame.* = .{ .at = .{ area.x, area.y }, .extent = .{ area.width, area.height } };
+        }
+        return both;
+    }
+
+    /// The layout of the template as it is solved.
+    fn from(solved: templates.Solved) Layout {
+        const share = solved.share;
+        const list, const details = frames(solved);
         const height = list.extent[1];
         const rows = @divTrunc(height - row_room, row_spacing) + 1;
         const width = details.extent[0] - 2 * details_inside;
@@ -188,10 +216,10 @@ pub const Layout = struct {
             .share = share,
             .list_frame = list,
             .details_frame = details,
-            .arrows = .{ .at = .{ right(list) + arrows.at[0] - right(list_frame), list.at[1] } },
+            .arrows = .{ .at = .{ @divTrunc(right(list) + details.at[0] - arrows_width, 2), list.at[1] } },
             .movers = .{ .at = .{
                 @divTrunc(right(list) + details.at[0] - widgets.UpDown.box_size[0], 2),
-                list.at[1] + height - widgets.UpDown.box_size[1] - movers_above,
+                list.at[1] + height - widgets.UpDown.box_size[1],
             } },
             .shown_rows = @intCast(std.math.clamp(rows, 1, capacity)),
             .details_lines = .{ .width = width, .height = details_lines.height, .most = 1 },
@@ -204,7 +232,7 @@ pub const Layout = struct {
     /// The point `at` of the full size screen, where the pointer is found, on a canvas drawn at
     /// the layout's share. Both canvases are centred in the window.
     pub fn point(layout: Layout, at: [2]i32) [2]i32 {
-        return pointAt(at, layout.share);
+        return templates.pointAt(canvas_module.size, at, layout.share);
     }
 
     /// The canvas the frames' contents are drawn on.
@@ -306,20 +334,6 @@ pub const Layout = struct {
     /// The room the rows don't take in the list's frame: above the first row, the last row's box,
     /// and below it, as the screen's nine rows leave it.
     const row_room = (first_row - list_frame.at[1]) + widgets.Box.size + (list_frame.at[1] + frame_height - first_row - (shown_rows - 1) * row_spacing - widgets.Box.size);
-
-    fn mapped(frame: widgets.Frame, share: f32) widgets.Frame {
-        const corner = pointAt(frame.at, share);
-        const far = pointAt(.{ frame.at[0] + frame.extent[0], frame.at[1] + frame.extent[1] }, share);
-        return .{ .at = corner, .extent = .{ far[0] - corner[0], far[1] - corner[1] } };
-    }
-
-    fn pointAt(at: [2]i32, share: f32) [2]i32 {
-        return .{ axis(at[0], canvas_module.size[0] / 2, share), axis(at[1], canvas_module.size[1] / 2, share) };
-    }
-
-    fn axis(value: i32, centre: i32, share: f32) i32 {
-        return centre + @as(i32, @intFromFloat(@round(@as(f32, @floatFromInt(value - centre)) / share)));
-    }
 
     pub fn right(frame: widgets.Frame) i32 {
         return frame.at[0] + frame.extent[0];
@@ -1485,15 +1499,16 @@ test "a screen without mods" {
 test "the full size layout is the screen's own" {
     const layout = Layout.backdrop;
     try std.testing.expectEqual(1, layout.share);
-    try std.testing.expectEqual(list_frame, layout.list_frame);
-    try std.testing.expectEqual(details_frame, layout.details_frame);
-    try std.testing.expectEqual(arrows, layout.arrows);
+    try std.testing.expectEqual(widgets.Frame{ .at = .{ 44, 136 }, .extent = .{ 324, 250 } }, layout.list_frame);
+    try std.testing.expectEqual(widgets.Frame{ .at = .{ 400, 136 }, .extent = .{ 196, 250 } }, layout.details_frame);
+    try std.testing.expectEqual([2]i32{ 372, 136 }, layout.arrows.at);
     try std.testing.expectEqual(shown_rows, layout.shown_rows);
     try std.testing.expectEqual(details_lines, layout.details_lines);
     try std.testing.expectEqual(description_lines, layout.description_lines);
     try std.testing.expectEqual(thumbnail_box, layout.thumbnail_box);
     try std.testing.expectEqual([2]i32{ box_x, first_row + row_spacing }, layout.checkBox(1).at);
-    // A 640 by 480 window, and a window of the same shape at that size, keep it.
+    // The smallest window keeps it, and so does a window the size of the screen itself.
+    try std.testing.expectEqual(layout, Layout.forWindow(menus.smallest_window));
     try std.testing.expectEqual(layout, Layout.forWindow(.{ 640, 480 }));
 }
 
@@ -1504,8 +1519,8 @@ test "a large window shows more of the list and the panel in the same frames" {
     try std.testing.expect(layout.shown_rows > shown_rows);
     try std.testing.expect(layout.details_lines.width > details_lines.width);
     // The frames stand where they do at full size, to a pixel.
-    const full = canvas_module.Placement.of(window, canvas_module.fitted);
-    const shared = canvas_module.Placement.of(window, layout.share);
+    const full = canvas_module.placed(window, canvas_module.fitted);
+    const shared = canvas_module.placed(window, layout.share);
     const frames = [_][2]widgets.Frame{ .{ list_frame, layout.list_frame }, .{ details_frame, layout.details_frame } };
     for (frames) |pair| {
         const ends = [_][2][2]i32{
@@ -1535,8 +1550,8 @@ test "on a large window, the pointer finds the rows where they are drawn" {
     try std.testing.expectEqual(layout.shown_rows, fixture.screen.list.rows.shown);
     // The point of the full size screen that lands where the third row's name is drawn.
     const name = layout.nameRect(2).centre();
-    const placed = canvas_module.Placement.of(window, layout.share).inWindow(.{ @floatFromInt(name[0]), @floatFromInt(name[1]) });
-    const at = canvas_module.Placement.of(window, canvas_module.fitted).onScreen(placed);
+    const placed = canvas_module.placed(window, layout.share).inWindow(.{ @floatFromInt(name[0]), @floatFromInt(name[1]) });
+    const at = canvas_module.placed(window, canvas_module.fitted).onScreen(placed);
     const pointed: [2]i32 = .{ @intFromFloat(@round(at[0])), @intFromFloat(@round(at[1])) };
     try std.testing.expectEqual(Item{ .choose = 2 }, fixture.screen.itemIn(layout, pointed).?);
     // The buttons below stay where they are at full size.

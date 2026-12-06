@@ -28,6 +28,7 @@ const Allocator = std.mem.Allocator;
 const fnt = @import("../../formats/fnt.zig");
 const png = @import("../../formats/png.zig");
 const math = @import("../surrender/math.zig");
+const ui = @import("../ui.zig");
 const spr = @import("../../formats/spr.zig");
 const tga = @import("../../formats/tga.zig");
 const bigfile = @import("bigfile.zig");
@@ -191,21 +192,9 @@ comptime {
     assert(std.mem.findScalar(u8, &UiScale.steps, (UiScale{}).percent) != null);
 }
 
-/// How many times larger than `base` what is drawn for it comes out on `screen`, by whichever side
-/// has room for less, so that it keeps its shape.
-pub fn fit(screen: [2]u32, base: [2]u32) f32 {
-    var least: f32 = std.math.floatMax(f32);
-    for (screen, base) |size, across| least = @min(least, @as(f32, @floatFromInt(size)) / @as(f32, @floatFromInt(across)));
-    return least;
-}
-
-/// Where the top left corner of something `base` pixels across and down stands on `screen`, drawn
-/// `scale` times its size in the middle.
-pub fn centred(screen: [2]u32, base: [2]u32, scale: f32) [2]f32 {
-    var corner: [2]f32 = undefined;
-    for (&corner, screen, base) |*at, size, across| at.* = (@as(f32, @floatFromInt(size)) - @as(f32, @floatFromInt(across)) * scale) / 2;
-    return corner;
-}
+/// How large something fits on a screen, and where it stands in its middle (`ui.screen`).
+pub const fit = ui.screen.fit;
+pub const centred = ui.screen.centred;
 
 /// The menus' fonts in `resource.hog`, which the pause menu (`pause_menu_open`) and the front end
 /// (`interface_init`) each open: the titles and labels, and the smaller text.

@@ -424,10 +424,10 @@ pub const Slider = struct {
         try canvas.shape(art, knob_shape, .{ rect.x, rect.y });
     }
 
-    /// OpenReliant's: where its value is written, past its end, on the row whose label stands at
-    /// `y`.
+    /// OpenReliant's: where its value is written, `value_gap` past the knob at the end of its
+    /// travel, on the row whose label stands at `y`.
     pub fn valueLabel(slider: Slider, y: i32, text: Label.Text) Label {
-        return .{ .text = text, .at = .{ slider.end + value_gap, y } };
+        return .{ .text = text, .at = .{ slider.from[0] + slider.travel + knob_size[0] + value_gap, y } };
     }
     const value_gap = 8;
 };
