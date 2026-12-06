@@ -1,5 +1,35 @@
 # Changelog
 
+## [1.1.0-rc.9](https://github.com/OpenReliant/openreliant/compare/v1.1.0-rc.8...v1.1.0-rc.9) (2026-12-06)
+
+
+### Features
+
+* a layout engine for the menus, laid out for 800x600 ([#1728](https://github.com/OpenReliant/openreliant/issues/1728)) ([c4b2087](https://github.com/OpenReliant/openreliant/commit/c4b208744a0a3508cd58e5a2cf678a5a3c4c2f94))
+* every menu screen on one toolkit, with pages, records and named text ([#1731](https://github.com/OpenReliant/openreliant/issues/1731)) ([d9f419a](https://github.com/OpenReliant/openreliant/commit/d9f419aa60253bc2618fd5b5695a220570257e4c)), closes [#1722](https://github.com/OpenReliant/openreliant/issues/1722) [#1726](https://github.com/OpenReliant/openreliant/issues/1726) [#1727](https://github.com/OpenReliant/openreliant/issues/1727) [#1730](https://github.com/OpenReliant/openreliant/issues/1730)
+* pages of options, widgets and a skin in the menus' toolkit ([#1729](https://github.com/OpenReliant/openreliant/issues/1729)) ([2889716](https://github.com/OpenReliant/openreliant/commit/288971638a7e7e04e001428f42f0a502851aa95d))
+
+
+### Fixes
+
+* close the rooms and the pod when the game quits during a pod mission ([#1714](https://github.com/OpenReliant/openreliant/issues/1714)) ([ce854de](https://github.com/OpenReliant/openreliant/commit/ce854dec6f34d51af528f9565b82c8315405161b)), closes [#1713](https://github.com/OpenReliant/openreliant/issues/1713)
+* co-op clients fly launch motions and hold launching ships as the host does ([#1707](https://github.com/OpenReliant/openreliant/issues/1707)) ([165b145](https://github.com/OpenReliant/openreliant/commit/165b145bdc5be0c459188ce7e6bb5b11cf895b40)), closes [#1705](https://github.com/OpenReliant/openreliant/issues/1705)
+* co-op clients hold each mission object's state, so damage and the wing show ([#1702](https://github.com/OpenReliant/openreliant/issues/1702)) ([969453e](https://github.com/OpenReliant/openreliant/commit/969453eef52bf0bdc452e92b6ff4b7e2dad764a7))
+* co-op clients show the objects' explosions, ejects, cloaks and parts breaking off ([#1708](https://github.com/OpenReliant/openreliant/issues/1708)) ([e6e2c29](https://github.com/OpenReliant/openreliant/commit/e6e2c297d37cfdc85d6f1deb0d637b1c9cfb5933)), closes [#1699](https://github.com/OpenReliant/openreliant/issues/1699)
+* the full COMMS window in network games, and the wing in the host's order ([#1712](https://github.com/OpenReliant/openreliant/issues/1712)) ([acb814a](https://github.com/OpenReliant/openreliant/commit/acb814a8cc61c80f78d3d1202e8e15cb2089ee28))
+
+
+### Performance
+
+* co-op clients fly mission objects to the present, and the host sends them only when they drift ([#1706](https://github.com/OpenReliant/openreliant/issues/1706)) ([de86758](https://github.com/OpenReliant/openreliant/commit/de867589819319c37ae56bbced08657c07a49cb7))
+
+
+### Documentation
+
+* add a code of conduct ([#1711](https://github.com/OpenReliant/openreliant/issues/1711)) ([a033dd1](https://github.com/OpenReliant/openreliant/commit/a033dd114c7fe59d510ff9e415bc3ffa284d601b))
+* the original's network messages, and OpenReliant's messages named after them ([#1709](https://github.com/OpenReliant/openreliant/issues/1709)) ([428b096](https://github.com/OpenReliant/openreliant/commit/428b096058db24be033383914d0d1dddd11ea2ef))
+* the README shows the PlayPorted badge ([#1710](https://github.com/OpenReliant/openreliant/issues/1710)) ([31eb9fb](https://github.com/OpenReliant/openreliant/commit/31eb9fbbafc79cfa6377e85f701d1ba8e231f37b))
+
 ## [1.1.0-rc.8](https://github.com/OpenReliant/openreliant/compare/v1.1.0-rc.7...v1.1.0-rc.8) (2026-12-04)
 
 
