@@ -36,7 +36,7 @@ const title_at: [2]i32 = .{ 320, settings.title_y };
 
 /// The output's frame, from x 45 as the settings screen's panes are, its arrows right of its top,
 /// and its rows inside it, in the small font.
-const output_frame: widgets.Frame = .{ .at = .{ 45, 125 }, .extent = .{ 520, 260 } };
+const output_frame: engine.ui.layout.Area = .{ .x = 45, .y = 125, .width = 520, .height = 260 };
 const arrows: widgets.ListArrows = .{ .at = .{ 570, 125 } };
 const rows_at: [2]i32 = .{ 51, 128 };
 const row_height = 14;
@@ -45,7 +45,7 @@ pub const shown_rows = 18;
 const row_width = 508;
 
 /// The line typed: its frame below the output's, and its text inside it, after the prompt.
-const typed_frame: widgets.Frame = .{ .at = .{ 45, 392 }, .extent = .{ 520, 20 } };
+const typed_frame: engine.ui.layout.Area = .{ .x = 45, .y = 392, .width = 520, .height = 20 };
 const typed_at: [2]i32 = .{ 51, 394 };
 /// The space between the prompt and the line.
 const prompt_gap = 4;
@@ -113,7 +113,7 @@ pub const View = struct {
     /// Whether the cursor shows, and the tick it next turns on or off at.
     cursor_shown: bool = true,
     blink_at: u32 = 0,
-    /// The tick a held arrow next scrolls the output at (`widgets.List.scroll_ticks`).
+    /// The tick a held arrow next scrolls the output at (`widgets.scroll_ticks`).
     scroll_at: u32 = 0,
     /// The pointer's button, which counts once the press that brought the console up has come
     /// up, and whether it was down last pass.
@@ -169,7 +169,7 @@ pub fn frame(console: *Console, context: Frame) ?Action {
     switch (under) {
         .arrow => |way| if (fresh and context.ticks > view.scroll_at) {
             view.scroll(if (way == .up) 1 else -1);
-            view.scroll_at = context.ticks + widgets.List.scroll_ticks;
+            view.scroll_at = context.ticks + widgets.scroll_ticks;
         },
         .button => |button| if (clicked) return switch (button) {
             .run => .run,
@@ -216,14 +216,14 @@ pub fn draw(console: *Console, canvas: Canvas, art: *hud.Art, pointer: Pointer, 
     hud.drawFilled(canvas.target, .{ .left = 0, .top = 0, .right = window[0], .bottom = window[1] }, backdrop.shade());
     const view = &console.view;
     try canvas.text(canvas.fonts.large, title_at, title, canvas_module.white, .centre);
-    output_frame.draw(canvas);
+    canvas.frame(output_frame);
     try arrows.draw(canvas, art, if (view.under) |under| switch (under) {
         .arrow => |way| way,
         .button => null,
     } else null);
     try drawOutput(view, canvas);
 
-    typed_frame.draw(canvas);
+    canvas.frame(typed_frame);
     const small = canvas.fonts.small;
     var prompt_buffer: [console_module.prompt_room]u8 = undefined;
     var encoded: [console_module.prompt_room]u8 = undefined;
@@ -231,7 +231,7 @@ pub fn draw(console: *Console, canvas: Canvas, art: *hud.Art, pointer: Pointer, 
     try canvas.text(small, typed_at, prompt, canvas_module.blue, .left);
     const prompt_width: i32 = @intCast(small.textWidth(prompt));
     // The end of the line shows where it's wider than the frame.
-    const room = typed_frame.extent[0] - (typed_at[0] - typed_frame.at[0]) * 2 - prompt_width - prompt_gap;
+    const room = typed_frame.width - (typed_at[0] - typed_frame.x) * 2 - prompt_width - prompt_gap;
     const line = console.typed.slice();
     var from: usize = 0;
     while (from < line.len and @as(i32, @intCast(small.textWidth(line[from..]) + small.textWidth(saved_games.cursor))) > room) from += 1;

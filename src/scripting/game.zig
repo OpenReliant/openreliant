@@ -52,7 +52,6 @@ const hooks = @import("hooks.zig");
 const objects = @import("objects.zig");
 const missiles = @import("missiles.zig");
 const turrets = @import("turrets.zig");
-const values = @import("values.zig");
 const load = @import("load.zig");
 const data = @import("data.zig");
 const api = @import("api.zig");
@@ -2394,7 +2393,7 @@ test "the wingmen example: a badly damaged wingman runs from its attacker, and r
     } }}, .{ .storage = &storage, .option_pages = &pages });
     defer fixture.deinit();
     // Its options, under two headings, are the defaults until the player sets them.
-    try std.testing.expectEqual(7, pages.page("wingmen").?.options.len);
+    try std.testing.expectEqual(7, pages.page("wingmen").?.rows.len);
     try std.testing.expectEqual(mod_options.Value{ .number = 0.3 }, pages.value("wingmen", "pull_out_below").?);
     fixture.begin();
     const wingman = try fixture.mission.add(.of(.wolverine), .{ 0, 0, -1000 });

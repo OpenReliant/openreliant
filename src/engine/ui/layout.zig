@@ -203,6 +203,11 @@ pub const Area = struct {
     pub fn middle(area: Area) [2]i32 {
         return .{ area.x + @divTrunc(area.width, 2), area.y + @divTrunc(area.height, 2) };
     }
+
+    /// Whether the point `at` is in it.
+    pub fn holds(area: Area, at: [2]i32) bool {
+        return at[0] >= area.x and at[0] < area.right() and at[1] >= area.y and at[1] < area.bottom();
+    }
 };
 
 /// A template solved for a window.

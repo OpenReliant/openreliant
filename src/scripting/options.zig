@@ -232,7 +232,7 @@ pub const Registry = struct {
         }
         registry.registered.appendAssumeCapacity(.{
             .mod = try memory.dupe(u8, mod),
-            .page = .{ .title = try memory.dupe(u8, given.title), .options = options },
+            .page = .{ .title = try memory.dupe(u8, given.title), .rows = options },
         });
     }
 
@@ -244,7 +244,7 @@ pub const Registry = struct {
     /// The option `key` of `mod`'s page, which is never a heading.
     fn option(registry: *const Registry, mod: []const u8, key: []const u8) ?mod_options.Option {
         const held = registry.find(mod) orelse return null;
-        for (held.page.options) |each| if (each.control != .heading and std.mem.eql(u8, each.key, key)) return each;
+        for (held.page.rows) |each| if (each.control != .heading and std.mem.eql(u8, each.key, key)) return each;
         return null;
     }
 
@@ -365,9 +365,9 @@ test "a load script declares a page, and every script reads the values" {
     try runMod(wingmen_page, &registry);
     const page = registry.page("a").?;
     try std.testing.expectEqualStrings("Wingmen", page.title);
-    try std.testing.expectEqual(5, page.options.len);
-    try std.testing.expectEqualStrings("Shows the panel.", page.options[0].description);
-    try std.testing.expectEqual(mod_options.Option.Range{ .min = 1000, .max = 50000, .step = 500 }, page.options[3].control.slider);
+    try std.testing.expectEqual(5, page.rows.len);
+    try std.testing.expectEqualStrings("Shows the panel.", page.rows[0].description);
+    try std.testing.expectEqual(mod_options.Option.Range{ .min = 1000, .max = 50000, .step = 500 }, page.rows[3].control.slider);
     try std.testing.expectEqual(null, registry.page("b"));
     // A value set on the screen is kept in the storage, and read back; one that is the default isn't
     // kept. A value that doesn't suit the option reads as the default.
@@ -457,7 +457,7 @@ test "a page that is wrong is refused, and a mod has one page" {
         \\options.register_page(option({ kind = "toggle", default = true }))
         \\refused(option({ kind = "toggle", default = true }), "already")
     , &registry);
-    try std.testing.expectEqual(1, registry.page("a").?.options.len);
+    try std.testing.expectEqual(1, registry.page("a").?.rows.len);
 }
 
 test "a heading splits a page, and scripts can't read it" {
@@ -476,8 +476,8 @@ test "a heading splits a page, and scripts can't read it" {
         \\assert(not pcall(options.get, ""))
     , &registry);
     const page = registry.page("a").?;
-    try std.testing.expectEqual(mod_options.Option.Control.heading, page.options[0].control);
-    try std.testing.expectEqualStrings("TRAVEL", page.options[2].label);
+    try std.testing.expectEqual(mod_options.Option.Control.heading, page.rows[0].control);
+    try std.testing.expectEqualStrings("TRAVEL", page.rows[2].label);
     try std.testing.expectEqual(null, registry.value("a", ""));
 }
 

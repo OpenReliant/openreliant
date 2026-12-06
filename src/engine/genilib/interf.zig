@@ -1041,7 +1041,7 @@ fn modesContext(front: *const Interface, context: Context, pointer: canvas.Point
 
 /// What a pass of a mod's options reads, with the pointer at `pointer`.
 fn optionsContext(front: *const Interface, context: Context, source: mod_manager.Source, pointer: canvas.Pointer) mod_options.Context {
-    return .{ .pointer = pointer, .keyboard = &context.devices.keyboard, .typed = context.typed, .ticks = front.ticks, .pages = source.pages };
+    return .{ .pointer = pointer, .keyboard = &context.devices.keyboard, .typed = context.typed, .ticks = front.ticks, .pages = source.pages, .window = context.window };
 }
 
 /// The screen of the settings screen's `tab`, the game's screen for it.
@@ -1279,7 +1279,7 @@ test "back from GET MODS, the mods screen rereads the mods folder when a mod was
     defer arena.deinit();
     // The settings file names no repository, so the GET MODS screen reads nothing from the web.
     var settings_file: profile.File = .{ .arena = arena.allocator(), .profile = .{ .text = "[OpenReliantModRepositories]\n" } };
-    var recorder: mod_options.Recorder = .{ .mod = "", .page = .{ .title = "", .options = &.{} } };
+    var recorder: mod_options.Recorder = .{ .mod = "", .kept = .{ .page = .{ .title = "", .rows = &.{} } } };
     var devices: input.Devices = .{};
     var typed: winmain.Typed = .{};
     var front: Interface = .{ .screen = .mod_catalog };

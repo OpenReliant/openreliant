@@ -11,6 +11,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
+const ui = @import("../../../ui.zig");
 const input = @import("../../../input.zig");
 const controls = input.controls;
 const Action = controls.Action;
@@ -36,9 +37,9 @@ pub const rows = 12;
 
 /// The two panes, the actions' and their bindings', framed (`interface_box`, `0x0042CD72`,
 /// `0x0042CD90`).
-const panes = [_]widgets.Frame{
-    .{ .at = .{ 45, 136 }, .extent = .{ 324, 184 } },
-    .{ .at = .{ 401, 136 }, .extent = .{ 195, 184 } },
+const panes = [_]ui.layout.Area{
+    .{ .x = 45, .y = 136, .width = 324, .height = 184 },
+    .{ .x = 401, .y = 136, .width = 195, .height = 184 },
 };
 
 /// The panes' headings, FUNCTION and CONTROL, in the large font (`0x0042CFC0`, `0x0042CFEC`), and
@@ -345,7 +346,7 @@ pub const Controls = struct {
     /// CHANGES puts back.
     kept: struct { settings: input.Settings, bindings: input.Bindings } = .{ .settings = .{}, .bindings = input.defaultBindings(.joystick) },
     /// The list: the 80 rows of `controls_list`, 12 shown from the first (`0x00520234`).
-    list: widgets.List = .of(controls.list.len, rows, 0),
+    list: widgets.List = widgets.list(controls.list.len, rows, 0),
     /// The row waiting for a key or a button (`0x0051D528`).
     waiting: ?Waiting = null,
     /// Whether a binding has changed since the screen opened or its changes were cancelled, which
@@ -368,7 +369,7 @@ pub const Controls = struct {
         interface.loadKeyConfig(devices, context.settings_file.profile);
         tab.* = .{
             .kept = .{ .settings = devices.settings, .bindings = devices.bindings },
-            .list = .of(controls.list.len, rows, context.ticks),
+            .list = widgets.list(controls.list.len, rows, context.ticks),
         };
         if (devices.mod_actions) |registry| {
             tab.list.rows.count = registry.rowCount();
@@ -491,7 +492,7 @@ pub const Controls = struct {
     /// (`widgets.List.scrollBy`), while no row waits, which then binds them.
     pub fn scrollKeys(tab: *Controls, context: Context) void {
         if (tab.waiting == null) {
-            tab.list.scrollBy(context.pointer.wheel, &context.devices.keyboard, context.ticks);
+            tab.list.scrollBy(context.pointer.wheel, widgets.heldArrow(&context.devices.keyboard), context.ticks);
         } else tab.list.rows.wheel(context.pointer.wheel);
     }
 
@@ -622,7 +623,7 @@ pub const Controls = struct {
         tab.refresh(devices);
         const small = canvas.fonts.small;
         const blue = canvas_module.blue;
-        for (panes) |pane| pane.draw(canvas);
+        for (panes) |pane| canvas.frame(pane);
         for (headings) |heading| try widgets.heading(canvas, heading);
         try primary_controller.write(canvas, small, blue);
         for (std.enums.values(Controller)) |controller| {
@@ -1026,7 +1027,7 @@ test "the arrows scroll a row each 5 ticks while held" {
     fixture.ticks += 1;
     try std.testing.expect(try fixture.tab.choose(.{ .arrow = .down }, fixture.context(.{})));
     try std.testing.expectEqual(1, fixture.tab.list.rows.first);
-    fixture.ticks += widgets.List.scroll_ticks;
+    fixture.ticks += widgets.scroll_ticks;
     _ = try fixture.tab.choose(.{ .arrow = .down }, fixture.context(.{}));
     try std.testing.expectEqual(1, fixture.tab.list.rows.first);
     fixture.ticks += 1;

@@ -55,6 +55,7 @@ The [user guide](guide/README.md) covers installing, configuring and playing Ope
 | [`engine/sound.md`](engine/sound.md) | Sound: the banks' sounds on their voices, the 3D effects, the player's engine, the music and the speech. |
 | [`engine/loop.md`](engine/loop.md) | The game loop: the 100 Hz tick, the 25 Hz simulation step, collisions. |
 | [`engine/front-end.md`](engine/front-end.md) | The front end: its screens, the main menu, GAME OPTIONS, the settings screen and its controls, the pilot roster, the dialogs and the backgrounds. |
+| [`engine/ui.md`](engine/ui.md) | The menus' toolkit: templates solved for a window, pages of options, the widgets and their skin, and how a screen uses them. |
 | [`engine/rooms.md`](engine/rooms.md) | The Reliant's rooms: their views and movies, the pointer, the fish tank, the news report, a new pilot's induction and the in-game options. |
 | [`engine/itac.md`](engine/itac.md) | The ITAC: its sections, their movies and pictures, the fades, the panes, and the debriefings. |
 | [`engine/simulator-pod.md`](engine/simulator-pod.md) | The simulator pod: its screens and choices, and the training missions and Instant Action it flies. |

@@ -68,7 +68,7 @@ const capacity = std.math.maxInt(u8);
 /// arrows stand in the middle of the gap between the frames, at the frames' top.
 pub const list_frame = Layout.frames(full_size)[0];
 pub const details_frame = Layout.frames(full_size)[1];
-pub const frame_height = list_frame.extent[1];
+pub const frame_height = list_frame.height;
 pub const arrows = Layout.backdrop.arrows;
 
 /// How wide the shapes of the lists' arrows are.
@@ -83,8 +83,8 @@ const full_size = solved: {
 /// The rows the list shows at once, and where they stand: the first row's check box, and how far
 /// apart the rows are.
 pub const shown_rows = 9;
-pub const box_x = list_frame.at[0] + menus.inset;
-pub const first_row = list_frame.at[1] + menus.inset;
+pub const box_x = list_frame.x + menus.inset;
+pub const first_row = list_frame.y + menus.inset;
 pub const row_spacing = 26;
 
 comptime {
@@ -112,7 +112,7 @@ const choose_note = "CHOOSE A MOD";
 
 /// How the panel lays out the chosen mod's manifest, from the frame's corner.
 pub const details_inside = menus.inset;
-pub const details_lines: Canvas.Lines = .{ .width = details_frame.extent[0] - 2 * details_inside, .height = 15, .most = 1 };
+pub const details_lines: Canvas.Lines = .{ .width = details_frame.width - 2 * details_inside, .height = 15, .most = 1 };
 pub const description_lines: Canvas.Lines = .{ .width = details_lines.width, .height = 15, .most = 9 };
 
 /// The box the chosen mod's thumbnail fits in, at the panel's top, keeping its proportions, and the
@@ -172,8 +172,8 @@ pub const Layout = struct {
     /// How large the frames' contents are drawn, as a share of the size that fits the window
     /// (`Canvas.share`). The fields below are positions on a canvas drawn at this share.
     share: f32,
-    list_frame: widgets.Frame,
-    details_frame: widgets.Frame,
+    list_frame: templates.Area,
+    details_frame: templates.Area,
     arrows: widgets.ListArrows,
     movers: widgets.UpDown,
     shown_rows: u8,
@@ -198,31 +198,26 @@ pub const Layout = struct {
     }
 
     /// The list's frame and the panel's, as the template is solved.
-    fn frames(solved: templates.Solved) [2]widgets.Frame {
-        var both: [2]widgets.Frame = undefined;
-        for (&both, [_]usize{ menus.panel(menus.lists, "list"), menus.panel(menus.lists, "details") }) |*frame, at| {
-            const area = solved.areas[at];
-            frame.* = .{ .at = .{ area.x, area.y }, .extent = .{ area.width, area.height } };
-        }
-        return both;
+    fn frames(solved: templates.Solved) [2]templates.Area {
+        return .{ solved.areas[menus.panel(menus.lists, "list")], solved.areas[menus.panel(menus.lists, "details")] };
     }
 
     /// The layout of the template as it is solved.
     fn from(solved: templates.Solved) Layout {
         const share = solved.share;
         const list, const details = frames(solved);
-        const height = list.extent[1];
+        const height = list.height;
         const span = height - 2 * menus.inset - widgets.Box.size;
         const rows = @divTrunc(span, row_spacing) + 1;
-        const width = details.extent[0] - 2 * details_inside;
+        const width = details.width - 2 * details_inside;
         return .{
             .share = share,
             .list_frame = list,
             .details_frame = details,
-            .arrows = .{ .at = .{ @divTrunc(right(list) + details.at[0] - arrows_width, 2), list.at[1] } },
+            .arrows = .{ .at = .{ @divTrunc(list.right() + details.x - arrows_width, 2), list.y } },
             .movers = .{ .at = .{
-                @divTrunc(right(list) + details.at[0] - widgets.UpDown.box_size[0], 2),
-                list.at[1] + height - widgets.UpDown.box_size[1],
+                @divTrunc(list.right() + details.x - widgets.UpDown.box_size[0], 2),
+                list.y + height - widgets.UpDown.box_size[1],
             } },
             .shown_rows = @intCast(std.math.clamp(rows, 1, capacity)),
             .rows_span = span,
@@ -241,9 +236,7 @@ pub const Layout = struct {
 
     /// The canvas the frames' contents are drawn on.
     pub fn inner(layout: Layout, canvas: Canvas) Canvas {
-        var drawn = canvas;
-        drawn.share = canvas.share * layout.share;
-        return drawn;
+        return canvas.drawnAt(layout.share);
     }
 
     /// The check box of the row shown `place`th from the top, with its name beside it.
@@ -257,7 +250,7 @@ pub const Layout = struct {
     pub fn rowTop(layout: Layout, place: usize) i32 {
         const gaps: i32 = @max(1, @as(i32, layout.shown_rows) - 1);
         const below = @divTrunc(@as(i32, @intCast(place)) * layout.rows_span + @divTrunc(gaps, 2), gaps);
-        return layout.list_frame.at[1] + menus.inset + below;
+        return layout.list_frame.y + menus.inset + below;
     }
 
     /// `list` shows as many rows as the layout has room for, as the window's size changes. It
@@ -271,17 +264,17 @@ pub const Layout = struct {
 
     /// Where a note above the frames ends: at the panel's right edge, as RESTART TO APPLY does.
     pub fn noteAt(layout: Layout) [2]i32 {
-        return .{ right(layout.details_frame), layout.list_frame.at[1] - restart_note_above };
+        return .{ layout.details_frame.right(), layout.list_frame.y - restart_note_above };
     }
 
     /// Where the rows start: their check boxes on the mods screen, their names on the others.
     pub fn boxX(layout: Layout) i32 {
-        return layout.list_frame.at[0] + box_x - list_frame.at[0];
+        return layout.list_frame.x + box_x - list_frame.x;
     }
 
     /// How wide a row's name can be, from where it starts to before the list's arrows.
     fn nameWidth(layout: Layout) i32 {
-        return right(layout.list_frame) - layout.boxX() - name_gap - name_margin;
+        return layout.list_frame.right() - layout.boxX() - name_gap - name_margin;
     }
 
     /// Where the pointer finds the name of the row shown `place`th from the top.
@@ -292,20 +285,20 @@ pub const Layout = struct {
 
     /// The middle of each frame, where the notes about an empty list or no choice are centred.
     pub fn listMiddle(layout: Layout) [2]i32 {
-        return middle(layout.list_frame);
+        return layout.list_frame.middle();
     }
 
     pub fn detailsMiddle(layout: Layout) [2]i32 {
-        return middle(layout.details_frame);
+        return layout.details_frame.middle();
     }
 
     fn optionsAt(layout: Layout) [2]i32 {
         const details = layout.details_frame;
-        return .{ details.at[0] + details_inside, details.at[1] + details.extent[1] - details_inside - button_height };
+        return .{ details.x + details_inside, details.y + details.height - details_inside - button_height };
     }
 
     fn catalogueAt(layout: Layout) [2]i32 {
-        return .{ layout.list_frame.at[0], layout.list_frame.at[1] - restart_note_above - 2 };
+        return .{ layout.list_frame.x, layout.list_frame.y - restart_note_above - 2 };
     }
 
     fn optionsButton(layout: Layout) canvas_module.Button {
@@ -331,20 +324,12 @@ pub const Layout = struct {
     /// The bottom of the room the description can take: above OPTIONS where it is shown.
     fn descriptionBottom(layout: Layout, has_options: bool) i32 {
         const details = layout.details_frame;
-        return if (has_options) layout.optionsAt()[1] else details.at[1] + details.extent[1] - details_inside;
+        return if (has_options) layout.optionsAt()[1] else details.y + details.height - details_inside;
     }
 
     /// The size `picture` is drawn at in the thumbnail's box (`thumbnailIn`).
     pub fn thumbnailSize(layout: Layout, picture: *const srtexture.Image) [2]i32 {
         return thumbnailIn(picture, layout.thumbnail_box);
-    }
-
-    pub fn right(frame: widgets.Frame) i32 {
-        return frame.at[0] + frame.extent[0];
-    }
-
-    fn middle(frame: widgets.Frame) [2]i32 {
-        return .{ frame.at[0] + @divTrunc(frame.extent[0], 2), frame.at[1] + @divTrunc(frame.extent[1], 2) };
     }
 
     fn buttonAt(at: [2]i32, words: []const u8) canvas_module.Button {
@@ -554,7 +539,7 @@ pub const ModManager = struct {
     loaded: []const Mod = &.{},
     /// The row chosen, whose manifest the panel shows.
     chosen: ?u8 = null,
-    list: widgets.List = .of(0, shown_rows, 0),
+    list: widgets.List = widgets.list(0, shown_rows, 0),
     /// The item under the pointer, lit while its button is up.
     lit: ?Item = null,
     /// Whether the press that chose an item is still down, which chooses nothing more until it
@@ -585,7 +570,7 @@ pub const ModManager = struct {
         screen.* = .{ .loaded = context.source.loaded.list, .thumbnails = screen.thumbnails };
         screen.fill(context.source.loaded, .{ .profile = context.settings_file.profile });
         screen.kept = screen.rows;
-        screen.list = .of(screen.count, Layout.forWindow(context.window).shown_rows, context.ticks);
+        screen.list = widgets.list(screen.count, Layout.forWindow(context.window).shown_rows, context.ticks);
         if (screen.count > 0) screen.chosen = 0;
         screen.has_options = screen.optionsOf(context.source) != null;
         screen.has_catalogue = bigfile.catalogue.Repositories.of(context.settings_file.profile).any();
@@ -680,7 +665,7 @@ pub const ModManager = struct {
         screen.thumbnails.listing +%= 1;
         screen.fill(&found, order);
         screen.kept = screen.rows;
-        screen.list = .of(screen.count, Layout.forWindow(context.window).shown_rows, context.ticks);
+        screen.list = widgets.list(screen.count, Layout.forWindow(context.window).shown_rows, context.ticks);
         screen.chooseNamed(chosen);
         if (previous) |*old| old.mods.close(old.gpa);
     }
@@ -717,7 +702,7 @@ pub const ModManager = struct {
         screen.lit = null;
         const layout: Layout = .forWindow(context.window);
         layout.fit(&screen.list);
-        screen.list.scrollBy(pointer.wheel, context.keyboard, context.ticks);
+        screen.list.scrollBy(pointer.wheel, widgets.heldArrow(context.keyboard), context.ticks);
         screen.has_options = screen.optionsOf(context.source) != null;
         screen.has_catalogue = bigfile.catalogue.Repositories.of(context.settings_file.profile).any();
         screen.readCatalogue(context, .go_on);
@@ -841,8 +826,8 @@ pub const ModManager = struct {
         const inner = layout.inner(canvas);
         try title.write(canvas, canvas.fonts.large, canvas_module.white);
         if (screen.waits()) try layout.restartNote().write(inner, inner.fonts.small, canvas_module.gold);
-        layout.list_frame.draw(inner);
-        layout.details_frame.draw(inner);
+        inner.frame(layout.list_frame);
+        inner.frame(layout.details_frame);
         try screen.drawList(inner, layout, art);
         try screen.drawDetails(inner, layout);
         if (screen.has_options) try layout.optionsButton().draw(inner, art, settings.button_shapes, std.meta.eql(screen.lit, Item.options));
@@ -908,8 +893,8 @@ pub const ModManager = struct {
         const chosen = screen.chosen orelse return canvas.text(canvas.fonts.small, layout.detailsMiddle(), choose_note, canvas_module.blue, .centre);
         const row = screen.rows[chosen];
         const font = canvas.fonts.small;
-        const x = layout.details_frame.at[0] + details_inside;
-        var y = layout.details_frame.at[1] + details_inside;
+        const x = layout.details_frame.x + details_inside;
+        var y = layout.details_frame.y + details_inside;
         if (screen.thumbnail) |picture| {
             const size = layout.thumbnailSize(picture);
             canvas.imageOver(picture, .{ x + @divTrunc(layout.details_lines.width - size[0], 2), y }, size);
@@ -1127,7 +1112,7 @@ const Fixture = struct {
         fixture.file = .{ .arena = fixture.arena.allocator(), .profile = .{ .text = text } };
         fixture.mods = try .openOrdered(gpa, io, fixture.tmp.dir, null, .{ .profile = fixture.file.profile });
         fixture.keyboard = .{};
-        fixture.options = .{ .mod = "beta", .page = .{ .title = "BETA", .options = &mod_options.test_options } };
+        fixture.options = .{ .mod = "beta", .kept = .{ .page = .{ .title = "BETA", .rows = &mod_options.test_options } } };
         fixture.catalogue = .{};
         fixture.update_check = false;
         fixture.screen = .{};
@@ -1503,8 +1488,8 @@ test "a screen without mods" {
 test "the full size layout is the screen's own" {
     const layout = Layout.backdrop;
     try std.testing.expectEqual(1, layout.share);
-    try std.testing.expectEqual(widgets.Frame{ .at = .{ 44, 136 }, .extent = .{ 324, 250 } }, layout.list_frame);
-    try std.testing.expectEqual(widgets.Frame{ .at = .{ 400, 136 }, .extent = .{ 196, 250 } }, layout.details_frame);
+    try std.testing.expectEqual(templates.Area{ .x = 44, .y = 136, .width = 324, .height = 250 }, layout.list_frame);
+    try std.testing.expectEqual(templates.Area{ .x = 400, .y = 136, .width = 196, .height = 250 }, layout.details_frame);
     try std.testing.expectEqual([2]i32{ 372, 136 }, layout.arrows.at);
     try std.testing.expectEqual(shown_rows, layout.shown_rows);
     try std.testing.expectEqual(details_lines, layout.details_lines);
@@ -1524,11 +1509,11 @@ test "a large window shows more of the list and the panel in the same frames" {
     // The frames stand where they do at full size, to a pixel.
     const full = canvas_module.placed(window, canvas_module.fitted);
     const shared = canvas_module.placed(window, layout.share);
-    const frames = [_][2]widgets.Frame{ .{ list_frame, layout.list_frame }, .{ details_frame, layout.details_frame } };
+    const frames = [_][2]templates.Area{ .{ list_frame, layout.list_frame }, .{ details_frame, layout.details_frame } };
     for (frames) |pair| {
         const ends = [_][2][2]i32{
-            .{ pair[0].at, pair[1].at },
-            .{ .{ pair[0].at[0] + pair[0].extent[0], pair[0].at[1] + pair[0].extent[1] }, .{ pair[1].at[0] + pair[1].extent[0], pair[1].at[1] + pair[1].extent[1] } },
+            .{ .{ pair[0].x, pair[0].y }, .{ pair[1].x, pair[1].y } },
+            .{ .{ pair[0].right(), pair[0].bottom() }, .{ pair[1].right(), pair[1].bottom() } },
         };
         for (ends) |end| {
             const expected = full.inWindow(.{ @floatFromInt(end[0][0]), @floatFromInt(end[0][1]) });
@@ -1538,7 +1523,7 @@ test "a large window shows more of the list and the panel in the same frames" {
     }
     // The last row's check box stays inside the list's frame.
     const last = layout.checkBox(layout.shown_rows - 1).rect();
-    try std.testing.expect(last.y + last.height <= layout.list_frame.at[1] + layout.list_frame.extent[1]);
+    try std.testing.expect(last.y + last.height <= layout.list_frame.y + layout.list_frame.height);
 }
 
 test "the rows fill the list's frame in every window" {
@@ -1547,8 +1532,8 @@ test "the rows fill the list's frame in every window" {
         const frame = layout.list_frame;
         // The first row and the last stand as far inside the frame, and the rows between them are
         // never closer than on the full size screen, or a whole row further apart.
-        try std.testing.expectEqual(frame.at[1] + menus.inset, layout.rowTop(0));
-        try std.testing.expectEqual(frame.at[1] + frame.extent[1] - menus.inset, layout.rowTop(layout.shown_rows - 1) + widgets.Box.size);
+        try std.testing.expectEqual(frame.y + menus.inset, layout.rowTop(0));
+        try std.testing.expectEqual(frame.y + frame.height - menus.inset, layout.rowTop(layout.shown_rows - 1) + widgets.Box.size);
         for (1..layout.shown_rows) |place| {
             const apart = layout.rowTop(place) - layout.rowTop(place - 1);
             try std.testing.expect(apart >= row_spacing and apart < 2 * row_spacing);
@@ -1577,7 +1562,7 @@ test "on a large window, the pointer finds the rows where they are drawn" {
 }
 
 test "the list shows as many rows as fit as the window changes" {
-    var list: widgets.List = .of(20, shown_rows, 0);
+    var list: widgets.List = widgets.list(20, shown_rows, 0);
     for (0..20) |_| list.rows.scroll(.down);
     try std.testing.expectEqual(20 - shown_rows, list.rows.first);
     // A larger window shows more rows, from higher up so that the last row stays at the bottom.

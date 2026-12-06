@@ -77,13 +77,28 @@ pub const browser: Template = .{
     },
 };
 
+/// A page of options (`ui.page_screen`), as a mod's options have it: a list from x 45 to 565 with
+/// its arrows in the column right of it, as the video tab's graphics list stands, from y 136 down
+/// to the buttons. At full size it has room for eight rows and the two lines of the note under
+/// them.
+pub const page: Template = .{
+    .name = "page",
+    .size = canvas.size,
+    .density = density,
+    .panels = &.{
+        .{ .name = "head", .size = .{ .units = 136 } },
+        .{ .name = "list", .size = .{ .units = 288 }, .margin = .{ .left = .{ .units = 45 }, .right = .{ .units = 43 } }, .drawn = .share },
+        .{ .name = "foot", .size = .{ .weight = 1 } },
+    },
+};
+
 /// Where the panel `name` stands among `template`'s, which fails the build for a name it lacks.
 pub fn panel(comptime template: Template, comptime name: []const u8) usize {
     return comptime template.find(name) orelse @compileError("the template " ++ template.name ++ " has no panel " ++ name);
 }
 
 comptime {
-    for ([_]Template{ lists, browser }) |template| assert(template.problem() == null);
+    for ([_]Template{ lists, browser, page }) |template| assert(template.problem() == null);
     assert(least_target * ui.screen.fit(smallest_window, canvas.size) >= 24);
 }
 
@@ -108,4 +123,13 @@ test browser {
     try std.testing.expectEqual(Area{ .x = 48, .y = 161, .width = 384, .height = 198 }, solved.areas[panel(browser, "list")]);
     try std.testing.expectEqual(Area{ .x = 446, .y = 161, .width = 146, .height = 198 }, solved.areas[panel(browser, "details")]);
     try std.testing.expectEqual(Area{ .x = 48, .y = 391, .width = 384, .height = 23 }, solved.areas[panel(browser, "field")]);
+}
+
+test page {
+    const Area = ui.layout.Area;
+    const solved = page.solve(smallest_window, &.{});
+    try std.testing.expectEqual(Area{ .x = 45, .y = 136, .width = 552, .height = 288 }, solved.areas[panel(page, "list")]);
+    // A large window gives the list more units of room, for more rows.
+    const large = page.solve(.{ 1920, 1080 }, &.{});
+    try std.testing.expect(large.areas[panel(page, "list")].height > 400);
 }

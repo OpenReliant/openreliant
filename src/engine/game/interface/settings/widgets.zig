@@ -1,6 +1,8 @@
 //! The settings screen's widgets, which its tabs are put together from: what the original's
 //! settings screens draw with their shapes (`settings.shapes_name`), each placed on the front end's
-//! screen, drawn, and found under the pointer.
+//! screen, drawn, and found under the pointer. They are the menus' widgets (`ui.widgets`) with the
+//! settings screen's skin (`skin.settings`), on the front end's canvas, taking the game's strings
+//! and giving the screen's rectangles.
 //!
 //! - `Line`: a row as the video screen lays one out, its label, an arrows' box or a check box, and
 //!   its value.
@@ -8,13 +10,15 @@
 //! - `ArrowPair`: two arrows, the audio screen's (`StepArrows`) or a list's (`ListArrows`); and
 //!   `UpDown`, an up and a down arrow in one box.
 //! - `Slider`: the volumes' and the brightness's.
-//! - `Frame`, the box round a list; `List`, the rows a list shows, which its `ListArrows` scroll;
-//!   and `Pane`, a list of `Line`s in a frame, with its arrows.
+//! - `List`, the rows a list shows, which its `ListArrows` scroll; and `Pane`, a list of `Line`s in
+//!   a frame, with its arrows.
 //! - `heading`: the large font's words over a frame.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
+const ui = @import("../../../ui.zig");
+const Area = ui.layout.Area;
 const input = @import("../../../input.zig");
 const hud = @import("../../hud.zig");
 const canvas_module = @import("../canvas.zig");
@@ -24,19 +28,15 @@ const Label = canvas_module.Label;
 const Arrow = canvas_module.Arrow;
 const Error = canvas_module.Error;
 const blue = canvas_module.blue;
-const white = canvas_module.white;
+const skin = @import("../skin.zig");
 
-/// An arrow, which steps a choice back or on.
-pub const Step = enum { back, on };
+/// The settings screen's skin, which every widget here is laid out and drawn by.
+const look = &skin.settings;
 
-/// The choice a step from the one at `at` of `count`, round from the last to the first; from one
-/// not among them, on to the first or back to the last.
-pub fn steppedIndex(at: ?usize, count: usize, step: Step) usize {
-    return switch (step) {
-        .on => if (at) |index| (index + 1) % count else 0,
-        .back => if (at) |index| (index + count - 1) % count else count - 1,
-    };
-}
+/// An arrow, which steps a choice back or on, and the choice a step from another, as the menus'
+/// pages have them (`ui.page`).
+pub const Step = ui.page.Step;
+pub const steppedIndex = ui.page.steppedIndex;
 
 /// The choice of `E` a step from `current`, in its order, round from the last to the first.
 pub fn steppedChoice(comptime E: type, current: E, step: Step) E {
@@ -45,11 +45,8 @@ pub fn steppedChoice(comptime E: type, current: E, step: Step) E {
 }
 
 /// A row, as the game's video screen lays one out (`video_screen_draw`, `0x0042F440`): its label to
-/// the left of x 280, its `edge`; an arrows' box, shape `0x2E`, a pixel above it at x 301
-/// (`0x0042F903` on), whose halves the pointer finds 12 by 23 from x 301 and 318 (`video_items`,
-/// `0x004E76F0`) and which light under the pointer with `0x2F` and `0x30` (`0x0042FD3D` on), or a
-/// check box two pixels below it at x 311 (`0x0042FC89` on); and its value from x 352
-/// (`0x0042F744` on). A row placed elsewhere keeps its columns as far from its edge.
+/// the left of x 280, its `edge`; its arrows' box or its check box right of that; and its value
+/// (`skin.settings`). A row placed elsewhere keeps its columns as far from its edge.
 pub const Line = struct {
     /// Where its label's text stands, from the top.
     y: i32,
@@ -57,53 +54,37 @@ pub const Line = struct {
     edge: i32 = original_edge,
 
     pub const original_edge = 280;
-    const value_from = 352 - original_edge;
-    const arrows_shape = 0x2E;
-    const arrows_from = 301 - original_edge;
-    const arrow_on_from = 318 - original_edge;
-    const arrows_raise = 1;
-    const arrow_size: [2]i16 = .{ 12, 23 };
     /// The arrows' box's height, from a pixel above the label.
-    pub const arrows_height = 26;
-    const box_from = 311 - original_edge;
-    const box_drop = 2;
-    const lit_shapes = std.EnumArray(Step, usize).init(.{ .back = 0x2F, .on = 0x30 });
-
-    /// A line whose arrow pair starts at `at`, for screens that use only the arrows.
-    pub fn withArrowsAt(at: [2]i32) Line {
-        return .{ .edge = at[0] - arrows_from, .y = at[1] + arrows_raise };
-    }
-
-    pub fn label(line: Line, text: Label.Text) Label {
-        return .{ .text = text, .at = .{ line.edge, line.y }, .alignment = .right };
-    }
-
-    /// A heading's label, `heading_inset` inside the left of the frames the settings' lists stand
-    /// in, on a line of such a list (`list_edge`).
-    pub fn heading(line: Line, text: Label.Text) Label {
-        return .{ .text = text, .at = .{ line.edge + heading_from, line.y } };
-    }
-    const heading_from = frame_left + heading_inset - list_edge;
+    pub const arrows_height = look.row.height;
 
     /// Where OpenReliant's lists on the settings screen's shapes, the video tab's graphics and a
     /// mod's options, end their rows' labels: 20 right of the game's lists.
     pub const list_edge = original_edge + 20;
 
-    /// The left of those lists' frames, and how far inside it a heading starts.
-    pub const frame_left = 45;
-    const heading_inset = 35;
+    /// The left of those lists' frames.
+    pub const frame_left = list_edge - look.row.edge;
+
+    /// The row as the menus' widgets lay it out.
+    pub fn placed(line: Line) ui.widgets.Line {
+        return .endingAt(look, line.edge, line.y);
+    }
+
+    /// A line whose arrow pair starts at `at`, for screens that use only the arrows.
+    pub fn withArrowsAt(at: [2]i32) Line {
+        return .{ .edge = at[0] - look.arrows.from, .y = at[1] + look.arrows.raise };
+    }
+
+    pub fn label(line: Line, text: Label.Text) Label {
+        return .{ .text = text, .at = line.placed().labelAt(), .alignment = .right };
+    }
 
     pub fn value(line: Line, text: Label.Text) Label {
-        return .{ .text = text, .at = .{ line.edge + value_from, line.y } };
+        return .{ .text = text, .at = line.placed().valueAt() };
     }
 
     /// Where the pointer finds its arrow `step`.
     pub fn arrow(line: Line, step: Step) Rect {
-        const from: i32 = switch (step) {
-            .back => arrows_from,
-            .on => arrow_on_from,
-        };
-        return .{ .x = @intCast(line.edge + from), .y = @intCast(line.y - arrows_raise), .width = arrow_size[0], .height = arrow_size[1] };
+        return .of(line.placed().arrow(step));
     }
 
     /// The arrow at `at`.
@@ -112,91 +93,33 @@ pub const Line = struct {
         return null;
     }
 
-    /// Where its check box stands.
-    pub fn box(line: Line) [2]i32 {
-        return .{ line.edge + box_from, line.y + box_drop };
-    }
-
-    /// OpenReliant's: its slider, from where its check box would stand, which the arrows' box's
-    /// top lines up with; its value is written past the slider's end.
-    pub fn slider(line: Line) Slider {
-        const from = line.edge + box_from;
-        return .{ .from = .{ from, line.y - arrows_raise }, .end = from + slider_travel + Slider.knob_size[0], .travel = slider_travel };
-    }
-
-    /// How far a row's knob slides: shorter than the game's screens' sliders, so that a long
-    /// value fits beside it.
-    pub const slider_travel = 135;
-
-    /// OpenReliant's: the box a text's row writes its line in, from where its arrows would stand,
-    /// which the pointer finds it by.
-    pub fn textBox(line: Line) Rect {
-        return .{ .x = @intCast(line.edge + arrows_from), .y = @intCast(line.y + text_box_drop), .width = text_box_size[0], .height = text_box_size[1] };
-    }
-    const text_box_size: [2]i16 = .{ 234, 18 };
-    const text_box_drop = -1;
-    const text_inset = 4;
-
-    /// Where the line of a text's row is written, in its box.
-    pub fn typedLine(line: Line, words: Label.Text) Label {
-        return .{ .text = words, .at = .{ line.edge + arrows_from + text_inset, line.y } };
-    }
-
-    /// Where the value of a slider's row is written.
-    pub fn sliderValue(line: Line, text: Label.Text) Label {
-        return line.slider().valueLabel(line.y, text);
-    }
-
     /// Where the pointer finds its check box.
     pub fn boxRect(line: Line) Rect {
-        const corner = line.box();
-        return .{ .x = @intCast(corner[0]), .y = @intCast(corner[1]), .width = Box.size, .height = Box.size };
+        return .of(line.placed().box());
     }
 
     pub fn drawArrows(line: Line, canvas: Canvas, art: *hud.Art) Error!void {
-        try canvas.shape(art, arrows_shape, .{ line.edge + arrows_from, line.y - arrows_raise });
+        try canvas.shape(art, look.arrows.box, line.placed().arrows().at);
     }
 
     /// Its arrow `step` lit, as under the pointer.
     pub fn drawLit(line: Line, canvas: Canvas, art: *hud.Art, step: Step) Error!void {
-        const rect = line.arrow(step);
-        try canvas.shape(art, lit_shapes.get(step), .{ rect.x, rect.y });
+        const painter: skin.Painter = .{ .canvas = canvas, .art = art };
+        try line.placed().paintLit(painter.surface(), step);
     }
 
     /// The row whole: its label, and its check box, ticked or not, or its arrows and its value,
-    /// all dimmed where it can't be changed; or a heading's label alone.
+    /// all dimmed where it can't be changed.
     pub fn draw(line: Line, canvas: Canvas, art: *hud.Art, shown: Shown) Error!void {
-        const drawn = canvas.dimmedUnless(shown.usable);
-        const small = canvas.fonts.small;
-        if (shown.control != .heading) try line.label(shown.label).write(drawn, small, blue);
-        switch (shown.control) {
-            .check => |ticked| try Box.draw(drawn, art, line.box(), ticked),
-            .choice => |text| {
-                try line.drawArrows(drawn, art);
-                try line.value(text).write(drawn, small, blue);
+        const painter: skin.Painter = .{ .canvas = canvas.dimmedUnless(shown.usable), .art = art };
+        try line.placed().paint(painter.surface(), .{
+            .label = canvas.wordsOf(shown.label),
+            .control = switch (shown.control) {
+                .check => |ticked| .{ .check = ticked },
+                .choice => |text| .{ .choice = canvas.wordsOf(text) },
             },
-            .slider => |slid| {
-                const placed = line.slider();
-                try placed.drawTrack(drawn, art);
-                try placed.drawKnob(drawn, art, slid.along);
-                try line.sliderValue(slid.words).write(drawn, small, blue);
-            },
-            .text => |typed| {
-                const rect = line.textBox();
-                drawn.box(.{ rect.x, rect.y }, .{ rect.width, rect.height });
-                const written = line.typedLine(.{ .words = typed.words });
-                try written.write(drawn, small, if (typed.cursor == null) blue else white);
-                if (typed.cursor == true) {
-                    const width: i32 = @intCast(small.textWidth(typed.words));
-                    try (Label{ .text = .{ .words = text_cursor }, .at = .{ written.at[0] + width, written.at[1] } }).write(drawn, small, white);
-                }
-            },
-            .heading => try line.heading(shown.label).write(drawn, small, white),
-        }
+        });
     }
-
-    /// What a text's line ends in while it is typed, as a saved game's name has.
-    const text_cursor = "_";
 
     /// What a row shows: its label, and its check box or its choice; dimmed where it can't be
     /// changed.
@@ -211,14 +134,6 @@ pub const Line = struct {
         check: bool,
         /// A choice the arrows step through, by its value.
         choice: Label.Text,
-        /// OpenReliant's: a slider, its knob `along` its travel, and its value.
-        slider: struct { along: i32, words: Label.Text },
-        /// OpenReliant's: a line of text in a box, and while it is typed, whether its cursor shows;
-        /// null while it isn't.
-        text: struct { words: []const u8, cursor: ?bool = null },
-        /// OpenReliant's: no control. The label is a heading over the rows after it, written in
-        /// white from the frame's left, and the pointer passes over it.
-        heading,
     };
 };
 
@@ -235,20 +150,11 @@ pub const Line = struct {
 /// middle in most windows. `--original` draws them that way.
 pub const Box = struct {
     /// Its size, where the pointer finds it.
-    pub const size = 16;
-    const shape = 0x1A;
-    const tick = 0x1B;
-    const tick_offset = 3;
-    /// How far inside the box's shape the tick's shape stands, on every side.
-    const tick_inset = 3;
+    pub const size = look.check.size;
 
     pub fn draw(canvas: Canvas, art: *hud.Art, at: [2]i32, ticked: bool) Error!void {
-        if (canvas.original_look) {
-            try canvas.shape(art, shape, at);
-            if (ticked) try canvas.shape(art, tick, .{ at[0] + tick_offset, at[1] + tick_offset });
-            return;
-        }
-        try canvas.insetShapes(art, shape, if (ticked) tick else null, at, tick_inset);
+        const painter: skin.Painter = .{ .canvas = canvas, .art = art };
+        try ui.widgets.paintCheck(painter.surface(), look, .{ .x = at[0], .y = at[1], .width = size, .height = size }, ticked);
     }
 };
 
@@ -294,38 +200,28 @@ pub fn ArrowPair(comptime Key: type, comptime layout: PairLayout(Key)) type {
         /// Where the first arrow's shape stands.
         at: [2]i32,
 
-        const Pair = @This();
-        const keys = std.enums.values(Key);
+        const Arrows = @This();
 
-        /// Where `key`'s shape stands.
-        fn corner(arrows: Pair, key: Key) [2]i32 {
-            if (key == keys[0]) return arrows.at;
-            return .{ arrows.at[0] + layout.apart[0], arrows.at[1] + layout.apart[1] };
+        /// The pair as the menus' widgets lay it out.
+        pub fn placed(arrows: Arrows) ui.widgets.ArrowPair(Key) {
+            return .{ .pair = .{ .at = arrows.at, .apart = layout.apart, .size = layout.size, .reach = layout.reach }, .shapes = layout.shapes };
         }
 
         /// Where the pointer finds the arrow `key`.
-        pub fn rect(arrows: Pair, key: Key) Rect {
-            const at = arrows.corner(key);
-            return .{ .x = @intCast(at[0] - layout.reach), .y = @intCast(at[1]), .width = layout.size[0], .height = layout.size[1] };
+        pub fn rect(arrows: Arrows, key: Key) Rect {
+            return .of(arrows.placed().area(key));
         }
 
         /// The arrow at `at`.
-        pub fn itemAt(arrows: Pair, at: [2]i32) ?Key {
-            for (keys) |key| if (arrows.rect(key).holds(at)) return key;
+        pub fn itemAt(arrows: Arrows, at: [2]i32) ?Key {
+            for (std.enums.values(Key)) |key| if (arrows.rect(key).holds(at)) return key;
             return null;
         }
 
         /// Both arrows, and `lit` lit.
-        pub fn draw(arrows: Pair, canvas: Canvas, art: *hud.Art, lit: ?Key) Error!void {
-            for (keys) |key| {
-                const shapes = layout.shapes.get(key);
-                try canvas.shape(art, shapes.off, arrows.corner(key));
-                if (lit == key) try canvas.shape(art, shapes.lit, arrows.corner(key));
-            }
-        }
-
-        comptime {
-            std.debug.assert(keys.len == 2);
+        pub fn draw(arrows: Arrows, canvas: Canvas, art: *hud.Art, lit: ?Key) Error!void {
+            const painter: skin.Painter = .{ .canvas = canvas, .art = art };
+            try arrows.placed().paint(painter.surface(), lit);
         }
     };
 }
@@ -334,9 +230,9 @@ pub fn ArrowPair(comptime Key: type, comptime layout: PairLayout(Key)) type {
 pub fn PairLayout(comptime Key: type) type {
     return struct {
         apart: [2]i32,
-        size: [2]i16,
+        size: [2]i32,
         reach: i32 = 0,
-        shapes: std.EnumArray(Key, struct { off: usize, lit: usize }),
+        shapes: std.EnumArray(Key, ui.skin.Lit),
     };
 }
 
@@ -349,6 +245,16 @@ pub const StepArrows = ArrowPair(Step, .{
         .back = .{ .off = 0x13, .lit = 0x15 },
         .on = .{ .off = 0x14, .lit = 0x16 },
     }),
+});
+
+/// A list's arrows, as the controls' list has them (`0x0042D8CA` on): the up arrow above the down
+/// arrow, each lit under the pointer, and found from 4 pixels left of its shape (`0x0042B69A` on),
+/// as the skin has them (`skin.settings.list`).
+pub const ListArrows = ArrowPair(Arrow, .{
+    .apart = .{ 0, look.list.arrows_apart },
+    .size = look.list.arrows_size,
+    .reach = look.list.arrows_reach,
+    .shapes = .init(.{ .up = look.list.up, .down = look.list.down }),
 });
 
 /// An up arrow over a down arrow in one gold box of the screen's shapes: the box, shape `0x2A`, 26 by
@@ -365,19 +271,17 @@ pub const UpDown = struct {
     const lit_shapes: std.EnumArray(Arrow, usize) = .init(.{ .up = 0x2B, .down = 0x27 });
     /// The box's size, and each arrow's, where the pointer finds it.
     pub const box_size: [2]i32 = .{ 26, 33 };
-    pub const size: [2]i16 = .{ 26, 16 };
+    pub const size: [2]i32 = .{ 26, 16 };
     /// How far below the up arrow the down arrow stands.
     const down_from = 17;
 
-    fn corner(box: UpDown, way: Arrow) [2]i32 {
-        const below: i32 = if (way == .down) down_from else 0;
-        return .{ box.at[0], box.at[1] + below };
+    fn halves(box: UpDown) ui.widgets.Pair {
+        return .{ .at = box.at, .apart = .{ 0, down_from }, .size = size };
     }
 
     /// Where the pointer finds an arrow.
     pub fn rect(box: UpDown, way: Arrow) Rect {
-        const at = box.corner(way);
-        return .{ .x = @intCast(at[0]), .y = @intCast(at[1]), .width = size[0], .height = size[1] };
+        return .of(box.halves().area(@backingInt(way)));
     }
 
     /// The arrow at `at`.
@@ -389,16 +293,20 @@ pub const UpDown = struct {
     /// The box, and the arrow `lit` lit.
     pub fn draw(box: UpDown, canvas: Canvas, art: *hud.Art, lit: ?Arrow) Error!void {
         try canvas.shape(art, box_shape, box.at);
-        if (lit) |way| try canvas.shape(art, lit_shapes.get(way), box.corner(way));
+        if (lit) |way| try canvas.shape(art, lit_shapes.get(way), box.halves().corner(@backingInt(way)));
+    }
+
+    comptime {
+        std.debug.assert(@backingInt(Arrow.up) == 0 and @backingInt(Arrow.down) == 1);
     }
 };
 
 /// A slider of the screen's shapes, as the audio's volumes and the video's brightness have it: a
 /// knob, shape `0x2C`, 15 by 27, which slides `travel` to the right of where it starts, 175 on the
-/// game's screens (`original_travel`), and a
-/// track, shape `0x2D`, 10 below the knob's top, every 45 from where the knob starts until `end`
-/// (`0x0042E5E3` on, `0x0042FA39` on). The pointer holds the knob 4 pixels to the right of its left
-/// edge (`0x0042DEB3`, `0x0042EB27`).
+/// game's screens (`original_travel`), and a track, shape `0x2D`, 10 below the knob's top, every 45
+/// from where the knob starts until `end` (`0x0042E5E3` on, `0x0042FA39` on). The pointer holds the
+/// knob 4 pixels to the right of its left edge (`0x0042DEB3`, `0x0042EB27`). The shapes and the
+/// measures are the skin's (`skin.settings.slider`).
 pub const Slider = struct {
     /// Where the knob's corner stands at the slider's start.
     from: [2]i32,
@@ -407,54 +315,36 @@ pub const Slider = struct {
     travel: i32 = original_travel,
 
     pub const original_travel = 175;
-    const knob_shape = 0x2C;
-    const track_shape = 0x2D;
-    pub const knob_size: [2]i16 = .{ 15, 27 };
-    const track_drop = 10;
-    const track_step = 45;
-    const grip = 4;
+
+    /// The slider as the menus' widgets lay it out.
+    pub fn placed(slider: Slider) ui.widgets.Slider {
+        return .{ .look = &look.slider, .from = slider.from, .travel = slider.travel, .end = slider.end };
+    }
 
     /// The knob `along` its travel from the start, where the pointer finds it.
     pub fn knob(slider: Slider, along: i32) Rect {
-        return .{ .x = @intCast(slider.from[0] + along), .y = @intCast(slider.from[1]), .width = knob_size[0], .height = knob_size[1] };
+        return .of(slider.placed().knob(along));
     }
 
     /// How far along its travel the knob held stands, for the pointer at `x`.
     pub fn held(slider: Slider, x: i32) i32 {
-        return std.math.clamp(x - grip - slider.from[0], 0, slider.travel);
-    }
-
-    /// Where the pointer finds it: the knob's whole travel.
-    pub fn reach(slider: Slider) Rect {
-        return .{ .x = @intCast(slider.from[0]), .y = @intCast(slider.from[1]), .width = @intCast(slider.travel + knob_size[0]), .height = knob_size[1] };
+        return slider.placed().held(x);
     }
 
     pub fn drawTrack(slider: Slider, canvas: Canvas, art: *hud.Art) Error!void {
-        var x = slider.from[0];
-        while (x < slider.end) : (x += track_step) try canvas.shape(art, track_shape, .{ x, slider.from[1] + track_drop });
+        const painter: skin.Painter = .{ .canvas = canvas, .art = art };
+        try slider.placed().paintTrack(painter.surface());
     }
 
     pub fn drawKnob(slider: Slider, canvas: Canvas, art: *hud.Art, along: i32) Error!void {
-        const rect = slider.knob(along);
-        try canvas.shape(art, knob_shape, .{ rect.x, rect.y });
+        const painter: skin.Painter = .{ .canvas = canvas, .art = art };
+        try slider.placed().paintKnob(painter.surface(), along);
     }
 
-    /// OpenReliant's: where its value is written, `value_gap` past the knob at the end of its
-    /// travel, on the row whose label stands at `y`.
+    /// OpenReliant's: where its value is written, past the knob at the end of its travel, on the
+    /// row whose label stands at `y`.
     pub fn valueLabel(slider: Slider, y: i32, text: Label.Text) Label {
-        return .{ .text = text, .at = .{ slider.from[0] + slider.travel + knob_size[0] + value_gap, y } };
-    }
-    const value_gap = 8;
-};
-
-/// The box round a list, `interface_box`'s (`Canvas.box`): its corner at `at`, `extent` across and
-/// down.
-pub const Frame = struct {
-    at: [2]i32,
-    extent: [2]i32,
-
-    pub fn draw(frame: Frame, canvas: Canvas) void {
-        canvas.box(frame.at, frame.extent);
+        return .{ .text = text, .at = slider.placed().valueAt(y) };
     }
 };
 
@@ -465,86 +355,50 @@ pub fn heading(canvas: Canvas, label: Label) Allocator.Error!void {
 }
 
 /// The rows a list of the screen's shows, a few at a time, as the controls' list shows its own:
-/// its arrows scroll it a row, and again each `scroll_ticks` while one is held (`0x0042BD09`).
-pub const List = struct {
-    rows: canvas_module.Scrolled(u8),
-    /// The tick a held arrow next scrolls the list after.
-    scroll_at: u32 = 0,
+/// its arrows scroll it a row, and again each `scroll_ticks` while one is held (`0x0042BD09`,
+/// `0x0042BD2C`).
+pub const List = ui.list.Held;
+pub const scroll_ticks = look.list.scroll_ticks;
 
-    /// The ticks a held arrow waits before the list scrolls another row (`0x0042BD2C`).
-    pub const scroll_ticks = 5;
+/// A list of `count` rows, `shown` at a time, from the first, an arrow scrolling them after
+/// `ticks`.
+pub fn list(count: u8, shown: u8, ticks: u32) List {
+    return .of(count, shown, ticks, scroll_ticks);
+}
 
-    /// `count` rows, `shown` at a time, from the first, an arrow scrolling them after `ticks`.
-    pub fn of(count: u8, shown: u8, ticks: u32) List {
-        return .{ .rows = .{ .count = count, .shown = shown }, .scroll_at = ticks };
-    }
-
-    /// The list scrolled `way` a row, as an arrow held scrolls it: at once, then each
-    /// `scroll_ticks` while it is held.
-    pub fn scrollHeld(list: *List, way: Arrow, ticks: u32) void {
-        if (ticks <= list.scroll_at) return;
-        list.rows.scroll(way);
-        list.scroll_at = ticks + scroll_ticks;
-    }
-
-    /// The mouse's wheel's `notches` scroll the list, and Up and Down, held on `keyboard`, scroll
-    /// it as its arrows do.
-    ///
-    /// **Improvement:** the game's lists scroll by their arrows alone.
-    pub fn scrollBy(list: *List, notches: i32, keyboard: *input.Keyboard, ticks: u32) void {
-        list.rows.wheel(notches);
-        if (keyboard.pressed(@backingInt(input.Key.up), .none, false)) list.scrollHeld(.up, ticks);
-        if (keyboard.pressed(@backingInt(input.Key.down), .none, false)) list.scrollHeld(.down, ticks);
-    }
-
-    /// Where `row` stands among the rows shown, from the top, where it is shown.
-    pub fn place(list: List, row: usize) ?usize {
-        if (row < list.rows.first or row >= list.rows.end()) return null;
-        return row - list.rows.first;
-    }
-};
-
-/// A list's arrows, as the controls' list has them (`0x0042D8CA` on): the up arrow, shape `0x1E`,
-/// above the down arrow, `0x1F`, 20 below it, each lit under the pointer with `0x20` and `0x21`, and
-/// found 28 by 16 from 4 pixels left of its shape (`0x0042B69A` on).
-pub const ListArrows = ArrowPair(Arrow, .{
-    .apart = .{ 0, 20 },
-    .size = .{ 28, 16 },
-    .reach = 4,
-    .shapes = .init(.{
-        .up = .{ .off = 0x1E, .lit = 0x20 },
-        .down = .{ .off = 0x1F, .lit = 0x21 },
-    }),
-});
+/// The arrow key held on `keyboard`, Up or Down, which scrolls a list as its arrows do
+/// (`List.scrollBy`).
+///
+/// **Improvement:** the game's lists scroll by their arrows alone.
+pub fn heldArrow(keyboard: *input.Keyboard) ?Arrow {
+    if (keyboard.pressed(@backingInt(input.Key.up), .none, false)) return .up;
+    if (keyboard.pressed(@backingInt(input.Key.down), .none, false)) return .down;
+    return null;
+}
 
 /// A list of `Line`s in a frame, as the controls' list is framed and scrolled by its arrows: the
 /// rows shown stand `spacing` apart from `first` down, their labels ending at `edge`.
 pub const Pane = struct {
-    frame: Frame,
+    frame: Area,
     arrows: ListArrows,
     /// Where the first row shown has its label, from the top.
     first: i32,
     spacing: i32,
     edge: i32 = Line.original_edge,
 
-    /// OpenReliant's lists on the settings screen's shapes (`settingsList`): their rows
-    /// `list_inside` their frame and `list_spacing` apart, their arrows' boxes a little apart; the
-    /// frame's line, its width, and where the list's arrows stand.
-    pub const list_inside = 4;
-    pub const list_spacing = Line.arrows_height + list_inside;
-    const list_frame_line = 2;
-    const list_width = 520;
-    const list_arrows_x = 570;
+    /// How far apart the rows of OpenReliant's lists on the settings screen's shapes stand
+    /// (`settingsList`).
+    pub const list_spacing = look.pitch();
 
     /// One of OpenReliant's lists, showing `rows` rows from `top`: a frame from `Line.frame_left`,
     /// as tall as the rows, the rows' labels ending at `Line.list_edge`, and the list's arrows
-    /// right of its top.
+    /// right of its top, all by the skin's measures.
     pub fn settingsList(top: i32, rows: i32) Pane {
-        const rows_height = (rows - 1) * list_spacing + Line.arrows_height;
+        const frame: Area = .{ .x = Line.frame_left, .y = top, .width = look.row.width, .height = look.frameHeight(rows) };
         return .{
-            .frame = .{ .at = .{ Line.frame_left, top }, .extent = .{ list_width, 2 * list_frame_line + 2 * list_inside + rows_height - 1 } },
-            .arrows = .{ .at = .{ list_arrows_x, top } },
-            .first = top + list_frame_line + list_inside + 1,
+            .frame = frame,
+            .arrows = .{ .at = .{ frame.right() + look.list.arrows_gap, top } },
+            .first = look.firstRow(top),
             .spacing = list_spacing,
             .edge = Line.list_edge,
         };
@@ -556,45 +410,38 @@ pub const Pane = struct {
         scroll: Arrow,
         step: Stepped,
         check: u8,
-        /// A slider's row, which the pointer holds the knob of.
-        slide: u8,
-        /// A text's row, whose line the pointer is on.
-        text: u8,
     };
 
-    pub const Stepped = struct { row: u8, step: Step };
+    pub const Stepped = ui.page_screen.Item.Stepped;
 
     /// The line of the row shown `place`th from the top.
     pub fn line(pane: Pane, place: usize) Line {
         return .{ .y = pane.first + @as(i32, @intCast(place)) * pane.spacing, .edge = pane.edge };
     }
 
-    /// The item at `at`, among the rows of `shown` that `list` shows.
-    pub fn itemAt(pane: Pane, list: List, shown: []const Line.Shown, at: [2]i32) ?Item {
+    /// The item at `at`, among the rows of `shown` that `rows` shows.
+    pub fn itemAt(pane: Pane, rows: List, shown: []const Line.Shown, at: [2]i32) ?Item {
         if (pane.arrows.itemAt(at)) |arrow| return .{ .scroll = arrow };
-        for (list.rows.first..list.rows.end(), 0..) |row, place| {
+        for (rows.rows.first..rows.rows.end(), 0..) |row, place| {
             const placed = pane.line(place);
             switch (shown[row].control) {
                 .check => if (placed.boxRect().holds(at)) return .{ .check = @intCast(row) },
                 .choice => if (placed.arrowAt(at)) |step| return .{ .step = .{ .row = @intCast(row), .step = step } },
-                .slider => if (placed.slider().reach().holds(at)) return .{ .slide = @intCast(row) },
-                .text => if (placed.textBox().holds(at)) return .{ .text = @intCast(row) },
-                .heading => {},
             }
         }
         return null;
     }
 
-    /// The frame, the rows of `shown` that `list` shows, the arrow of `lit`'s lit, and the list's
+    /// The frame, the rows of `shown` that `rows` shows, the arrow of `lit`'s lit, and the list's
     /// arrows, the one of `lit` lit.
-    pub fn draw(pane: Pane, canvas: Canvas, art: *hud.Art, list: List, shown: []const Line.Shown, lit: ?Item) Error!void {
-        pane.frame.draw(canvas);
-        for (list.rows.first..list.rows.end(), 0..) |row, place| try pane.line(place).draw(canvas, art, shown[row]);
+    pub fn draw(pane: Pane, canvas: Canvas, art: *hud.Art, rows: List, shown: []const Line.Shown, lit: ?Item) Error!void {
+        canvas.frame(pane.frame);
+        for (rows.rows.first..rows.rows.end(), 0..) |row, place| try pane.line(place).draw(canvas, art, shown[row]);
         var lit_arrow: ?Arrow = null;
         if (lit) |item| switch (item) {
             .scroll => |arrow| lit_arrow = arrow,
-            .step => |stepped| if (list.place(stepped.row)) |place| try pane.line(place).drawLit(canvas, art, stepped.step),
-            .check, .slide, .text => {},
+            .step => |stepped| if (rows.place(stepped.row)) |place| try pane.line(place).drawLit(canvas, art, stepped.step),
+            .check => {},
         };
         try pane.arrows.draw(canvas, art, lit_arrow);
     }
@@ -652,24 +499,16 @@ test "the lists' arrows and panes" {
     try std.testing.expectEqual(Rect{ .x = 370, .y = 156, .width = 28, .height = 16 }, arrows.rect(.down));
     try std.testing.expectEqual(Arrow.up, arrows.itemAt(.{ 380, 143 }).?);
     // A pane of four rows showing two, scrolled one down: its second row shown is the list's third.
-    const pane: Pane = .{ .frame = .{ .at = .{ 45, 136 }, .extent = .{ 300, 60 } }, .arrows = arrows, .first = 140, .spacing = 26 };
-    var list: List = .of(4, 2, 0);
-    list.scrollHeld(.down, 1);
+    const pane: Pane = .{ .frame = .{ .x = 45, .y = 136, .width = 300, .height = 60 }, .arrows = arrows, .first = 140, .spacing = 26 };
+    var rows = list(4, 2, 0);
+    rows.scrollHeld(.down, 1);
     const shown = [_]Line.Shown{
         .{ .label = .{ .words = "A" }, .control = .{ .check = true } },
         .{ .label = .{ .words = "B" }, .control = .{ .choice = .{ .words = "ON" } } },
         .{ .label = .{ .words = "C" }, .control = .{ .choice = .{ .words = "OFF" } } },
         .{ .label = .{ .words = "D" }, .control = .{ .check = false } },
     };
-    try std.testing.expectEqual(Pane.Item{ .step = .{ .row = 1, .step = .on } }, pane.itemAt(list, &shown, .{ 322, 145 }).?);
-    try std.testing.expectEqual(Pane.Item{ .step = .{ .row = 2, .step = .back } }, pane.itemAt(list, &shown, .{ 305, 171 }).?);
-    try std.testing.expectEqual(Pane.Item{ .scroll = .down }, pane.itemAt(list, &shown, .{ 380, 160 }).?);
-    // A row not shown is nowhere.
-    try std.testing.expectEqual(null, list.place(0));
-    try std.testing.expectEqual(1, list.place(2).?);
-    // Held, the arrow scrolls again only after the wait.
-    list.scrollHeld(.down, 2);
-    try std.testing.expectEqual(1, list.rows.first);
-    list.scrollHeld(.down, 1 + List.scroll_ticks + 1);
-    try std.testing.expectEqual(2, list.rows.first);
+    try std.testing.expectEqual(Pane.Item{ .step = .{ .row = 1, .step = .on } }, pane.itemAt(rows, &shown, .{ 322, 145 }).?);
+    try std.testing.expectEqual(Pane.Item{ .step = .{ .row = 2, .step = .back } }, pane.itemAt(rows, &shown, .{ 305, 171 }).?);
+    try std.testing.expectEqual(Pane.Item{ .scroll = .down }, pane.itemAt(rows, &shown, .{ 380, 160 }).?);
 }

@@ -131,7 +131,7 @@ pub const GameModes = struct {
     count: u8 = 0,
     /// The row chosen, which the panel shows and PLAY plays.
     chosen: ?u8 = null,
-    list: widgets.List = .of(0, mod_manager.shown_rows, 0),
+    list: widgets.List = widgets.list(0, mod_manager.shown_rows, 0),
     /// The item under the pointer, lit while its button is up.
     lit: ?Item = null,
     /// Whether the press that chose an item is still down, which chooses nothing more until it
@@ -141,7 +141,7 @@ pub const GameModes = struct {
     /// Opens the screen, the first mode chosen.
     pub fn enter(screen: *GameModes, context: Context) void {
         screen.* = .{ .modes = context.modes, .count = @intCast(@min(context.modes.len, capacity)) };
-        screen.list = .of(screen.count, Layout.forWindow(context.window).shown_rows, context.ticks);
+        screen.list = widgets.list(screen.count, Layout.forWindow(context.window).shown_rows, context.ticks);
         if (screen.count > 0) screen.chosen = 0;
     }
 
@@ -155,7 +155,7 @@ pub const GameModes = struct {
         screen.lit = null;
         const layout: Layout = .forWindow(context.window);
         layout.fit(&screen.list);
-        screen.list.scrollBy(pointer.wheel, context.keyboard, context.ticks);
+        screen.list.scrollBy(pointer.wheel, widgets.heldArrow(context.keyboard), context.ticks);
         const under = screen.itemIn(layout, pointer.at) orelse return null;
         if (!pointer.down) {
             screen.lit = under;
@@ -202,8 +202,8 @@ pub const GameModes = struct {
         const layout: Layout = .forWindow(canvas.window);
         const inner = layout.inner(canvas);
         try title.write(canvas, canvas.fonts.large, canvas_module.white);
-        layout.list_frame.draw(inner);
-        layout.details_frame.draw(inner);
+        inner.frame(layout.list_frame);
+        inner.frame(layout.details_frame);
         try screen.drawList(inner, layout, art, modes);
         try screen.drawDetails(inner, layout, modes);
         for (std.enums.values(Button)) |button| {
@@ -238,8 +238,8 @@ pub const GameModes = struct {
         const mode = modes[chosen];
         const font = canvas.fonts.small;
         const lines = layout.details_lines;
-        const x = layout.details_frame.at[0] + mod_manager.details_inside;
-        var y = layout.details_frame.at[1] + mod_manager.details_inside;
+        const x = layout.details_frame.x + mod_manager.details_inside;
+        var y = layout.details_frame.y + mod_manager.details_inside;
         var buffer: [mod_manager.name_buffer]u8 = undefined;
         try canvas.wrapped(font, .{ x, y }, mode.label, canvas_module.white, .left, lines);
         y += lines.height;
@@ -261,7 +261,7 @@ const name_margin = 8;
 
 /// How wide a row's name can be before the list's arrows.
 fn nameWidth(layout: Layout) i32 {
-    return Layout.right(layout.list_frame) - layout.boxX() - name_margin;
+    return layout.list_frame.right() - layout.boxX() - name_margin;
 }
 
 /// Where the pointer finds the name of the row shown `place`th from the top.
