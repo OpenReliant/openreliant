@@ -357,6 +357,8 @@ pub const Controls = struct {
     arrow: ?Arrow = null,
     kept_mod: [input.actions.max_actions]?Binding = @splat(null),
     kept_generations: [input.actions.max_actions]u64 = @splat(0),
+    /// The controllers' numbering the kept bindings use (`input.Devices.numbering`).
+    kept_numbering: u32 = 0,
 
     /// `controls_screen`'s start (`0x0042BA75` on): the bindings read again from `starlancer.ini`,
     /// kept for CANCEL CHANGES, and the list at its top.
@@ -367,12 +369,19 @@ pub const Controls = struct {
             .kept = .{ .settings = devices.settings, .bindings = devices.bindings },
             .list = .of(controls.list.len, rows, context.ticks),
         };
-        if (devices.mod_actions) |registry| {
-            tab.list.rows.count = registry.rowCount();
-            for (registry.entries[0..registry.count], 0..) |entry, index| {
-                tab.kept_mod[index] = entry.binding;
-                tab.kept_generations[index] = entry.generation;
-            }
+        tab.keepBindings(devices);
+        if (devices.mod_actions) |registry| tab.list.rows.count = registry.rowCount();
+    }
+
+    /// Keeps the bindings as they are for CANCEL CHANGES, the mods' too, with the controllers'
+    /// numbering they use.
+    fn keepBindings(tab: *Controls, devices: *const input.Devices) void {
+        tab.kept.bindings = devices.bindings;
+        tab.kept_numbering = devices.numbering;
+        const registry = devices.mod_actions orelse return;
+        for (registry.entries[0..registry.count], 0..) |entry, index| {
+            tab.kept_mod[index] = entry.binding;
+            tab.kept_generations[index] = entry.generation;
         }
     }
 
@@ -559,6 +568,7 @@ pub const Controls = struct {
 
     /// CANCEL CHANGES (`0x0042BC9C`): the settings and the bindings as the screen opened.
     pub fn cancel(tab: *Controls, devices: *input.Devices) void {
+        tab.refresh(devices);
         devices.settings = tab.kept.settings;
         devices.bindings = tab.kept.bindings;
         if (devices.mod_actions) |registry| for (registry.entries[0..registry.count], 0..) |*entry, index| {
@@ -570,7 +580,18 @@ pub const Controls = struct {
     }
 
     /// A reload can remove actions while the tab is open. Cancel a stale wait before using it.
+    ///
+    /// A controller plugged in or unplugged loads the bindings again from `starlancer.ini`, with
+    /// the controllers numbered anew (`input.Devices.numbering`). The bindings loaded are then the
+    /// ones CANCEL CHANGES puts back, so that it never puts back a button on the wrong controller,
+    /// and a wait ends.
     fn refresh(tab: *Controls, devices: *const input.Devices) void {
+        if (tab.kept_numbering != devices.numbering) {
+            tab.keepBindings(devices);
+            tab.waiting = null;
+            tab.conflict = null;
+            tab.changed = false;
+        }
         if (devices.mod_actions) |registry| {
             tab.list.rows.count = registry.rowCount();
             tab.list.rows.first = @min(tab.list.rows.first, tab.list.rows.count -| tab.list.rows.shown);
@@ -604,12 +625,16 @@ pub const Controls = struct {
     ///
     /// **Fix:** the game writes them all as its controls screen is left, and OpenReliant's one
     /// screen is left from any tab, so that a visit to another wrote the defaults of the controller
-    /// attached, or of none, as though they had been chosen.
+    /// attached, or of none, as though they had been chosen. The mods' bindings, and the names of
+    /// the controllers the bindings use (`interface.saveControllerNames`), are written either way.
     pub fn save(_: *Controls, devices: *const input.Devices, settings_file: *profile.File) Allocator.Error!void {
-        try interface.saveModBindings(devices, settings_file);
         var filed: input.Devices = .{ .joystick = devices.joystick };
         interface.loadKeyConfig(&filed, settings_file.profile);
-        if (std.meta.eql(filed.settings, devices.settings) and std.meta.eql(filed.bindings, devices.bindings)) return;
+        if (std.meta.eql(filed.settings, devices.settings) and std.meta.eql(filed.bindings, devices.bindings)) {
+            try interface.saveModBindings(devices, settings_file);
+            try interface.saveControllerNames(devices, settings_file);
+            return;
+        }
         try interface.saveKeyConfig(devices, settings_file);
     }
 
@@ -1026,6 +1051,45 @@ test "leaving writes the controls where they are not what the file gives" {
     devices.bindings.getPtr(.eject).key = 0x2D;
     try fixture.tab.save(devices, &fixture.file);
     try std.testing.expectEqualStrings("45", fixture.file.profile.value("KeyConfig", "EJECT").?);
+}
+
+test "leaving names in Controllers a controller that only a mod's binding uses" {
+    var fixture: Fixture = .init();
+    defer fixture.deinit();
+    var registry: input.actions.Registry = .{};
+    var owner: u8 = 0;
+    const index = try registry.add(&owner, "a:pulse", "Pulse", .{ .name = "", .string = 0, .key = 0, .modifier = .none, .button = null });
+    const devices = &fixture.devices;
+    devices.mod_actions = &registry;
+    devices.joystick.others[0] = .{ .name = .of("BOX"), .device = .of("Button Box"), .spec = .of("Button Box, serial B1"), .buttons = 32 };
+    devices.joystick.other_count = 1;
+    fixture.enter();
+    input.setButton(&registry.entries[index].binding, .{ .controller = 1, .number = 4 });
+    try fixture.tab.save(devices, &fixture.file);
+    const saved = fixture.file.profile;
+    try std.testing.expectEqualStrings("BOX BUTTON 4", saved.value(interface.mod_joy_section, "a:pulse").?);
+    try std.testing.expectEqualStrings("Button Box, serial B1", saved.value(interface.controllers_section, "BOX").?);
+    // The game's bindings, unchanged, aren't written.
+    try std.testing.expectEqual(null, saved.value("JoyConfig", "FIRE LASERS"));
+}
+
+test "a controller plugged in while the tab is open leaves CANCEL CHANGES the right controllers" {
+    var fixture: Fixture = .init();
+    defer fixture.deinit();
+    const devices = &fixture.devices;
+    fixture.file = .{ .arena = fixture.arena.allocator(), .profile = .{ .text = "[JoyConfig]\nEJECT=PEDALS BUTTON 1\n" } };
+    fixture.tab.enter(fixture.context(.{}));
+    try std.testing.expectEqual(input.Button{ .controller = 1, .number = 1 }, input.buttonOf(devices.bindings.get(.eject)).?);
+    // A throttle is plugged in, which takes controller 1: the bindings load again, PEDALS second.
+    devices.joystick.others[0] = .{ .name = .of("THROTTLE"), .device = .of("TWCS Throttle"), .buttons = 14 };
+    devices.joystick.other_count = 1;
+    interface.loadKeyConfig(devices, fixture.file.profile);
+    try std.testing.expect(!fixture.tab.busy(fixture.context(.{}), false));
+    devices.bindings.getPtr(.eject).key = 0x2D;
+    fixture.tab.cancel(devices);
+    const eject = devices.bindings.get(.eject);
+    try std.testing.expectEqual(controls.binding(.eject).key, eject.key);
+    try std.testing.expectEqualStrings("PEDALS", devices.controllerName(input.buttonOf(eject).?.controller).?);
 }
 
 test "the arrows scroll a row each 5 ticks while held" {

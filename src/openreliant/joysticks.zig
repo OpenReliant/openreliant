@@ -84,8 +84,23 @@ pub fn main(io: Io, arena: Allocator, args: []const [:0]const u8) !u8 {
         try out.writeAll("No joystick or gamepad is attached.\n");
         return 1;
     }
-    const lineup = joystick.Lineup.choose(found, &setup).?;
-    const chosen = lineup.stick;
+    const asked = joystick.Lineup.choose(found, &setup) orelse {
+        try out.print("Every attached controller is named in [{s}], and each is a throttle, pedals, or gives an axis to XAxis, YAxis, ThrottleAxis or TwistAxis, so none is used as the stick.\n", .{joystick.controllers_section});
+        for (found, 1..) |each, number| {
+            var controller = joystick.Controller.open(each, setup) catch {
+                try out.print("{d}. {s}: can't be opened.\n", .{ number, each.name });
+                continue;
+            };
+            defer controller.close();
+            try describe(out, number, found, each, &controller, setup, null);
+        }
+        return 1;
+    };
+    const chosen = asked.stick;
+    // The rig shows what the game reads: a controller that can't be opened is left out of it.
+    var opened: ?joystick.Rig = joystick.Rig.open(asked, setup) catch null;
+    defer if (opened) |*open| open.close();
+    const lineup: *const joystick.Lineup = if (opened) |*open| &open.lineup else &asked;
     if (joystick.unmatched(found, setup.preference)) {
         try out.print("No controller's name contains \"{s}\" (Joystick in {s}), so the game uses {s}.\n", .{ setup.preference.?, settings_name, chosen.name });
     }
@@ -102,13 +117,15 @@ pub fn main(io: Io, arena: Allocator, args: []const [:0]const u8) !u8 {
             continue;
         };
         defer controller.close();
-        try describe(out, number, found, each, &controller, setup, &lineup);
+        try describe(out, number, found, each, &controller, setup, lineup);
     }
     try out.flush();
     if (!options.watch) return 0;
 
-    var rig: joystick.Rig = try .open(lineup, setup);
-    defer rig.close();
+    const rig = if (opened) |*open| open else {
+        try out.print("{s} can't be opened.\n", .{chosen.name});
+        return 1;
+    };
     var devices: input.Devices = .{};
     devices.joystick.open(rig.device(), interface.deadZone(settings_file));
     // On a terminal each view is drawn over the last; otherwise, as into a file, it follows it.
@@ -237,10 +254,13 @@ fn writeSettingsSource(out: *Io.Writer, directory: []const u8, settings_file: Pr
 
 /// Prints a controller's entry in the list: its name and the part it plays for the game, its type
 /// and serial number, its axis layout, and the settings that choose it and name it.
-fn describe(out: *Io.Writer, number: usize, all: []const joystick.Found, found: joystick.Found, controller: *joystick.Controller, setup: joystick.Setup, lineup: *const joystick.Lineup) !void {
+fn describe(out: *Io.Writer, number: usize, all: []const joystick.Found, found: joystick.Found, controller: *joystick.Controller, setup: joystick.Setup, lineup: ?*const joystick.Lineup) !void {
     const plain = controller.sdlJoystick();
-    const part = lineup.partOf(found.id);
-    const alias: ?[]const u8 = if (lineup.indexOf(found.id)) |index| lineup.list()[index].alias() else if (found.id == lineup.stick.id) lineup.stick_alias else null;
+    const part = if (lineup) |chosen| chosen.partOf(found.id) else null;
+    const alias: ?[]const u8 = if (lineup) |chosen| alias: {
+        if (chosen.indexOf(found.id)) |index| break :alias chosen.list()[index].alias();
+        break :alias if (found.id == chosen.stick.id) chosen.stick_alias else null;
+    } else null;
     try out.print("{d}. {s}", .{ number, found.name });
     if (part) |which| switch (which) {
         .stick => if (alias) |name| try out.print(" (used by the game, named {s})", .{name}) else try out.writeAll(" (used by the game)"),
@@ -259,7 +279,7 @@ fn describe(out: *Io.Writer, number: usize, all: []const joystick.Found, found: 
             try count(out, joystick.buttonCount(plain), "button", "buttons");
             try count(out, joystick.hatCount(plain), "hat", "hats");
             try out.writeAll("\n   ");
-            try writeLayout(out, controller.layout, setup, part orelse .{ .stick = .{} }, sourceNames(lineup));
+            try writeLayout(out, controller.layout, setup, part orelse .{ .stick = .{} }, if (lineup) |chosen| sourceNames(chosen) else .{});
             try out.writeAll("\n");
         },
     }
@@ -277,19 +297,10 @@ fn suggestedName(found: joystick.Found) []const u8 {
     return if (joystick.isThrottle(found)) joystick.throttle_alias else "NAME";
 }
 
-/// How `Controllers` gives `found`: its name, then its serial number, or `#n` when another
-/// controller in `all` has the same name and it has no serial number (`joystick.Named`).
+/// How `Controllers` gives `found`, so that it finds it among the controllers in `all`
+/// (`joystick.Named.of`).
 fn writeNamed(out: *Io.Writer, all: []const joystick.Found, found: joystick.Found) !void {
-    try out.writeAll(found.name);
-    if (found.serial) |serial| return out.print(", serial {s}", .{serial});
-    var same: usize = 0;
-    var place: usize = 0;
-    for (all) |each| {
-        if (!std.ascii.eqlIgnoreCase(each.name, found.name)) continue;
-        same += 1;
-        if (each.id == found.id) place = same;
-    }
-    if (same > 1) try out.print(" #{d}", .{place});
+    try out.print("{f}", .{joystick.Named.of(found, all)});
 }
 
 /// The names of the controllers that give an axis in place of the stick, named as
@@ -626,6 +637,15 @@ test writeNamed {
     out = .fixed(&buffer);
     try writeNamed(&out, &.{left}, left);
     try std.testing.expectEqualStrings("Cougar MFD", out.buffered());
+    // The first one needs no number, and a longer name that contains this one counts, as the
+    // game finds the controller by part of its name.
+    out = .fixed(&buffer);
+    try writeNamed(&out, &.{ left, right }, left);
+    try std.testing.expectEqualStrings("Cougar MFD", out.buffered());
+    const pro: joystick.Found = .{ .id = 4, .name = "Cougar MFD Pro", .kind = .joystick, .sdl_type = 0, .vendor = 0x044F, .product = 0xB352 };
+    out = .fixed(&buffer);
+    try writeNamed(&out, &.{ pro, left }, left);
+    try std.testing.expectEqualStrings("Cougar MFD #2", out.buffered());
 }
 
 test writeAxis {
