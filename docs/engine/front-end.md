@@ -49,6 +49,14 @@ OpenReliant's own screens follow the same sizes (`menus.zig`):
 - What a frame holds starts 12 units inside it.
 - A control between two panels stands in the middle of the gap between them.
 - Two things the pointer can press are 20 units or more apart, 24 pixels in the smallest window.
+- A list's rows are spread over the whole frame, the first and the last 12 units inside it, so
+  that no room is left under the last row.
+
+**Improvement:** a check box's tick (shapes `0x1A` and `0x1B` of the settings screen's set) fills
+the box. It is drawn under the box's line from one unit inside it, on the same pixels of the window
+as the box, on every screen. The game draws it three pixels in. Scaled to a window and rounded apart
+from the box, that leaves an edge on two sides of the tick and none on the others. `--original`
+draws it the game's way.
 
 ## Server browser
 
@@ -545,7 +553,7 @@ Not ported: 3D RENDER MODE, which OpenReliant has no Direct3D devices for.
 **Improvement:** the original can't load mods. GAME OPTIONS' MODS button opens OpenReliant's mods screen ([`mod_manager.zig`](../../src/engine/game/interface/mod_manager.zig), [#497](https://github.com/OpenReliant/openreliant/issues/497)) after `interface\optfade.bik`, on the settings screen's shapes and background (`interface\frntend5.spr`, `interface\optfade.tga`), laid out as its controls tab is:
 
 - MODS, in white, centred on (320, 95), where the settings screen has its tabs.
-- A framed list of the mods in the `mods` folder, from (44, 136), 324 by 250, with nine rows 26 pixels apart, the first 12 inside the frame. Each row is a check box, ticked while the mod is on, and the mod's name and version from its manifest, or its folder name if it has none. The chosen row's name is white, a mod that is on but doesn't load is red, a mod the catalogue offers in a newer version is gold, and a mod that is off is dim. The lists' arrows, in the middle of the gap between the frames at their top, scroll it, as the mouse wheel and the Up and Down keys do.
+- A framed list of the mods in the `mods` folder, from (44, 136), 324 by 250, with nine rows 26 pixels apart, the first and the last 12 inside the frame. In a larger window the rows are spread over the whole frame, 26 pixels apart or a little more. Each row is a check box, ticked while the mod is on, and the mod's name and version from its manifest, or its folder name if it has none. The chosen row's name is white, a mod that is on but doesn't load is red, a mod the catalogue offers in a newer version is gold, and a mod that is off is dim. The lists' arrows, in the middle of the gap between the frames at their top, scroll it, as the mouse wheel and the Up and Down keys do.
 - A framed panel from (400, 136), 196 by 250, with the chosen mod's thumbnail where it has one, fitted to a box 172 by 70 at its top, 12 inside the frame. Its name, version and author. In gold, UPDATE AVAILABLE IN GET MODS with the version where the catalogue offers a newer one that this OpenReliant can run, for an archive and not for a folder copied in by hand ([Getting mods from the catalogue](../guide/modding.md#getting-mods-from-the-catalogue)); its description and page; the mods whose files it replaces (REPLACES FILES OF) and the mods below it that replace its own (FILES REPLACED BY), each up to two lines; and in red why it doesn't load: an archive that doesn't match its checksum file, or a mod it needs that is missing, off, or below it. The description takes the lines the rest leaves.
 - A gold box of up and down arrows (shape `0x2A`, lit with `0x2B` and `0x27`) in the middle of the gap between the frames at their foot, under the lists' arrows, which moves the chosen mod up or down the order.
 - The settings screen's buttons: OK and MAIN MENU in the left column, and in the right column REFRESH, where RESET DEFAULTS stands on the settings screen, and CANCEL CHANGES. REFRESH reads the `mods` folder again, to find mods added or removed since OpenReliant started, and keeps the chosen mod chosen. CANCEL CHANGES puts the mods back as they were when the screen opened, or at the last REFRESH. OK and Escape end the screen, back to GAME OPTIONS.

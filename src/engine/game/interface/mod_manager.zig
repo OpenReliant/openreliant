@@ -177,6 +177,8 @@ pub const Layout = struct {
     arrows: widgets.ListArrows,
     movers: widgets.UpDown,
     shown_rows: u8,
+    /// How far the last row shown stands below the first.
+    rows_span: i32,
     details_lines: Canvas.Lines,
     description_lines: Canvas.Lines,
     note_lines: Canvas.Lines,
@@ -210,7 +212,8 @@ pub const Layout = struct {
         const share = solved.share;
         const list, const details = frames(solved);
         const height = list.extent[1];
-        const rows = @divTrunc(height - row_room, row_spacing) + 1;
+        const span = height - 2 * menus.inset - widgets.Box.size;
+        const rows = @divTrunc(span, row_spacing) + 1;
         const width = details.extent[0] - 2 * details_inside;
         return .{
             .share = share,
@@ -222,6 +225,7 @@ pub const Layout = struct {
                 list.at[1] + height - widgets.UpDown.box_size[1],
             } },
             .shown_rows = @intCast(std.math.clamp(rows, 1, capacity)),
+            .rows_span = span,
             .details_lines = .{ .width = width, .height = details_lines.height, .most = 1 },
             .description_lines = .{ .width = width, .height = description_lines.height, .most = @intFromFloat(@round(@as(f32, @floatFromInt(description_lines.most)) / share)) },
             .note_lines = .{ .width = width, .height = note_lines.height, .most = note_lines.most },
@@ -247,9 +251,13 @@ pub const Layout = struct {
         return .{ .at = .{ layout.boxX(), layout.rowTop(place) }, .gap = name_gap, .reach = 4 };
     }
 
-    /// The top of the row shown `place`th from the top.
+    /// The top of the row shown `place`th from the top. The rows are spread over the whole frame,
+    /// the first and the last `menus.inset` inside it, so they stand `row_spacing` apart or a
+    /// little more, and no room is left under the last.
     pub fn rowTop(layout: Layout, place: usize) i32 {
-        return layout.list_frame.at[1] + first_row - list_frame.at[1] + @as(i32, @intCast(place)) * row_spacing;
+        const gaps: i32 = @max(1, @as(i32, layout.shown_rows) - 1);
+        const below = @divTrunc(@as(i32, @intCast(place)) * layout.rows_span + @divTrunc(gaps, 2), gaps);
+        return layout.list_frame.at[1] + menus.inset + below;
     }
 
     /// `list` shows as many rows as the layout has room for, as the window's size changes. It
@@ -330,10 +338,6 @@ pub const Layout = struct {
     pub fn thumbnailSize(layout: Layout, picture: *const srtexture.Image) [2]i32 {
         return thumbnailIn(picture, layout.thumbnail_box);
     }
-
-    /// The room the rows don't take in the list's frame: above the first row, the last row's box,
-    /// and below it, as the screen's nine rows leave it.
-    const row_room = (first_row - list_frame.at[1]) + widgets.Box.size + (list_frame.at[1] + frame_height - first_row - (shown_rows - 1) * row_spacing - widgets.Box.size);
 
     pub fn right(frame: widgets.Frame) i32 {
         return frame.at[0] + frame.extent[0];
@@ -1536,6 +1540,21 @@ test "a large window shows more of the list and the panel in the same frames" {
     // The last row's check box stays inside the list's frame.
     const last = layout.checkBox(layout.shown_rows - 1).rect();
     try std.testing.expect(last.y + last.height <= layout.list_frame.at[1] + layout.list_frame.extent[1]);
+}
+
+test "the rows fill the list's frame in every window" {
+    for ([_][2]u32{ .{ 800, 600 }, .{ 1280, 720 }, .{ 1366, 768 }, .{ 1920, 1080 }, .{ 2560, 1440 }, .{ 3024, 1964 }, .{ 3840, 2160 } }) |window| {
+        const layout: Layout = .forWindow(window);
+        const frame = layout.list_frame;
+        // The first row and the last stand as far inside the frame, and the rows between them are
+        // never closer than on the full size screen, or a whole row further apart.
+        try std.testing.expectEqual(frame.at[1] + menus.inset, layout.rowTop(0));
+        try std.testing.expectEqual(frame.at[1] + frame.extent[1] - menus.inset, layout.rowTop(layout.shown_rows - 1) + widgets.Box.size);
+        for (1..layout.shown_rows) |place| {
+            const apart = layout.rowTop(place) - layout.rowTop(place - 1);
+            try std.testing.expect(apart >= row_spacing and apart < 2 * row_spacing);
+        }
+    }
 }
 
 test "on a large window, the pointer finds the rows where they are drawn" {

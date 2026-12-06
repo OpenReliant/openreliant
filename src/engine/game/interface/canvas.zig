@@ -111,6 +111,20 @@ pub const Canvas = struct {
         try hud.drawShapeAt(art, canvas.gpa, canvas.target, index, anchor, hud.atBrightness(.{ 1, 1, 1 }, canvas.brightness), factor, .{ .clip = canvas.cut() });
     }
 
+    /// Draws the square shape `outer` with its corner at `at`, over the square shape `inner`
+    /// where one is given, which stands `inset` inside it on every side. Both are placed on the
+    /// window's pixels together, so that the inner one meets the outer one alike all round at any
+    /// size, where two shapes rounded apart leave an edge on one side and none on the other.
+    pub fn insetShapes(canvas: Canvas, art: *hud.Art, outer: usize, inner: ?usize, at: [2]i32, inset: i32) Error!void {
+        const sprite = art.shape(outer) orelse return;
+        const factor = canvas.scale();
+        const pixel = canvas.point(at);
+        const size_pixels = hud.round(@as(f32, @floatFromInt(sprite.width())) * factor);
+        const edge = hud.round(@as(f32, @floatFromInt(inset)) * factor);
+        if (inner) |index| try canvas.squareShape(art, index, .{ pixel[0] + edge, pixel[1] + edge }, size_pixels - 2 * edge);
+        try canvas.squareShape(art, outer, pixel, size_pixels);
+    }
+
     /// The canvas cut to the front end's screen, where the pointer is drawn: a pointer's shape
     /// stands off its point, and past the screen's edge the game's screen cut it off, where a
     /// window wider or taller than the screen would show it beside it.

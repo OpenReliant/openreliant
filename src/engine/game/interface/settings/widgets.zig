@@ -224,16 +224,27 @@ pub const Line = struct {
 
 /// A check box or a radio button of the screen's shapes: the box, shape `0x1A`, and the tick in the
 /// one set, `0x1B`, three pixels in (`0x0042D75E` on, `0x0042D96C` on).
+///
+/// **Improvement:** the tick fills the box, drawn under the box's line from `tick_under` inside
+/// it, as the session's loadout draws its check boxes (`0x0044D898`), and on the same pixels of
+/// the window as the box. Drawn three pixels in and rounded apart from the box, a tick stands off
+/// the box's middle in most windows, with an edge on two sides and none on the others.
+/// `--original` draws it the game's way.
 pub const Box = struct {
     /// Its size, where the pointer finds it.
     pub const size = 16;
     const shape = 0x1A;
     const tick = 0x1B;
     const tick_offset = 3;
+    const tick_under = 1;
 
     pub fn draw(canvas: Canvas, art: *hud.Art, at: [2]i32, ticked: bool) Error!void {
-        try canvas.shape(art, shape, at);
-        if (ticked) try canvas.shape(art, tick, .{ at[0] + tick_offset, at[1] + tick_offset });
+        if (canvas.original_look) {
+            try canvas.shape(art, shape, at);
+            if (ticked) try canvas.shape(art, tick, .{ at[0] + tick_offset, at[1] + tick_offset });
+            return;
+        }
+        try canvas.insetShapes(art, shape, if (ticked) tick else null, at, tick_under);
     }
 };
 
