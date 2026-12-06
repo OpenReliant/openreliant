@@ -223,15 +223,17 @@ TwistEnable=1
 - `JOY` is the name of the stick. You cannot give it to another controller.
 - Two identical controllers, such as two Cougar MFDs, are told apart by their serial number: add `, serial` and the number after the name. `openreliant joysticks` shows the serial number and gives the line to copy.
 - A controller without a serial number can be given as `Cougar MFD #2`: the second controller with this name. This order can change when you connect the controllers to different USB ports.
-- The game reads up to 16 named controllers. A named controller is never selected as the stick while another controller is connected.
+- The game reads up to 16 named controllers. A named controller is never selected as the stick, unless `Joystick` selects it. If only named controllers are connected, the game uses none of them, and you fly with the keyboard.
+- A gamepad cannot be named: the game reads a gamepad only alone.
+- The game log tells you about each line that it leaves out: a name after the first 16, a second line with the same name, `JOY`, a line without a controller, and a second name for the same controller.
 
-`ThrottleAxis` and `TwistAxis` take the name of a controller and an axis number on that controller. Without the axis number, a throttle uses its first axis, and pedals use their third axis, which is the rudder on most pedals (the first two are the toe brakes). A number alone is an axis of the stick, as before. `ThrottleInvert` reverses the throttle, on whichever controller it is. When another controller gives the throttle or the twist, the stick's own axis does nothing.
+`ThrottleAxis` and `TwistAxis` take the name of a controller and an axis number on that controller. Without the axis number, a throttle uses its first axis, and pedals use their third axis, which is the rudder on most pedals (the first two are the toe brakes). Pedals with fewer than three axes use their first axis. A number alone is an axis of the stick, as before. An axis number that no controller has (above 255) gives no axis, and the game log tells you. If the name is not in `Controllers`, the game log tells you, and the game chooses the axis itself, as it does without the setting. `ThrottleInvert` reverses the throttle, on whichever controller it is. When another controller gives the throttle or the twist, the stick's own axis does nothing.
 
-If `ThrottleAxis` is not set, a throttle that SDL knows as one gives the throttle, with its first axis. If `Controllers` does not name it, it gets the name `THROTTLE`.
+If `ThrottleAxis` is not set, a throttle that SDL knows as one gives the throttle, with its first axis. If `Controllers` does not name it, it gets the name `THROTTLE`, and `ThrottleAxis=THROTTLE 2` selects another of its axes. If you give the name `THROTTLE` to another controller in `Controllers`, the throttle that SDL knows is not read.
 
 The game uses the twist to roll the ship, and only with `TwistEnable=1`. Thus, the pedals also roll the ship, and only with this setting.
 
-If one of these controllers is disconnected, the game continues with the others. Without the throttle, the throttle keys set the speed again.
+If one of these controllers is disconnected, the game continues with the others. When the controller that gave the throttle is disconnected, the throttle keys set the speed again, until you connect it again: the throttle axis of the stick is not used. The same is true for the twist when `TwistAxis` names the disconnected controller.
 
 `openreliant joysticks` shows the name of each controller and the axes it gives:
 
