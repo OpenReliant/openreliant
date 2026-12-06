@@ -272,6 +272,15 @@ locker-tables: ## Re-derive where the locker shows each medal and ribbon, and it
 	$(ROOT)/zig-out/bin/tablegen locker $(PAYLOAD) $(LOCKER_TABLES)
 	$(ZIG) fmt $(LOCKER_TABLES)
 
+MENU_TABLES := $(ROOT)/src/engine/game/interface/tables.zig
+
+.PHONY: menu-tables
+menu-tables: ## Re-derive where the pointer finds the items of the main menu, the YES or NO dialog and the video screen, from the payload executable
+	@test -f $(PAYLOAD) || { echo "missing $(PAYLOAD), the game executable with its code readable" >&2; exit 1; }
+	$(ZIG) build tablegen
+	$(ROOT)/zig-out/bin/tablegen menus $(PAYLOAD) $(MENU_TABLES)
+	$(ZIG) fmt $(MENU_TABLES)
+
 VIEW_TABLES := $(ROOT)/src/engine/game/camera/views.zig
 
 .PHONY: view-tables

@@ -1,20 +1,128 @@
 //! **Improvement:** OpenReliant's server browser replaces StarLancer's connection providers on screen 14
 //! (0x00432FC0). It uses the buttons from multiplayer_connection_draw (0x004345B0).
 const std = @import("std");
-const ui = @import("canvas.zig");
+const canvas_module = @import("canvas.zig");
+const ui = @import("../../ui.zig");
+const Area = ui.layout.Area;
 const hud = @import("../hud.zig");
 const language = @import("../language.zig");
 const winmain = @import("../winmain.zig");
 const input = @import("../../input.zig");
-const Layout = @import("connection/layout.zig");
+const menus = @import("menus.zig");
 const dialog = @import("dialog.zig");
-const widgets = @import("connection/widgets.zig");
+const skin = @import("skin.zig");
 pub const ShipPicker = @import("connection/ship_picker.zig");
 const scenarios = @import("../dmscenarios.zig");
 pub const HostChoice = @import("connection/host_choice.zig");
 pub const Lobby = @import("connection/lobby.zig");
+
+/// The screen's own text, by the names a translation replaces it by.
+pub const named = struct {
+    pub const joined: ui.text.Ref = .of("multiplayer.joined", "JOINED");
+    pub const waiting: ui.text.Ref = .of("multiplayer.waiting_for_pilots", "WAITING FOR PILOTS");
+    pub const leave_hint: ui.text.Ref = .of("multiplayer.leave_hint", "MAIN MENU TO LEAVE");
+    pub const no_sessions: ui.text.Ref = .of("multiplayer.no_sessions", "No sessions found");
+    pub const no_internet: ui.text.Ref = .of("multiplayer.no_internet", "Internet discovery unavailable");
+    pub const no_lan: ui.text.Ref = .of("multiplayer.no_lan", "LAN discovery unavailable");
+    pub const refresh: ui.text.Ref = .of("multiplayer.refresh", "REFRESH");
+    pub const connect: ui.text.Ref = .of("multiplayer.connect", "CONNECT");
+    pub const ping: ui.text.Ref = .of("multiplayer.ping", "PING");
+    pub const direct_connect: ui.text.Ref = .of("multiplayer.direct_connect", "DIRECT CONNECT");
+    pub const address_hint: ui.text.Ref = .of("multiplayer.address_hint", "IP address or invite");
+    /// The tooltips of the buttons OpenReliant adds.
+    pub const help_connect: ui.text.Ref = .of("multiplayer.help_connect", "Connect to the host at the entered address.");
+    pub const help_host: ui.text.Ref = .of("multiplayer.help_host", "Choose a co-op or deathmatch game to host.");
+    /// The tooltip of a game this version can't join: `{1}` is its protocol and `{2}` this one's.
+    pub const incompatible: ui.text.Ref = .of("multiplayer.incompatible", "Incompatible server version: {1} (have {2})");
+};
 const Connection = @This();
 const tooltips = @import("../itac/tooltips.zig");
+
+/// Where the browser's panels and controls are in a window. The browser fits the 4:3 backdrop. On
+/// larger windows its text and controls grow more slowly than the window (`menus.density`), so its
+/// panels hold more, leaving room for more server rows. The panels are the browser's template's
+/// (`menus.browser`), and each control is placed from them.
+const Layout = struct {
+    pub const inset = skin.panel_inset;
+    pub const footer_inset = 12;
+    // Shapes 0x17 and 0x18 start one sprite pixel to the left of their anchor.
+    pub const button_left_overhang = 1;
+    // The button's last painted row is 13 layout units below the hit target's top.
+    pub const button_last_row = 13;
+    pub const row_height = 21;
+    pub const Control = enum { internet, lan, refresh, host, selected, connect, back };
+    pub const Point = [2]i32;
+
+    /// The browser's panels solved for the window (`menus.browser`), which the points of the backdrop
+    /// are mapped by.
+    solved: ui.layout.Solved,
+    share: f32,
+    list: Area,
+    details: Area,
+    field: Area,
+
+    pub fn init(window: [2]u32) Layout {
+        const solved = menus.templateOf(.browser).solve(window, &.{});
+        return .{
+            .solved = solved,
+            .share = solved.share,
+            .list = solved.areas[menus.panel(menus.browser, "list")],
+            .details = solved.areas[menus.panel(menus.browser, "details")],
+            .field = solved.areas[menus.panel(menus.browser, "field")],
+        };
+    }
+
+    /// The point `from` of the backdrop, on the screen the browser's text and controls are drawn on.
+    pub fn point(browser: Layout, from: Point) Point {
+        return browser.solved.point(from);
+    }
+
+    /// Convert a browser hit box to the backdrop's normal coordinates for stock tooltips.
+    pub fn backdropRect(browser: Layout, rect: Area) Area {
+        return browser.solved.onDesign(rect);
+    }
+
+    /// Where the title starts, on the backdrop. The title, the buttons and the SHIP field are
+    /// drawn at full size in every window, as the other screens' are. The panels' contents are
+    /// drawn at the share.
+    pub const title_at: Point = .{ 48, 101 };
+    const sources_y = 139;
+    const navigation_y = 437;
+    /// How tall the address's field is at full size, which CONNECT stands a unit below the top of.
+    const field_height = 23;
+
+    /// Where the button `which` stands on the backdrop: the lists' buttons above the panels,
+    /// JOIN in the corner of the chosen game's panel, CONNECT beside the address's field, level
+    /// with its middle, and MAIN MENU at the bottom.
+    pub fn control(layout: Layout, which: Control) Area {
+        const games = layout.backdropRect(layout.list);
+        const chosen = layout.backdropRect(layout.details);
+        const field = layout.backdropRect(layout.field);
+        const width: i32 = switch (which) {
+            .internet, .selected, .host, .back => 108,
+            .refresh, .connect => 96,
+            .lan => 146,
+        };
+        const x: i32, const y: i32 = switch (which) {
+            .internet => .{ games.x, sources_y },
+            .lan => .{ games.x + 108, sources_y },
+            .refresh => .{ games.right() - width, sources_y },
+            .host => .{ chosen.right() - width, sources_y },
+            .selected => .{ chosen.x + footer_inset + button_left_overhang, chosen.bottom() - footer_inset - button_last_row },
+            .connect => .{ chosen.x + inset, field.y + 1 + @divTrunc(field.height - field_height, 2) },
+            .back => .{ title_at[0], navigation_y },
+        };
+        return .{ .x = x, .y = y, .width = width, .height = 20 };
+    }
+
+    pub fn rows(layout: Layout) usize {
+        return @intCast(@divTrunc(layout.list.height - row_height - inset, row_height));
+    }
+
+    pub fn rowTop(layout: Layout, offset: usize) i32 {
+        return layout.list.y + row_height + @as(i32, @intCast(offset)) * row_height;
+    }
+};
 
 pub const background = "interface\\sinfade.tga";
 pub const shapes = "interface\\frntend3.spr";
@@ -37,12 +145,12 @@ pub const Debrief = @import("connection/debrief.zig");
 pub const DebriefCrew = @import("connection/debrief_crew.zig");
 
 pub const Action = union(enum) { send_chat: chat.Line, back, quit, host_lan: HostChoice.Kind, leave_session, launch_session, new_campaign, load_campaign, save_campaign, lobby_ready: bool, remove_lobby_pilot: Lobby.Admission, debrief_choice: DebriefCrew.Choice, choose_ship: scenarios.Fighter, choose_team: Lobby.Team, team_play: bool, arena_option: @import("../deathmatch.zig").Options.Setting, join: []const u8, open_to: Lobby.Reach, copy_invite };
-pub const Label = widgets.Label;
+pub const Label = ui.text.Ref;
 
 /// The address or invite typed. An invite through a directory holds its URL, a key and a
 /// session, which is longer than any address.
 address: language.Text(max_target) = .{},
-message: Label = .{},
+message: Label = .none,
 busy: bool = false,
 /// Set while the pilot has joined a server that starts its arena by itself and waits for more
 /// pilots: the list then says so in place of the servers.
@@ -75,13 +183,14 @@ pub const Waiting = struct {
     limit: u8,
 
     /// The lines the list shows while the pilot waits.
-    fn lines(waiting: Waiting, buffer: *[24]u8) [3][]const u8 {
-        const count = std.fmt.bufPrint(buffer, "{d} / {d} JOINED", .{ waiting.joined, waiting.limit }) catch unreachable;
-        return .{ "WAITING FOR PILOTS", count, "MAIN MENU TO LEAVE" };
+    fn lines(waiting: Waiting, source: ui.text.Source, buffer: *[48]u8) [3][]const u8 {
+        const joined = source.words(named.joined);
+        const count = std.fmt.bufPrint(buffer, "{d} / {d} {s}", .{ waiting.joined, waiting.limit, joined }) catch joined;
+        return .{ source.words(named.waiting), count, source.words(named.leave_hint) };
     }
 };
 
-pub fn updateHelp(screen: *Connection, at: [2]i32, window: [2]u32, ticks: u32) void {
+pub fn updateHelp(screen: *Connection, source: ui.text.Source, at: [2]i32, window: [2]u32, ticks: u32) void {
     screen.shown_help = null;
     if (screen.ship_picker != null or screen.quit_prompt != null or screen.lobby != null or screen.debrief != null or screen.busy) {
         screen.help = .{};
@@ -99,22 +208,26 @@ pub fn updateHelp(screen: *Connection, at: [2]i32, window: [2]u32, ticks: u32) v
         const row: usize = @intCast(@divTrunc(point[1] - layout.rowTop(0), Layout.row_height));
         const index = first + row;
         if (row < layout.rows() and index < list.len and !screen.compatible(list[index])) {
-            const rect: ui.Rect = .{ .x = layout.list.x, .y = layout.rowTop(row), .width = layout.list.width, .height = Layout.row_height };
-            const label = std.fmt.bufPrint(&screen.compatibility_help, "Incompatible server version: {d} (have {d})", .{ list[index].protocol.?, screen.protocol.? }) catch unreachable;
-            const tips = [_]tooltips.Tooltip{.{ .rect = layout.backdropRect(rect), .string = std.math.maxInt(u16), .fallback = label }};
+            const rect: Area = .{ .x = layout.list.x, .y = layout.rowTop(row), .width = layout.list.width, .height = Layout.row_height };
+            var numbers: [2][12]u8 = undefined;
+            const label = source.filled(&screen.compatibility_help, named.incompatible, &.{
+                std.mem.print(&numbers[0], "{d}", .{list[index].protocol.?}) catch unreachable,
+                std.mem.print(&numbers[1], "{d}", .{screen.protocol.?}) catch unreachable,
+            });
+            const tips = [_]tooltips.Tooltip{.{ .rect = .of(layout.backdropRect(rect)), .string = std.math.maxInt(u16), .fallback = label }};
             if (screen.help.update(&tips, at, ticks)) |tip| screen.shown_help = tips[tip];
             return;
         }
     }
     // multiplayer_connection_screen registers provider and session help at 0x004338E8.
     const tips = [_]tooltips.Tooltip{
-        .{ .rect = layout.backdropRect(layout.control(.internet)), .string = 0x583, .fallback = "Browse Internet games." },
-        .{ .rect = layout.backdropRect(layout.control(.lan)), .string = 0x580, .fallback = "Browse games on the local network." },
-        .{ .rect = layout.backdropRect(layout.field), .string = 0x589, .fallback = "Enter the host's IP address." },
-        .{ .rect = layout.backdropRect(layout.control(.connect)), .string = 0, .fallback = "Connect to the host at the entered address." },
-        .{ .rect = layout.backdropRect(layout.control(.selected)), .string = 0x586, .fallback = "Join the selected game." },
-        .{ .rect = if (screen.host_available) layout.backdropRect(layout.control(.host)) else tooltips.Tooltip.no_rect, .string = 0, .fallback = "Choose a co-op or deathmatch game to host." },
-        .{ .rect = layout.backdropRect(fighterField(layout)), .string = 0x5A3, .fallback = "Choose a fighter to fly." },
+        .{ .rect = .of(layout.control(.internet)), .string = 0x583, .fallback = "Browse Internet games." },
+        .{ .rect = .of(layout.control(.lan)), .string = 0x580, .fallback = "Browse games on the local network." },
+        .{ .rect = .of(layout.backdropRect(layout.field)), .string = 0x589, .fallback = "Enter the host's IP address." },
+        .own(.of(layout.control(.connect)), named.help_connect),
+        .{ .rect = .of(layout.control(.selected)), .string = 0x586, .fallback = "Join the selected game." },
+        .own(.of(if (screen.host_available) layout.control(.host) else .{}), named.help_host),
+        .{ .rect = .of(fighterField(layout)), .string = 0x5A3, .fallback = "Choose a fighter to fly." },
     };
     if (screen.help.update(&tips, at, ticks)) |index| screen.shown_help = tips[index];
 }
@@ -164,12 +277,13 @@ fn enabled(screen: *const Connection, control: Layout.Control) bool {
     };
 }
 
-fn fighterField(layout: Layout) ui.Rect {
+/// The SHIP field, on the backdrop beside MAIN MENU.
+fn fighterField(layout: Layout) Area {
     const bottom = layout.control(.back);
     return .{ .x = bottom.x + 218, .y = bottom.y, .width = 140, .height = 20 };
 }
 
-pub fn frame(screen: *Connection, mouse: ui.Pointer, keys: *input.Keyboard, typed: *winmain.Typed, window: [2]u32) ?Action {
+pub fn frame(screen: *Connection, mouse: canvas_module.Pointer, keys: *input.Keyboard, typed: *winmain.Typed, window: [2]u32) ?Action {
     if (screen.quit_prompt) |*prompt| {
         typed.clear();
         const confirmed = prompt.frame(mouse, keys.pressed(input.scan.escape, .none, true)) orelse return null;
@@ -235,13 +349,13 @@ pub fn frame(screen: *Connection, mouse: ui.Pointer, keys: *input.Keyboard, type
     const at = layout.point(mouse.at);
     const escape = keys.pressed(input.scan.escape, .none, true);
     screen.hover = for (std.enums.values(Layout.Control)) |control| {
-        if (screen.enabled(control) and layout.control(control).holds(at)) break control;
+        if (screen.enabled(control) and layout.control(control).holds(mouse.at)) break control;
     } else null;
     if (escape or (mouse.down and screen.hover == .back))
         return .back;
     if (screen.busy) return null;
     if (mouse.down) {
-        if (fighterField(layout).holds(at)) {
+        if (fighterField(layout).holds(mouse.at)) {
             screen.ship_picker = .{ .preview = screen.fighter };
             screen.editing = false;
             return null;
@@ -268,7 +382,7 @@ pub fn frame(screen: *Connection, mouse: ui.Pointer, keys: *input.Keyboard, type
         }
     }
     const list = screen.servers();
-    var scroll: ui.Scrolled(usize) = .{ .first = @min(screen.first, list.len -| layout.rows()), .count = list.len, .shown = layout.rows() };
+    var scroll: canvas_module.Scrolled(usize) = .{ .first = @min(screen.first, list.len -| layout.rows()), .count = list.len, .shown = layout.rows() };
     if (layout.list.holds(at)) {
         scroll.wheel(mouse.wheel);
         if (mouse.down and at[1] >= layout.rowTop(0)) {
@@ -297,44 +411,44 @@ pub fn frame(screen: *Connection, mouse: ui.Pointer, keys: *input.Keyboard, type
 }
 
 const labels = std.EnumArray(Layout.Control, Label).init(.{
-    .internet = .{ .english = "INTERNET", .installed = 0xFD },
-    .lan = .{ .english = "LAN", .installed = 0xFC },
-    .refresh = .{ .english = "REFRESH" },
-    .host = .{ .english = "HOST GAME", .installed = 0x13C },
-    .selected = .{ .english = "JOIN GAME", .installed = 0x13B },
-    .connect = .{ .english = "CONNECT" },
-    .back = .{ .english = "MAIN MENU", .installed = 0xBB },
+    .internet = .stringOr(0xFD, "INTERNET"),
+    .lan = .stringOr(0xFC, "LAN"),
+    .refresh = named.refresh,
+    .host = .stringOr(0x13C, "HOST GAME"),
+    .selected = .stringOr(0x13B, "JOIN GAME"),
+    .connect = named.connect,
+    .back = .stringOr(0xBB, "MAIN MENU"),
 });
-const title: Label = .{ .english = "MULTIPLAYER", .installed = 0x16D };
-const details: Label = .{ .english = "SERVER INFO", .installed = 0xE6 };
+const title: Label = .stringOr(0x16D, "MULTIPLAYER");
+const details: Label = .stringOr(0xE6, "SERVER INFO");
 const headers = [4]Label{
-    .{ .english = "SERVER", .installed = 0x137 },
-    .{ .english = "MODE", .installed = 0x139 },
-    .{ .english = "PILOTS", .installed = 0x138 },
-    .{ .english = "PING" },
+    .stringOr(0x137, "SERVER"),
+    .stringOr(0x139, "MODE"),
+    .stringOr(0x138, "PILOTS"),
+    named.ping,
 };
 
-fn cells(canvas: ui.Canvas, layout: Layout, y: i16, words: [4][]const u8, colour: [3]f32, text_offset: ?i32) !void {
+fn cells(surface: ui.draw.Surface, layout: Layout, y: i32, words: [4][]const u8, colour: ui.draw.Colour, text_offset: ?i32) !void {
     const list = layout.list;
-    var columns: [5]i16 = undefined;
-    for (&columns, [_]i32{ 0, 46, 68, 88, 100 }) |*column, percent| column.* = @intCast(@divTrunc(@as(i32, list.width) * percent, 100));
+    var columns: [5]i32 = undefined;
+    for (&columns, [_]i32{ 0, 46, 68, 88, 100 }) |*column, percent| column.* = @divTrunc(list.width * percent, 100);
     for (words, columns[0..4], columns[1..], 0..) |word, left, right, i| {
-        const cell: ui.Rect = .{ .x = list.x + left + Layout.inset, .y = y, .width = right - left - 2 * Layout.inset, .height = Layout.row_height };
-        const alignment: hud.Align = if (i == 3) .right else if (i == 2) .centre else .left;
+        const cell: Area = .{ .x = list.x + left + Layout.inset, .y = y, .width = right - left - 2 * Layout.inset, .height = Layout.row_height };
+        const alignment: ui.draw.Align = if (i == 3) .right else if (i == 2) .centre else .left;
         const x = switch (alignment) {
-            .right => cell.x + cell.width,
-            .centre => cell.centre()[0],
-            else => cell.x,
+            .right => cell.right(),
+            .centre => cell.middle()[0],
+            .left => cell.x,
         };
         if (text_offset) |offset| {
-            try canvas.within(cell).text(canvas.fonts.small, .{ x, y + offset }, word, colour, alignment);
+            try surface.within(cell).text(.small, .{ x, y + offset }, word, colour, alignment);
         } else {
-            try widgets.fittedLabel(canvas, .{ x, y }, cell.width, word, colour, alignment);
+            try surface.fitted(.small, .{ x, y }, cell.width, word, colour, alignment);
         }
     }
 }
 
-pub fn draw(screen: *const Connection, original: ui.Canvas, art: *hud.Art, dialog_art: *hud.Art, paging_art: ?*hud.Art, fighters: ShipPicker.Art, ticks: u32) !void {
+pub fn draw(screen: *const Connection, original: canvas_module.Canvas, art: *hud.Art, dialog_art: *hud.Art, paging_art: ?*hud.Art, fighters: ShipPicker.Art, ticks: u32) !void {
     const layout = Layout.init(original.window);
     var canvas = original;
     canvas.share = layout.share;
@@ -343,120 +457,122 @@ pub fn draw(screen: *const Connection, original: ui.Canvas, art: *hud.Art, dialo
     if (screen.lobby) |*lobby| {
         try lobby.draw(original, art, paging_art);
     } else {
-        try screen.drawBrowser(canvas, art, layout, ticks);
+        try screen.drawBrowser(original, canvas, art, layout, ticks);
         if (screen.host_choice) |choice| try choice.draw(original, art, dialog_art);
     }
     if (screen.ship_picker) |picker| try picker.draw(original, art, fighters);
     if (screen.quit_prompt) |prompt| try prompt.draw(original, dialog_art);
 }
 
-fn drawBrowser(screen: *const Connection, canvas: ui.Canvas, art: *hud.Art, layout: Layout, ticks: u32) !void {
-    try widgets.title(canvas, layout.title(), title);
-    widgets.panel(canvas, layout.list);
-    widgets.panel(canvas, layout.details);
-    widgets.panel(canvas, layout.field);
-    try screen.drawList(canvas, layout);
-    try screen.drawDetails(canvas, layout);
-    try screen.drawAddress(canvas, layout, ticks);
+/// Draws the browser: the title, the buttons and the SHIP field on `backdrop`, at full size, and
+/// the panels with their contents on `canvas`, at the share.
+fn drawBrowser(screen: *const Connection, backdrop: canvas_module.Canvas, canvas: canvas_module.Canvas, art: *hud.Art, layout: Layout, ticks: u32) !void {
+    const painter: skin.Painter = .{ .canvas = canvas, .art = art };
+    const surface = painter.surface();
+    const full_painter: skin.Painter = .{ .canvas = backdrop, .art = art };
+    const full = full_painter.surface();
+    const source = canvas.strings.source();
+    try full.text(.title, Layout.title_at, source.words(title), .bright, .left);
+    surface.panel(layout.list);
+    surface.panel(layout.details);
+    surface.panel(layout.field);
+    try screen.drawList(surface, source, layout, try canvas.rowTextOffset(canvas.fonts.small, Layout.row_height));
+    try screen.drawDetails(surface, source, layout);
+    try screen.drawAddress(surface, source, layout, ticks);
     for (std.enums.values(Layout.Control)) |control| {
-        const box = layout.control(control);
         const lit = screen.hover == control or switch (control) {
             .internet => screen.source == .internet,
             .lan => screen.source == .lan,
             .selected => screen.enabled(.selected),
             else => false,
         };
-        try widgets.alignedButton(canvas, art, box, labels.get(control), screen.enabled(control), lit, switch (control) {
-            .refresh, .host => .right,
-            else => .left,
-        });
+        const button = skin.button(layout.control(control));
+        const placed = switch (control) {
+            .refresh, .host => button.toRight(),
+            else => button,
+        };
+        try placed.paint(full, source.words(labels.get(control)), screen.enabled(control), lit);
     }
     const choose = fighterField(layout);
-    const choose_label: Label = .{ .english = "SHIP", .installed = 0x2C3 };
-    try canvas.text(canvas.fonts.small, .{ choose.x - 9, choose.y }, choose_label.text(canvas.strings.*), ui.blue, .right);
-    try widgets.button(canvas, art, choose, ShipPicker.label(screen.fighter), !screen.busy, screen.ship_picker != null);
+    try full.text(.small, .{ choose.x - 9, choose.y }, source.words(choose_label), .plain, .right);
+    try skin.button(choose).paint(full, source.words(ShipPicker.label(screen.fighter)), !screen.busy, screen.ship_picker != null);
 }
+const choose_label: Label = .stringOr(0x2C3, "SHIP");
 
-fn drawList(screen: *const Connection, canvas: ui.Canvas, layout: Layout) !void {
-    const font = canvas.fonts.small;
+fn drawList(screen: *const Connection, surface: ui.draw.Surface, source: ui.text.Source, layout: Layout, text_offset: i32) !void {
     if (screen.waiting) |waiting| {
-        var buffer: [24]u8 = undefined;
-        const centre = layout.list.centre();
-        const lines = waiting.lines(&buffer);
+        var buffer: [48]u8 = undefined;
+        const centre = layout.list.middle();
+        const lines = waiting.lines(source, &buffer);
         for (lines, 0..) |line, row| {
             const y = centre[1] + (@as(i32, @intCast(row)) - 1) * (Layout.row_height + 4) - Layout.row_height / 2;
-            try canvas.text(font, .{ centre[0], y }, line, if (row == 2) ui.blue else ui.white, .centre);
+            try surface.text(.small, .{ centre[0], y }, line, if (row == 2) .plain else .bright, .centre);
         }
         return;
     }
     var column_names: [headers.len][]const u8 = undefined;
-    for (&column_names, headers) |*name, label| name.* = label.text(canvas.strings.*);
-    try cells(canvas, layout, layout.list.y + 3, column_names, hud.rgb(0x85A7B5), null);
-    const text_offset = try canvas.rowTextOffset(font, Layout.row_height);
+    for (&column_names, headers) |*name, label| name.* = source.words(label);
+    try cells(surface, layout, layout.list.y + 3, column_names, .faint, null);
     const list = screen.servers();
     const first = @min(screen.first, list.len -| layout.rows());
     for (list[first..][0..@min(list.len - first, layout.rows())], first..) |server, i| {
         const y = layout.rowTop(i - first);
         const chosen = i == screen.selected;
-        if (chosen) canvas.highlightRow(layout.list.framedRow(y, Layout.row_height));
+        if (chosen) surface.fill(layout.list.rowWithin(2, y, Layout.row_height), .chosen);
         var counts: [16]u8 = undefined;
         const Latency = @typeInfo(@FieldType(Server, "ping_ms")).optional.child;
         var ping: [std.fmt.count("{d}", .{std.math.maxInt(Latency)})]u8 = undefined;
         const population = std.fmt.bufPrint(&counts, "{d} / {d}", .{ server.players, server.capacity }) catch unreachable;
         const latency = if (server.ping_ms) |ms| std.fmt.bufPrint(&ping, "{d}", .{ms}) catch unreachable else "?";
-        const colour = if (!screen.compatible(server)) hud.rgb(0x657078) else if (chosen) ui.white else ui.blue;
-        try cells(canvas, layout, y, .{ server.name, server.mode, population, latency }, colour, text_offset);
+        const colour: ui.draw.Colour = if (!screen.compatible(server)) .muted else if (chosen) .bright else .plain;
+        try cells(surface, layout, y, .{ server.name, server.mode, population, latency }, colour, text_offset);
     }
     if (list.len == 0) {
-        const empty = switch (screen.source) {
-            .internet => if (screen.discovery_available) "No sessions found" else "Internet discovery unavailable",
+        const empty: Label = switch (screen.source) {
+            .internet => if (screen.discovery_available) named.no_sessions else named.no_internet,
             // The LAN search needs only the network, which hosting needs too.
-            .lan => if (screen.host_available) "No sessions found" else "LAN discovery unavailable",
+            .lan => if (screen.host_available) named.no_sessions else named.no_lan,
         };
-        try canvas.text(font, .{ layout.list.x + Layout.inset, layout.rowTop(0) + text_offset }, empty, ui.blue, .left);
+        try surface.text(.small, .{ layout.list.x + Layout.inset, layout.rowTop(0) + text_offset }, source.words(empty), .plain, .left);
     }
 }
 
-fn drawDetails(screen: *const Connection, canvas: ui.Canvas, layout: Layout) !void {
-    const font = canvas.fonts.small;
+fn drawDetails(screen: *const Connection, surface: ui.draw.Surface, source: ui.text.Source, layout: Layout) !void {
     const list = screen.servers();
     const info = layout.details;
-    const body = canvas.within(.{ .x = info.x + Layout.inset, .y = info.y + 2, .width = info.width - 2 * Layout.inset, .height = layout.control(.selected).y - info.y - 4 });
+    const body = surface.within(.{ .x = info.x + Layout.inset, .y = info.y + 2, .width = info.width - 2 * Layout.inset, .height = layout.point(.{ 0, layout.control(.selected).y })[1] - info.y - 4 });
     const chosen = if (screen.selected < list.len) list[screen.selected] else null;
-    const heading_at = .{ info.x + Layout.inset, info.y + 3 };
+    const heading_at: [2]i32 = .{ info.x + Layout.inset, info.y + 3 };
     if (chosen) |server| {
-        try body.text(font, heading_at, server.name, ui.white, .left);
+        try body.text(.small, heading_at, server.name, .bright, .left);
     } else {
-        try widgets.fittedLabel(canvas, heading_at, info.width - 2 * Layout.inset, details.text(canvas.strings.*), ui.white, .left);
+        try surface.fitted(.small, heading_at, info.width - 2 * Layout.inset, source.words(details), .bright, .left);
     }
-    canvas.line(.{ info.x + 2, layout.rowTop(0) }, .{ info.x + info.width - 2, layout.rowTop(0) }, hud.rgb(0x324A55));
-    if (chosen) |s| try body.wrapped(font, .{ info.x + Layout.inset, layout.rowTop(0) + 2 }, s.description, ui.blue, .left, .{ .width = info.width - 2 * Layout.inset, .height = 16, .most = layout.rows() });
+    surface.divider(.{ info.x + 2, layout.rowTop(0) }, .{ info.right() - 2, layout.rowTop(0) });
+    if (chosen) |s| try body.wrapped(.small, .{ info.x + Layout.inset, layout.rowTop(0) + 2 }, s.description, .plain, .left, .{ .width = info.width - 2 * Layout.inset, .height = 16, .most = layout.rows() });
 }
 
-fn drawAddress(screen: *const Connection, canvas: ui.Canvas, layout: Layout, ticks: u32) !void {
-    const font = canvas.fonts.small;
+fn drawAddress(screen: *const Connection, surface: ui.draw.Surface, source: ui.text.Source, layout: Layout, ticks: u32) !void {
     const field = layout.field;
-    try canvas.text(font, .{ field.x, field.y - 22 }, "DIRECT CONNECT", ui.white, .left);
-    var buffer: [129]u8 = undefined;
-    @memcpy(buffer[0..screen.address.len], screen.address.slice());
-    buffer[screen.address.len] = '_';
-    var value = buffer[0 .. screen.address.len + @intFromBool(screen.editing and !screen.busy and ticks % 50 < 25)];
-    while (value.len > 0 and font.textWidth(value) > field.width - 2 * Layout.inset) value = value[1..];
-    try canvas.within(field).text(font, .{ field.x + Layout.inset, field.y + 3 }, if (screen.address.len == 0) "IP address or invite" else value, if (screen.address.len == 0) hud.rgb(0x85A7B5) else ui.white, .left);
-    const left = field.x;
-    const right = layout.details.x + layout.details.width;
-    try canvas.wrapped(font, .{ left, field.y + field.height + 2 }, screen.message.text(canvas.strings.*), ui.blue, .left, .{
-        .width = right - left,
-        .height = 16,
-        .most = 2,
-    });
+    try surface.text(.small, .{ field.x, field.y - 22 }, source.words(direct_connect), .bright, .left);
+    const typed: Area = .{ .x = field.x + Layout.inset, .y = field.y + 3, .width = field.width - 2 * Layout.inset, .height = field.height - 3 };
+    if (screen.address.len == 0) {
+        try surface.within(field).text(.small, .{ typed.x, typed.y }, source.words(address_hint), .faint, .left);
+    } else {
+        try ui.widgets.paintTyped(surface, typed, .small, screen.address.slice(), "_", screen.editing and !screen.busy and ticks % 50 < 25, .bright);
+    }
+    const right = layout.details.right();
+    try surface.wrapped(.small, .{ field.x, field.bottom() + 2 }, source.words(screen.message), .plain, .left, .{ .width = right - field.x, .height = 16, .most = 2 });
 }
+const direct_connect: Label = named.direct_connect;
+const address_hint: Label = named.address_hint;
 
 test "browser labels use the installed language and fall back for missing strings" {
     const strings: language.Language = .{ .strings = &.{ "Beitreten", " " } };
-    try std.testing.expectEqualStrings("Beitreten", (Label{ .english = "Join", .installed = 1 }).text(strings));
-    try std.testing.expectEqualStrings("Host", (Label{ .english = "Host", .installed = 2 }).text(strings));
-    try std.testing.expectEqualStrings("Connect", (Label{ .english = "Connect" }).text(strings));
+    const source = strings.source();
+    try std.testing.expectEqualStrings("Beitreten", source.words(.stringOr(1, "Join")));
+    try std.testing.expectEqualStrings("Host", source.words(.stringOr(2, "Host")));
+    try std.testing.expectEqualStrings("Connect", source.words(.{ .words = "Connect" }));
 }
 
 test "a server with a different protocol cannot be joined from the list" {
@@ -473,16 +589,16 @@ test "a server with a different protocol cannot be joined from the list" {
     screen.listings.set(.internet, &.{incompatible});
     try std.testing.expect(!screen.enabled(.selected));
     const layout = Layout.init(.{ 800, 600 });
-    const point = layout.backdropRect(.{ .x = layout.list.x, .y = layout.rowTop(0), .width = layout.list.width, .height = Layout.row_height }).centre();
-    screen.updateHelp(point, .{ 800, 600 }, 1000);
-    screen.updateHelp(point, .{ 800, 600 }, 1100);
+    const point = layout.backdropRect(.{ .x = layout.list.x, .y = layout.rowTop(0), .width = layout.list.width, .height = Layout.row_height }).middle();
+    screen.updateHelp(.english, point, .{ 800, 600 }, 1000);
+    screen.updateHelp(.english, point, .{ 800, 600 }, 1100);
     try std.testing.expectEqualStrings("Incompatible server version: 27 (have 28)", screen.shown_help.?.fallback);
 }
 
 test "the browser only offers hosting when the transport is available" {
     const size = [2]u32{ 640, 480 };
     const layout = Layout.init(size);
-    const click: ui.Pointer = .{ .at = layout.control(.host).centre(), .down = true };
+    const click: canvas_module.Pointer = .{ .at = layout.control(.host).middle(), .down = true };
     var screen: Connection = .{};
     var keys: input.Keyboard = .{};
     var typed: winmain.Typed = .{};
@@ -548,11 +664,11 @@ test "browser selection and direct entry submit independent targets" {
     var keys: input.Keyboard = .{};
     var typed: winmain.Typed = .{};
     _ = screen.frame(.{ .at = .{ layout.list.x + Layout.inset, layout.rowTop(0) + 4 }, .down = true }, &keys, &typed, size);
-    const join = screen.frame(.{ .at = layout.control(.selected).centre(), .down = true }, &keys, &typed, size).?;
+    const join = screen.frame(.{ .at = layout.control(.selected).middle(), .down = true }, &keys, &typed, size).?;
     try std.testing.expectEqualStrings(server.target, join.join);
-    _ = screen.frame(.{ .at = layout.control(.lan).centre(), .down = true }, &keys, &typed, size);
+    _ = screen.frame(.{ .at = layout.control(.lan).middle(), .down = true }, &keys, &typed, size);
     try std.testing.expect(!screen.enabled(.selected));
-    _ = screen.frame(.{ .at = layout.field.centre(), .down = true }, &keys, &typed, size);
+    _ = screen.frame(.{ .at = layout.field.middle(), .down = true }, &keys, &typed, size);
     typed.push(8);
     typed.push('0');
     keys.down[@backingInt(input.Key.enter)] = true;
@@ -562,6 +678,25 @@ test "browser selection and direct entry submit independent targets" {
     keys.down[input.scan.escape] = true;
     keys.read();
     try std.testing.expect(screen.frame(.{}, &keys, &typed, size).? == .back);
+}
+
+test "the browser's navigation stands on the backdrop at full size in a large window" {
+    const size: [2]u32 = .{ 1920, 1080 };
+    const layout: Layout = .init(size);
+    try std.testing.expect(layout.share < 1);
+    var screen: Connection = .{};
+    var keys: input.Keyboard = .{};
+    var typed: winmain.Typed = .{};
+    // The buttons are found where they are drawn, in the backdrop's units.
+    const back = layout.control(.back);
+    try std.testing.expectEqual(Layout.title_at[0], back.x);
+    _ = screen.frame(.{ .at = back.middle() }, &keys, &typed, size);
+    try std.testing.expectEqual(Layout.Control.back, screen.hover.?);
+    _ = screen.frame(.{ .at = layout.control(.lan).middle() }, &keys, &typed, size);
+    try std.testing.expectEqual(Layout.Control.lan, screen.hover.?);
+    // SHIP opens the picker from its place beside MAIN MENU.
+    _ = screen.frame(.{ .at = fighterField(layout).middle(), .down = true }, &keys, &typed, size);
+    try std.testing.expect(screen.ship_picker != null);
 }
 
 test "browser panels, columns of controls and hit targets keep their alignment" {
@@ -576,17 +711,24 @@ test "browser panels, columns of controls and hit targets keep their alignment" 
         try std.testing.expectEqual(layout.control(.internet).y, host.y);
         try std.testing.expectEqual(layout.control(.lan).y, host.y);
         try std.testing.expectEqual(refresh.y, host.y);
-        try std.testing.expectEqual(layout.list.x + layout.list.width, refresh.x + refresh.width);
-        try std.testing.expectEqual(layout.details.x + layout.details.width, host.x + host.width);
+        // The buttons stand on the backdrop, against the panels' edges there.
+        const games = layout.backdropRect(layout.list);
+        const chosen = layout.backdropRect(layout.details);
+        try std.testing.expectEqual(games.right(), refresh.x + refresh.width);
+        try std.testing.expectEqual(chosen.right(), host.x + host.width);
         const join = layout.control(.selected);
-        const left_gap = join.x - Layout.button_left_overhang - layout.details.x;
-        const bottom_gap = layout.details.y + layout.details.height - (join.y + Layout.button_last_row);
+        const left_gap = join.x - Layout.button_left_overhang - chosen.x;
+        const bottom_gap = chosen.bottom() - (join.y + Layout.button_last_row);
         try std.testing.expectEqual(Layout.footer_inset, left_gap);
         try std.testing.expectEqual(left_gap, bottom_gap);
-        try std.testing.expect(join.y + join.height <= layout.details.y + layout.details.height);
+        try std.testing.expect(join.y + join.height <= chosen.bottom());
+        try std.testing.expect(join.x + join.width <= chosen.right());
+        // CONNECT is level with the middle of the address's field.
+        const field = layout.backdropRect(layout.field);
+        const connect = layout.control(.connect);
+        try std.testing.expect(@abs((connect.y + 11) - @divTrunc(field.y + field.bottom(), 2)) <= 1);
         const back = layout.control(.back);
-        const end = layout.point(.{ 640, 480 });
-        try std.testing.expect(back.y + back.height <= end[1]);
+        try std.testing.expect(back.y + back.height <= @as(i32, @intCast(canvas_module.size[1])));
     }
     try std.testing.expect(Layout.init(.{ 1440, 810 }).rows() > Layout.init(.{ 640, 480 }).rows());
 }
@@ -596,10 +738,10 @@ test {
 }
 
 test "Waiting.lines" {
-    var buffer: [24]u8 = undefined;
-    const lines = (Waiting{ .joined = 1, .limit = 8 }).lines(&buffer);
+    var buffer: [48]u8 = undefined;
+    const lines = (Waiting{ .joined = 1, .limit = 8 }).lines(.english, &buffer);
     try std.testing.expectEqualStrings("WAITING FOR PILOTS", lines[0]);
     try std.testing.expectEqualStrings("1 / 8 JOINED", lines[1]);
     // The longest count still fits.
-    _ = (Waiting{ .joined = 255, .limit = 255 }).lines(&buffer);
+    _ = (Waiting{ .joined = 255, .limit = 255 }).lines(.english, &buffer);
 }

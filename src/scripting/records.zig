@@ -67,10 +67,11 @@ pub const planets = @import("records/planets.zig");
 pub const cd_player = @import("records/cd_player.zig");
 pub const room_views = @import("records/room_views.zig");
 pub const game_variables = @import("records/game_variables.zig");
+pub const ui = @import("records/ui.zig");
 
 /// The tables whose entries have named fields (`records/table.zig`), each a module that declares
 /// `script_name`, `list_name`, `Field`, `TypeOf`, `about`, `each` and `entries_about`.
-pub const field_tables = .{ missions, killboard, maneuvers, planets, cd_player, room_views, game_variables };
+pub const field_tables = .{ missions, killboard, maneuvers, planets, cd_player, room_views, game_variables, ui.templates, ui.skins, ui.pages, ui.rows, ui.presets };
 
 /// The proxies for records. A missile's also shows what the loadout does with it.
 pub const Values = bind.Binding(
@@ -133,6 +134,9 @@ pub const Records = struct {
     /// among the missile's fields. The loadout uses them once the load scripts have run
     /// (`interface.loadout.tables.installLoadouts`).
     missile_loadouts: []loadout_tables.MissileLoadout,
+    /// The menus' templates, skins and pages of options, which the game takes once the load scripts
+    /// have run (`interface.menus.install`). What scripts change of them is in `arena`.
+    menus: game.interface.menus.Data = .{},
     /// Where text from scripts is allocated. It must live as long as the game's original strings.
     arena: Allocator,
 
@@ -252,6 +256,7 @@ pub const Records = struct {
         saved.game_variables = records.game_variables.*;
         saved.missile_loadouts = try gpa.dupe(loadout_tables.MissileLoadout, records.missile_loadouts);
         errdefer gpa.free(saved.missile_loadouts);
+        saved.menus = records.menus;
         inline for (comptime std.enums.values(Set), 0..) |set, made| {
             errdefer inline for (comptime std.enums.values(Set)[0..made]) |done| gpa.free(@field(saved, @tagName(done)));
             @field(saved, @tagName(set)) = try gpa.dupe(set.Element(), @field(records, @tagName(set)));
@@ -287,6 +292,8 @@ pub const Records = struct {
         room_views: game.interface.rooms.Views,
         game_variables: [vm.Variables.count]gameflow.VariableRecord,
         missile_loadouts: []loadout_tables.MissileLoadout,
+        /// The menus' data, whose lists a change replaces with copies (`records/ui.zig`).
+        menus: game.interface.menus.Data,
 
         pub fn restore(saved: Snapshot, records: *Records) void {
             inline for (comptime std.enums.values(Set)) |set| @memcpy(@field(records, @tagName(set)), @field(saved, @tagName(set)));
@@ -303,6 +310,7 @@ pub const Records = struct {
             records.room_views = saved.room_views;
             records.game_variables.* = saved.game_variables;
             @memcpy(records.missile_loadouts, saved.missile_loadouts);
+            records.menus = saved.menus;
         }
 
         pub fn deinit(saved: Snapshot, gpa: Allocator) void {

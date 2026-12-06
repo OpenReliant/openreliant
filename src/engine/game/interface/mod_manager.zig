@@ -29,6 +29,28 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+/// The screen's own text, by the names a translation replaces it by.
+pub const named = struct {
+    pub const choose: ui.text.Ref = .of("mods.choose", "CHOOSE A MOD");
+    pub const empty: ui.text.Ref = .of("mods.empty", "NO MODS FOUND");
+    pub const empty_hint: ui.text.Ref = .of("mods.empty_hint", "PUT MODS IN THE MODS FOLDER");
+    pub const title: ui.text.Ref = .of("mods.title", "MODS");
+    pub const refresh: ui.text.Ref = .of("mods.refresh", "REFRESH");
+    pub const get_mods: ui.text.Ref = .of("mods.get_mods", "GET MODS");
+    /// The panel's facts about a mod: `{1}` is its version and its author.
+    pub const version: ui.text.Ref = .of("mods.version", "VERSION {1}");
+    pub const by: ui.text.Ref = .of("mods.by", "BY {1}");
+    /// The update the catalogue offers: `{1}` is its version.
+    pub const update_available: ui.text.Ref = .of("mods.update_available", "UPDATE {1} AVAILABLE IN GET MODS");
+    /// The mods a mod shares files with: `{1}` is their names.
+    pub const replaces: ui.text.Ref = .of("mods.replaces", "REPLACES FILES OF {1}");
+    pub const replaced_by: ui.text.Ref = .of("mods.replaced_by", "FILES REPLACED BY {1}");
+    /// Why a mod doesn't load: `{1}` is the mod it needs.
+    pub const damaged: ui.text.Ref = .of("mods.damaged", "DAMAGED: NOT LOADED");
+    pub const needs: ui.text.Ref = .of("mods.needs", "NEEDS {1}: NOT LOADED");
+    pub const needs_above: ui.text.Ref = .of("mods.needs_above", "NEEDS {1} ABOVE IT: NOT LOADED");
+};
+
 const input = @import("../../input.zig");
 const profile = @import("../../profile.zig");
 const bigfile = @import("../bigfile.zig");
@@ -40,10 +62,10 @@ const language = @import("../language.zig");
 const Canvas = canvas_module.Canvas;
 const Pointer = canvas_module.Pointer;
 const Rect = canvas_module.Rect;
-const Label = canvas_module.Label;
 const Arrow = canvas_module.Arrow;
 const settings = @import("settings.zig");
-const widgets = settings.widgets;
+const skin = @import("skin.zig");
+const ui = @import("../../ui.zig");
 const mod_options = @import("mod_options.zig");
 const mod_catalogue = @import("mod_catalogue.zig");
 const menus = @import("menus.zig");
@@ -68,7 +90,6 @@ const capacity = std.math.maxInt(u8);
 /// arrows stand in the middle of the gap between the frames, at the frames' top.
 pub const list_frame = Layout.frames(full_size)[0];
 pub const details_frame = Layout.frames(full_size)[1];
-pub const frame_height = list_frame.height;
 pub const arrows = Layout.backdrop.arrows;
 
 /// How wide the shapes of the lists' arrows are.
@@ -77,7 +98,7 @@ const arrows_width = 24;
 /// The template solved at full size, as it is in the smallest window (`menus.smallest_window`).
 const full_size = solved: {
     @setEvalBranchQuota(10_000);
-    break :solved menus.lists.solveAt(canvas_module.size, 1, &.{});
+    break :solved menus.templateOf(.lists).solveAt(canvas_module.size, 1, &.{});
 };
 
 /// The rows the list shows at once, and where they stand: the first row's check box, and how far
@@ -91,29 +112,27 @@ comptime {
     std.debug.assert(row_spacing >= menus.least_target);
 }
 
-/// How far right of its check box a row's name starts (`widgets.Toggle.check_gap`), and how far
+/// How far right of its check box a row's name starts (`skin.check_gap`), and how far
 /// before the list's arrows it ends.
-const name_gap = widgets.Toggle.check_gap;
+const name_gap = skin.check_gap;
 const name_margin = 8;
 
 /// The note above the frames that says the changes need a restart, in gold. It ends where the
 /// frames do, as the video tab's note ends where its pane does.
-const restart_note = "RESTART TO APPLY";
+const restart_note = ui.page_screen.restart_to_apply;
 pub const restart_note_above = 4 * menus.grid;
 
 /// The title, in the place of the settings screen's tabs.
-const title: Label = .{ .text = .{ .words = "MODS" }, .at = .{ 320, settings.title_y }, .alignment = .centre };
+const title: ui.sheet.Label = .{ .ref = named.title, .at = .{ 320, settings.title_y }, .alignment = .centre, .font = .large, .colour = .bright };
 
 /// What the list says in its middle when the `mods` folder holds no mods: two lines, a row apart.
-const empty_notes = [_][]const u8{ "NO MODS FOUND", "PUT MODS IN THE MODS FOLDER" };
+const empty_notes = [_]ui.text.Ref{ named.empty, named.empty_hint };
 
 /// What the panel says in its middle when no mod is chosen.
-const choose_note = "CHOOSE A MOD";
-
 /// How the panel lays out the chosen mod's manifest, from the frame's corner.
 pub const details_inside = menus.inset;
-pub const details_lines: Canvas.Lines = .{ .width = details_frame.width - 2 * details_inside, .height = 15, .most = 1 };
-pub const description_lines: Canvas.Lines = .{ .width = details_lines.width, .height = 15, .most = 9 };
+pub const details_lines: ui.draw.Lines = .{ .width = details_frame.width - 2 * details_inside, .height = 15, .most = 1 };
+pub const description_lines: ui.draw.Lines = .{ .width = details_lines.width, .height = 15, .most = 9 };
 
 /// The box the chosen mod's thumbnail fits in, at the panel's top, keeping its proportions, and the
 /// gap below it. The description takes the lines left below it.
@@ -141,13 +160,13 @@ const Button = enum {
         };
     }
 
-    fn rect(button: Button) Rect {
+    fn rect(button: Button) ui.layout.Area {
         return button.settingsButton().rect();
     }
 
-    fn shown(button: Button) canvas_module.Button {
+    fn shown(button: Button) ui.sheet.Item {
         return switch (button) {
-            .refresh => button.settingsButton().labelled(.{ .words = "REFRESH" }),
+            .refresh => button.settingsButton().labelled(named.refresh),
             .ok, .leave, .cancel_changes => button.settingsButton().shown(.game_options),
         };
     }
@@ -160,6 +179,8 @@ const Button = enum {
 /// (`bigfile.catalogue.Repositories`).
 const button_height = 16;
 const options_label_from = 33;
+/// The game's own OPTIONS, which the button to a mod's options is labelled with.
+const options_string = 0xC1;
 
 /// Where the list, the panel and their controls stand in a window, and how large they are drawn.
 ///
@@ -174,14 +195,14 @@ pub const Layout = struct {
     share: f32,
     list_frame: templates.Area,
     details_frame: templates.Area,
-    arrows: widgets.ListArrows,
-    movers: widgets.UpDown,
+    arrows: ui.widgets.ListArrows,
+    movers: ui.widgets.BoxedPair(Arrow),
     shown_rows: u8,
     /// How far the last row shown stands below the first.
     rows_span: i32,
-    details_lines: Canvas.Lines,
-    description_lines: Canvas.Lines,
-    note_lines: Canvas.Lines,
+    details_lines: ui.draw.Lines,
+    description_lines: ui.draw.Lines,
+    note_lines: ui.draw.Lines,
     thumbnail_box: [2]i32,
 
     /// The layout at full size, the screen's constants.
@@ -189,12 +210,12 @@ pub const Layout = struct {
 
     /// The layout in a window of `window`.
     pub fn forWindow(window: [2]u32) Layout {
-        return .from(menus.lists.solve(window, &.{}));
+        return .from(menus.templateOf(.lists).solve(window, &.{}));
     }
 
     /// The layout with the frames' contents drawn at `share`.
     pub fn of(share: f32) Layout {
-        return .from(menus.lists.solveAt(canvas_module.size, share, &.{}));
+        return .from(menus.templateOf(.lists).solveAt(canvas_module.size, share, &.{}));
     }
 
     /// The list's frame and the panel's, as the template is solved.
@@ -207,18 +228,15 @@ pub const Layout = struct {
         const share = solved.share;
         const list, const details = frames(solved);
         const height = list.height;
-        const span = height - 2 * menus.inset - widgets.Box.size;
+        const span = height - 2 * menus.inset - skin.settings.check.size;
         const rows = @divTrunc(span, row_spacing) + 1;
         const width = details.width - 2 * details_inside;
         return .{
             .share = share,
             .list_frame = list,
             .details_frame = details,
-            .arrows = .{ .at = .{ @divTrunc(list.right() + details.x - arrows_width, 2), list.y } },
-            .movers = .{ .at = .{
-                @divTrunc(list.right() + details.x - widgets.UpDown.box_size[0], 2),
-                list.y + height - widgets.UpDown.box_size[1],
-            } },
+            .arrows = skin.listArrows(.{ @divTrunc(list.right() + details.x - arrows_width, 2), list.y }),
+            .movers = skin.moveArrows(.{ @divTrunc(list.right() + details.x - skin.move_arrows_size[0], 2), list.y + height - skin.move_arrows_size[1] }),
             .shown_rows = @intCast(std.math.clamp(rows, 1, capacity)),
             .rows_span = span,
             .details_lines = .{ .width = width, .height = details_lines.height, .most = 1 },
@@ -240,8 +258,8 @@ pub const Layout = struct {
     }
 
     /// The check box of the row shown `place`th from the top, with its name beside it.
-    fn checkBox(layout: Layout, place: usize) widgets.Toggle {
-        return .{ .at = .{ layout.boxX(), layout.rowTop(place) }, .gap = name_gap, .reach = 4 };
+    fn checkBox(layout: Layout, place: usize) ui.widgets.Check {
+        return skin.check(.{ layout.boxX(), layout.rowTop(place) }, name_gap, 4);
     }
 
     /// The top of the row shown `place`th from the top. The rows are spread over the whole frame,
@@ -255,7 +273,7 @@ pub const Layout = struct {
 
     /// `list` shows as many rows as the layout has room for, as the window's size changes. It
     /// scrolls back where the rows below the first shown no longer fill it.
-    pub fn fit(layout: Layout, list: *widgets.List) void {
+    pub fn fit(layout: Layout, list: *ui.list.Held) void {
         const rows = &list.rows;
         if (rows.shown == layout.shown_rows) return;
         rows.shown = layout.shown_rows;
@@ -280,7 +298,7 @@ pub const Layout = struct {
     /// Where the pointer finds the name of the row shown `place`th from the top.
     fn nameRect(layout: Layout, place: usize) Rect {
         const box = layout.checkBox(place);
-        return .{ .x = @intCast(box.at[0] + name_gap - 2), .y = @intCast(box.at[1]), .width = @intCast(layout.nameWidth() + 4), .height = widgets.Box.size };
+        return .{ .x = @intCast(box.at[0] + name_gap - 2), .y = @intCast(box.at[1]), .width = @intCast(layout.nameWidth() + 4), .height = skin.settings.check.size };
     }
 
     /// The middle of each frame, where the notes about an empty list or no choice are centred.
@@ -301,12 +319,12 @@ pub const Layout = struct {
         return .{ layout.list_frame.x, layout.list_frame.y - restart_note_above - 2 };
     }
 
-    fn optionsButton(layout: Layout) canvas_module.Button {
-        return buttonAt(layout.optionsAt(), "OPTIONS");
+    fn optionsButton(layout: Layout) ui.sheet.Item {
+        return buttonAt(layout.optionsAt(), .{ .string = options_string });
     }
 
-    fn catalogueButton(layout: Layout) canvas_module.Button {
-        return buttonAt(layout.catalogueAt(), "GET MODS");
+    fn catalogueButton(layout: Layout) ui.sheet.Item {
+        return buttonAt(layout.catalogueAt(), named.get_mods);
     }
 
     fn optionsRect(layout: Layout) Rect {
@@ -317,8 +335,8 @@ pub const Layout = struct {
         return buttonRect(layout.catalogueAt());
     }
 
-    fn restartNote(layout: Layout) Label {
-        return .{ .text = .{ .words = restart_note }, .at = layout.noteAt(), .alignment = .right };
+    fn restartNote(layout: Layout) ui.sheet.Label {
+        return .{ .ref = restart_note, .at = layout.noteAt(), .alignment = .right, .colour = .notice };
     }
 
     /// The bottom of the room the description can take: above OPTIONS where it is shown.
@@ -332,8 +350,8 @@ pub const Layout = struct {
         return thumbnailIn(picture, layout.thumbnail_box);
     }
 
-    fn buttonAt(at: [2]i32, words: []const u8) canvas_module.Button {
-        return .{ .at = at, .label = .{ .text = .{ .words = words }, .at = .{ at[0] + options_label_from, at[1] - 1 } } };
+    fn buttonAt(at: [2]i32, words: ui.text.Ref) ui.sheet.Item {
+        return .button(settings.button_shapes, buttonRect(at).area(), at, .{ .ref = words, .at = .{ at[0] + options_label_from, at[1] - 1 }, .lit = .bright });
     }
 
     fn buttonRect(at: [2]i32) Rect {
@@ -539,7 +557,7 @@ pub const ModManager = struct {
     loaded: []const Mod = &.{},
     /// The row chosen, whose manifest the panel shows.
     chosen: ?u8 = null,
-    list: widgets.List = widgets.list(0, shown_rows, 0),
+    list: ui.list.Held = skin.list(0, shown_rows, 0),
     /// The item under the pointer, lit while its button is up.
     lit: ?Item = null,
     /// Whether the press that chose an item is still down, which chooses nothing more until it
@@ -570,7 +588,7 @@ pub const ModManager = struct {
         screen.* = .{ .loaded = context.source.loaded.list, .thumbnails = screen.thumbnails };
         screen.fill(context.source.loaded, .{ .profile = context.settings_file.profile });
         screen.kept = screen.rows;
-        screen.list = widgets.list(screen.count, Layout.forWindow(context.window).shown_rows, context.ticks);
+        screen.list = skin.list(screen.count, Layout.forWindow(context.window).shown_rows, context.ticks);
         if (screen.count > 0) screen.chosen = 0;
         screen.has_options = screen.optionsOf(context.source) != null;
         screen.has_catalogue = bigfile.catalogue.Repositories.of(context.settings_file.profile).any();
@@ -665,7 +683,7 @@ pub const ModManager = struct {
         screen.thumbnails.listing +%= 1;
         screen.fill(&found, order);
         screen.kept = screen.rows;
-        screen.list = widgets.list(screen.count, Layout.forWindow(context.window).shown_rows, context.ticks);
+        screen.list = skin.list(screen.count, Layout.forWindow(context.window).shown_rows, context.ticks);
         screen.chooseNamed(chosen);
         if (previous) |*old| old.mods.close(old.gpa);
     }
@@ -702,7 +720,7 @@ pub const ModManager = struct {
         screen.lit = null;
         const layout: Layout = .forWindow(context.window);
         layout.fit(&screen.list);
-        screen.list.scrollBy(pointer.wheel, widgets.heldArrow(context.keyboard), context.ticks);
+        screen.list.scrollBy(pointer.wheel, canvas_module.heldArrow(context.keyboard), context.ticks);
         screen.has_options = screen.optionsOf(context.source) != null;
         screen.has_catalogue = bigfile.catalogue.Repositories.of(context.settings_file.profile).any();
         screen.readCatalogue(context, .go_on);
@@ -748,17 +766,19 @@ pub const ModManager = struct {
         if (layout.arrows.itemAt(inside)) |arrow| return .{ .scroll = arrow };
         if (layout.movers.itemAt(inside)) |arrow| return .{ .move = arrow };
         for (screen.list.rows.first..screen.list.rows.end(), 0..) |row, place| {
-            if (layout.checkBox(place).rect().holds(inside)) return .{ .check = @intCast(row) };
+            if (layout.checkBox(place).area().holds(inside)) return .{ .check = @intCast(row) };
             if (layout.nameRect(place).holds(inside)) return .{ .choose = @intCast(row) };
         }
         return null;
     }
 
-    /// The name of the chosen mod, if its scripts offer a page of options.
+    /// The name of the chosen mod, if its scripts offer a page of options the OPTIONS button
+    /// opens: one that isn't a tab of another screen.
     fn optionsOf(screen: ModManager, source: Source) ?[]const u8 {
         const row = screen.chosen orelse return null;
         const name = screen.rows[row].mod.name;
-        return if (source.pages.page(name) != null) name else null;
+        const page = source.pages.page(name) orelse return null;
+        return if (page.parent.len == 0) name else null;
     }
 
     /// Turns the row's mod on or off, where the settings file can keep that.
@@ -824,18 +844,18 @@ pub const ModManager = struct {
     pub fn draw(screen: ModManager, canvas: Canvas, art: *hud.Art) canvas_module.Error!void {
         const layout: Layout = .forWindow(canvas.window);
         const inner = layout.inner(canvas);
-        try title.write(canvas, canvas.fonts.large, canvas_module.white);
-        if (screen.waits()) try layout.restartNote().write(inner, inner.fonts.small, canvas_module.gold);
+        try skin.with(canvas, art, ui.sheet.Label.paint, title, .{ canvas.strings.source(), false });
+        if (screen.waits()) try skin.with(inner, art, ui.sheet.Label.paint, layout.restartNote(), .{ canvas.strings.source(), false });
         inner.frame(layout.list_frame);
         inner.frame(layout.details_frame);
         try screen.drawList(inner, layout, art);
         try screen.drawDetails(inner, layout);
-        if (screen.has_options) try layout.optionsButton().draw(inner, art, settings.button_shapes, std.meta.eql(screen.lit, Item.options));
-        if (screen.has_catalogue) try layout.catalogueButton().draw(inner, art, settings.button_shapes, std.meta.eql(screen.lit, Item.catalogue));
+        if (screen.has_options) try skin.paintItem(inner, art, layout.optionsButton(), std.meta.eql(screen.lit, Item.options));
+        if (screen.has_catalogue) try skin.paintItem(inner, art, layout.catalogueButton(), std.meta.eql(screen.lit, Item.catalogue));
         for (std.enums.values(Button)) |button| {
-            try button.shown().draw(canvas, art, settings.button_shapes, std.meta.eql(screen.lit, Item{ .button = button }));
+            try skin.paintItem(canvas, art, button.shown(), std.meta.eql(screen.lit, Item{ .button = button }));
         }
-        try layout.movers.draw(inner, art, screen.litArrow(.move));
+        try skin.with(inner, art, ui.widgets.BoxedPair(Arrow).paint, layout.movers, .{screen.litArrow(.move)});
         try canvas.drawVersion();
     }
 
@@ -855,24 +875,26 @@ pub const ModManager = struct {
     /// doesn't load red, one with an update in the catalogue gold, a mod that is off dim, and the
     /// arrows, the one under the pointer lit.
     fn drawList(screen: ModManager, canvas: Canvas, layout: Layout, art: *hud.Art) canvas_module.Error!void {
+        const painter: skin.Painter = .{ .canvas = canvas, .art = art };
+        const surface = painter.surface();
         if (screen.count == 0) for (empty_notes, 0..) |note, line| {
             const middle = layout.listMiddle();
-            try canvas.text(canvas.fonts.small, .{ middle[0], middle[1] + @as(i32, @intCast(line)) * row_spacing }, note, canvas_module.blue, .centre);
+            try surface.text(.small, .{ middle[0], middle[1] + @as(i32, @intCast(line)) * row_spacing }, canvas.strings.source().words(note), .plain, .centre);
         };
         const loading = screen.loads();
         for (screen.list.rows.first..screen.list.rows.end(), 0..) |at, place| {
             const row = screen.rows[at];
             const box = layout.checkBox(place);
-            try widgets.Box.draw(canvas.dimmedUnless(row.listable()), art, box.at, row.on);
-            var named: [name_buffer]u8 = undefined;
+            try skin.with(canvas.dimmedUnless(row.listable()), art, ui.widgets.Check.paintBox, box, .{row.on});
+            var name_text: [name_buffer]u8 = undefined;
             var encoded_name: [name_buffer]u8 = undefined;
             const is_chosen = if (screen.chosen) |chosen| chosen == at else false;
             const fails = row.damaged() or (row.on and !loading.isSet(at));
             const updatable = screen.updateFor(row) != null;
-            const colour = if (fails) canvas_module.red else if (is_chosen) canvas_module.white else if (updatable) canvas_module.gold else canvas_module.blue;
-            try canvas.dimmedUnless(row.on).wrapped(canvas.fonts.small, box.label(.{ .words = "" }).at, language.encodeOrKeep(&encoded_name, nameOf(&named, row)), colour, .left, .{ .width = layout.nameWidth(), .height = row_spacing, .most = 1 });
+            const colour: ui.draw.Colour = if (fails) .failure else if (is_chosen) .bright else if (updatable) .notice else .plain;
+            try surface.dimmedUnless(row.on).wrapped(.small, box.labelAt(), language.encodeOrKeep(&encoded_name, nameOf(&name_text, row)), colour, .left, .{ .width = layout.nameWidth(), .height = row_spacing, .most = 1 });
         }
-        try layout.arrows.draw(canvas, art, screen.litArrow(.scroll));
+        try skin.with(canvas, art, ui.widgets.ListArrows.paint, layout.arrows, .{screen.litArrow(.scroll)});
     }
 
     /// The arrow of the list's arrows (`.scroll`) or of the box that moves a mod (`.move`) that is
@@ -890,9 +912,10 @@ pub const ModManager = struct {
     /// its, and why it isn't loaded where it isn't: an archive that doesn't match its checksum file,
     /// or a mod it needs that doesn't load above it.
     fn drawDetails(screen: ModManager, canvas: Canvas, layout: Layout) canvas_module.Error!void {
-        const chosen = screen.chosen orelse return canvas.text(canvas.fonts.small, layout.detailsMiddle(), choose_note, canvas_module.blue, .centre);
+        const painter: skin.Painter = .{ .canvas = canvas, .art = null };
+        const surface = painter.surface();
+        const chosen = screen.chosen orelse return surface.text(.small, layout.detailsMiddle(), canvas.strings.source().words(named.choose), .plain, .centre);
         const row = screen.rows[chosen];
-        const font = canvas.fonts.small;
         const x = layout.details_frame.x + details_inside;
         var y = layout.details_frame.y + details_inside;
         if (screen.thumbnail) |picture| {
@@ -901,20 +924,21 @@ pub const ModManager = struct {
             y += size[1] + thumbnail_gap;
         }
         var buffer: [name_buffer]u8 = undefined;
-        try canvas.wrapped(font, .{ x, y }, language.encodeOrKeep(&buffer, row.title()), canvas_module.white, .left, layout.details_lines);
+        try surface.wrapped(.small, .{ x, y }, language.encodeOrKeep(&buffer, row.title()), .bright, .left, layout.details_lines);
         y += layout.details_lines.height;
-        const facts = [_]struct { []const u8, ?[]const u8 }{ .{ "VERSION ", row.mod.about(.version) }, .{ "BY ", row.mod.about(.author) } };
+        const source = canvas.strings.source();
+        const facts = [_]struct { ui.text.Ref, ?[]const u8 }{ .{ named.version, row.mod.about(.version) }, .{ named.by, row.mod.about(.author) } };
         for (facts) |fact| if (fact[1]) |value| {
             var encoded: [name_buffer]u8 = undefined;
-            const line = std.mem.print(&buffer, "{s}{s}", .{ fact[0], value }) catch value;
-            try canvas.wrapped(font, .{ x, y }, language.encodeOrKeep(&encoded, line), canvas_module.blue, .left, layout.details_lines);
+            const line = source.filled(&buffer, fact[0], &.{value});
+            try surface.wrapped(.small, .{ x, y }, language.encodeOrKeep(&encoded, line), .plain, .left, layout.details_lines);
             y += layout.details_lines.height;
         };
         // The update the catalogue offers, in gold like RESTART TO APPLY, so that it stands out.
         if (screen.updateFor(row)) |version| {
-            const line = std.mem.print(&buffer, "UPDATE {s} AVAILABLE IN GET MODS", .{version}) catch "UPDATE AVAILABLE IN GET MODS";
-            try canvas.wrapped(font, .{ x, y }, line, canvas_module.gold, .left, layout.note_lines);
-            y += layout.note_lines.height * @as(i32, @intCast(layout.note_lines.count(font, line)));
+            const line = source.filled(&buffer, named.update_available, &.{version});
+            try surface.wrapped(.small, .{ x, y }, line, .notice, .left, layout.note_lines);
+            y += layout.note_lines.height * @as(i32, @intCast(surface.lineCount(.small, line, layout.note_lines)));
         }
         // What goes below the description: its page, its conflicts and why it doesn't load.
         var texts: [4][name_buffer]u8 = undefined;
@@ -922,20 +946,20 @@ pub const ModManager = struct {
         var notes: [4]Note = undefined;
         var count: usize = 0;
         if (row.mod.about(.url)) |url| {
-            notes[count] = .{ .text = url, .colour = canvas_module.gold };
+            notes[count] = .{ .text = url, .colour = .notice };
             count += 1;
         }
-        const conflicts = [_]struct { []const u8, *const Rows }{ .{ "REPLACES FILES OF ", &screen.conflicts.before }, .{ "FILES REPLACED BY ", &screen.conflicts.after } };
+        const conflicts = [_]struct { ui.text.Ref, *const Rows }{ .{ named.replaces, &screen.conflicts.before }, .{ named.replaced_by, &screen.conflicts.after } };
         for (conflicts) |conflict| if (conflict[1].count() > 0) {
-            notes[count] = .{ .text = language.encodeOrKeep(&encoded[count], screen.listOf(&texts[count], conflict[0], conflict[1].*)), .colour = canvas_module.blue };
+            notes[count] = .{ .text = language.encodeOrKeep(&encoded[count], screen.listOf(source, &texts[count], conflict[0], conflict[1].*)), .colour = .plain };
             count += 1;
         };
-        if (screen.failure(&texts[count], chosen)) |why| {
-            notes[count] = .{ .text = language.encodeOrKeep(&encoded[count], why), .colour = canvas_module.red };
+        if (screen.failure(source, &texts[count], chosen)) |why| {
+            notes[count] = .{ .text = language.encodeOrKeep(&encoded[count], why), .colour = .failure };
             count += 1;
         }
         var lines_below: i32 = 0;
-        for (notes[0..count]) |note| lines_below += @intCast(layout.note_lines.count(font, note.text));
+        for (notes[0..count]) |note| lines_below += @intCast(surface.lineCount(.small, note.text, layout.note_lines));
         if (row.mod.about(.description)) |text| {
             var described: [description_buffer]u8 = undefined;
             const description = language.encodeOrKeep(&described, text);
@@ -944,43 +968,44 @@ pub const ModManager = struct {
             const room = @divTrunc(bottom - y, layout.details_lines.height) - lines_below;
             var shown = layout.description_lines;
             shown.most = @min(layout.description_lines.most, @as(usize, @intCast(@max(room, 1))));
-            try canvas.wrapped(font, .{ x, y }, description, canvas_module.blue, .left, shown);
-            y += shown.height * @as(i32, @intCast(shown.count(font, description)));
+            try surface.wrapped(.small, .{ x, y }, description, .plain, .left, shown);
+            y += shown.height * @as(i32, @intCast(surface.lineCount(.small, description, shown)));
         }
         for (notes[0..count]) |note| {
-            try canvas.wrapped(font, .{ x, y }, note.text, note.colour, .left, layout.note_lines);
-            y += layout.note_lines.height * @as(i32, @intCast(layout.note_lines.count(font, note.text)));
+            try surface.wrapped(.small, .{ x, y }, note.text, note.colour, .left, layout.note_lines);
+            y += layout.note_lines.height * @as(i32, @intCast(surface.lineCount(.small, note.text, layout.note_lines)));
         }
     }
 
-    /// `prefix` and the names of the mods of `listed`, separated by commas, written in `buffer`; cut
-    /// short where they don't fit.
-    fn listOf(screen: ModManager, buffer: *[name_buffer]u8, prefix: []const u8, listed: Rows) []const u8 {
-        var writer: std.Io.Writer = .fixed(buffer);
-        writer.writeAll(prefix) catch {};
+    /// `text` in `source`'s words, with the names of the mods of `listed` in its place, separated
+    /// by commas, written in `buffer`; cut short where they don't fit.
+    fn listOf(screen: ModManager, source: ui.text.Source, buffer: *[name_buffer]u8, text: ui.text.Ref, listed: Rows) []const u8 {
+        var names: [name_buffer]u8 = undefined;
+        var writer: std.Io.Writer = .fixed(&names);
         var each = listed.iterator(.{});
         var first = true;
         while (each.next()) |at| {
             writer.print("{s}{s}", .{ if (first) "" else ", ", screen.rows[at].title() }) catch break;
             first = false;
         }
-        return writer.buffered();
+        return source.filled(buffer, text, &.{writer.buffered()});
     }
 
-    /// Why the mod of row `at` doesn't load, written in `buffer`; null where it does, or is off.
-    fn failure(screen: ModManager, buffer: *[name_buffer]u8, at: u8) ?[]const u8 {
+    /// Why the mod of row `at` doesn't load, in `source`'s words, written in `buffer`; null where
+    /// it does, or is off.
+    fn failure(screen: ModManager, source: ui.text.Source, buffer: *[name_buffer]u8, at: u8) ?[]const u8 {
         const row = screen.rows[at];
-        if (row.damaged()) return "DAMAGED: NOT LOADED";
+        if (row.damaged()) return source.words(named.damaged);
         if (!row.on) return null;
         const loading = screen.loads();
         const needed = row.mod.missing(Loading{ .rows = screen.rows[0..at], .loads = &loading }) orelse return null;
         // A mod it needs that loads, but below it, is to be moved above it.
         for (screen.rows[0..screen.count], 0..) |other, place| {
             if (!std.ascii.eqlIgnoreCase(other.mod.qualifier(), needed)) continue;
-            const where = if (place > at and loading.isSet(place)) " ABOVE IT" else "";
-            return std.mem.print(buffer, "NEEDS {s}{s}: NOT LOADED", .{ other.title(), where }) catch "NOT LOADED";
+            const above = place > at and loading.isSet(place);
+            return source.filled(buffer, if (above) named.needs_above else named.needs, &.{other.title()});
         }
-        return std.mem.print(buffer, "NEEDS {s}: NOT LOADED", .{needed}) catch "NOT LOADED";
+        return source.filled(buffer, named.needs, &.{needed});
     }
 };
 
@@ -1001,10 +1026,10 @@ const Loading = struct {
 };
 
 /// A line below a mod's description, in its colour.
-const Note = struct { text: []const u8, colour: @TypeOf(canvas_module.blue) };
+const Note = struct { text: []const u8, colour: ui.draw.Colour };
 
 /// How the lines below the description are laid out: up to two lines each.
-const note_lines: Canvas.Lines = .{ .width = details_lines.width, .height = details_lines.height, .most = 2 };
+const note_lines: ui.draw.Lines = .{ .width = details_lines.width, .height = details_lines.height, .most = 2 };
 
 /// The rows whose mods hold files of the chosen mod's names, above it, whose files it replaces, and
 /// below it, which replace its, among the mods that load. They are worked out again only when the
@@ -1062,7 +1087,7 @@ fn nameOf(buffer: *[name_buffer]u8, row: Row) []const u8 {
 /// Where the tests click: the centres of the row shown `place`th from the top's check box and
 /// name, and of OPTIONS, GET MODS and the box that moves a mod, on the full size screen.
 fn boxCentre(place: usize) [2]i32 {
-    return Layout.backdrop.checkBox(place).rect().centre();
+    return Layout.backdrop.checkBox(place).area().middle();
 }
 
 fn nameCentre(place: usize) [2]i32 {
@@ -1112,7 +1137,7 @@ const Fixture = struct {
         fixture.file = .{ .arena = fixture.arena.allocator(), .profile = .{ .text = text } };
         fixture.mods = try .openOrdered(gpa, io, fixture.tmp.dir, null, .{ .profile = fixture.file.profile });
         fixture.keyboard = .{};
-        fixture.options = .{ .mod = "beta", .kept = .{ .page = .{ .title = "BETA", .rows = &mod_options.test_options } } };
+        fixture.options = .{ .mod = "beta", .kept = .{ .page = .{ .title = .{ .words = "BETA" }, .rows = &mod_options.test_options } } };
         fixture.catalogue = .{};
         fixture.update_check = false;
         fixture.screen = .{};
@@ -1195,7 +1220,7 @@ test "a name chooses the mod, and the lower arrows set the order" {
     _ = fixture.click(nameCentre(2));
     try std.testing.expectEqual(2, fixture.screen.chosen.?);
     // The up arrow takes gamma past beta, the down arrow back; the first can't go up, nor the last down.
-    _ = fixture.click(movers.rect(.up).centre());
+    _ = fixture.click(movers.area(.up).middle());
     try std.testing.expectEqualDeep(&[_][]const u8{ "alpha", "gamma", "beta" }, fixture.names(&buffer));
     try std.testing.expectEqual(1, fixture.screen.chosen.?);
     try std.testing.expect(fixture.screen.waits());
@@ -1203,13 +1228,13 @@ test "a name chooses the mod, and the lower arrows set the order" {
     try std.testing.expectEqual(1, order.position("gamma"));
     try std.testing.expectEqual(2, order.position("beta"));
     // The down arrow puts it back, as far as the list goes.
-    _ = fixture.click(movers.rect(.down).centre());
+    _ = fixture.click(movers.area(.down).middle());
     try std.testing.expectEqualDeep(&[_][]const u8{ "alpha", "beta", "gamma" }, fixture.names(&buffer));
     try std.testing.expect(!fixture.screen.waits());
-    _ = fixture.click(movers.rect(.down).centre());
+    _ = fixture.click(movers.area(.down).middle());
     try std.testing.expectEqual(2, fixture.screen.chosen.?);
     fixture.screen.chosen = 0;
-    _ = fixture.click(movers.rect(.up).centre());
+    _ = fixture.click(movers.area(.up).middle());
     try std.testing.expectEqualDeep(&[_][]const u8{ "alpha", "beta", "gamma" }, fixture.names(&buffer));
 }
 
@@ -1222,15 +1247,15 @@ test "CANCEL CHANGES puts the mods back as the screen opened them" {
     // A change, then CANCEL CHANGES: the screen as it opened, and the file says so.
     _ = fixture.click(boxCentre(0));
     try std.testing.expect(!fixture.screen.rows[0].on);
-    _ = fixture.click(Button.cancel_changes.rect().centre());
+    _ = fixture.click(Button.cancel_changes.rect().middle());
     try std.testing.expect(fixture.screen.rows[0].on);
     try std.testing.expectEqualStrings("1", fixture.file.profile.value("OpenReliantMods", "gamma").?);
     try std.testing.expectEqualStrings("0", fixture.file.profile.value("OpenReliantMods", "beta").?);
     // A move, then CANCEL CHANGES, with the moved mod still chosen where it goes back to.
     fixture.screen.chosen = 2;
-    _ = fixture.click(movers.rect(.up).centre());
+    _ = fixture.click(movers.area(.up).middle());
     try std.testing.expectEqualDeep(&[_][]const u8{ "gamma", "alpha", "beta" }, fixture.names(&buffer));
-    _ = fixture.click(Button.cancel_changes.rect().centre());
+    _ = fixture.click(Button.cancel_changes.rect().middle());
     try std.testing.expectEqualDeep(&[_][]const u8{ "gamma", "beta", "alpha" }, fixture.names(&buffer));
     try std.testing.expectEqual(2, fixture.screen.chosen.?);
 }
@@ -1247,7 +1272,7 @@ test "REFRESH reads the mods folder again" {
     try fixture.tmp.dir.deleteTree(io, "mods/alpha");
     var buffer: [capacity][]const u8 = undefined;
     try std.testing.expectEqualDeep(&[_][]const u8{ "alpha", "beta", "gamma" }, fixture.names(&buffer));
-    try std.testing.expectEqual(null, fixture.click(Button.refresh.rect().centre()));
+    try std.testing.expectEqual(null, fixture.click(Button.refresh.rect().middle()));
     // The list has the new mod, after the ones the file lists, and not the removed one; beta is
     // still off and still chosen.
     try std.testing.expectEqualDeep(&[_][]const u8{ "beta", "gamma", "delta" }, fixture.names(&buffer));
@@ -1261,10 +1286,10 @@ test "REFRESH reads the mods folder again" {
     // puts back the mods as they stood at the last refresh.
     _ = fixture.click(boxCentre(0));
     try std.testing.expect(fixture.screen.rows[0].on);
-    _ = fixture.click(Button.refresh.rect().centre());
+    _ = fixture.click(Button.refresh.rect().middle());
     try std.testing.expect(fixture.screen.rows[0].on);
     _ = fixture.click(boxCentre(0));
-    _ = fixture.click(Button.cancel_changes.rect().centre());
+    _ = fixture.click(Button.cancel_changes.rect().middle());
     try std.testing.expect(fixture.screen.rows[0].on);
 }
 
@@ -1285,7 +1310,7 @@ test "the panel takes a mod's thumbnail, and a damaged archive is listed but doe
     var line: std.Io.Writer = .fixed(&line_buffer);
     try checksums.writeLine(&line, checksums.digest("another archive"), "delta.hog");
     try fixture.tmp.dir.writeFile(io, .{ .sub_path = "mods/delta.hog.sha256", .data = line.buffered() });
-    _ = fixture.click(Button.refresh.rect().centre());
+    _ = fixture.click(Button.refresh.rect().middle());
     var buffer: [capacity][]const u8 = undefined;
     try std.testing.expectEqualDeep(&[_][]const u8{ "alpha", "beta", "delta.hog", "gamma" }, fixture.names(&buffer));
 
@@ -1333,22 +1358,22 @@ test "a mod that needs another loads only below it, and the panel tells the mods
     try std.testing.expectEqual(2, loading.count());
     try std.testing.expect(loading.isSet(0) and loading.isSet(3));
     var why: [name_buffer]u8 = undefined;
-    try std.testing.expectEqualStrings("NEEDS Gamma mod ABOVE IT: NOT LOADED", fixture.screen.failure(&why, 1).?);
-    try std.testing.expectEqualStrings("NEEDS Beta mod: NOT LOADED", fixture.screen.failure(&why, 2).?);
-    try std.testing.expectEqualStrings("NEEDS omega: NOT LOADED", fixture.screen.failure(&why, 4).?);
-    try std.testing.expectEqual(null, fixture.screen.failure(&why, 0));
+    try std.testing.expectEqualStrings("NEEDS Gamma mod ABOVE IT: NOT LOADED", fixture.screen.failure(.english, &why, 1).?);
+    try std.testing.expectEqualStrings("NEEDS Beta mod: NOT LOADED", fixture.screen.failure(.english, &why, 2).?);
+    try std.testing.expectEqualStrings("NEEDS omega: NOT LOADED", fixture.screen.failure(.english, &why, 4).?);
+    try std.testing.expectEqual(null, fixture.screen.failure(.english, &why, 0));
     // Alpha's sky is replaced by gamma's.
     fixture.screen.chosen = 0;
     fixture.screen.conflicts.update(std.testing.allocator, fixture.screen);
     try std.testing.expect(fixture.screen.conflicts.after.isSet(3) and fixture.screen.conflicts.before.count() == 0);
-    try std.testing.expectEqualStrings("FILES REPLACED BY Gamma mod", fixture.screen.listOf(&why, "FILES REPLACED BY ", fixture.screen.conflicts.after));
+    try std.testing.expectEqualStrings("FILES REPLACED BY Gamma mod", fixture.screen.listOf(.english, &why, named.replaced_by, fixture.screen.conflicts.after));
     // With gamma moved above beta, beta and delta load too.
     fixture.screen.chosen = 3;
     try fixture.screen.move(.up, fixture.context(.{}));
     try fixture.screen.move(.up, fixture.context(.{}));
     loading = fixture.screen.loads();
     try std.testing.expectEqual(4, loading.count());
-    try std.testing.expectEqual(null, fixture.screen.failure(&why, 2));
+    try std.testing.expectEqual(null, fixture.screen.failure(.english, &why, 2));
     fixture.screen.conflicts.update(std.testing.allocator, fixture.screen);
     try std.testing.expect(fixture.screen.conflicts.before.isSet(0));
 }
@@ -1376,11 +1401,11 @@ test "the list scrolls, and OK, MAIN MENU and Escape end the screen" {
     _ = fixture.screen.frame(fixture.context(.{ .wheel = -1 }));
     try std.testing.expectEqual(0, fixture.screen.list.rows.first);
     try std.testing.expectEqual(null, fixture.screen.itemAt(.{ 500, 300 }));
-    try std.testing.expectEqual(Item{ .scroll = .down }, fixture.screen.itemAt(arrows.rect(.down).centre()).?);
-    try std.testing.expectEqual(Item{ .move = .up }, fixture.screen.itemAt(movers.rect(.up).centre()).?);
-    try std.testing.expectEqual(Item{ .move = .down }, fixture.screen.itemAt(movers.rect(.down).centre()).?);
-    try std.testing.expectEqual(Leave{ .end = .back }, fixture.click(Button.ok.rect().centre()).?);
-    try std.testing.expectEqual(Leave{ .end = .main_menu }, fixture.click(Button.leave.rect().centre()).?);
+    try std.testing.expectEqual(Item{ .scroll = .down }, fixture.screen.itemAt(arrows.area(.down).middle()).?);
+    try std.testing.expectEqual(Item{ .move = .up }, fixture.screen.itemAt(movers.area(.up).middle()).?);
+    try std.testing.expectEqual(Item{ .move = .down }, fixture.screen.itemAt(movers.area(.down).middle()).?);
+    try std.testing.expectEqual(Leave{ .end = .back }, fixture.click(Button.ok.rect().middle()).?);
+    try std.testing.expectEqual(Leave{ .end = .main_menu }, fixture.click(Button.leave.rect().middle()).?);
     fixture.keyboard.down[input.scan.escape] = true;
     try std.testing.expectEqual(Leave{ .end = .back }, fixture.screen.frame(fixture.context(.{})).?);
 }
@@ -1490,7 +1515,7 @@ test "the full size layout is the screen's own" {
     try std.testing.expectEqual(1, layout.share);
     try std.testing.expectEqual(templates.Area{ .x = 44, .y = 136, .width = 324, .height = 250 }, layout.list_frame);
     try std.testing.expectEqual(templates.Area{ .x = 400, .y = 136, .width = 196, .height = 250 }, layout.details_frame);
-    try std.testing.expectEqual([2]i32{ 372, 136 }, layout.arrows.at);
+    try std.testing.expectEqual([2]i32{ 372, 136 }, layout.arrows.pair.at);
     try std.testing.expectEqual(shown_rows, layout.shown_rows);
     try std.testing.expectEqual(details_lines, layout.details_lines);
     try std.testing.expectEqual(description_lines, layout.description_lines);
@@ -1522,7 +1547,7 @@ test "a large window shows more of the list and the panel in the same frames" {
         }
     }
     // The last row's check box stays inside the list's frame.
-    const last = layout.checkBox(layout.shown_rows - 1).rect();
+    const last = layout.checkBox(layout.shown_rows - 1).area();
     try std.testing.expect(last.y + last.height <= layout.list_frame.y + layout.list_frame.height);
 }
 
@@ -1533,7 +1558,7 @@ test "the rows fill the list's frame in every window" {
         // The first row and the last stand as far inside the frame, and the rows between them are
         // never closer than on the full size screen, or a whole row further apart.
         try std.testing.expectEqual(frame.y + menus.inset, layout.rowTop(0));
-        try std.testing.expectEqual(frame.y + frame.height - menus.inset, layout.rowTop(layout.shown_rows - 1) + widgets.Box.size);
+        try std.testing.expectEqual(frame.y + frame.height - menus.inset, layout.rowTop(layout.shown_rows - 1) + skin.settings.check.size);
         for (1..layout.shown_rows) |place| {
             const apart = layout.rowTop(place) - layout.rowTop(place - 1);
             try std.testing.expect(apart >= row_spacing and apart < 2 * row_spacing);
@@ -1558,11 +1583,11 @@ test "on a large window, the pointer finds the rows where they are drawn" {
     const pointed: [2]i32 = .{ @intFromFloat(@round(at[0])), @intFromFloat(@round(at[1])) };
     try std.testing.expectEqual(Item{ .choose = 2 }, fixture.screen.itemIn(layout, pointed).?);
     // The buttons below stay where they are at full size.
-    try std.testing.expectEqual(Item{ .button = .ok }, fixture.screen.itemIn(layout, Button.ok.rect().centre()).?);
+    try std.testing.expectEqual(Item{ .button = .ok }, fixture.screen.itemIn(layout, Button.ok.rect().middle()).?);
 }
 
 test "the list shows as many rows as fit as the window changes" {
-    var list: widgets.List = widgets.list(20, shown_rows, 0);
+    var list: ui.list.Held = skin.list(20, shown_rows, 0);
     for (0..20) |_| list.rows.scroll(.down);
     try std.testing.expectEqual(20 - shown_rows, list.rows.first);
     // A larger window shows more rows, from higher up so that the last row stays at the bottom.

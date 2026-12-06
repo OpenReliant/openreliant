@@ -5,14 +5,21 @@ const input = @import("../../input.zig");
 const Objects = @import("../create.zig").Objects;
 const chat = @import("../chat.zig");
 const Typed = @import("../winmain.zig").Typed;
-const ui = @import("../interface/canvas.zig");
+const canvas_module = @import("../interface/canvas.zig");
+const ui = @import("../../ui.zig");
 const chat_panel = @import("../interface/connection/chat_panel.zig");
-const widgets = @import("../interface/connection/widgets.zig");
 const menu = @import("menu.zig");
-const settings = @import("../interface/settings/widgets.zig");
+const skin = @import("../interface/skin.zig");
 const players = @import("../players.zig");
 const CallSign = @import("../interface/pilot_roster.zig").CallSign;
-const Label = widgets.Label;
+
+/// The match menu's own text, by the names a translation replaces it by.
+pub const named = struct {
+    pub const match_menu: ui.text.Ref = .of("multiplayer.match_menu", "MATCH MENU");
+    pub const match_in_progress: ui.text.Ref = .of("multiplayer.match_in_progress", "Match in progress");
+};
+
+const Label = ui.text.Ref;
 
 pub const History = chat_panel.History;
 pub const Action = union(enum) { resume_match, leave_match, send_chat: chat.Line, drop: players.ParticipantRef };
@@ -39,14 +46,17 @@ pub const Match = struct {
 };
 
 // pause_screen_multiplayer (0x0048E510) adds 50 pixels to the in-flight scoreboard.
-const scores_y = @as(comptime_int, ui.size[1]) / 2 - hud.standings.paused_rise;
+const scores_y = @as(comptime_int, canvas_module.size[1]) / 2 - hud.standings.paused_rise;
 const first_row = scores_y + hud.standings.first_row - 1;
 const row_height = hud.standings.row_height;
-const reject_x = ui.size[0] / 2 + hud.standings.reject_offset;
+const reject_x = canvas_module.size[0] / 2 + hud.standings.reject_offset;
 const chat_rise = 84;
 // Leave room for the bottom edge of the score panel and the gap above the chat text.
 const score_bottom_gap = 7;
-const loss_box: ui.Rect = .{ .x = 80, .y = 180, .width = 480, .height = 120 };
+/// The menu's colours: its text in the pause menu's orange, and a lost session's reason in the
+/// menus' light blue.
+const palette = skin.paletteWith(.{ .plain = menu.orange, .bright = hud.rgb(0x40BCFF) });
+const loss_box: ui.layout.Area = .{ .x = 80, .y = 180, .width = 480, .height = 120 };
 const buttons = [_]menu.Item{
     .{ .anchor = .{ 0.5, 1 }, .offset = .{ 16, -32 }, .shape = .button, .lit = .button_lit, .font = .small, .string = .leave_mission, .text_offset = .{ 25, -5 } },
     .{ .anchor = .{ 0.5, 1 }, .offset = .{ -16, -32 }, .shape = .button, .lit = .button_lit, .font = .small, .string = .continue_game, .text_offset = .{ -25, -5 }, .style = .{ .alignment = .right } },
@@ -61,7 +71,7 @@ const session_lost_button: menu.Item = .{
     .text_offset = .{ 25, -5 },
 };
 const paused: menu.String = @fromBackingInt(@intCast(0xA9));
-const pause_notice: Label = .{ .english = "Player has paused the game", .installed = 0x53E };
+const pause_notice: Label = .stringOr(0x53E, "Player has paused the game");
 
 pub const Art = struct {
     menu: *hud.Art,
@@ -81,7 +91,7 @@ pub const ControlFrame = struct {
 };
 
 pub const State = struct {
-    pointer: ui.Pointer = .{},
+    pointer: canvas_module.Pointer = .{},
     press: input.FreshPress = .{},
     editor: chat_panel.Editor = .{},
 
@@ -90,7 +100,7 @@ pub const State = struct {
     /// `pause_screen_multiplayer` (0x0048E510) handles Continue, Leave Mission and the chat field.
     /// `pause_session_lost` (0x0048E370) waits for acknowledgment before leaving.
     pub fn frame(state: *State, view: View, controls: ControlFrame) ?Action {
-        const placed = ui.placed(controls.window, controls.scale.share());
+        const placed = canvas_module.placed(controls.window, controls.scale.share());
         if (placed.scale <= 0) return null;
         const mouse = &controls.devices.mouse;
         const was_down = state.pointer.down;
@@ -129,7 +139,7 @@ pub const State = struct {
                 var scroll = hud.standings.scrollWindow(state.first_score, count, shown);
                 if (count > shown) {
                     const score_height = std.math.clamp(chat_y - scores_y, 0, std.math.maxInt(i16) - scores_y);
-                    const score_area: ui.Rect = .{ .x = 87, .y = scores_y, .width = 522, .height = @intCast(score_height) };
+                    const score_area: canvas_module.Rect = .{ .x = 87, .y = scores_y, .width = 522, .height = @intCast(score_height) };
                     if (score_area.holds(pointer.at)) hud.standings.scrollWheel(&scroll, pointer.wheel);
                     if (!state.editor.focused) {
                         if (keys.pressed(input.scan.up, .none, true)) scroll.scroll(.up);
@@ -155,8 +165,11 @@ pub const State = struct {
         }
     }
 
-    pub fn draw(state: *const State, view: View, canvas: ui.Canvas, art: Art) !void {
+    pub fn draw(state: *const State, view: View, canvas: canvas_module.Canvas, art: Art) !void {
         const style = menuOf(canvas, art);
+        const painter: skin.Painter = .{ .canvas = canvas, .art = art.menu, .palette = &palette };
+        const surface = painter.surface();
+        const source = canvas.strings.source();
         const pointing: menu.Pointer = .{ .at = canvas.point(state.pointer.at) };
         switch (view) {
             .match => |game| {
@@ -165,33 +178,33 @@ pub const State = struct {
                 const title = if (game.paused_by != null) paused else .none;
                 _ = try style.draw(&controls, title, pointing);
                 const rule = screenRow(canvas.window, canvas.share, 0.2);
-                if (title == .none) try canvas.text(canvas.fonts.large, .{ 320, rule - 32 }, "MATCH MENU", menu.orange, .centre);
+                if (title == .none) try surface.text(.large, .{ 320, rule - 32 }, source.words(named.match_menu), .plain, .centre);
                 var notice: [160]u8 = undefined;
                 const context = if (game.paused_by) |name|
-                    std.fmt.bufPrint(&notice, "{s}: {s}", .{ name, pause_notice.text(canvas.strings.*) }) catch pause_notice.text(canvas.strings.*)
+                    std.fmt.bufPrint(&notice, "{s}: {s}", .{ name, source.words(pause_notice) }) catch source.words(pause_notice)
                 else
-                    "Match in progress";
+                    source.words(named.match_in_progress);
                 // The team table begins higher than the pilot table. Keep the pause notice
                 // in the space between the rule and the team header.
                 const notice_y = rule + @as(i32, if (game.teams.count != 0) 3 else 32);
-                try canvas.text(canvas.fonts.large, .{ 320, notice_y }, context, menu.orange, .centre);
-                try state.drawScores(game, canvas, art);
+                try surface.text(.large, .{ 320, notice_y }, context, .plain, .centre);
+                try state.drawScores(game, canvas, surface, art);
                 try state.drawChat(game.history, canvas, art.flight_font);
             },
             .lost => |reason| {
                 drawLossBox(canvas);
                 _ = try style.draw(&.{session_lost_button}, paused, pointing);
-                try canvas.wrapped(canvas.fonts.small, .{ 320, 200 }, reason.text(canvas.strings.*), hud.rgb(0x40BCFF), .centre, .{ .width = 400, .height = 14, .most = 10 });
+                try surface.wrapped(.small, .{ 320, 200 }, source.words(reason), .bright, .centre, .{ .width = 400, .height = 14, .most = 10 });
             },
         }
         try canvas.drawVersion();
     }
 
-    pub fn drawPointer(state: *const State, canvas: ui.Canvas, art: Art) !void {
+    pub fn drawPointer(state: *const State, canvas: canvas_module.Canvas, art: Art) !void {
         try menuOf(canvas, art).drawPointer(.{ .at = canvas.point(state.pointer.at) });
     }
 
-    fn drawScores(state: *const State, game: Match, canvas: ui.Canvas, art: Art) !void {
+    fn drawScores(state: *const State, game: Match, canvas: canvas_module.Canvas, surface: ui.draw.Surface, art: Art) !void {
         var scores: Scores = undefined;
         const rows = scores.collect(game);
         const teams = game.teams;
@@ -213,59 +226,64 @@ pub const State = struct {
         for (rows[scroll.first..scroll.end()], 0..) |row, index| {
             if (!game.players[row.slot].?.can_drop) continue;
             const at = [2]i32{ reject_x, rowY(index, teams) + 7 };
-            const lit = buttonAt(art.menu, at).holds(state.pointer.at);
             const box = buttonAt(art.menu, at);
-            try canvas.shape(art.menu, if (lit) @backingInt(menu.Shape.button_lit) else @backingInt(menu.Shape.button), .{ box.x, box.y });
+            const shape: menu.Shape = if (box.holds(state.pointer.at)) .button_lit else .button;
+            try surface.shape(@backingInt(shape), .{ box.x, box.y });
         }
-        if (rows.len > shown) try state.drawScroll(canvas, scroll, art.paging, teams);
+        if (rows.len > shown) try state.drawScroll(canvas, surface, scroll, art.paging, teams);
     }
 
-    fn drawChat(state: *const State, history: *const History, canvas: ui.Canvas, font: *hud.Opened) !void {
+    fn drawChat(state: *const State, history: *const History, canvas: canvas_module.Canvas, font: *hud.Opened) !void {
+        // The chat is written in the flight font.
+        var written = canvas;
+        written.fonts.small = font;
+        const painter: skin.Painter = .{ .canvas = written, .art = null, .palette = &palette };
+        const surface = painter.surface();
         const bottom = screenRow(canvas.window, canvas.share, 1);
         const first = history.count -| hud.Messages.capacity;
         for (first..history.count) |index| {
             var line: [History.line_size + 2]u8 = undefined;
             const text = std.fmt.bufPrint(&line, "- {s}", .{history.line(index)}) catch unreachable;
             const y = bottom - chat_rise + hud.Messages.spacing * @as(i32, @intCast(index - first));
-            try canvas.text(font, .{ 210, y }, text, menu.orange, .left);
+            try surface.text(.small, .{ 210, y }, text, .plain, .left);
         }
         if (!state.editor.focused) return;
         const draft = state.editor.line.slice();
         const draft_y = bottom - 40;
-        try canvas.text(font, .{ 320, draft_y }, draft, menu.orange, .centre);
-        try canvas.text(font, .{ 320 + @as(i32, @intCast(font.textWidth(draft) / 2)), draft_y }, "_", menu.orange, .left);
+        try surface.text(.small, .{ 320, draft_y }, draft, .plain, .centre);
+        try surface.text(.small, .{ 320 + @divTrunc(surface.textWidth(.small, draft), 2), draft_y }, "_", .plain, .left);
     }
 
-    fn drawScroll(state: *const State, canvas: ui.Canvas, scroll: hud.standings.Scroll, paging_art: ?*hud.Art, teams: hud.standings.TeamBoard) !void {
+    fn drawScroll(state: *const State, canvas: canvas_module.Canvas, surface: ui.draw.Surface, scroll: hud.standings.Scroll, paging_art: ?*hud.Art, teams: hud.standings.TeamBoard) !void {
         const pager = scorePager(teams);
         if (paging_art) |art| {
-            try pager.drawArrows(canvas, art);
+            try skin.with(canvas, art, ui.widgets.Line.paintArrows, pager, .{});
             if (pager.arrowAt(state.pointer.at)) |under| {
                 const usable = switch (under) {
                     .back => scroll.first != 0,
                     .on => scroll.end() != scroll.count,
                 };
-                if (usable) try pager.drawLit(canvas, art, under);
+                if (usable) try skin.with(canvas, art, ui.widgets.Line.paintLit, pager, .{under});
             }
         } else {
-            for ([_]settings.Step{ .back, .on }, [_][]const u8{ "<", ">" }) |step, glyph| {
-                try canvas.text(canvas.fonts.small, .{ pager.arrow(step).centre()[0], pager.y - 1 }, glyph, menu.orange, .centre);
+            for ([_]ui.page.Step{ .back, .on }, [_][]const u8{ "<", ">" }) |step, glyph| {
+                try surface.text(.small, .{ pager.arrow(step).middle()[0], pager.y - 1 }, glyph, .plain, .centre);
             }
         }
         var buffer: [32]u8 = undefined;
         const text = std.fmt.bufPrint(&buffer, "{d}-{d}/{d}", .{ scroll.first + 1, scroll.end(), scroll.count }) catch unreachable;
-        try canvas.text(canvas.fonts.small, .{ 500, pager.y + 4 }, text, menu.orange, .right);
+        try surface.text(.small, .{ 500, pager.y + 4 }, text, .plain, .right);
     }
 };
 
 fn screenRow(window: [2]u32, share: f32, fraction: f32) i32 {
-    const placed = ui.placed(window, share);
+    const placed = canvas_module.placed(window, share);
     if (placed.scale <= 0) return 0;
     const row = @as(f32, @floatFromInt(window[1])) * fraction;
     return hud.round(placed.onScreen(.{ 0, row })[1]);
 }
 
-fn menuOf(canvas: ui.Canvas, art: Art) menu.Ui {
+fn menuOf(canvas: canvas_module.Canvas, art: Art) menu.Ui {
     return .{
         .gpa = canvas.gpa,
         .target = canvas.target,
@@ -277,35 +295,35 @@ fn menuOf(canvas: ui.Canvas, art: Art) menu.Ui {
     };
 }
 
-fn buttonAt(art: ?*const hud.Art, at: [2]i32) ui.Rect {
+fn buttonAt(art: ?*const hud.Art, at: [2]i32) ui.layout.Area {
     const shape = if (art) |loaded| loaded.shape(@backingInt(menu.Shape.button)) else null;
-    const width: i16 = if (shape) |found| @intCast(@min(found.header.bounds.across, ui.size[0])) else 22;
-    const height: i16 = if (shape) |found| @intCast(@min(found.header.bounds.down, ui.size[1])) else 15;
-    const x: i16 = if (shape) |found| @intCast(@min(found.header.origin.across, ui.size[0])) else 0;
-    const y: i16 = if (shape) |found| @intCast(@min(found.header.origin.down, ui.size[1])) else 0;
-    return .{ .x = @as(i16, @intCast(at[0])) + x - @divTrunc(width, 2), .y = @as(i16, @intCast(at[1])) + y - @divTrunc(height, 2), .width = width, .height = height };
+    const width: i32 = if (shape) |found| @min(found.header.bounds.across, canvas_module.size[0]) else 22;
+    const height: i32 = if (shape) |found| @min(found.header.bounds.down, canvas_module.size[1]) else 15;
+    const x: i32 = if (shape) |found| @min(found.header.origin.across, canvas_module.size[0]) else 0;
+    const y: i32 = if (shape) |found| @min(found.header.origin.down, canvas_module.size[1]) else 0;
+    return .{ .x = at[0] + x - @divTrunc(width, 2), .y = at[1] + y - @divTrunc(height, 2), .width = width, .height = height };
 }
 
 fn scoreRows(teams: hud.standings.TeamBoard, chat_y: i32) usize {
     return @intCast(@max(1, @divTrunc(chat_y - rowY(0, teams) - score_bottom_gap, row_height)));
 }
 
-fn scorePager(teams: hud.standings.TeamBoard) settings.Line {
-    const y = if (teams.count == 0) 156 else scores_y + teams.offset(.paused_arena) - settings.Line.arrows_height - 3;
-    return .withArrowsAt(.{ 524, y });
+fn scorePager(teams: hud.standings.TeamBoard) ui.widgets.Line {
+    const y = if (teams.count == 0) 156 else scores_y + teams.offset(.paused_arena) - skin.settings.row.height - 3;
+    return skin.pager(.{ 524, y });
 }
 
 fn rowY(index: usize, teams: hud.standings.TeamBoard) i32 {
     return first_row + teams.offset(.paused_arena) + @as(i32, @intCast(index)) * row_height;
 }
 
-fn drawLossBox(canvas: ui.Canvas) void {
+fn drawLossBox(canvas: canvas_module.Canvas) void {
     // menu_box_draw (0x0048D820) frames the black pane with the original red edges.
     const left = loss_box.x;
     const top = loss_box.y;
     const right = left + loss_box.width;
     const bottom = top + loss_box.height;
-    canvas.wipe(.{ left, top }, .{ right, bottom }, ui.black);
+    canvas.wipe(.{ left, top }, .{ right, bottom }, canvas_module.black);
     canvas.line(.{ left, top }, .{ right - 1, top }, hud.rgb(0xCD0000));
     canvas.line(.{ left, top + 1 }, .{ left, bottom - 1 }, hud.rgb(0xCD0000));
     canvas.line(.{ left, bottom }, .{ right, bottom }, hud.rgb(0x660000));
@@ -377,7 +395,7 @@ test "a shared pause guest cannot resume the simulation by pressing Escape" {
     var state: State = .{};
     var devices: input.Devices = .{};
     var typed: Typed = .{};
-    const controls: ControlFrame = .{ .devices = &devices, .typed = &typed, .window = ui.size, .scale = .{} };
+    const controls: ControlFrame = .{ .devices = &devices, .typed = &typed, .window = canvas_module.size, .scale = .{} };
     var view: View = .{ .match = .{ .all = undefined, .history = undefined, .players = &.{}, .can_continue = false } };
     devices.keyboard.down[input.scan.escape] = true;
     try std.testing.expectEqual(null, state.frame(view, controls));
@@ -391,11 +409,11 @@ test "a shared pause guest cannot resume the simulation by pressing Escape" {
 test "the pause menu buttons work while a chat draft is open" {
     var devices: input.Devices = .{};
     var typed: Typed = .{};
-    const controls: ControlFrame = .{ .devices = &devices, .typed = &typed, .window = ui.size, .scale = .{ .percent = 100 } };
+    const controls: ControlFrame = .{ .devices = &devices, .typed = &typed, .window = canvas_module.size, .scale = .{ .percent = 100 } };
     const view: View = .{ .match = .{ .all = undefined, .history = undefined, .players = &.{} } };
     for ([_]i16{ 304, 336 }, [_]Action{ .resume_match, .leave_match }) |x, expected| {
         var state: State = .{ .editor = .{ .focused = true } };
-        devices.mouse.at = .{ @as(f32, @floatFromInt(x)) / ui.size[0], @as(f32, ui.size[1] - 32) / ui.size[1] };
+        devices.mouse.at = .{ @as(f32, @floatFromInt(x)) / canvas_module.size[0], @as(f32, canvas_module.size[1] - 32) / canvas_module.size[1] };
         devices.mouse.buttons.left = false;
         try std.testing.expectEqual(null, state.frame(view, controls));
         devices.mouse.buttons.left = true;
@@ -407,10 +425,10 @@ test "the loss dialog accepts a fresh click when its button is released" {
     var state: State = .{};
     var devices: input.Devices = .{};
     var typed: Typed = .{};
-    const controls: ControlFrame = .{ .devices = &devices, .typed = &typed, .window = ui.size, .scale = .{ .percent = 100 } };
-    const view: View = .{ .lost = .{} };
-    const at = buttonAt(null, .{ 320, 280 }).centre();
-    devices.mouse.at = .{ @as(f32, @floatFromInt(at[0])) / ui.size[0], @as(f32, @floatFromInt(at[1])) / ui.size[1] };
+    const controls: ControlFrame = .{ .devices = &devices, .typed = &typed, .window = canvas_module.size, .scale = .{ .percent = 100 } };
+    const view: View = .{ .lost = .none };
+    const at = buttonAt(null, .{ 320, 280 }).middle();
+    devices.mouse.at = .{ @as(f32, @floatFromInt(at[0])) / canvas_module.size[0], @as(f32, @floatFromInt(at[1])) / canvas_module.size[1] };
     try std.testing.expectEqual(null, state.frame(view, controls));
     devices.mouse.buttons.left = true;
     try std.testing.expectEqual(null, state.frame(view, controls));

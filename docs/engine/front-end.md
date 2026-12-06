@@ -24,8 +24,8 @@ Ported so far: the screen loop, the main menu, QUIT's dialog, INSTANT ACTION, GA
 
 ## Menu layout
 
-The screens are laid out on a screen of 640 by 480 units, which OpenReliant fits to the window and
-centres in it. The smallest window OpenReliant supports is 800 by 600. In it every screen is drawn
+The screens are laid out in the screen's own units (`canvas.size`), which OpenReliant fits to the
+window and centres in it. The smallest window OpenReliant supports is 800 by 600. In it every screen is drawn
 whole at one size, the game's own screens as the game lays them out.
 
 **Improvement:** OpenReliant's own screens are described as data and solved for the window
@@ -35,7 +35,8 @@ StarLancer: a template is a design size and a tree of panels, each split in rows
 panel's size is a number of units, a weight of the room the others leave, or what its contents
 need, with margins and gaps. [`game/interface/menus.zig`](../../src/engine/game/interface/menus.zig)
 holds StarLancer's templates: `lists` for the mods screen, the GET MODS screen and the game modes,
-`browser` for the server browser, and `page` for a page of options.
+`browser` for the server browser, `page` for a page of options, and `settings` for the settings
+screen's VIDEO tab.
 [The menus' toolkit](ui.md) describes the solver, the pages of options and the widgets, and how a
 screen uses them.
 
@@ -66,7 +67,9 @@ MULTI PLAYER opens the browser on the hologram backdrop (`interface\sinfade.tga`
 StarLancer drew its connection options with `interface\frntend3.spr` at `0x004345B0`.
 OpenReliant uses the same buttons for the Internet and LAN lists and for Direct Connect.
 The two panels share their top and bottom edges. The selected server's description wraps
-above Join Game. More rows fit at higher resolutions inside the same 4:3 frame.
+above Join Game. More rows fit at higher resolutions inside the same 4:3 frame: the panels'
+contents are drawn smaller in a large window, while the title, the buttons and the SHIP field
+stay at full size, as on the other screens.
 
 Enter a server IP or paste an invite under Direct Connect. Enter or Connect opens the
 game connection. The arena shows the host's ships in chase view. It uses the flight HUD
@@ -251,7 +254,8 @@ Use the stills to check the display and the executable's draw functions for the 
 | Pause, session loss, and standings | `pause_screen_multiplayer` (`0x0048E510`), `pause_session_lost` (`0x0048E370`), and `mp_draw_scoreboard` (`0x004AF650`) | The pause and flight standings use the stock sprites. The pause controls and connection-loss dialog use the original pause art. Host-only shared pause and scrolling beyond stock capacity are deliberate changes. See [Pause menu](pause-menu.md#multiplayer-9). |
 
 The browser, host game chooser and lobby use the ITAC tooltip art. They read the installed
-strings for controls shared with retail and fall back to English. The original registers its
+strings for controls shared with retail and fall back to English. The tooltips of the controls
+OpenReliant adds are named text (`Tooltip.own`), which a translation replaces by name. The original registers its
 tooltips in `multiplayer_connection_screen`, `multiplayer_sessions_screen` and
 `session_loadout_screen`.
 
@@ -326,6 +330,11 @@ A screen chooses what lies under the pointer while the left button is down, rath
 `main_menu` (`0x00428B60`) shows `interface\sl_splash2.tga` behind itself (`background_set`) and reads `interface\frontend.spr` (`interface_shapes`, `0x0051D60C`, which holds the shown screen's shapes), which it frees as it leaves. Each screen sets its background and shapes up so before its loop draws its first frame, after the transition movie that led to it. OpenReliant enters a screen before it draws it (`Interface.enterShown`). It starts the pointer at (320, 200), `music\New_Pensive.wav` at 127 where no music is playing, and a new campaign (`campaign_new`). OpenReliant flies each mission of a campaign from the variables the campaign's last mission left, and a mission outside a campaign from a new campaign's ([Script VM](script-vm.md)).
 
 Its items are `main_menu_hotspots` (`0x004E5B90`), six shorts each: the corner and size where the pointer finds the item, what choosing it returns, and the shape a panel shows lit. The buttons' shape, 24, goes unused: the drawing lights them with shape `0x1C`.
+
+`tablegen menus` reads `main_menu_hotspots`, `dialog_buttons` and `video_items` from the executable
+into [`interface/tables.zig`](../../src/engine/game/interface/tables.zig) (`make menu-tables`). The
+main menu's sheet, the dialog's buttons and the settings skin's arrows and check box take their
+boxes from it.
 
 | Item | Corner | Size | Returns | Shape | Leads to |
 |---|---|---|---|---|---|
@@ -491,6 +500,7 @@ A binding is written SHIFT + K (`0x311`), CONTROL + K (`0x312`) or K, then AND (
 - JOYSTICK is followed by the joystick's name, in capitals, cut short where it would reach the check boxes.
 - A row waiting with nothing taken shows PRESS (`0x5AE`, the string the game's training prompts write), where the game leaves it blank.
 - Escape while a row waits only ends the wait, as a click on nothing does. The game leaves the screen.
+- The tab is made of the menus' parts ([The menus' toolkit](ui.md)). The controllers and the check boxes are a page of options, `controls.page`, whose store reads and writes the `KeyConfig` settings (`controls.Kept`). The list is the toolkit's binding list (`ui.bindings`) in the `controls` template, with the settings skin's measures (`Skin.bindings`). In an 800 by 600 window it stands as the table has it. A larger window draws the list's contents smaller, so it shows more rows: seventeen at 1920 by 1080.
 - Up and Down scroll the list as its arrows do while no row waits, and the mouse's wheel scrolls it. The game scrolls it by its arrows alone.
 
 ### Video
@@ -517,20 +527,28 @@ A row with choices has the arrows' box, shape `0x2E`, 33 by 26, a pixel above it
 - RESET TO DEFAULT (`0x112`) sets the defaults at `0x004E5BF4`: the first mode of the second device, the details LOW, the light maps off, the view from the cockpit and the transitions on, and the brightness's knob in the middle of its track.
 - DEFAULT VIEW sets the camera's cockpit mode too, as the pause menu's video screen does ([Pause menu](pause-menu.md#video-4)).
 
-OpenReliant's VIDEO tab holds OpenReliant's graphics options above the game's rows. Its rows keep the game's columns 20 to the right, each label to the left of x 300, its arrows' box at x 321 and its value from x 372, and stand 30 apart, their arrows' boxes 4 apart. The tab keeps 9 pixels between the tabs' labels, GRAPHICS, the pane and the rows below it:
+OpenReliant's VIDEO tab is a page of the menus ([The menus' toolkit](ui.md#a-page-of-options)) in the `settings` template ([Menu layout](#menu-layout)), declared as data in [`settings/video.zig`](../../src/engine/game/interface/settings/video.zig): its rows, its three sections and its presets. Its values are kept in a store over the driver's options and the game's settings (`video.Kept`). The build fails where one of the driver's options has no row, or a row has no option. Its rows keep the game's columns 20 to the right, each label to the left of x 300, its arrows' box at x 321 and its value from x 372, and stand 30 apart. The sections are 9 apart. In an 800 by 600 window:
 
-| What | Where |
+| Section | Where |
 |---|---|
-| GRAPHICS | A row at y 121: ORIGINAL, MODERN or CUSTOM; RESTART TO APPLY, in gold, to the left of x 565 while an option waits for the next start |
-| The graphics' pane | From (45, 155), 520 by 97, framed as the controls' panes are, its rows 30 apart from y 162, three at a time; its arrows at (570, 155) and (570, 175), as the controls' list has them |
-| RESOLUTION, FRAME RATE LIMIT, DEFAULT VIEW, BRIGHTNESS, FIELD OF VIEW | Rows from y 262; the sliders' knobs from x 367, their tracks until 592, and FIELD OF VIEW's degrees 8 past the knob's last place, from x 565 |
+| GRAPHICS | A row at y 121: ORIGINAL, MODERN or CUSTOM; RESTART TO APPLY, in gold, at the right end of its line while an option waits for the next start |
+| The graphics options | A framed list from (45, 155), 520 by 97, its rows 30 apart from y 162, three at a time; its arrows at (570, 155) and (570, 175), as the controls' list has them |
+| RESOLUTION, FRAME RATE LIMIT, DEFAULT VIEW, BRIGHTNESS, FIELD OF VIEW | Rows from y 262. BRIGHTNESS and FIELD OF VIEW have the page's slider ([The mod's options](#the-mods-options)), and FIELD OF VIEW's degrees are written beside it |
 | FULL SCREEN, VSYNC, VR TRANSITIONS, CHECK FOR UPDATES | Boxes at (45, 262), (45, 292), (45, 322) and (45, 352), beside the first four rows, their labels from x 67, where the controls have their controllers |
+
+The first and the last section take the room their rows need, and the list takes the rest. A larger window draws the page's contents smaller, so the list shows more rows: about seven at 1920 by 1080, and all of them in two columns at 3840 by 2160. Where the device has no gamma ramp, BRIGHTNESS has no row, and the list shows a row more.
+
+The labels and values OpenReliant adds are named text ([The menus' toolkit](ui.md#named-text)), such as `settings.video.shadows`, which a translation replaces ([Text files](../formats/textfile.md#in-a-mod)).
+
+The options of a mod's page whose parent is `"video"` follow the list's own, under a heading of the page's title ([Options](../guide/scripting.md#options)). The store keeps them with the mod's other options (`mod_options.Pages.joined`), under keys of the mod's name, a colon and the option's key.
+
+The templates, the skins, the pages, their rows and their presets are the menus' live data (`menus.Data`), which the screens read through `menus.templateOf`, `menus.pageOf` and `skin.of`. The load scripts change it through `openreliant.records` ([The menus](../guide/scripting.md#the-menus)), and `menus.install` gives the game the result before the front end shows.
 
 GRAPHICS sets every graphics option at once but UI SCALE, HDR WHITE, HDR PEAK and MOD EFFECTS, which it leaves as they are: its arrows flip between ORIGINAL, the original's look as `--original` gives it, and MODERN, OpenReliant's, every improvement on. It shows CUSTOM once an option differs from both, and from CUSTOM its arrow on sets ORIGINAL and its arrow back MODERN. ORIGINAL also brings back, from the next start, the original's way with everything the tab has no row for, as `--original` does, but for the sound, which stays as the AUDIO tab has it ([Configuration](../guide/configuration.md#openreliants-settings)).
 
-The pane holds the options, a row each: the game's TEXTURE DETAIL, GRAPHIC DETAIL and LIGHT MAPS, then PER-PIXEL LIGHTING, LINEAR LIGHT, MATERIALS, SHADOWS (OFF, LOW or HIGH), COCKPIT SHADOWS, SHOT LIGHTS (EVERY SHOT or LATEST TWO), REAL LIGHTS, BLOOM, VOLUMETRIC LIGHT, HDR, HDR WHITE and HDR PEAK (SYSTEM, or a number of nits), DITHER, TEXTURE FILTER (ORIGINAL, TRILINEAR or CRISP), ANTI-ALIASING (OFF, or 2, 4 or 8 SAMPLES a pixel, as many as the GPU offers), COLOR DEPTH (32-BIT or 16-BIT), SMOOTH MOTION, OUTLINE FONTS, UI SCALE (50% to 100% in steps of 10, 80% by default) and MOD EFFECTS. UI SCALE sets how large the display, the pause menu and the settings screen the pause menu opens are drawn, as a share of the size the front end is drawn at ([HUD](hud.md#where-an-element-stands)), and changes at once. MOD EFFECTS turns the mods' shaders on and off: their post effects and their surface and lighting functions at once ([Post effects](../guide/scripting.md#post-effects)), and their replacements for OpenReliant's shaders from the next start, and changes at once. Its arrows scroll it a row, and again each 5 ticks while one is held, and Up, Down and the mouse's wheel scroll it as they scroll the controls' list. A row is dimmed, and can't be changed, where its option has no effect: SHADOWS and MATERIALS without PER-PIXEL LIGHTING, COCKPIT SHADOWS without the shadows, VOLUMETRIC LIGHT without BLOOM, LINEAR LIGHT in 16-bit colour, HDR without LINEAR LIGHT or in 16-bit colour, and HDR WHITE and HDR PEAK without HDR and on macOS.
+The list holds the options, a row each: the game's TEXTURE DETAIL, GRAPHIC DETAIL and LIGHT MAPS, then PER-PIXEL LIGHTING, LINEAR LIGHT, MATERIALS, SHADOWS (OFF, LOW or HIGH), COCKPIT SHADOWS, SHOT LIGHTS (EVERY SHOT or LATEST TWO), REAL LIGHTS, BLOOM, VOLUMETRIC LIGHT, HDR, HDR WHITE and HDR PEAK (SYSTEM, or a number of nits), DITHER, TEXTURE FILTER (ORIGINAL, TRILINEAR or CRISP), ANTI-ALIASING (OFF, or 2, 4 or 8 SAMPLES a pixel, as many as the GPU offers), COLOR DEPTH (32-BIT or 16-BIT), SMOOTH MOTION, OUTLINE FONTS, UI SCALE (50% to 100% in steps of 10, 80% by default) and MOD EFFECTS. UI SCALE sets how large the display, the pause menu and the settings screen the pause menu opens are drawn, as a share of the size the front end is drawn at ([HUD](hud.md#where-an-element-stands)), and changes at once. MOD EFFECTS turns the mods' shaders on and off: their post effects and their surface and lighting functions at once ([Post effects](../guide/scripting.md#post-effects)), and their replacements for OpenReliant's shaders from the next start, and changes at once. Its arrows scroll it a row, and again each 5 ticks while one is held, and Up, Down and the mouse's wheel scroll it as they scroll the controls' list. A row is dimmed, and can't be changed, where its option has no effect: SHADOWS and MATERIALS without PER-PIXEL LIGHTING, COCKPIT SHADOWS without the shadows, VOLUMETRIC LIGHT without BLOOM, LINEAR LIGHT in 16-bit colour, HDR without LINEAR LIGHT or in 16-bit colour, and HDR WHITE and HDR PEAK without HDR and on macOS.
 
-The options change the picture at once and are written to `[OpenReliant]` at once, but for ORIGINAL's base, the game's three details, REAL LIGHTS, which the models are built with, LINEAR LIGHT and COLOR DEPTH, which change the GPU's formats, and OUTLINE FONTS, which take effect at the next start: while one of them differs from what the game runs with, RESTART TO APPLY stands beside GRAPHICS. The details are written to `[Device]`, as the game's renderer writes them, `Tdetail` 0 to 2 for LOW, MEDIUM and HIGH, `Gdetail` 0 to 2, and `Lmaps` 1 or 0: TEXTURE DETAIL caps the textures' sides at 128 or 256 ([Texture cache](../formats/tcache.md#loading)); GRAPHIC DETAIL sets how many bits the explosions keep flying, how far the shields' levels reach, how fine the gates' tunnels are, how many rocks the Ice Field has, the loadout's ships' level of detail while they move, and the levels of detail's divisor, which OpenReliant holds at 1.5, 2 or 3 (`game.main.detailDivisor`); LIGHT MAPS draws the models' second passes ([Rendering](rendering.md#shading-modes)). GRAPHICS' presets leave them at their highest.
+The options change the picture at once and are written to `[OpenReliant]` at once, but for ORIGINAL's base, the game's three details, REAL LIGHTS, which the models are built with, LINEAR LIGHT and COLOR DEPTH, which change the GPU's formats, and OUTLINE FONTS, which take effect at the next start: while one of them differs from what the game runs with, RESTART TO APPLY stands on GRAPHICS' line. The details are written to `[Device]`, as the game's renderer writes them, `Tdetail` 0 to 2 for LOW, MEDIUM and HIGH, `Gdetail` 0 to 2, and `Lmaps` 1 or 0: TEXTURE DETAIL caps the textures' sides at 128 or 256 ([Texture cache](../formats/tcache.md#loading)); GRAPHIC DETAIL sets how many bits the explosions keep flying, how far the shields' levels reach, how fine the gates' tunnels are, how many rocks the Ice Field has, the loadout's ships' level of detail while they move, and the levels of detail's divisor, which OpenReliant holds at 1.5, 2 or 3 (`game.main.detailDivisor`); LIGHT MAPS draws the models' second passes ([Rendering](rendering.md#shading-modes)). GRAPHICS' presets leave them at their highest.
 
 OpenReliant's own rows below change at once, as the driver applies them, and are written to `[OpenReliant]` ([Configuration](../guide/configuration.md#openreliants-settings)): RESOLUTION steps through NATIVE, the window's own size, and 75, 50 and 25 percent of it, each as tall as the front end's 480 rows or more; FULL SCREEN fills the display, as Alt and Enter do; VSYNC waits for the display; CHECK FOR UPDATES turns OpenReliant's check for a newer release on or off from the next start ([Newer releases](../guide/configuration.md#newer-releases)); FRAME RATE LIMIT steps through DISPLAY, the display's rate where vsync is off, 30, 60, 120, 144 and 240 frames a second, and NONE; FIELD OF VIEW's knob sets how far the views the player flies in see up and down, in whole degrees, from 34 at the start of its travel to 94 at its end, the game's 64 in the middle, and the degrees are written past its track, with the degree sign the menus' fonts have at `0xB0` ([Camera](camera.md#projection)).
 
@@ -543,7 +561,7 @@ RESET DEFAULTS sets the game's defaults and OpenReliant's, MODERN among them, an
 
 **Improvements:**
 
-- RESOLUTION chooses the size the frames are drawn at, which the window shows scaled, where the game's chooses the display's mode. FULL SCREEN, VSYNC, FRAME RATE LIMIT and FIELD OF VIEW are OpenReliant's own, and so are GRAPHICS, its presets and the options in the pane but the game's three details.
+- RESOLUTION chooses the size the frames are drawn at, which the window shows scaled, where the game's chooses the display's mode. FULL SCREEN, VSYNC, FRAME RATE LIMIT and FIELD OF VIEW are OpenReliant's own, and so are GRAPHICS, its presets and the options in the list but the game's three details.
 - TEXTURE DETAIL cycles through all three values in the file, LOW, MEDIUM and HIGH. The original screen only switches between the first two, which it calls LOW and HIGH, and shows the file's highest value as LOW. HIGH sets no size limit, where the original limits textures to 2048, which none of the original textures reach, so a mod's picture keeps its full size. A file without `Tdetail` uses HIGH, where the original uses 1.
 - The brightness is the knob's place over its travel exactly, where the game multiplies by a rounded reciprocal (`0x004DC6A4`).
 - The settings change at once, where the game starts its renderer again to change the mode.
@@ -579,7 +597,7 @@ The repositories `starlancer.ini` names ([Repositories](../guide/modding.md#repo
 
 ## The mod's options
 
-**Improvement:** the original can't load mods. OPTIONS on the mods screen opens the page of options the chosen mod's scripts declare ([`mod_options.zig`](../../src/engine/game/interface/mod_options.zig), [`options.zig`](../../src/scripting/options.zig), [#597](https://github.com/OpenReliant/openreliant/issues/597)), at once and with no movie, on the same shapes and background as the mods screen. It is a page of the menus ([Pages](#pages)) in the `page` template, with the settings screen's shapes. In an 800 by 600 window it stands as the VIDEO tab's graphics list does ([Video](#video)):
+**Improvement:** the original can't load mods. OPTIONS on the mods screen opens the page of options the chosen mod's scripts declare ([`mod_options.zig`](../../src/engine/game/interface/mod_options.zig), [`options.zig`](../../src/scripting/options.zig), [#597](https://github.com/OpenReliant/openreliant/issues/597)), at once and with no movie, on the same shapes and background as the mods screen. It is a page of the menus ([Pages](#pages)) in the `page` template, with the settings screen's shapes. In an 800 by 600 window:
 
 - The page's title in white, centred on (320, 95), as the mods screen has MODS.
 - A framed list from (45, 136), as tall as its rows, up to eight, 30 pixels apart. The list's arrows stand right of it while there are rows to scroll to. In a larger window the list's contents are drawn smaller ([Menu layout](#menu-layout)), so it shows more rows, and a second column of them where the page has more than one column holds and the list is wide enough. Each row ends its label at x 300. A toggle is a check box, and a choice or a number is an arrows box with its value written beside it: a choice's label, or the number written out. A choice steps round from the last to the first. A number steps by its `step` and stops at its ends. A slider is the audio tab's slider ([Audio](#audio)), from where a check box stands, with a knob that slides 135 pixels rather than 175 so that its value fits beside it. The knob held follows the pointer, even off the row, until the button is up, and sets the number on its steps. A text is its line in a box from where the arrows stand, 234 by 18. A click in the box starts typing it, in white with a cursor that blinks as a saved game's name's does; Enter or a click elsewhere keeps it, and the click goes on to what it is on; Escape puts it back. A heading is its label alone, in white from 35 pixels inside the frame, which the pointer passes over.

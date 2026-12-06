@@ -117,6 +117,19 @@ These rules make a translation look correct in the game:
 - **Some texts are in two parts**, and each part has its own number. For example, SINGLE and PLAYER on the main
   menu are on two lines. Try them in the game to see how they fit together.
 
+At the end of `strings.txt` are the texts that OpenReliant adds to the menus, such as the graphics
+options. These lines have a name where the others have a number:
+
+```text
+settings.video.shadows = SHADOWS
+settings.value.off = OFF
+```
+
+Translate them in the same way. Change the text after the `=`, and keep the name.
+
+Some of these texts have `{1}` or `{2}` in them, as in `modes.campaign = CAMPAIGN, MISSION {1} OF {2}`.
+The game puts a name or a number there. Keep them, and move them to where your language wants them.
+
 `itac.txt` works in the same way. Its texts are long, and many of them contain `\n`.
 
 ## 4. Try it in the game

@@ -826,7 +826,7 @@ pub const Driver = struct {
 
     /// What a pass of the settings screen reads, with the pointer at `pointer`.
     fn settingsContext(driver: *Driver, pointer: canvas.Pointer) settings.Context {
-        return .{ .pointer = pointer, .devices = driver.movies.devices, .settings_file = driver.settings_file, .ticks = driver.clock.game_ticks, .sound = driver.sound, .own = driver.own, .video = driver.video };
+        return .{ .pointer = pointer, .devices = driver.movies.devices, .settings_file = driver.settings_file, .ticks = driver.clock.game_ticks, .sound = driver.sound, .own = driver.own, .video = driver.video, .window = driver.movies.presenter.size(), .text = driver.strings.source() };
     }
 
     /// What a pass of the saved games reads, with the pointer at `pointer`.
@@ -1172,7 +1172,7 @@ const Shown = struct {
             .rooms => |inside| try inside.draw(target, driver.clock.game_ticks),
             .options => |menu| try menu.draw(target, &driver.front.dialog),
             .saved_games => |screen| try screen.draw(target, &driver.front.dialog, driver.pilot.call_sign.slice()),
-            .settings => |screen| try screen.draw(target, &driver.front.dialog, .{ .devices = driver.movies.devices, .sound = driver.sound, .video = driver.video }),
+            .settings => |screen| try screen.draw(target, &driver.front.dialog, .{ .devices = driver.movies.devices }),
             .briefing => |meeting| try meeting.draw(target),
             .restart => |screen| try screen.draw(target),
             .credits => |screen| try screen.draw(target),

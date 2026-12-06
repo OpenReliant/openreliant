@@ -56,6 +56,10 @@ const strings_head = [_][]const u8{
     "A text in double quotes keeps the spaces at its ends.",
     "A line you delete or leave without a text stays as the game has it.",
 };
+const named_head = [_][]const u8{
+    "OpenReliant's own text: a text's name, =, and the English it shows.",
+    "Change the text after the =, and keep the name.",
+};
 const subtitles_head = [_][]const u8{
     "The game's speech lines: a line's name, =, and what is said in it.",
     "Write the text after the =. A line without a text shows no subtitle.",
@@ -73,8 +77,11 @@ fn exportText(ctx: Context, directory: Io.Dir, out: Io.Dir, out_name: []const u8
         };
         var writer: Io.Writer.Allocating = .init(ctx.arena);
         const written = try writeStrings(ctx.arena, &writer.writer, try .parse(bytes));
+        const own = comptime std.mem.eql(u8, file, strings_file);
+        if (own) try writeNamed(&writer.writer);
         try files.writeFile(ctx.io, out, file, writer.written());
         try ctx.stdout.print("wrote {f} of {s} to {s}/{s}\n", .{ sltool.count(written, "string"), module, out_name, file });
+        if (own) try ctx.stdout.print("wrote {f} of OpenReliant's own to {s}/{s}\n", .{ sltool.count(named_text.len, "text"), out_name, file });
     }
 
     var archive_name: [files.max_path]u8 = undefined;
@@ -110,6 +117,18 @@ fn writeStrings(arena: std.mem.Allocator, writer: *Io.Writer, module: pe.Image) 
         if (id == std.math.maxInt(u16)) return id;
     }
     return id - 1;
+}
+
+/// OpenReliant's own text on the menus, which a translation replaces by name.
+const named_text = game.interface.menus.named_text;
+
+/// Writes OpenReliant's own text as entries, each name with its English, after the game's
+/// strings.
+fn writeNamed(writer: *Io.Writer) !void {
+    try writer.writeByte('\n');
+    for (named_head) |line| try textfile.writeComment(writer, line);
+    try writer.writeByte('\n');
+    for (named_text) |each| try textfile.writeEntry(writer, each.name, each.english);
 }
 
 /// A mission's number and its file.
@@ -245,6 +264,14 @@ test writeStrings {
         try std.testing.expectEqualStrings(text, entry.text(&buffer));
     }
     try std.testing.expectEqual(null, try entries.next());
+}
+
+test writeNamed {
+    var writer: Io.Writer.Allocating = .init(std.testing.allocator);
+    defer writer.deinit();
+    try writeNamed(&writer.writer);
+    try std.testing.expect(std.mem.find(u8, writer.written(), "\nsettings.video.shadows = SHADOWS\n") != null);
+    try std.testing.expect(std.mem.find(u8, writer.written(), "\nui.restart_to_apply = RESTART TO APPLY\n") != null);
 }
 
 test writeLines {

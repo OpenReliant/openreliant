@@ -8,6 +8,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const textfile = @import("../../../formats/textfile.zig");
+const ui = @import("../../ui.zig");
 const bigfile = @import("../bigfile.zig");
 const mods = @import("../bigfile/mods.zig");
 const language = @import("../language.zig");
@@ -59,8 +60,11 @@ pub const Files = struct {
         var needed: language.Page = .western;
         for (files.list) |file| {
             var entries: textfile.Entries = .of(file.bytes);
-            // A line that isn't an entry is reported as the file is applied.
-            while (entries.next() catch continue) |entry| needed = needed.with(.ofText(entry.raw));
+            // A line that isn't an entry is passed over here, and reported as the file is applied.
+            while (true) {
+                const entry = entries.next() catch continue orelse break;
+                needed = needed.with(.ofText(entry.raw));
+            }
         }
         return needed;
     }
@@ -71,7 +75,8 @@ pub const Files = struct {
     ///
     /// An entry that can't be used is passed over, and the log names its mod, file and line: a
     /// line that isn't an entry, a key that isn't the id of one of the game's strings, and a text
-    /// with a letter the page lacks, which is still used, with a question mark for the letter.
+    /// with a letter the page lacks, which is still used, with a question mark for the letter. An
+    /// entry of the game's strings whose key is a name is OpenReliant's own text (`named`).
     pub fn apply(files: Files, arena: Allocator, kind: mods.Text, in: language.Page, strings: [][]const u8) Allocator.Error!void {
         for (files.list) |file| {
             if (file.kind != kind) continue;
@@ -85,6 +90,7 @@ pub const Files = struct {
                     } });
                     continue;
                 } orelse break;
+                if (kind == .strings and ui.text.validName(entry.key)) continue;
                 const id = std.fmt.parseInt(usize, entry.key, 10) catch 0;
                 if (id == 0 or id > strings.len) {
                     log.warn("{s}: {s}:{d}: the game has no string {s}", .{ file.mod.name, file.name, entry.line, entry.key });
@@ -103,6 +109,43 @@ pub const Files = struct {
                 .subtitles => "the speech lines",
             } });
         }
+    }
+
+    /// The text the files of the game's strings give for OpenReliant's own text, in the page `in`,
+    /// made in `arena`: the entries whose key is one of the names in `known` (`ui.text.Named`). A
+    /// later mod's entry replaces an earlier mod's. The log names an entry whose name OpenReliant
+    /// has no text for.
+    pub fn named(files: Files, arena: Allocator, in: language.Page, known: []const ui.text.Named) Allocator.Error![]const language.Language.Named {
+        var given: std.ArrayList(language.Language.Named) = .empty;
+        for (files.list) |file| {
+            if (file.kind != .strings) continue;
+            var replaced: usize = 0;
+            var entries: textfile.Entries = .of(file.bytes);
+            // A line that isn't an entry is passed over here, and reported as the file's strings
+            // are applied.
+            entries: while (true) {
+                const entry = entries.next() catch continue orelse break;
+                if (!ui.text.validName(entry.key)) continue;
+                const name = for (known) |each| {
+                    if (std.mem.eql(u8, each.name, entry.key)) break each.name;
+                } else {
+                    log.warn("{s}: {s}:{d}: OpenReliant has no text named {s}", .{ file.mod.name, file.name, entry.line, entry.key });
+                    continue;
+                };
+                const text = try entry.textAlloc(arena);
+                if (text.len == 0) continue;
+                const encoded = encode(in, text);
+                if (encoded.lost > 0) log.warn("{s}: {s}:{d}: the {t} code page lacks {d} of the text's letters, which show as ?", .{ file.mod.name, file.name, entry.line, in, encoded.lost });
+                replaced += 1;
+                for (given.items) |*before| if (std.mem.eql(u8, before.name, name)) {
+                    before.text = encoded.text;
+                    continue :entries;
+                };
+                try given.append(arena, .{ .name = name, .text = encoded.text });
+            }
+            if (replaced > 0) log.info("{s}: {s} gives {d} of OpenReliant's own texts", .{ file.mod.name, file.name, replaced });
+        }
+        return given.items;
     }
 
     /// The text of the speech lines the files give (`mods.Text.subtitles`), in the page `in`, made
@@ -330,7 +373,7 @@ test Files {
     });
     try tmp.dir.writeFile(io, .{
         .sub_path = "mods/b-polski/strings.txt",
-        .data = "# Polish\n2 = Działko\n3 =\nnot an entry\n9 = No such string\n",
+        .data = "# Polish\n2 = Działko\n3 =\nnot an entry\n9 = No such string\nsettings.video.shadows = CIENIE\nsettings.video.bloom =\nsettings.video.gone = NIC\n",
     });
     try tmp.dir.writeFile(io, .{ .sub_path = "mods/b-polski/itac.txt", .data = "1 = \" \"\n" });
 
@@ -354,6 +397,13 @@ test Files {
     try std.testing.expectEqualStrings("Laser", strings[0]);
     try std.testing.expectEqualStrings("Dzia\xB3ko", strings[1]);
     try std.testing.expectEqualStrings("three", strings[2]);
+    // An entry with a name gives OpenReliant's own text of that name; one without a text gives
+    // none, and neither does a name OpenReliant has no text for.
+    const known = [_]ui.text.Named{ .{ .name = "settings.video.shadows", .english = "SHADOWS" }, .{ .name = "settings.video.bloom", .english = "BLOOM" } };
+    const own = try files.named(arena, .central_european, &known);
+    try std.testing.expectEqual(1, own.len);
+    try std.testing.expectEqualStrings("settings.video.shadows", own[0].name);
+    try std.testing.expectEqualStrings("CIENIE", own[0].text);
     var itac = [_][]const u8{"ITAC"};
     try files.apply(arena, .itac, .central_european, &itac);
     try std.testing.expectEqualStrings(" ", itac[0]);

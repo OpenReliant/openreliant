@@ -34,7 +34,7 @@ MS1_MOO_001 =
 
 | File | Keys | Texts |
 |---|---|---|
-| `strings.txt` | The ids of `LANGUAGE.DLL`'s strings | The strings |
+| `strings.txt` | The ids of `LANGUAGE.DLL`'s strings, then the names of OpenReliant's own text | The strings, then the English of each named text |
 | `itac.txt` | The ids of `ITACLANG.DLL`'s strings | The strings |
 | `subtitles.txt` | The names of the members of `ms_speech\msspeech.hog`, the speech lines | None |
 
@@ -59,6 +59,10 @@ A mod names its text files in its manifest's `[Text]` section, under `Strings`, 
 lays each kind over the strings of its module (`Files.apply`):
 
 - An entry replaces the string of its id. A later mod's entry replaces an earlier mod's.
+- In a `Strings` file, an entry whose key is a name, such as `settings.video.shadows`, replaces
+  OpenReliant's own text of that name (`Files.named`, `Language.named`). The names are those of
+  `menus.named_text`: lower-case words joined by full stops, so that none reads as an id. The log
+  names an entry whose name OpenReliant has no text for.
 - The log names the mod, the file and the line of an entry it can't use: a line that isn't an
   entry, or a key that isn't the id of one of the module's strings.
 - A text is cut to the 998 characters the game reads of a string (`language.max_length`).

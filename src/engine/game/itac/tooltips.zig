@@ -17,6 +17,7 @@ const std = @import("std");
 
 const hud = @import("../hud.zig");
 const canvas_module = @import("../interface/canvas.zig");
+const ui = @import("../../ui.zig");
 const Canvas = canvas_module.Canvas;
 const Rect = canvas_module.Rect;
 
@@ -27,9 +28,20 @@ pub const font_name = "newfont.fnt";
 pub const Tooltip = struct {
     rect: Rect,
     string: u16,
+    /// The English it shows where the game's language table lacks the string.
     fallback: []const u8 = "",
+    /// For a tooltip OpenReliant adds, the name a translation replaces its English by.
+    name: []const u8 = "",
 
-    pub const no_rect: Rect = .{ .x = 0, .y = 0, .width = 0, .height = 0 };
+    /// A tooltip OpenReliant adds, which shows the named text `text`.
+    pub fn own(rect: Rect, text: ui.text.Ref) Tooltip {
+        return .{ .rect = rect, .string = 0, .fallback = text.named.english, .name = text.named.name };
+    }
+
+    /// The words it shows.
+    pub fn ref(tip: Tooltip) ui.text.Ref {
+        return if (tip.name.len > 0) .of(tip.name, tip.fallback) else .stringOr(tip.string, tip.fallback);
+    }
 };
 
 /// How long the pointer rests on a button before its tooltip shows, in game ticks, unless a

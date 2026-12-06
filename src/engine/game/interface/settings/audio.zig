@@ -1,289 +1,265 @@
 //! The settings screen's audio (`Audio`): the original's sound configuration, screen 3 of the front
-//! end (`audio_screen`, `0x0042DAB0`), with its drawing (`audio_screen_draw`, `0x0042E2E0`), laid out
-//! where the original lays it out on the front end's screen. Its four volumes are dragged along
-//! their sliders, and change the sound at once; they are written to `starlancer.ini` as the screen
-//! is left (`save`).
+//! end (`audio_screen`, `0x0042DAB0`), with its drawing (`audio_screen_draw`, `0x0042E2E0`), as a
+//! page of options (`ui.page`) whose rows stand where the original lays them out on the front end's
+//! screen. Its four volumes are dragged along their sliders, and change the sound at once; they are
+//! written to `starlancer.ini` as the screen is left (`save`).
 //!
 //! **Improvement:** its 3D SOUND chooses how OpenAL Soft renders the 3D sounds, by the output,
 //! for headphones or for speakers, where the game chooses one of Miles's 3D providers; REVERB and
 //! COMPRESSOR turn OpenReliant's reverb and compressor on and off. OpenReliant's options change at
 //! once, as the driver applies them (`settings.Own`).
+//!
+//! **Improvement:** a press anywhere along a slider brings its knob there, where the game takes
+//! only a press on the knob.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
+const ui = @import("../../../ui.zig");
+const Row = ui.page.Row;
+const Value = ui.page.Value;
+const Ref = ui.text.Ref;
 const input = @import("../../../input.zig");
 const profile = @import("../../../profile.zig");
 const hud = @import("../../hud.zig");
 const hog_snd = @import("../../hog_snd.zig");
 const canvas_module = @import("../canvas.zig");
 const Canvas = canvas_module.Canvas;
-const Label = canvas_module.Label;
+const menus = @import("../menus.zig");
 const settings = @import("../settings.zig");
 const Context = settings.Context;
 const Own = settings.Own;
-const widgets = @import("widgets.zig");
-const Slider = widgets.Slider;
-const Step = widgets.Step;
-const steppedChoice = widgets.steppedChoice;
+const skin = @import("../skin.zig");
 
 const Volumes = hog_snd.Volumes;
 const Volume = std.meta.FieldEnum(Volumes);
 
-/// Each slider's row, from the top, and its label, right of which the slider starts (`0x0042E426`
-/// on): SPEECH VOLUME, SOUND EFFECTS VOLUME, MUSIC VOLUME and MASTER VOLUME.
-const sliders = std.EnumArray(Volume, struct { y: i32, label: u32 }).init(.{
-    .speech = .{ .y = 126, .label = 0x576 },
-    .effects = .{ .y = 186, .label = 0x2EE },
-    .music = .{ .y = 246, .label = 0x2EF },
-    .master = .{ .y = 306, .label = 0x577 },
-});
-const slider_label_x = 295;
-/// The labels stand a little below their knob's top.
+/// The volumes and OpenReliant's options as values, by their fields' names (`ui.fields`).
+const volume_fields = ui.fields.Fields(Volumes, struct {});
+const own_fields = ui.fields.Fields(Own.Audio, struct {});
+
+/// Where the sliders' labels end (`0x0042E426` on), a little below their knob's top.
+const slider_edge = 295;
 const label_drop = 5;
 
-/// The slider of `volume`: its knob from x 313 to 488 for the volume from 0 to 127, and its track
-/// until 538 (`0x0042E5E3` on).
-fn sliderOf(volume: Volume) Slider {
-    return .{ .from = .{ 313, sliders.get(volume).y }, .end = 538 };
+/// A volume's row: its knob's top at `y`, from 0 to the loudest, 127.
+fn volume(comptime which: Volume, y: i32, label: u32) Row {
+    const key = @tagName(which);
+    return .{ .key = key, .label = .{ .string = label }, .default = volume_fields.default(key), .control = .{ .slider = .{ .min = 0, .max = hog_snd.loudest, .step = 1 } }, .at = .{ slider_edge, y + label_drop } };
 }
 
-/// The order the volumes are written in as the screen is left (`0x0042E0AE` on).
-const saved = [_]Volume{ .effects, .music, .speech, .master };
+/// OpenReliant's own words on the tab, by the names a translation replaces them by.
+fn own(comptime name: []const u8, comptime english: []const u8) Ref {
+    return .of("settings.audio." ++ name, english);
+}
+
+/// A check box of OpenReliant's, where the controls have their controllers: its box at x 45, its
+/// label right of it.
+fn check(comptime key: []const u8, label: Ref, y: i32) Row {
+    return .{ .key = key, .label = label, .default = own_fields.default(key), .control = .toggle, .beside = true, .at = .{ 45, y } };
+}
+
+/// The rows, each where the game's screen has it: SPEECH VOLUME, SOUND EFFECTS VOLUME, MUSIC
+/// VOLUME and MASTER VOLUME (`0x0042E426` on), 3D SOUND (`0x2F0`), whose label ends at (291, 371)
+/// (`0x0042E4E4` on), and OpenReliant's check boxes.
+const rows = [_]Row{
+    volume(.speech, 126, 0x576),
+    volume(.effects, 186, 0x2EE),
+    volume(.music, 246, 0x2EF),
+    volume(.master, 306, 0x577),
+    .{
+        .key = "hrtf",
+        .label = .{ .string = 0x2F0 },
+        .default = own_fields.default("hrtf"),
+        .control = .{ .choice = &.{
+            .{ .value = .{ .text = @tagName(Own.Hrtf.auto) }, .label = own("hrtf.auto", "AUTOMATIC") },
+            .{ .value = .{ .text = @tagName(Own.Hrtf.on) }, .label = own("hrtf.on", "HEADPHONES") },
+            .{ .value = .{ .text = @tagName(Own.Hrtf.off) }, .label = own("hrtf.off", "SPEAKERS") },
+        } },
+        .at = .{ 291, 371 },
+    },
+    check("reverb", own("reverb", "REVERB"), 349),
+    check("compressor", own("compressor", "COMPRESSOR"), 373),
+};
+
+/// The audio as a page. Every row has a place of its own, so no section scrolls.
+pub const page: ui.page.Page = .{ .title = .{ .string = 0x109 }, .rows = &rows, .sections = &.{.{ .scrolls = false }} };
+
+comptime {
+    if (page.problem()) |problem| @compileError(problem);
+}
+
+/// The row of the effects' volume, whose knob let go tries the volume.
+const effects_row: u8 = @intCast(page.find(@tagName(Volume.effects)).?);
 
 /// The sound `stdsmp.fat` plays, once, in the middle, at its own pitch, as the effects' knob is let
 /// go, to try the volume (`0x0042DF22`).
 const test_sound = 14;
 
-/// 3D SOUND (`0x2F0`), its arrows and its choice (`0x0042E4E4` on): the label to the left of
-/// (291, 371), the arrows at (300, 369) and (322, 369), and the choice from (346, 371).
-const sound_3d: Label = .of(0x2F0, .{ 291, 371 }, .right);
-const choice_at: [2]i32 = .{ 346, 371 };
-const step_arrows: widgets.StepArrows = .{ .at = .{ 300, 369 } };
+/// The order the volumes are written in as the screen is left (`0x0042E0AE` on).
+const saved = [_]Volume{ .effects, .music, .speech, .master };
 
-/// The words for 3D SOUND's choices, OpenReliant's own.
-fn renderedFor(hrtf: Own.Hrtf) []const u8 {
-    return switch (hrtf) {
-        .auto => "AUTOMATIC",
-        .on => "HEADPHONES",
-        .off => "SPEAKERS",
-    };
+/// Where the page lies: the settings screen's panel at full size in any window, since its rows
+/// keep the places the game's screen gives them.
+fn placing(text: ui.text.Source) ui.page_screen.Placing {
+    return .{ .skin = skin.of(.audio), .solved = menus.templateOf(.settings).solveAt(canvas_module.size, 1, &.{}), .panel = menus.panel(menus.settings, "page"), .text = text };
 }
 
-/// OpenReliant's check boxes, in the place the controls have their controllers: the box at x 45,
-/// the label at x 67, OpenReliant's own words.
-pub const Check = enum {
-    reverb,
-    compressor,
+/// The page's store for one pass of the screen: the sound's volumes, which change as they are set,
+/// and OpenReliant's options, which the driver is given as the pass ends (`flush`).
+const Kept = struct {
+    context: Context,
+    own: Own.Audio,
+    own_changed: bool = false,
 
-    const box_x = 45;
-
-    /// Its box and its label, on the controllers' rows.
-    fn box(check: Check) widgets.Toggle {
-        return .{ .at = .{ box_x, switch (check) {
-            .reverb => 349,
-            .compressor => 373,
-        } } };
+    fn of(context: Context) Kept {
+        return .{ .context = context, .own = if (context.own) |driver| driver.audio() else .{} };
     }
 
-    fn words(check: Check) []const u8 {
-        return switch (check) {
-            .reverb => "REVERB",
-            .compressor => "COMPRESSOR",
-        };
+    fn store(kept: *Kept) ui.page.Store {
+        return .{ .context = kept, .vtable = &.{ .get = get, .set = set, .state = state, .words = words } };
     }
 
-    fn on(check: Check, own: Own.Audio) bool {
-        return switch (check) {
-            .reverb => own.reverb,
-            .compressor => own.compressor,
-        };
+    fn flush(kept: *Kept) void {
+        if (kept.own_changed) if (kept.context.own) |driver| driver.setAudio(kept.own);
+        kept.own_changed = false;
     }
 
-    /// Whether it can be changed, else it is dimmed: the reverb is OpenAL Soft's, which the
-    /// software Miles of `--original` hasn't.
-    fn usable(check: Check, own: Own.Audio) bool {
-        return switch (check) {
-            .reverb => own.openal,
-            .compressor => true,
-        };
-    }
-};
-
-/// What the pointer finds on the tab.
-pub const Item = union(enum) {
-    knob: Volume,
-    step: Step,
-    check: Check,
-};
-
-/// The item the pointer is over: an arrow, a check box, or a knob at its volume's place.
-pub fn itemAt(context: Context, at: [2]i32) ?Item {
-    if (step_arrows.itemAt(at)) |step| return .{ .step = step };
-    for (std.enums.values(Check)) |check| if (check.box().rect().holds(at)) return .{ .check = check };
-    return .{ .knob = knobAt(volumesOf(context), at) orelse return null };
-}
-
-/// The tab's state, which the game keeps on `audio_screen`'s stack and in globals.
-pub const Audio = struct {
-    /// The volumes as the screen opened, which CANCEL CHANGES puts back.
-    kept: Volumes = .{},
-    /// OpenReliant's own options as the screen opened, and as they stand.
-    kept_own: Own.Audio = .{},
-    own: Own.Audio = .{},
-    /// The knob the pointer holds (`0x00520188`), and the one it held last pass (`0x0051D550`),
-    /// whose letting go tries the effects' volume.
-    held: ?Volume = null,
-    held_last: ?Volume = null,
-    /// The arrow under the pointer, lit.
-    arrow: ?Step = null,
-
-    /// `audio_screen`'s start: what CANCEL CHANGES puts back kept.
-    pub fn enter(tab: *Audio, context: Context) void {
-        const own: Own.Audio = if (context.own) |driver| driver.audio() else .{};
-        tab.* = .{
-            .kept = if (context.sound) |sound| sound.volumes else .{},
-            .kept_own = own,
-            .own = own,
-        };
+    fn from(context: *anyopaque) *Kept {
+        return @ptrCast(@alignCast(context));
     }
 
-    /// The pointer over `item` with its button up: an arrow lights.
-    pub fn hover(tab: *Audio, item: Item) void {
-        switch (item) {
-            .step => |step| tab.arrow = step,
-            .knob, .check => {},
-        }
+    fn get(context: *anyopaque, key: []const u8) ?Value {
+        const kept = from(context);
+        if (volume_fields.has(key)) return volume_fields.get(if (kept.context.sound) |sound| sound.volumes else .{}, key);
+        return own_fields.get(kept.own, key);
     }
 
-    /// A pass's knobs (`0x0042DEA4` on): the knob held follows the pointer, and changes its volume
-    /// at once; the effects' knob let go tries its volume. While the pointer's button is down, the
-    /// knob under it is held, until the button comes up.
-    ///
     /// **Improvement:** every volume changes as its knob moves, where the game changes the music
     /// and the master volume so, and the effects' and the speech's as the screen is left.
     ///
     /// **Improvement:** the volume is the knob's place over its travel, exactly, where the game
-    /// multiplies by its rounded reciprocal (`0x004DC6A4`).
-    pub fn slide(tab: *Audio, context: Context) void {
-        const sound = context.sound orelse return;
-        if (tab.held) |volume| {
-            const share = @as(f32, @floatFromInt(sliderOf(volume).held(context.pointer.at[0]))) / Slider.original_travel;
-            setLevel(&sound.volumes, volume, @intFromFloat(@round(share * hog_snd.loudest)));
-            sound.applyVolumes();
-        } else if (tab.held_last == .effects) {
+    /// multiplies by its rounded reciprocal (`0x004DC6A4`). The knob stands at its volume's place
+    /// cut to a whole pixel, as the game cuts it (`0x0042DAF1` on).
+    fn set(context: *anyopaque, key: []const u8, value: Value) void {
+        const kept = from(context);
+        if (volume_fields.has(key)) {
+            const sound = kept.context.sound orelse return;
+            if (volume_fields.set(&sound.volumes, key, value)) sound.applyVolumes();
+            return;
+        }
+        kept.own_changed = own_fields.set(&kept.own, key, value) or kept.own_changed;
+    }
+
+    /// The HRTF and the reverb are OpenAL Soft's, which the software Miles of `--original` hasn't:
+    /// they are dimmed without it.
+    fn state(context: *anyopaque, key: []const u8) ui.page.State {
+        const needs_openal = std.mem.eql(u8, key, "hrtf") or std.mem.eql(u8, key, "reverb");
+        return if (needs_openal and !from(context).own.openal) .dimmed else .usable;
+    }
+
+    /// A volume shows its knob alone.
+    fn words(_: *anyopaque, key: []const u8, _: Value, _: *[ui.page.text_room]u8) ?Ref {
+        return if (volume_fields.has(key)) .none else null;
+    }
+};
+
+/// The tab: the page shown, with the game's state and the driver's behind it.
+pub const Audio = struct {
+    shown: ui.page_screen.PageScreen = .{},
+
+    /// `audio_screen`'s start: the page with the volumes and the options as they are, which
+    /// CANCEL CHANGES puts back.
+    pub fn enter(tab: *Audio, context: Context) void {
+        var kept: Kept = .of(context);
+        tab.shown.open(menus.pageOf(.audio), kept.store(), context.ticks);
+    }
+
+    /// A pass of the tab (`0x0042DEA4` on, `0x0042DC3C`): the pointer on the page, with `down`
+    /// whether its press is the page's to take. The knob held follows the pointer and changes its
+    /// volume at once, and the effects' knob let go tries its volume.
+    pub fn pass(tab: *Audio, context: Context, down: bool) void {
+        var kept: Kept = .of(context);
+        const dragged = tab.shown.dragged;
+        _ = tab.shown.pass(.{
+            .pointer = context.pointer.at,
+            .down = down,
+            .wheel = 0,
+            .scroll = null,
+            .ticks = context.ticks,
+            .typed = .none,
+        }, kept.store(), placing(context.text), &.{});
+        kept.flush();
+        if (dragged == effects_row and tab.shown.dragged == null) if (context.sound) |sound| {
             _ = sound.playStandard(test_sound, sound.volumes.effects, hog_snd.once, hog_snd.centre, hog_snd.own_pitch);
-        }
-        tab.held_last = tab.held;
-        tab.held = if (context.pointer.down) knobAt(sound.volumes, context.pointer.at) else null;
+        };
     }
 
-    /// A click on `item` (`0x0042DC3C`): an arrow steps 3D SOUND's choice back or on, round from
-    /// the last to the first; a check box that can be changed changes. OpenReliant's options are
-    /// applied, and written, as they change.
-    pub fn choose(tab: *Audio, item: Item, context: Context) void {
-        switch (item) {
-            .knob => {},
-            .step => |step| if (tab.own.openal) {
-                tab.own.hrtf = steppedChoice(Own.Hrtf, tab.own.hrtf, step);
-                tab.applyOwn(context);
-            },
-            .check => |check| if (check.usable(tab.own)) {
-                switch (check) {
-                    .reverb => tab.own.reverb = !tab.own.reverb,
-                    .compressor => tab.own.compressor = !tab.own.compressor,
-                }
-                tab.applyOwn(context);
-            },
-        }
-    }
-
-    fn applyOwn(tab: *Audio, context: Context) void {
-        if (context.own) |driver| driver.setAudio(tab.own);
+    /// Whether a press that began on the page is still down: on an item, or holding a knob.
+    pub fn holdsPress(tab: *const Audio) bool {
+        return tab.shown.held or tab.shown.dragged != null;
     }
 
     /// RESET DEFAULTS (`0x0042DC43` on): the volumes at their defaults, written at once, and
     /// OpenReliant's options at theirs.
     pub fn reset(tab: *Audio, context: Context) Allocator.Error!void {
-        if (context.sound) |sound| {
-            sound.volumes = .{};
-            sound.applyVolumes();
-        }
-        tab.own = .{ .openal = tab.own.openal };
-        tab.applyOwn(context);
+        var kept: Kept = .of(context);
+        tab.shown.reset(kept.store());
+        kept.flush();
         try tab.save(context);
     }
 
     /// CANCEL CHANGES (`0x0042DDDA` on): the volumes and OpenReliant's options as the screen opened.
     pub fn cancel(tab: *Audio, context: Context) void {
-        if (context.sound) |sound| {
-            sound.volumes = tab.kept;
-            sound.applyVolumes();
-        }
-        tab.own = tab.kept_own;
-        tab.applyOwn(context);
+        var kept: Kept = .of(context);
+        tab.shown.cancel(kept.store());
+        kept.flush();
     }
 
     /// As the screen is left: the volumes written to `[Sound]` (`0x0042E0AE` on).
     pub fn save(_: *Audio, context: Context) Allocator.Error!void {
         const sound = context.sound orelse return;
-        for (saved) |volume| try context.settings_file.writeInt(Volumes.section, Volumes.keys.get(volume), level(sound.volumes, volume));
+        for (saved) |which| try context.settings_file.writeInt(Volumes.section, Volumes.keys.get(which), switch (which) {
+            inline else => |named| @field(sound.volumes, @tagName(named)),
+        });
     }
 
-    /// `audio_screen_draw`'s part (`0x0042E2E0`): the sliders' labels, their tracks and knobs, 3D
-    /// SOUND with its arrows, the one under the pointer lit, and its choice, and OpenReliant's check
-    /// boxes, dimmed where they can't be used.
-    pub fn draw(tab: Audio, canvas: Canvas, art: *hud.Art, sound: ?*const hog_snd.Sound) canvas_module.Error!void {
-        const small = canvas.fonts.small;
-        const blue = canvas_module.blue;
-        const volumes = if (sound) |playing| playing.volumes else Volumes{};
-        for (std.enums.values(Volume)) |volume| {
-            const slider = sliders.get(volume);
-            try Label.of(slider.label, .{ slider_label_x, slider.y + label_drop }, .right).write(canvas, small, blue);
-            try sliderOf(volume).drawTrack(canvas, art);
-        }
-        for (std.enums.values(Volume)) |volume| try sliderOf(volume).drawKnob(canvas, art, along(level(volumes, volume)));
-        try sound_3d.write(canvas, small, blue);
-        const dim_3d = canvas.dimmedUnless(tab.own.openal);
-        try step_arrows.draw(dim_3d, art, tab.arrow);
-        try dim_3d.text(small, choice_at, renderedFor(tab.own.hrtf), blue, .left);
-        for (std.enums.values(Check)) |check| {
-            const usable = check.usable(tab.own);
-            try check.box().draw(canvas, art, .{ .words = check.words() }, usable and check.on(tab.own), usable);
-        }
+    /// The page (`audio_screen_draw`, `0x0042E2E0`): the sliders with their labels, 3D SOUND with
+    /// its arrows, the one under the pointer lit, and its choice, and OpenReliant's check boxes,
+    /// dimmed where they can't be used.
+    pub fn draw(tab: Audio, canvas: Canvas, art: *hud.Art) canvas_module.Error!void {
+        const painter: skin.Painter = .{ .canvas = canvas, .art = art };
+        try tab.shown.paint(painter.surface(), placing(canvas.strings.source()));
     }
 };
 
-/// The volumes the screen changes, the sound's; the defaults without one.
-fn volumesOf(context: Context) Volumes {
-    return if (context.sound) |sound| sound.volumes else .{};
-}
-
-/// How far along its travel the knob of a volume at `value` stands: its share of the travel, cut
-/// to a whole pixel as the game cuts it (`0x0042DAF1` on).
-fn along(value: i32) i32 {
-    return @divTrunc(value * Slider.original_travel, hog_snd.loudest);
-}
-
-/// The knob under `at`, of `volumes`' knobs.
-fn knobAt(volumes: Volumes, at: [2]i32) ?Volume {
-    for (std.enums.values(Volume)) |volume| if (sliderOf(volume).knob(along(level(volumes, volume))).holds(at)) return volume;
-    return null;
-}
-
-fn level(volumes: Volumes, volume: Volume) i32 {
-    return switch (volume) {
-        inline else => |named| @field(volumes, @tagName(named)),
-    };
-}
-
-fn setLevel(volumes: *Volumes, volume: Volume, value: i32) void {
-    switch (volume) {
-        inline else => |named| @field(volumes, @tagName(named)) = value,
-    }
-}
-
 const Recorder = settings.testing.Recorder;
+
+/// A press and its letting go at `at`.
+fn click(tab: *Audio, context: *Context, at: [2]i32) void {
+    context.pointer = .{ .at = at, .down = true };
+    tab.pass(context.*, true);
+    context.pointer.down = false;
+    tab.pass(context.*, false);
+}
+
+test "the rows stand where the game's screen has them" {
+    var tab: Audio = .{};
+    var recorder: ui.page.Recorder = .{ .page = page };
+    tab.shown.open(page, recorder.store(), 0);
+    const placed = placing(.english);
+    // The music's slider starts at (313, 246), and 3D SOUND's arrows at (300, 369) and 322.
+    const music = tab.shown.lineOf(placed, page.find("music").?).?;
+    try std.testing.expectEqual([2]i32{ 313, 246 }, music.slider().from);
+    try std.testing.expectEqual([2]i32{ 295, 251 }, music.labelAt());
+    const hrtf = tab.shown.lineOf(placed, page.find("hrtf").?).?;
+    try std.testing.expectEqual(ui.layout.Area{ .x = 300, .y = 369, .width = 19, .height = 26 }, hrtf.arrow(.back));
+    try std.testing.expectEqual(ui.layout.Area{ .x = 322, .y = 369, .width = 19, .height = 26 }, hrtf.arrow(.on));
+    try std.testing.expectEqual([2]i32{ 346, 371 }, hrtf.valueAt());
+    const reverb = tab.shown.lineOf(placed, page.find("reverb").?).?;
+    try std.testing.expectEqual(ui.layout.Area{ .x = 45, .y = 349, .width = 16, .height = 16 }, reverb.beside().area());
+    try std.testing.expectEqual([2]i32{ 67, 349 }, reverb.beside().labelAt());
+}
 
 test "the knobs change the volumes as they are dragged" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
@@ -295,22 +271,22 @@ test "the knobs change the volumes as they are dragged" {
     var tab: Audio = .{};
     tab.enter(context);
     // The music's knob, at 80, stands from x 423: the pointer's button down on it holds it, and it
-    // follows the pointer from the next pass, the volume with it.
-    try std.testing.expectEqual(Item{ .knob = .music }, itemAt(context, .{ 430, 260 }).?);
-    context.pointer = .{ .at = .{ 430, 260 }, .down = true };
-    tab.slide(context);
-    try std.testing.expectEqual(.music, tab.held.?);
+    // follows the pointer, the volume with it.
+    context.pointer = .{ .at = .{ 427, 260 }, .down = true };
+    tab.pass(context, true);
+    try std.testing.expectEqual(page.find("music").?, tab.shown.dragged.?);
+    try std.testing.expectEqual(80, sound.volumes.music);
     context.pointer.at = .{ 340, 262 };
-    tab.slide(context);
+    tab.pass(context, true);
     try std.testing.expectEqual(17, sound.volumes.music);
     // Past the track's start, nothing.
     context.pointer.at = .{ 100, 262 };
-    tab.slide(context);
+    tab.pass(context, true);
     try std.testing.expectEqual(0, sound.volumes.music);
     // Let go, it is held no more; CANCEL CHANGES puts the volume back, and leaving writes it.
     context.pointer.down = false;
-    tab.slide(context);
-    try std.testing.expectEqual(null, tab.held);
+    tab.pass(context, false);
+    try std.testing.expect(!tab.holdsPress());
     tab.cancel(context);
     try std.testing.expectEqual(80, sound.volumes.music);
     sound.volumes.speech = 100;
@@ -325,31 +301,31 @@ test "3D SOUND's arrows and the check boxes change OpenReliant's options" {
     var devices: input.Devices = .{};
     var sound: hog_snd.Sound = .{};
     var recorder: Recorder = .{};
-    const context: Context = .{ .pointer = .{}, .devices = &devices, .settings_file = &file, .ticks = 0, .sound = &sound, .own = recorder.own() };
+    var context: Context = .{ .pointer = .{}, .devices = &devices, .settings_file = &file, .ticks = 0, .sound = &sound, .own = recorder.own() };
     var tab: Audio = .{};
     tab.enter(context);
     // The arrows step round AUTOMATIC, HEADPHONES and SPEAKERS, each step given to the driver.
-    try std.testing.expectEqual(Item{ .step = .on }, itemAt(context, .{ 330, 380 }).?);
-    tab.choose(.{ .step = .on }, context);
+    click(&tab, &context, .{ 330, 380 });
     try std.testing.expectEqual(.on, recorder.audio.hrtf);
-    tab.choose(.{ .step = .back }, context);
-    tab.choose(.{ .step = .back }, context);
+    click(&tab, &context, .{ 305, 380 });
+    click(&tab, &context, .{ 305, 380 });
     try std.testing.expectEqual(.off, recorder.audio.hrtf);
-    tab.choose(.{ .check = .reverb }, context);
+    click(&tab, &context, .{ 50, 355 });
     try std.testing.expect(!recorder.audio.reverb);
     try std.testing.expectEqual(4, recorder.given);
     // RESET DEFAULTS sets them back, and the volumes, which it writes at once.
     sound.volumes.master = 3;
+    tab.enter(context);
     try tab.reset(context);
     try std.testing.expectEqual(Own.Audio{}, recorder.audio);
     try std.testing.expectEqualStrings("127", file.profile.value("Sound", "Mastervolume").?);
     // With the software Miles, the HRTF and the reverb are dimmed, and stay as they are.
     recorder.audio = .{ .openal = false };
     tab.enter(context);
-    tab.choose(.{ .step = .on }, context);
-    tab.choose(.{ .check = .reverb }, context);
+    click(&tab, &context, .{ 330, 380 });
+    click(&tab, &context, .{ 50, 355 });
     try std.testing.expectEqual(Own.Hrtf.auto, recorder.audio.hrtf);
     try std.testing.expect(recorder.audio.reverb);
-    tab.choose(.{ .check = .compressor }, context);
+    click(&tab, &context, .{ 50, 379 });
     try std.testing.expect(!recorder.audio.compressor);
 }

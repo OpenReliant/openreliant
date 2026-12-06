@@ -6,6 +6,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const pe = @import("../../formats/pe.zig");
+const ui = @import("../ui.zig");
 
 /// The text the mods give in text files, which is laid over the game's strings.
 pub const text_files = @import("language/text_files.zig");
@@ -248,6 +249,12 @@ pub const Language = struct {
     strings: []const []const u8,
     /// The page the strings are in (`Page.of`).
     page: Page = .western,
+    /// The text that replaces OpenReliant's own, by its name (`ui.text`), in the same page. A
+    /// translation gives it (`text_files.Files.named`); the caller keeps it.
+    named: []const Named = &.{},
+
+    /// A text of OpenReliant's own as a translation gives it.
+    pub const Named = struct { name: []const u8, text: []const u8 };
 
     /// `language_init`: the strings of `module` from id 1 up to the first one `LoadStringA` finds
     /// nothing of, which is a missing string or an empty one. A blank string the game wants is
@@ -288,6 +295,28 @@ pub const Language = struct {
         return language.strings[id - 1];
     }
 
+    /// The text a translation gives for OpenReliant's text named `name`, if it gives one.
+    pub fn namedText(language: Language, name: []const u8) ?[]const u8 {
+        for (language.named) |each| if (std.mem.eql(u8, each.name, name)) return each.text;
+        return null;
+    }
+
+    /// The table as the menus' toolkit reads its words (`ui.text.Source`): the game's strings by
+    /// their ids, and OpenReliant's own text by its names.
+    pub fn source(language: *const Language) ui.text.Source {
+        return .{ .context = language, .vtable = &.{ .string = sourceString, .named = sourceNamed } };
+    }
+
+    fn sourceString(context: *const anyopaque, id: u32) []const u8 {
+        const language: *const Language = @ptrCast(@alignCast(context));
+        return language.string(id) orelse "";
+    }
+
+    fn sourceNamed(context: *const anyopaque, name: []const u8) ?[]const u8 {
+        const language: *const Language = @ptrCast(@alignCast(context));
+        return language.namedText(name);
+    }
+
     /// Some installed tables have blank entries. Use the supplied text for those and missing IDs.
     pub fn stringOr(language: Language, id: u32, fallback: []const u8) []const u8 {
         const found = language.string(id) orelse return fallback;
@@ -320,6 +349,15 @@ pub const Words = union(enum) {
         };
     }
 };
+
+test "Language.source" {
+    const table: Language = .{ .strings = &.{ "Mission", "Kills" }, .named = &.{.{ .name = "settings.video.shadows", .text = "CIENIE" }} };
+    const source = table.source();
+    try std.testing.expectEqualStrings("Kills", source.words(.{ .string = 2 }));
+    try std.testing.expectEqualStrings("", source.words(.{ .string = 3 }));
+    try std.testing.expectEqualStrings("CIENIE", source.words(.of("settings.video.shadows", "SHADOWS")));
+    try std.testing.expectEqualStrings("BLOOM", source.words(.of("settings.video.bloom", "BLOOM")));
+}
 
 test Words {
     const table: Language = .{ .strings = &.{ "Mission", "Kills" } };

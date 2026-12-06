@@ -23,7 +23,9 @@ const canvas_module = @import("canvas.zig");
 const main_menu = @import("main_menu.zig");
 const rooms = @import("rooms.zig");
 const Canvas = canvas_module.Canvas;
-const Rect = canvas_module.Rect;
+const ui = @import("../../ui.zig");
+const skin = @import("skin.zig");
+const Area = ui.layout.Area;
 
 pub const tables = @import("locker/tables.zig");
 
@@ -85,7 +87,7 @@ pub const Awards = struct {
 /// An award the pointer finds inside its rectangle, the edges left out (`interface_hit`), and the
 /// string that names it.
 pub const Item = struct {
-    rect: Rect,
+    rect: Area,
     award: Award,
     name: u16,
 };
@@ -365,7 +367,8 @@ const Set = struct {
 fn drawAward(canvas: Canvas, set: *Set, display: tables.Display, frame: usize) canvas_module.Error!void {
     const shape = shapeAt(display, frame);
     if (shape == 0) return;
-    try canvas.shape(&set.shapes.art, set.shapeFor(shape), display.at);
+    const painter: skin.Painter = .{ .canvas = canvas, .art = &set.shapes.art };
+    try painter.surface().shape(set.shapeFor(shape), display.at);
 }
 
 /// The shape `display` shows on frame `frame` of its table, 0 for none.

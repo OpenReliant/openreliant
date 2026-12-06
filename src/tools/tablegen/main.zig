@@ -20,6 +20,7 @@
 //!     tablegen pool <LANCER.EXE> <output.zig>
 //!     tablegen rooms <LANCER.EXE> <output.zig>
 //!     tablegen locker <LANCER.EXE> <output.zig>
+//!     tablegen menus <LANCER.EXE> <output.zig>
 //!     tablegen sources <LANCER.EXE> <disassembly.asm> <strings.tsv> <output.zig>
 //!
 //! `opcodes`: the VM dispatches on a byte through a table of handler addresses. Reading that table
@@ -72,6 +73,9 @@
 //! `locker`: where the locker shows each medal and ribbon, on each carrier, and its shape on each
 //! frame of the lid's movie.
 //!
+//! `menus`: where the pointer finds the items of the main menu, of the YES or NO dialog and of the
+//! video screen.
+//!
 //! `rooms`: the views of the Reliant's rooms and the Yamato's, with their hotspots, movies,
 //! labels, exits and actions.
 //!
@@ -101,6 +105,7 @@ pub const gun_stats = @import("guns.zig");
 pub const sound_tables = @import("sounds.zig");
 pub const image = @import("image.zig");
 pub const locker = @import("locker.zig");
+pub const menus = @import("menus.zig");
 pub const maneuvers = @import("maneuvers.zig");
 pub const models = @import("models.zig");
 pub const orders = @import("orders.zig");
@@ -150,6 +155,7 @@ const usage =
     \\       tablegen pool <LANCER.EXE> <output.zig>
     \\       tablegen rooms <LANCER.EXE> <output.zig>
     \\       tablegen locker <LANCER.EXE> <output.zig>
+    \\       tablegen menus <LANCER.EXE> <output.zig>
     \\       tablegen sources <LANCER.EXE> <disassembly.asm> <strings.tsv> <output.zig>
     \\
 ;
@@ -175,6 +181,7 @@ const Mode = union(enum) {
     pool: struct { binary: []const u8, output: []const u8 },
     rooms: struct { binary: []const u8, output: []const u8 },
     locker: struct { binary: []const u8, output: []const u8 },
+    menus: struct { binary: []const u8, output: []const u8 },
     sources: struct { binary: []const u8, listing: []const u8, strings: []const u8, output: []const u8 },
 
     /// The mode `args` names, then its paths in the order its fields list them.
@@ -246,6 +253,7 @@ pub fn main(init: std.process.Init) !u8 {
         .pool => |paths| poolTable(init, arena, paths),
         .rooms => |paths| roomTable(init, arena, paths),
         .locker => |paths| lockerTables(init, arena, paths),
+        .menus => |paths| menuTables(init, arena, paths),
         .sources => |paths| sourceMap(init, arena, paths),
     };
 }
@@ -374,6 +382,13 @@ fn lockerTables(init: std.process.Init, arena: std.mem.Allocator, paths: @FieldT
     const tables = try locker.read(arena, try loadBinary(init, arena, paths.binary));
     try writeOutput(init, paths.output, locker.emit, .{tables});
     std.debug.print("{d} tables of the locker's medals and ribbons -> {s}\n", .{ tables.values.len, paths.output });
+    return 0;
+}
+
+fn menuTables(init: std.process.Init, arena: std.mem.Allocator, paths: @FieldType(Mode, "menus")) !u8 {
+    const tables = try menus.read(try loadBinary(init, arena, paths.binary));
+    try writeOutput(init, paths.output, menus.emit, .{tables});
+    std.debug.print("the front end's tables of the main menu, the dialog and the video screen -> {s}\n", .{paths.output});
     return 0;
 }
 

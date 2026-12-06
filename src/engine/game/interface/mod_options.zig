@@ -27,7 +27,6 @@ const winmain = @import("../winmain.zig");
 const canvas_module = @import("canvas.zig");
 const Canvas = canvas_module.Canvas;
 const Pointer = canvas_module.Pointer;
-const Label = canvas_module.Label;
 const menus = @import("menus.zig");
 const settings = @import("settings.zig");
 const skin = @import("skin.zig");
@@ -56,7 +55,23 @@ pub const Pages = struct {
         get: *const fn (context: *anyopaque, mod: []const u8, key: []const u8) ?Value,
         /// Keeps `value` as the option's, and tells the mod's scripts.
         set: *const fn (context: *anyopaque, mod: []const u8, key: []const u8, value: Value) void,
+        /// The mods whose page is a tab of the screen `parent`, in the order they registered,
+        /// as many as `buffer` holds.
+        tabs: *const fn (context: *anyopaque, parent: []const u8, buffer: [][]const u8) [][]const u8,
+        /// The rows `own` of the game's page `parent`, with the options of the mods whose page
+        /// joins it after them in `section`, each mod's under a heading of its page's title and
+        /// each key as `mod:key` (`split`); `own` itself where no mod joins it. The rows stay
+        /// where they are as long as the pages do.
+        joined: *const fn (context: *anyopaque, parent: []const u8, own: []const Option, section: u8) []const Option,
     };
+
+    pub fn joined(pages: Pages, parent: []const u8, own: []const Option, section: u8) []const Option {
+        return pages.vtable.joined(pages.context, parent, own, section);
+    }
+
+    pub fn tabs(pages: Pages, parent: []const u8, buffer: [][]const u8) [][]const u8 {
+        return pages.vtable.tabs(pages.context, parent, buffer);
+    }
 
     pub fn page(pages: Pages, mod: []const u8) ?Page {
         return pages.vtable.page(pages.context, mod);
@@ -72,11 +87,11 @@ pub const Pages = struct {
 };
 
 /// The values of one mod's page, as the page screen reads and keeps them.
-const ModStore = struct {
+pub const ModStore = struct {
     pages: Pages,
     mod: []const u8,
 
-    fn store(kept: *ModStore) ui.page.Store {
+    pub fn store(kept: *ModStore) ui.page.Store {
         return .{ .context = kept, .vtable = &.{ .get = get, .set = set } };
     }
 
@@ -91,6 +106,19 @@ const ModStore = struct {
     }
 };
 
+/// The name a page gives as its `parent` to be a tab of the settings screen, and the one it gives
+/// to have its options in the VIDEO tab's list.
+pub const settings_parent = "settings";
+pub const video_parent = "video";
+pub const parents = [_][]const u8{ settings_parent, video_parent };
+
+/// The mod and the option that the key `key` of a row names, where it is a mod's option on a
+/// page of the game's (`Pages.joined`).
+pub fn split(key: []const u8) ?struct { mod: []const u8, key: []const u8 } {
+    const colon = std.mem.findScalar(u8, key, ':') orelse return null;
+    return .{ .mod = key[0..colon], .key = key[colon + 1 ..] };
+}
+
 /// The title, in the place of the settings screen's tabs.
 const title_at: [2]i32 = .{ 320, settings.title_y };
 
@@ -99,7 +127,7 @@ const title_at: [2]i32 = .{ 320, settings.title_y };
 const buttons = std.enums.values(settings.Button);
 const button_areas = areas: {
     var each: [buttons.len]ui.layout.Area = undefined;
-    for (&each, buttons) |*area, button| area.* = button.rect().area();
+    for (&each, buttons) |*area, button| area.* = button.rect();
     break :areas each;
 };
 
@@ -120,7 +148,11 @@ pub const Context = struct {
     window: [2]u32 = menus.smallest_window,
 };
 
-/// The characters typed, as the page screen takes them.
+/// The characters typed into the window, as the page screen takes them.
+pub fn typedOf(typed: *winmain.Typed) ui.page_screen.Typed {
+    return .{ .context = typed, .vtable = &typed_vtable };
+}
+
 const typed_vtable: ui.page_screen.Typed.VTable = .{
     .pop = struct {
         fn pop(context: *anyopaque) ?u8 {
@@ -141,7 +173,7 @@ comptime {
 /// Where the page stands in a window of `window`: the list's panel of the `page` template, drawn
 /// with the settings screen's shapes.
 pub fn placing(window: [2]u32) ui.page_screen.Placing {
-    return .{ .skin = &skin.settings, .solved = menus.page.solve(window, &.{}), .panel = menus.panel(menus.page, "list") };
+    return .{ .skin = skin.of(.settings), .solved = menus.templateOf(.page).solve(window, &.{}), .panel = menus.panel(menus.page, "list") };
 }
 
 /// The screen's state.
@@ -175,9 +207,9 @@ pub const ModOptions = struct {
             .wheel = context.pointer.wheel,
             .escape = keyboard.pressed(input.scan.escape, .none, true),
             .enter = typing and keyboard.pressed(@backingInt(input.Key.enter), .none, true),
-            .scroll = if (typing) null else settings.widgets.heldArrow(keyboard),
+            .scroll = if (typing) null else canvas_module.heldArrow(keyboard),
             .ticks = context.ticks,
-            .typed = .{ .context = context.typed, .vtable = &typed_vtable },
+            .typed = typedOf(context.typed),
         };
     }
 
@@ -207,13 +239,14 @@ pub const ModOptions = struct {
     /// the pointer lit, the text of the option under it, and OpenReliant's version. The pointer
     /// goes over it all, after what scripts draw (`canvas.Canvas.drawPointer`).
     pub fn draw(screen: *const ModOptions, canvas: Canvas, art: *hud.Art) canvas_module.Error!void {
-        try (Label{ .text = .{ .words = screen.shown.page.title }, .at = title_at, .alignment = .centre }).write(canvas, canvas.fonts.large, canvas_module.white);
-        const placed = placing(canvas.window);
+        try skin.with(canvas, art, ui.sheet.Label.paint, ui.sheet.Label{ .ref = screen.shown.page.title, .at = title_at, .alignment = .centre, .font = .large, .colour = .bright }, .{ canvas.strings.source(), false });
+        var placed = placing(canvas.window);
+        placed.text = canvas.strings.source();
         // The list's panel is drawn at the template's share, so that a large window shows more.
         const painter: skin.Painter = .{ .canvas = canvas.drawnAt(placed.solved.share), .art = art };
         try screen.shown.paint(painter.surface(), placed);
         for (buttons, 0..) |button, at| {
-            try button.shown(.game_options).draw(canvas, art, settings.button_shapes, std.meta.eql(screen.shown.lit, Item{ .extra = at }));
+            try skin.paintItem(canvas, art, button.shown(.game_options), std.meta.eql(screen.shown.lit, Item{ .extra = at }));
         }
         try canvas.drawVersion();
     }
@@ -225,7 +258,7 @@ pub const Recorder = struct {
     kept: ui.page.Recorder,
 
     pub fn pages(recorder: *Recorder) Pages {
-        return .{ .context = recorder, .vtable = &.{ .page = pageOf, .get = getValue, .set = setValue } };
+        return .{ .context = recorder, .vtable = &.{ .page = pageOf, .get = getValue, .set = setValue, .tabs = tabsOf, .joined = joinedOf } };
     }
 
     fn from(context: *anyopaque) *Recorder {
@@ -234,6 +267,18 @@ pub const Recorder = struct {
 
     fn pageOf(context: *anyopaque, mod: []const u8) ?Page {
         return if (std.mem.eql(u8, mod, from(context).mod)) from(context).kept.page else null;
+    }
+
+    /// The recorder's mod joins no page.
+    fn joinedOf(_: *anyopaque, _: []const u8, own: []const Option, _: u8) []const Option {
+        return own;
+    }
+
+    fn tabsOf(context: *anyopaque, parent: []const u8, buffer: [][]const u8) [][]const u8 {
+        const recorder = from(context);
+        if (buffer.len == 0 or !std.mem.eql(u8, recorder.kept.page.parent, parent) or parent.len == 0) return buffer[0..0];
+        buffer[0] = recorder.mod;
+        return buffer[0..1];
     }
 
     fn getValue(context: *anyopaque, mod: []const u8, key: []const u8) ?Value {
@@ -258,19 +303,15 @@ fn click(screen: *ModOptions, keyboard: *input.Keyboard, pages: Pages, at: [2]i3
     return screen.frame(context);
 }
 
-test "in the smallest window the page stands where the video tab's graphics list does" {
+test "in the smallest window the page shows eight rows in its frame" {
     const Area = ui.layout.Area;
     const placed = placing(menus.smallest_window);
     try std.testing.expectEqual(1, placed.solved.share);
-    // A page of more rows than fit shows eight, in the frame and on the lines of the video tab's
-    // graphics list (`settings.widgets.Pane.settingsList`).
-    const layout: ui.page_screen.Layout = .of(placed, max_options);
-    const pane: settings.widgets.Pane = .settingsList(136, 8);
+    // A page of more rows than fit shows eight, with the list's arrows right of the frame.
+    const layout: ui.page_screen.Layout = .of(placed, .list(max_options));
     try std.testing.expectEqual(8, layout.shown());
     try std.testing.expectEqual(Area{ .x = 45, .y = 136, .width = 520, .height = 247 }, layout.frame);
-    try std.testing.expectEqual(pane.frame, layout.frame);
     try std.testing.expectEqual([2]i32{ 570, 136 }, layout.arrows().pair.at);
-    try std.testing.expectEqual(pane.arrows.at, layout.arrows().pair.at);
     // The first row's label ends at x 300, its arrows and its check box right of that, and the
     // rows stand 30 apart.
     const first = layout.line(0);
@@ -280,16 +321,15 @@ test "in the smallest window the page stands where the video tab's graphics list
     try std.testing.expectEqual(Area{ .x = 331, .y = 145, .width = 16, .height = 16 }, first.box());
     try std.testing.expectEqual(Area{ .x = 321, .y = 142, .width = 234, .height = 18 }, first.textBox());
     try std.testing.expectEqual([2]i32{ 372, 143 }, first.valueAt());
-    for (0..8) |place| try std.testing.expectEqual(pane.line(place).placed(), layout.line(place));
     try std.testing.expectEqual(173, layout.line(1).y);
     // The note has its two lines above the buttons' labels' foot.
     try std.testing.expect(layout.note_at[1] + 2 * layout.note_lines.height <= settings.Button.ok.rect().y + settings.Button.ok.rect().height);
     // A large window shows more rows.
-    try std.testing.expect(ui.page_screen.Layout.of(placing(.{ 1920, 1080 }), max_options).shown() > 8);
+    try std.testing.expect(ui.page_screen.Layout.of(placing(.{ 1920, 1080 }), .list(max_options)).shown() > 8);
 }
 
 test "the screen shows a mod's page, and its buttons end it or put values back" {
-    var recorder: Recorder = .{ .mod = "wingmen", .kept = .{ .page = .{ .title = "WINGMEN", .rows = &test_options } } };
+    var recorder: Recorder = .{ .mod = "wingmen", .kept = .{ .page = .{ .title = .{ .words = "WINGMEN" }, .rows = &test_options } } };
     recorder.kept.values[1] = .{ .number = 0.5 };
     const pages = recorder.pages();
     var keyboard: input.Keyboard = .{};
@@ -302,40 +342,40 @@ test "the screen shows a mod's page, and its buttons end it or put values back" 
     try std.testing.expectEqual(Value{ .number = 0.5 }, screen.shown.valueOf(1));
     try std.testing.expectEqual(0, recorder.kept.sets);
     // The rows are the page screen's: the check box turns the toggle over, and an arrow steps.
-    const layout: ui.page_screen.Layout = .of(placing(context.window), test_options.len);
+    const layout: ui.page_screen.Layout = .of(placing(context.window), .list(test_options.len));
     try std.testing.expectEqual(null, click(&screen, &keyboard, pages, layout.line(0).box().middle()));
     try std.testing.expectEqual(Value{ .boolean = false }, recorder.kept.values[0].?);
     try std.testing.expectEqual(null, click(&screen, &keyboard, pages, layout.line(1).arrow(.on).middle()));
     try std.testing.expectEqual(Value{ .number = 0.2 }, recorder.kept.values[1].?);
     try std.testing.expectEqual(2, recorder.kept.sets);
     // CANCEL CHANGES puts the values back as the screen opened them, RESET DEFAULTS the defaults.
-    try std.testing.expectEqual(null, click(&screen, &keyboard, pages, settings.Button.cancel_changes.rect().centre()));
+    try std.testing.expectEqual(null, click(&screen, &keyboard, pages, settings.Button.cancel_changes.rect().middle()));
     try std.testing.expectEqual(Value{ .boolean = true }, recorder.kept.values[0].?);
     try std.testing.expectEqual(Value{ .number = 0.5 }, recorder.kept.values[1].?);
-    try std.testing.expectEqual(null, click(&screen, &keyboard, pages, settings.Button.reset_defaults.rect().centre()));
+    try std.testing.expectEqual(null, click(&screen, &keyboard, pages, settings.Button.reset_defaults.rect().middle()));
     try std.testing.expectEqual(Value{ .number = 0.35 }, recorder.kept.values[1].?);
     // The pointer over a button lights it.
-    context.pointer = .{ .at = settings.Button.ok.rect().centre() };
+    context.pointer = .{ .at = settings.Button.ok.rect().middle() };
     _ = screen.frame(context);
     try std.testing.expectEqual(Item{ .extra = @backingInt(settings.Button.ok) }, screen.shown.lit.?);
     // OK, MAIN MENU and Escape end the screen.
-    try std.testing.expectEqual(settings.End.back, click(&screen, &keyboard, pages, settings.Button.ok.rect().centre()).?);
-    try std.testing.expectEqual(settings.End.main_menu, click(&screen, &keyboard, pages, settings.Button.leave.rect().centre()).?);
+    try std.testing.expectEqual(settings.End.back, click(&screen, &keyboard, pages, settings.Button.ok.rect().middle()).?);
+    try std.testing.expectEqual(settings.End.main_menu, click(&screen, &keyboard, pages, settings.Button.leave.rect().middle()).?);
     keyboard.down[input.scan.escape] = true;
     context.pointer = .{};
     try std.testing.expectEqual(settings.End.back, screen.frame(context).?);
 }
 
 test "a text option takes the keyboard's characters, and Enter keeps the line" {
-    const options = [_]Option{.{ .key = "callsign", .label = "CALL SIGN", .description = "", .default = .{ .text = "Viper" }, .control = .text }};
-    var recorder: Recorder = .{ .mod = "pilot", .kept = .{ .page = .{ .title = "PILOT", .rows = &options } } };
+    const options = [_]Option{.{ .key = "callsign", .label = .{ .words = "CALL SIGN" }, .default = .{ .text = "Viper" }, .control = .text }};
+    var recorder: Recorder = .{ .mod = "pilot", .kept = .{ .page = .{ .title = .{ .words = "PILOT" }, .rows = &options } } };
     const pages = recorder.pages();
     var keyboard: input.Keyboard = .{};
     var typed: winmain.Typed = .{};
     var screen: ModOptions = .{};
     var context: Context = .{ .pointer = .{}, .keyboard = &keyboard, .typed = &typed, .ticks = 0, .pages = pages };
     try std.testing.expect(screen.enter("pilot", context));
-    const box = ui.page_screen.Layout.of(placing(context.window), options.len).line(0).textBox().middle();
+    const box = ui.page_screen.Layout.of(placing(context.window), .list(options.len)).line(0).textBox().middle();
     try std.testing.expectEqual(null, click(&screen, &keyboard, pages, box));
     try std.testing.expect(screen.takesText());
     context.pointer = .{ .at = box };

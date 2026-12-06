@@ -22,7 +22,7 @@ const log = std.log.scoped(.interface);
 pub const size: [2]u32 = hud.original_screen;
 
 /// The whole of the front end's screen.
-pub const whole_screen: Rect = .{ .x = 0, .y = 0, .width = size[0], .height = size[1] };
+pub const whole_screen: ui.layout.Area = .{ .x = 0, .y = 0, .width = size[0], .height = size[1] };
 
 /// What drawing a screen can fail with: the same as drawing the display (`hud.Error`).
 pub const Error = hud.Error;
@@ -35,7 +35,13 @@ pub const blue = hud.rgb(0x40BCFF);
 pub const gold = hud.rgb(0xFDB951);
 pub const red = hud.rgb(0xFF0000);
 pub const white = hud.rgb(0xFFFFFF);
-const selected_row_colour = hud.rgb(0x193C4C);
+pub const selected_row_colour = hud.rgb(0x193C4C);
+
+/// The yellow of a warning, such as the controls' ! NOT ASSIGNED ! (`0x0042D381`).
+pub const yellow = hud.rgb(0xFFFF00);
+
+/// The bar the game's saved games mark the chosen row with.
+pub const marked_row_colour = hud.rgb(0x0000FF);
 
 /// The black the pilot roster's list rows are wiped to, and the middle of ABOUT OPENRELIANT's box.
 pub const black = hud.rgb(0x000000);
@@ -58,8 +64,7 @@ pub const Canvas = struct {
     /// The window's size in pixels.
     window: [2]u32,
     /// How large the screen is drawn, as a share of the size that fits the window: all of it, but
-    /// for the settings screen in the pause menu, which is drawn at the size the display is
-    /// (`hud.UiScale.share`).
+    /// for what a share panel of a template holds (`drawnAt`).
     share: f32 = fitted,
     fonts: Fonts,
     strings: *const language.Language,
@@ -72,7 +77,7 @@ pub const Canvas = struct {
     original_look: bool = false,
     /// The rectangle of the front end's screen its shapes and text are cut to, as a VFX pane
     /// clips what is drawn into it; null for the whole screen.
-    clip: ?Rect = null,
+    clip: ?ui.layout.Area = null,
 
     /// How many of the window's pixels one of the front end's spans.
     pub fn scale(canvas: Canvas) f32 {
@@ -95,7 +100,12 @@ pub const Canvas = struct {
 
     /// Draws `index` of `art` with its anchor at `at` (`VFX_shape_draw`).
     pub fn shape(canvas: Canvas, art: *hud.Art, index: usize, at: [2]i32) Error!void {
-        try hud.drawShapeWith(art, canvas.gpa, canvas.target, index, canvas.point(at), hud.atBrightness(.{ 1, 1, 1 }, canvas.brightness), canvas.scale(), .{ .clip = canvas.cut() });
+        try canvas.shapeSized(art, index, at, 1);
+    }
+
+    /// `shape`, drawn `larger` times as large as the canvas draws its shapes.
+    pub fn shapeSized(canvas: Canvas, art: *hud.Art, index: usize, at: [2]i32, larger: f32) Error!void {
+        try hud.drawShapeWith(art, canvas.gpa, canvas.target, index, canvas.point(at), hud.atBrightness(.{ 1, 1, 1 }, canvas.brightness), canvas.scale() * larger, .{ .clip = canvas.cut() });
     }
 
     /// Draw a square sprite on a shared pixel grid so an inset can have equal margins.
@@ -138,9 +148,9 @@ pub const Canvas = struct {
     }
 
     /// The canvas cut to `rect` of the front end's screen, within any cut it has already.
-    pub fn within(canvas: Canvas, rect: Rect) Canvas {
+    pub fn within(canvas: Canvas, area: ui.layout.Area) Canvas {
         var inside = canvas;
-        inside.clip = if (canvas.clip) |outer| outer.intersect(rect) else rect;
+        inside.clip = if (canvas.clip) |outer| outer.intersect(area) else area;
         return inside;
     }
 
@@ -178,12 +188,6 @@ pub const Canvas = struct {
         const start = canvas.pixelAt(from);
         const end = canvas.pixelAt(to);
         hud.drawFilled(canvas.target, .{ .left = start[0], .top = start[1], .right = end[0] + s, .bottom = end[1] + s }, hud.atBrightness(colour, 1));
-    }
-
-    /// Fills a selected menu row with the shared highlight colour.
-    pub fn highlightRow(canvas: Canvas, row: Rect) void {
-        if (row.width == 0 or row.height == 0) return;
-        canvas.wipe(.{ row.x, row.y }, .{ row.x + row.width - 1, row.y + row.height - 1 }, selected_row_colour);
     }
 
     /// Offset from the top of a row to the text origin. Use the same baseline for every
@@ -233,15 +237,6 @@ pub const Canvas = struct {
         canvas.box(.{ area.x, area.y }, .{ area.width, area.height });
     }
 
-    /// What a label's text reads: the game's string, or the words themselves; nothing for a
-    /// string the game doesn't have.
-    pub fn wordsOf(canvas: Canvas, label_text: Label.Text) []const u8 {
-        return switch (label_text) {
-            .string => |id| canvas.strings.string(id) orelse "",
-            .words => |given| given,
-        };
-    }
-
     /// Draws `picture` with its top left corner at `at`.
     pub fn image(canvas: Canvas, picture: *srtexture.Image, at: [2]i32) void {
         const s = canvas.scale();
@@ -260,7 +255,12 @@ pub const Canvas = struct {
 
     /// Writes `words` in `font` at `at`, ramped through `colour` (`hud_text`).
     pub fn text(canvas: Canvas, font: *hud.Opened, at: [2]i32, words: []const u8, colour: [3]f32, alignment: hud.Align) Allocator.Error!void {
-        _ = try hud.drawTextIn(font, canvas.gpa, canvas.target, canvas.point(at), words, hud.atBrightness(colour, canvas.brightness), alignment, canvas.scale(), canvas.cut());
+        try canvas.textSized(font, at, words, colour, alignment, 1);
+    }
+
+    /// `text`, written `larger` times as large as the canvas writes its text.
+    pub fn textSized(canvas: Canvas, font: *hud.Opened, at: [2]i32, words: []const u8, colour: [3]f32, alignment: hud.Align, larger: f32) Allocator.Error!void {
+        _ = try hud.drawTextIn(font, canvas.gpa, canvas.target, canvas.point(at), words, hud.atBrightness(colour, canvas.brightness), alignment, canvas.scale() * larger, canvas.cut());
     }
 
     /// `hud_text_wrapped` (`0x00480FD0`): `words` broken into lines at most `lines.width` of the
@@ -501,49 +501,15 @@ pub const Shapes = struct {
     }
 };
 
-/// A line of a screen's text: a string of the game's (`language_string`), or OpenReliant's words,
-/// where it stands, and how it lines up there.
-pub const Label = struct {
-    text: Text,
-    at: [2]i32,
-    alignment: hud.Align = .left,
-
-    pub const Text = union(enum) {
-        string: u32,
-        words: []const u8,
-    };
-
-    /// The game's string `id`, at `at`, lined up by `alignment`.
-    pub fn of(id: u32, at: [2]i32, alignment: hud.Align) Label {
-        return .{ .text = .{ .string = id }, .at = at, .alignment = alignment };
-    }
-
-    /// Writes it in `font`, ramped through `colour`.
-    pub fn write(label: Label, canvas: Canvas, font: *hud.Opened, colour: [3]f32) Allocator.Error!void {
-        switch (label.text) {
-            .string => |id| try canvas.string(font, label.at, id, colour, label.alignment),
-            .words => |words| try canvas.text(font, label.at, words, colour, label.alignment),
-        }
-    }
-};
-
-/// A button of the front end's screens: its shape, with its corner at `at`, and its label beside it
-/// in the small font, blue, or white over the lit shape while it is under the pointer.
-pub const Button = struct {
-    at: [2]i32,
-    label: Label,
-
-    /// The shapes of a screen's set a button is drawn with: as it stands, and lit.
-    pub const Pair = struct { off: usize, lit: usize };
-
-    pub fn draw(button: Button, canvas: Canvas, art: *hud.Art, shapes: Pair, lit: bool) Error!void {
-        try canvas.shape(art, if (lit) shapes.lit else shapes.off, button.at);
-        try button.label.write(canvas, canvas.fonts.small, if (lit) white else blue);
-    }
-};
-
 /// A list's arrows, which scroll it a row up or down.
 pub const Arrow = ui.list.Arrow;
+
+/// The arrow Up or Down stands for while it is held, which scrolls a list as its arrows do.
+pub fn heldArrow(keyboard: *input.Keyboard) ?Arrow {
+    if (keyboard.pressed(@backingInt(input.Key.up), .none, false)) return .up;
+    if (keyboard.pressed(@backingInt(input.Key.down), .none, false)) return .down;
+    return null;
+}
 
 /// A list that shows a few of its rows at a time and scrolls (`ui.list.Scrolled`), and the rows a
 /// notch of the mouse's wheel scrolls it.

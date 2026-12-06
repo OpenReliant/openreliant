@@ -189,14 +189,14 @@ pub fn poll(directory: *Directory, screen: *Connection) void {
     const answer = directory.download.take() orelse return;
     const found = answer catch |err| {
         std.log.warn("could not browse directories: {t}", .{err});
-        screen.message = .{ .english = "Could not reach the directory" };
+        screen.message = .{ .words = "Could not reach the directory" };
         return;
     };
     // The screen still shows the previous rows until it has the new ones.
     screen.replaceListings(.internet, found.rows);
     if (directory.result) |*previous| previous.deinit();
     directory.result = found;
-    screen.message = .{};
+    screen.message = .none;
 }
 
 pub fn close(directory: *Directory) void {

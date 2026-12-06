@@ -78,6 +78,19 @@ pub const Tag = enum(luau.Tag) {
     /// The game's variables (`records.game_variables`), and one of them.
     game_variables = 22,
     game_variable = 23,
+    /// The menus' templates (`records.ui_templates`), skins (`records.ui_skins`), pages of options
+    /// (`records.ui_pages`), their rows (`records.ui_rows`) and their presets
+    /// (`records.ui_presets`), and one of each.
+    ui_templates = 24,
+    ui_template = 25,
+    ui_skins = 26,
+    ui_skin = 27,
+    ui_pages = 28,
+    ui_page = 29,
+    ui_rows = 30,
+    ui_row = 31,
+    ui_presets = 32,
+    ui_preset = 33,
 };
 
 /// What an object script's context runs on: an object of the mission, a missile in flight, or a

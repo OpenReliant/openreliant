@@ -225,7 +225,7 @@ pub const Squadrons = struct {
     fn drawPanes(squadrons: *Squadrons, itac: *Itac, canvas: Canvas, squadron: tables.Squadron) canvas_module.Error!void {
         const font = &(itac.small orelse return).font;
         if (itac.panes[figures].showing()) |shown| {
-            const in_pane = canvas.within(shown);
+            const in_pane = canvas.within(shown.area());
             var buffer: [name_room]u8 = undefined;
             const capitals = itac_module.capitals(&buffer, itac.string(squadron.name));
             try in_pane.wrapped(font, .{ figures_pane.x + name_at[0], figures_pane.y + name_at[1] }, capitals, itac_module.header_colour, .left, name_lines);
