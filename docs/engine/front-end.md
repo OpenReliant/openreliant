@@ -52,11 +52,11 @@ OpenReliant's own screens follow the same sizes (`menus.zig`):
 - A list's rows are spread over the whole frame, the first and the last 12 units inside it, so
   that no room is left under the last row.
 
-**Improvement:** a check box's tick (shapes `0x1A` and `0x1B` of the settings screen's set) fills
-the box. It is drawn under the box's line from one unit inside it, on the same pixels of the window
-as the box, on every screen. The game draws it three pixels in. Scaled to a window and rounded apart
-from the box, that leaves an edge on two sides of the tick and none on the others. `--original`
-draws it the game's way.
+**Improvement:** a check box and its tick (shapes `0x1A` and `0x1B` of the settings screen's set,
+17 and 11 pixels across) are placed on the window's pixels together, on every screen, so the dark
+rim between the box's line and the tick is the same on every side at any size. The game draws the
+two shapes one after the other, the tick three pixels in. Each rounded to the window's pixels on its
+own, the tick stands off the box's middle in most windows. `--original` draws them that way.
 
 ## Server browser
 
