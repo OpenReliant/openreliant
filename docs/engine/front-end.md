@@ -450,7 +450,7 @@ A binding is written SHIFT + K (`0x311`), CONTROL + K (`0x312`) or K, then AND (
 **Improvements:**
 
 - PRIMARY CONTROLLER offers MOUSE, `Controller` 2, which steers by the mouse ([Controls](controls.md#steering)). The game has its case (`0x0042BF15`) and its string, but neither a place nor a label, so only the file sets it.
-- JOYSTICK reads CONTROLLER, followed by (SEE THE CONTROLLER TAB) while a controller is attached and the words fit before the check boxes. OpenReliant reads gamepads and several controllers at once, which the CONTROLLER tab sets up ([Controllers](../guide/controllers.md#the-controller-tab)).
+- JOYSTICK (`0x235`, in the game's language) is followed by (SEE THE CONTROLLER TAB) while a controller is attached and the words fit before the check boxes. OpenReliant reads gamepads and several controllers at once, which the CONTROLLER tab sets up ([Controllers](../guide/controllers.md#the-controller-tab)).
 - A row waiting with nothing taken shows PRESS (`0x5AE`, the string the game's training prompts write), where the game leaves it blank.
 - Escape while a row waits only ends the wait, as a click on nothing does. The game leaves the screen.
 - Up and Down scroll the list as its arrows do while no row waits, and the mouse's wheel scrolls it. The game scrolls it by its arrows alone.

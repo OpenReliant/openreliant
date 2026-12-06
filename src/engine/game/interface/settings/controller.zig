@@ -18,6 +18,10 @@
 //!   Without them, the game's `DeadZone` applies to every axis. The bars show the dead zone of
 //!   each axis that the game uses.
 //!
+//! On a gamepad, the axes are fixed: the rows show them dimmed, and only INVERT and DEAD ZONE
+//! apply, to the left stick and the right stick's horizontal axis. The throttle's row is dimmed
+//! whole.
+//!
 //! The settings are written as the screen is left. The driver then opens the controllers again
 //! with them (`settings.Own.reconnect`).
 
@@ -115,36 +119,6 @@ fn invertBox(pick: Pick) Toggle {
     return .{ .at = .{ invert_x, lineOf(pick).y + invert_drop }, .gap = Toggle.check_gap };
 }
 
-/// The setting in `JoyConfig` that gives the dead zone of `pick`'s axis.
-fn zoneKeyOf(pick: Pick) []const u8 {
-    return switch (pick) {
-        .x => "XDeadZone",
-        .y => "YDeadZone",
-        .throttle => "ThrottleDeadZone",
-        .twist => "TwistDeadZone",
-    };
-}
-
-/// The setting in `JoyConfig` that reverses the axis of `pick`.
-fn invertKeyOf(pick: Pick) []const u8 {
-    return switch (pick) {
-        .x => "XInvert",
-        .y => "YInvert",
-        .throttle => "ThrottleInvert",
-        .twist => "TwistInvert",
-    };
-}
-
-/// The setting in `JoyConfig` that gives the axis of `pick`.
-fn keyOf(pick: Pick) []const u8 {
-    return switch (pick) {
-        .x => "XAxis",
-        .y => "YAxis",
-        .throttle => "ThrottleAxis",
-        .twist => "TwistAxis",
-    };
-}
-
 fn wordsOf(pick: Pick) []const u8 {
     return switch (pick) {
         .x => "X AXIS",
@@ -232,11 +206,9 @@ pub const Controller = struct {
         const joystick = &context.devices.joystick;
         var kept: Kept = .{ .dead_zones = .initFill(@intCast(interface.deadZone(file) / 100)) };
         for (std.enums.values(Pick)) |pick| {
-            if (file.value(joy_section, zoneKeyOf(pick))) |text| {
-                if (std.fmt.parseInt(u8, std.mem.trim(u8, text, " \t"), 10)) |percent| kept.dead_zones.set(pick, @min(percent, 100)) else |_| {}
-            }
-            kept.choices.set(pick, .of(file.value(joy_section, keyOf(pick)), joystick.roles.get(pick)));
-            kept.invert.setPresent(pick, file.int(joy_section, invertKeyOf(pick), 0) != 0);
+            if (interface.axisDeadZone(file, pick)) |zone| kept.dead_zones.set(pick, @intCast(zone / 100));
+            kept.choices.set(pick, .of(file.value(joy_section, interface.axisSetting(pick)), joystick.roles.get(pick)));
+            kept.invert.setPresent(pick, file.int(joy_section, interface.invertSetting(pick), 0) != 0);
         }
         tab.* = .{ .choices = kept.choices, .invert = kept.invert, .dead_zones = kept.dead_zones, .kept = kept };
     }
@@ -248,9 +220,13 @@ pub const Controller = struct {
             if (rowRect(row).holds(at)) return .{ .controller = @intCast(row) };
         };
         if (count > 1 and stick_box.rect().holds(at)) return .stick;
+        const gamepad = onGamepad(&devices.joystick);
         for (std.enums.values(Pick)) |pick| {
-            if (lineOf(pick).arrowAt(at)) |step| return .{ .step = .{ .pick = pick, .step = step } };
-            if (valueRect(pick).holds(at)) return .{ .pick = pick };
+            if (!gamepad) {
+                if (lineOf(pick).arrowAt(at)) |step| return .{ .step = .{ .pick = pick, .step = step } };
+                if (valueRect(pick).holds(at)) return .{ .pick = pick };
+            }
+            if (gamepad and gamepadAxis(pick) == null) continue;
             if (invertBox(pick).rect().holds(at)) return .{ .invert = pick };
             if (zoneSlider(pick).knob(tab.knobAlong(pick)).holds(at)) return .{ .dead_zone = pick };
         }
@@ -334,22 +310,35 @@ pub const Controller = struct {
     /// As the screen is left: writes the settings that changed to `starlancer.ini`, and has the
     /// driver open the controllers again with them. An axis of a controller that `Controllers`
     /// doesn't name yet also names it there, so that the game finds it again.
+    ///
+    /// When USE AS STICK chose another stick, every chosen axis is written again so that it keeps
+    /// pointing at the same axis: a number alone is an axis of the stick, so an axis of the new
+    /// stick becomes its number alone, and an axis of the old stick takes the old stick's name in
+    /// `Controllers`. Where the old stick has no name there, the choice goes back to AUTOMATIC.
     pub fn save(tab: *Controller, context: Context) Allocator.Error!void {
         if (!tab.changed()) return;
         const file = context.settings_file;
         const devices = context.devices;
         const joystick = &devices.joystick;
+        const new_stick: ?u8 = if (tab.stick) |chosen| if (chosen > 0 and chosen <= joystick.other_count) chosen else null else null;
+        const stick = new_stick orelse 0;
         for (std.enums.values(Pick)) |pick| {
             const choice = tab.choices.get(pick);
-            if (std.meta.eql(choice, tab.kept.choices.get(pick))) continue;
+            if (new_stick == null and std.meta.eql(choice, tab.kept.choices.get(pick))) continue;
+            const key = interface.axisSetting(pick);
             switch (choice) {
-                .automatic => try file.remove(joy_section, keyOf(pick)),
-                .none => try file.write(joy_section, keyOf(pick), "-1"),
+                .automatic => try file.remove(joy_section, key),
+                .none => try file.write(joy_section, key, "-1"),
                 .kept => {},
                 .axis => |at| {
                     var buffer: [input.ControllerName.max_len + 8]u8 = undefined;
-                    try file.write(joy_section, keyOf(pick), axisValue(&buffer, joystick, at));
-                    if (at.controller > 0 and at.controller <= joystick.other_count) {
+                    const value = axisValue(&buffer, joystick, at, stick) orelse {
+                        try file.remove(joy_section, key);
+                        tab.choices.set(pick, .automatic);
+                        continue;
+                    };
+                    try file.write(joy_section, key, value);
+                    if (at.controller != stick and at.controller > 0 and at.controller <= joystick.other_count) {
                         const other = &joystick.others[at.controller - 1];
                         if (other.spec.len > 0) try file.write(interface.controllers_section, other.name.slice(), other.spec.slice());
                     }
@@ -358,14 +347,14 @@ pub const Controller = struct {
         }
         for (std.enums.values(Pick)) |pick| {
             const reversed = tab.invert.contains(pick);
-            if (reversed != tab.kept.invert.contains(pick)) try file.writeInt(joy_section, invertKeyOf(pick), @intFromBool(reversed));
+            if (reversed != tab.kept.invert.contains(pick)) try file.writeInt(joy_section, interface.invertSetting(pick), @intFromBool(reversed));
         }
         for (std.enums.values(Pick)) |pick| {
             const zone = tab.dead_zones.get(pick);
-            if (zone != tab.kept.dead_zones.get(pick)) try file.writeInt(joy_section, zoneKeyOf(pick), zone);
+            if (zone != tab.kept.dead_zones.get(pick)) try file.writeInt(joy_section, interface.deadZoneSetting(pick), zone);
         }
-        if (tab.stick) |chosen| {
-            if (chosen <= joystick.other_count) try file.write(joy_section, "Joystick", joystick.others[chosen - 1].device.slice());
+        if (new_stick) |chosen| {
+            try file.write(joy_section, "Joystick", stickSpec(file.profile, joystick, chosen));
         } else if (tab.forget_stick) try file.remove(joy_section, "Joystick");
         if (context.own) |own| own.reconnect();
         tab.kept = .{ .choices = tab.choices, .invert = tab.invert, .dead_zones = tab.dead_zones };
@@ -412,18 +401,21 @@ pub const Controller = struct {
             }
             try tab.drawAxes(canvas, joystick);
         }
+        const gamepad = onGamepad(joystick);
         for (std.enums.values(Pick)) |pick| {
             try tab.drawPick(canvas, art, devices, pick);
-            try invertBox(pick).draw(canvas, art, .{ .words = "INVERT" }, tab.invert.contains(pick), true);
+            const usable = !gamepad or gamepadAxis(pick) != null;
+            try invertBox(pick).draw(canvas, art, .{ .words = "INVERT" }, tab.invert.contains(pick), usable);
         }
         try canvas.text(small, dead_zone_label, "DEAD ZONE", blue, .left);
         for (std.enums.values(Pick)) |pick| {
+            const drawn = canvas.dimmedUnless(!gamepad or gamepadAxis(pick) != null);
             const slider = zoneSlider(pick);
-            try slider.drawTrack(canvas, art);
-            try slider.drawKnob(canvas, art, tab.knobAlong(pick));
+            try slider.drawTrack(drawn, art);
+            try slider.drawKnob(drawn, art, tab.knobAlong(pick));
             var percent_buffer: [8]u8 = undefined;
             const percent = std.fmt.bufPrint(&percent_buffer, "{d}%", .{tab.dead_zones.get(pick)}) catch unreachable;
-            try slider.valueLabel(lineOf(pick).y, .{ .words = percent }).write(canvas, small, blue);
+            try slider.valueLabel(lineOf(pick).y, .{ .words = percent }).write(drawn, small, blue);
         }
     }
 
@@ -460,6 +452,14 @@ pub const Controller = struct {
     fn drawPick(tab: Controller, canvas: Canvas, art: *hud.Art, devices: *const input.Devices, pick: Pick) canvas_module.Error!void {
         const small = canvas.fonts.small;
         const line = lineOf(pick);
+        if (onGamepad(&devices.joystick)) {
+            // A gamepad's axes are fixed: the row shows its axis, dimmed.
+            const dimmed = canvas.dimmedUnless(false);
+            try line.label(.{ .words = wordsOf(pick) }).write(dimmed, small, blue);
+            try line.drawArrows(dimmed, art);
+            try line.value(.{ .words = fitted(small, gamepadAxis(pick) orelse "NONE", pick_size[0]) }).write(dimmed, small, blue);
+            return;
+        }
         try line.label(.{ .words = wordsOf(pick) }).write(canvas, small, blue);
         try line.drawArrows(canvas, art);
         if (tab.lit) |item| switch (item) {
@@ -476,6 +476,22 @@ pub const Controller = struct {
 
 /// What the tab calls the stick where `Controllers` gives it no name.
 const stick_word = "JOY";
+
+/// Whether the game reads a gamepad, whose axes the settings can't choose.
+fn onGamepad(joystick: *const input.Joystick) bool {
+    return joystick.attached() and joystick.kind == .gamepad;
+}
+
+/// The axis of a gamepad that `pick` reads, which the platform fixes
+/// (`platform.joystick.gamepad_axes`); null for the throttle, which a gamepad's buttons give.
+fn gamepadAxis(pick: Pick) ?[]const u8 {
+    return switch (pick) {
+        .x => "LEFT STICK X",
+        .y => "LEFT STICK Y",
+        .throttle => null,
+        .twist => "RIGHT STICK X",
+    };
+}
 
 /// Where the pointer finds the controllers' row `row`.
 fn rowRect(row: usize) Rect {
@@ -528,12 +544,23 @@ fn stepChoice(joystick: *const input.Joystick, current: Choice, step: Step) Choi
     return .automatic;
 }
 
-/// The value of `ThrottleAxis` or `TwistAxis` for `at`: its number alone on the stick, or the
-/// controller's name and its number.
-fn axisValue(buffer: []u8, joystick: *const input.Joystick, at: input.AxisAt) []const u8 {
-    if (at.controller == 0) return std.fmt.bufPrint(buffer, "{d}", .{at.axis}) catch unreachable;
-    const name = joystick.otherName(at.controller) orelse stick_word;
-    return std.fmt.bufPrint(buffer, "{s} {d}", .{ name, at.axis }) catch buffer[0..0];
+/// The value of an axis setting, such as `XAxis` or `ThrottleAxis`, for `at`, where controller
+/// `stick` is to be the stick: its number alone on that stick, or else the controller's name and
+/// its number. Null for an axis of the stick of now, which is to be another, where `Controllers`
+/// gives it no name.
+fn axisValue(buffer: []u8, joystick: *const input.Joystick, at: input.AxisAt, stick: u8) ?[]const u8 {
+    if (at.controller == stick) return std.fmt.bufPrint(buffer, "{d}", .{at.axis}) catch unreachable;
+    const name = joystick.shownName(at.controller) orelse return null;
+    return std.fmt.bufPrint(buffer, "{s} {d}", .{ name, at.axis }) catch null;
+}
+
+/// The value of `Joystick` that chooses controller `chosen` as the stick, written as
+/// `Controllers` names it, with its serial number or `#n` where identical controllers need it:
+/// what `Controllers` holds for it, or else what it should hold, or else its device's name.
+fn stickSpec(file: profile.Profile, joystick: *const input.Joystick, chosen: u8) []const u8 {
+    const other = &joystick.others[chosen - 1];
+    if (other.spec.len > 0) return other.spec.slice();
+    return file.value(interface.controllers_section, other.name.slice()) orelse other.device.slice();
 }
 
 /// The words for a choice: AUTOMATIC with the axis it gives, NONE, or the axis, such as
@@ -709,7 +736,8 @@ test "the settings read from starlancer.ini, and written back" {
     try std.testing.expectEqualStrings("50", file.profile.value(joy_section, "TwistDeadZone").?);
     try std.testing.expectEqual(null, file.profile.value(joy_section, "XDeadZone"));
     try std.testing.expectEqualStrings("5", file.profile.value(joy_section, "DeadZone").?);
-    try std.testing.expectEqualStrings("THROTTLE 0", file.profile.value(joy_section, "ThrottleAxis").?);
+    // The throttle's lever is now an axis of the stick.
+    try std.testing.expectEqualStrings("0", file.profile.value(joy_section, "ThrottleAxis").?);
     // CANCEL CHANGES puts back what the screen opened with; RESET DEFAULTS lets the game choose
     // the stick again.
     tab.choose(.{ .invert = .twist }, context);
@@ -741,6 +769,111 @@ test "X and Y are chosen like the throttle" {
     try std.testing.expectEqualStrings("THROTTLE 7", file.profile.value(joy_section, "XAxis").?);
     try std.testing.expectEqual(Choice{ .axis = .{ .controller = 1, .axis = 7 } }, tab.choices.get(.x));
     try std.testing.expectEqual(1, recorder.reconnected);
+}
+
+test "a new stick keeps the chosen axes" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const text = "[JoyConfig]\nYAxis=3\nThrottleAxis=THROTTLE 2\nTwistAxis=-1\n";
+    var file: profile.File = .{ .arena = arena.allocator(), .profile = .{ .text = text } };
+    var devices = testDevices();
+    devices.joystick.stick_name = .of("VKB");
+    devices.joystick.roles = .init(.{ .x = .{ .axis = 0 }, .y = .{ .axis = 3 }, .throttle = .{ .controller = 1, .axis = 2 }, .twist = null });
+    var recorder: Recorder = .{};
+    const context = testContext(&devices, &file, &recorder);
+    var tab: Controller = .{};
+    tab.enter(context);
+    tab.choose(.{ .controller = 1 }, context);
+    tab.choose(.stick, context);
+    try tab.save(context);
+    // Y stays on the old stick, by its name, and the throttle's lever is now an axis of the stick.
+    try std.testing.expectEqualStrings("VKB 3", file.profile.value(joy_section, "YAxis").?);
+    try std.testing.expectEqualStrings("2", file.profile.value(joy_section, "ThrottleAxis").?);
+    try std.testing.expectEqualStrings("-1", file.profile.value(joy_section, "TwistAxis").?);
+    try std.testing.expectEqual(null, file.profile.value(joy_section, "XAxis"));
+    try std.testing.expectEqualStrings("Thrustmaster TWCS Throttle", file.profile.value(joy_section, "Joystick").?);
+    // The new stick isn't named in Controllers for its axis.
+    try std.testing.expectEqual(null, file.profile.value(interface.controllers_section, "THROTTLE"));
+
+    // Without a name for the old stick, its axis can't be written: Y goes back to AUTOMATIC.
+    file = .{ .arena = arena.allocator(), .profile = .{ .text = text } };
+    devices.joystick.stick_name = .{};
+    tab.enter(context);
+    tab.choose(.{ .controller = 1 }, context);
+    tab.choose(.stick, context);
+    try tab.save(context);
+    try std.testing.expectEqual(null, file.profile.value(joy_section, "YAxis"));
+    try std.testing.expectEqual(Choice.automatic, tab.choices.get(.y));
+    try std.testing.expectEqualStrings("2", file.profile.value(joy_section, "ThrottleAxis").?);
+}
+
+test "USE AS STICK names one of two identical controllers as Controllers does" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var file: profile.File = .{ .arena = arena.allocator(), .profile = .{ .text = "[Controllers]\nLEFT=Gladiator #1\n" } };
+    var devices = testDevices();
+    devices.joystick.others[0] = .{ .name = .of("LEFT"), .device = .of("VKB-Sim Gladiator NXT L"), .buttons = 30, .axes = 6 };
+    devices.joystick.others[1] = .{ .name = .of("GLADIATOR"), .device = .of("VKB-Sim Gladiator NXT L"), .spec = .of("VKB-Sim Gladiator NXT L #2"), .buttons = 30, .axes = 6 };
+    devices.joystick.other_count = 2;
+    var recorder: Recorder = .{};
+    const context = testContext(&devices, &file, &recorder);
+    var tab: Controller = .{};
+    tab.enter(context);
+    // The second, which Controllers doesn't name, by the line that would name it.
+    tab.choose(.{ .controller = 2 }, context);
+    tab.choose(.stick, context);
+    try tab.save(context);
+    try std.testing.expectEqualStrings("VKB-Sim Gladiator NXT L #2", file.profile.value(joy_section, "Joystick").?);
+    // The first, by what Controllers holds for it.
+    tab.choose(.{ .controller = 1 }, context);
+    tab.choose(.stick, context);
+    try tab.save(context);
+    try std.testing.expectEqualStrings("Gladiator #1", file.profile.value(joy_section, "Joystick").?);
+}
+
+test "on a gamepad, the axes are fixed and only INVERT and DEAD ZONE apply" {
+    var devices = testDevices();
+    devices.joystick.kind = .gamepad;
+    devices.joystick.other_count = 0;
+    const tab: Controller = .{};
+    const value = valueRect(.x);
+    try std.testing.expectEqual(null, tab.itemAt(&devices, .{ value.x + 5, value.y + 5 }));
+    const arrow = lineOf(.x).arrow(.on);
+    try std.testing.expectEqual(null, tab.itemAt(&devices, .{ arrow.x + 2, arrow.y + 2 }));
+    const box = invertBox(.x).rect();
+    try std.testing.expectEqual(Item{ .invert = .x }, tab.itemAt(&devices, .{ box.x + 2, box.y + 2 }).?);
+    // The throttle, which a gamepad's buttons give, has nothing to set.
+    const throttle_box = invertBox(.throttle).rect();
+    try std.testing.expectEqual(null, tab.itemAt(&devices, .{ throttle_box.x + 2, throttle_box.y + 2 }));
+    const knob = zoneSlider(.throttle).knob(tab.knobAlong(.throttle));
+    try std.testing.expectEqual(null, tab.itemAt(&devices, .{ knob.x + 2, knob.y + 5 }));
+}
+
+test "without a controller, the tab lists none and still draws its settings" {
+    const gpa = std.testing.allocator;
+    const device = @import("../../../surrender/srd3d/device.zig");
+    const language = @import("../../language.zig");
+    const spr = @import("../../../../formats/spr.zig");
+    const fnt = @import("../../../../formats/fnt.zig");
+    var recorder: device.testing.Recorder = .{ .gpa = gpa };
+    defer recorder.deinit();
+    const strings: language.Language = .{ .strings = &.{} };
+    var font: hud.Opened = .open(try fnt.Font.parse(comptime fnt.testing.font(true)), null);
+    defer font.deinit(gpa);
+    const drawn: Canvas = .{ .gpa = gpa, .target = recorder.interface(), .window = .{ 640, 480 }, .fonts = .{ .large = &font, .small = &font }, .strings = &strings };
+    const bytes = try spr.testing.paletteAndShapes(gpa, 0x80);
+    defer gpa.free(bytes);
+    var art: hud.Art = try .init(gpa, try .parse(bytes), null, null);
+    defer art.deinit(gpa);
+    const devices: input.Devices = .{};
+    const tab: Controller = .{};
+    // No controller's row, nor USE AS STICK; the settings' rows stay.
+    try std.testing.expectEqual(null, tab.itemAt(&devices, .{ row_x + 5, first_row_y + 2 }));
+    try std.testing.expectEqual(null, tab.itemAt(&devices, .{ stick_box.at[0] + 2, stick_box.at[1] + 2 }));
+    const value = valueRect(.twist);
+    try std.testing.expectEqual(Item{ .pick = .twist }, tab.itemAt(&devices, .{ value.x + 5, value.y + 5 }).?);
+    try tab.draw(drawn, &art, &devices);
+    try std.testing.expect(recorder.draws.items.len > 0);
 }
 
 test "the rows don't overlap" {

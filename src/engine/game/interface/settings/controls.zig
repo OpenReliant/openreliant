@@ -197,7 +197,7 @@ pub const Controller = enum {
         };
     }
 
-    /// How far CONTROLLER's label reaches at most: `margin` short of the check boxes.
+    /// How far JOYSTICK's label reaches at most: `margin` short of the check boxes.
     const room = Check.box_x - margin - label_x;
     const margin = 8;
 
@@ -628,7 +628,7 @@ pub const Controls = struct {
         for (std.enums.values(Controller)) |controller| {
             var buffer: [96]u8 = undefined;
             const text: Label.Text = if (controller == .joystick)
-                .{ .words = controllerLabel(&buffer, &devices.joystick, small) }
+                .{ .words = controllerLabel(&buffer, &devices.joystick, canvas.strings, small) }
             else
                 .{ .string = controller.string() };
             try controller.box().draw(canvas, art, text, devices.controlMode() == controller.mode(), controller.usable(devices));
@@ -687,13 +687,13 @@ pub const Controls = struct {
     }
 };
 
-/// The first choice's label: CONTROLLER, and while one is attached, where its settings are,
-/// unless that would reach the check boxes.
+/// The first choice's label: the game's JOYSTICK (string `0x235`, in the game's language), and
+/// while a controller is attached, where its settings are, unless that would reach the check boxes.
 ///
-/// **Improvement:** the game writes JOYSTICK (string `0x235`). OpenReliant also reads gamepads and
-/// several controllers at once, which the CONTROLLER tab sets up.
-fn controllerLabel(buffer: []u8, joystick: *const input.Joystick, font: *hud.Opened) []const u8 {
-    const label = "CONTROLLER";
+/// **Improvement:** the game writes JOYSTICK alone. OpenReliant also reads gamepads and several
+/// controllers at once, which the CONTROLLER tab sets up.
+fn controllerLabel(buffer: []u8, joystick: *const input.Joystick, strings: *const language.Language, font: *hud.Opened) []const u8 {
+    const label = strings.string(Controller.joystick.string()) orelse "";
     if (!joystick.attached()) return label;
     const shown = std.fmt.bufPrint(buffer, "{s} (SEE THE CONTROLLER TAB)", .{label}) catch return label;
     return if (font.textWidth(shown) <= Controller.room) shown else label;
@@ -1082,16 +1082,19 @@ test controllerLabel {
     var font: hud.Opened = .open(try fnt.Font.parse(comptime fnt.testing.font(true)), null);
     defer font.deinit(gpa);
     font.widths = @splat(6);
+    const string_list = @as([0x235 - 1][]const u8, @splat("")) ++ [_][]const u8{"MANCHE"};
+    const strings: language.Language = .{ .strings = &string_list };
     var buffer: [96]u8 = undefined;
     var joystick: input.Joystick = .{};
-    // Without a controller, CONTROLLER alone; with one, where its settings are.
-    try std.testing.expectEqualStrings("CONTROLLER", controllerLabel(&buffer, &joystick, &font));
+    // Without a controller, the game's word alone, in its language; with one, where its settings
+    // are.
+    try std.testing.expectEqualStrings("MANCHE", controllerLabel(&buffer, &joystick, &strings, &font));
     var stick = input.testing.stick();
     joystick.open(stick.device(), input.default_dead_zone);
-    try std.testing.expectEqualStrings("CONTROLLER (SEE THE CONTROLLER TAB)", controllerLabel(&buffer, &joystick, &font));
-    // Where that doesn't fit, CONTROLLER alone.
+    try std.testing.expectEqualStrings("MANCHE (SEE THE CONTROLLER TAB)", controllerLabel(&buffer, &joystick, &strings, &font));
+    // Where that doesn't fit, the game's word alone.
     font.widths = @splat(12);
-    try std.testing.expectEqualStrings("CONTROLLER", controllerLabel(&buffer, &joystick, &font));
+    try std.testing.expectEqualStrings("MANCHE", controllerLabel(&buffer, &joystick, &strings, &font));
 }
 
 test bindingText {

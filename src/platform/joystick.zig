@@ -175,14 +175,23 @@ fn chooseAside(found: []const Found, preference: ?[]const u8, aside: []const c.S
 }
 
 /// The first controller whose name contains `preference` (`Joystick` in `JoyConfig`), in any case;
-/// null when no preference is set or no controller matches it.
+/// null when no preference is set or no controller matches it. Like a line of `Controllers`
+/// (`Named`), the preference can end in `, serial` and a serial number, or `#n`, to choose one of
+/// identical controllers.
 pub fn preferred(found: []const Found, preference: ?[]const u8) ?Found {
     const text = preference orelse return null;
     if (text.len == 0) return null;
-    for (found) |each| {
-        if (std.ascii.findIgnoreCase(each.name, text) != null) return each;
-    }
-    return null;
+    return Named.parse("", text).find(found);
+}
+
+test preferred {
+    const left: Found = .{ .id = 1, .name = "Thrustmaster T.16000M", .kind = .joystick, .sdl_type = c.SDL_JOYSTICK_TYPE_UNKNOWN, .vendor = 0x044F, .product = 0xB10A, .serial = "A1" };
+    const right: Found = .{ .id = 2, .name = "Thrustmaster T.16000M", .kind = .joystick, .sdl_type = c.SDL_JOYSTICK_TYPE_UNKNOWN, .vendor = 0x044F, .product = 0xB10A };
+    try std.testing.expectEqual(1, preferred(&.{ left, right }, "t.16000").?.id);
+    try std.testing.expectEqual(2, preferred(&.{ left, right }, "T.16000M #2").?.id);
+    try std.testing.expectEqual(1, preferred(&.{ right, left }, "T.16000M, serial A1").?.id);
+    try std.testing.expectEqual(null, preferred(&.{ left, right }, "Gladiator"));
+    try std.testing.expectEqual(null, preferred(&.{ left, right }, ""));
 }
 
 /// Whether `preference` is set but matches none of the controllers in `found`, so that `choose`
@@ -249,10 +258,7 @@ pub const Setup = struct {
         };
         for (std.enums.values(Layout.Role)) |role| {
             setup.inverted.setPresent(role, settings_file.int(section, invertSettingOf(role), 0) != 0);
-            if (settings_file.value(section, deadZoneSettingOf(role))) |text| {
-                const percent = std.fmt.parseInt(u16, std.mem.trim(u8, text, " \t"), 10) catch continue;
-                setup.dead_zones.set(role, @as(u16, @min(percent, 100)) * 100);
-            }
+            setup.dead_zones.set(role, interface.axisDeadZone(settings_file, roleOf(role)));
         }
         var keys = settings_file.keys(controllers_section);
         while (keys.next()) |alias| {
@@ -646,34 +652,14 @@ pub const Lineup = struct {
     }
 };
 
-/// The setting in `JoyConfig` that gives the axis of `role`.
+/// The setting in `JoyConfig` that gives the axis of `role` (`interface.axisSetting`).
 pub fn settingOf(role: Layout.Role) []const u8 {
-    return switch (role) {
-        .x => "XAxis",
-        .y => "YAxis",
-        .throttle => "ThrottleAxis",
-        .twist => "TwistAxis",
-    };
+    return interface.axisSetting(roleOf(role));
 }
 
-/// The setting in `JoyConfig` that gives the dead zone of the axis of `role`.
-pub fn deadZoneSettingOf(role: Layout.Role) []const u8 {
-    return switch (role) {
-        .x => "XDeadZone",
-        .y => "YDeadZone",
-        .throttle => "ThrottleDeadZone",
-        .twist => "TwistDeadZone",
-    };
-}
-
-/// The setting in `JoyConfig` that reverses the axis of `role`.
+/// The setting in `JoyConfig` that reverses the axis of `role` (`interface.invertSetting`).
 pub fn invertSettingOf(role: Layout.Role) []const u8 {
-    return switch (role) {
-        .x => "XInvert",
-        .y => "YInvert",
-        .throttle => "ThrottleInvert",
-        .twist => "TwistInvert",
-    };
+    return interface.invertSetting(roleOf(role));
 }
 
 /// The value of `XAxis`, `YAxis`, `ThrottleAxis` or `TwistAxis` in `JoyConfig` (settings added by
@@ -774,8 +760,20 @@ pub const Layout = struct {
         return switch (part) {
             .stick => |others| stick: {
                 var layout = guess(axes, sdl_type).with(axes, setup.throttle, setup.twist);
-                layout.x = pick(layout.x, axes, setup.x, .stick);
-                layout.y = pick(layout.y, axes, setup.y, .stick);
+                // X or Y named on a controller that isn't in the lineup keeps the stick's own
+                // axis, so that the ship can still steer; when it is in the lineup, `others`
+                // clears it below.
+                layout.x = pick(layout.x, axes, steering(setup.x), .stick);
+                layout.y = pick(layout.y, axes, steering(setup.y), .stick);
+                // An axis that a setting chooses on the stick isn't also used by a role left to
+                // the automatic choice, as with `XAxis=2` on a HOTAS whose guessed throttle is 2.
+                inline for (comptime std.enums.values(Role)) |chosen| {
+                    if (@field(setup, @tagName(chosen)) == .axis) if (@field(layout, @tagName(chosen))) |axis| {
+                        inline for (comptime std.enums.values(Role)) |each| {
+                            if (each != chosen and @field(setup, @tagName(each)) != .axis and @field(layout, @tagName(each)) == axis) @field(layout, @tagName(each)) = null;
+                        }
+                    };
+                }
                 layout.inverted = setup.inverted;
                 layout.dead_zones = setup.dead_zones;
                 inline for (comptime std.enums.values(Role)) |each| {
@@ -799,6 +797,12 @@ pub const Layout = struct {
                 };
             },
         };
+    }
+
+    /// `choice` for X or Y on the stick: an axis named on another controller counts as the
+    /// automatic choice there.
+    fn steering(choice: Choice) Choice {
+        return if (choice == .named) .guess else choice;
     }
 
     /// The axis `choice` gives on a stick or on another controller, of its `axes`: `guessed` for
@@ -962,11 +966,11 @@ comptime {
 }
 
 /// The gamepad axes the game reads: the left stick as X and Y, and the right stick's horizontal
-/// axis as the twist.
-const gamepad_axes = [_]struct { Axis, c.SDL_GamepadAxis }{
-    .{ .x, c.SDL_GAMEPAD_AXIS_LEFTX },
-    .{ .y, c.SDL_GAMEPAD_AXIS_LEFTY },
-    .{ .rz, c.SDL_GAMEPAD_AXIS_RIGHTX },
+/// axis as the twist, each with its role, whose settings reverse it and set its dead zone.
+const gamepad_axes = [_]struct { Axis, c.SDL_GamepadAxis, Layout.Role }{
+    .{ .x, c.SDL_GAMEPAD_AXIS_LEFTX, .x },
+    .{ .y, c.SDL_GAMEPAD_AXIS_LEFTY, .y },
+    .{ .rz, c.SDL_GAMEPAD_AXIS_RIGHTX, .twist },
 };
 
 /// The engine's name for `role`.
@@ -977,7 +981,8 @@ fn roleOf(role: Layout.Role) input.AxisRole {
 /// An open controller, used by the game as its joystick.
 pub const Controller = struct {
     handle: Handle,
-    /// The axis layout of a plain joystick; gamepads use `gamepad_axes`.
+    /// The axis layout of a plain joystick. A gamepad reads `gamepad_axes`, and its layout gives
+    /// only the reversed axes and the dead zones.
     layout: Layout,
     /// The axis ranges and dead zone the game set.
     ranges: std.EnumArray(Axis, ?[2]i32) = .initFill(null),
@@ -1020,7 +1025,7 @@ pub const Controller = struct {
                     c.SDL_CloseGamepad(gamepad);
                     return fail("SDL_GetGamepadJoystick");
                 };
-                return .{ .handle = .{ .gamepad = .{ .pad = gamepad, .joystick = plain } }, .layout = .{} };
+                return .{ .handle = .{ .gamepad = .{ .pad = gamepad, .joystick = plain } }, .layout = .{ .inverted = setup.inverted, .dead_zones = setup.dead_zones } };
             },
             .joystick => {
                 const plain = c.SDL_OpenJoystick(found.id) orelse return fail("SDL_OpenJoystick");
@@ -1166,7 +1171,11 @@ pub const Controller = struct {
             .gamepad => |held| {
                 const gamepad = held.pad;
                 if (!c.SDL_GamepadConnected(gamepad)) return error.Unplugged;
-                for (gamepad_axes) |pair| controller.setAxis(state, pair[0], c.SDL_GetGamepadAxis(gamepad, pair[1]), controller.dead_zone);
+                for (gamepad_axes) |each| {
+                    var raw = c.SDL_GetGamepadAxis(gamepad, each[1]);
+                    if (controller.layout.inverted.contains(each[2])) raw = ~raw;
+                    controller.setAxis(state, each[0], raw, controller.layout.dead_zones.get(each[2]) orelse controller.dead_zone);
+                }
                 for (&state.buttons, 0..) |*button, index| {
                     const down = switch (sources.get(@fromBackingInt(@intCast(index)))) {
                         .button => |which| c.SDL_GetGamepadButton(gamepad, which),
@@ -1585,6 +1594,17 @@ test "Layout.arrange" {
     try std.testing.expectEqual(Layout{ .twist = 1 }, Layout.arrange(.{ .other = .{ .twist = true } }, 3, unknown, named));
     // A controller that gives no axis reads none.
     try std.testing.expectEqual(Layout{}, Layout.arrange(.{ .other = .{} }, 6, unknown, named));
+    // X named on a controller that isn't in the lineup keeps the stick's X; one that is in the
+    // lineup takes it.
+    const x_elsewhere: Setup = .{ .x = .{ .named = .{ .alias = "THROTTLE", .axis = 7 } } };
+    try std.testing.expectEqual(Layout{ .x = 0, .y = 1, .twist = 2, .throttle = 3 }, Layout.arrange(.{ .stick = .{} }, 4, flight_stick, x_elsewhere));
+    try std.testing.expectEqual(Layout{ .y = 1, .twist = 2, .throttle = 3 }, Layout.arrange(.{ .stick = .{ .x = true } }, 4, flight_stick, x_elsewhere));
+    // X chosen on the HOTAS's guessed throttle takes it from the automatic throttle; a throttle
+    // chosen there too keeps it.
+    try std.testing.expectEqual(Layout{ .x = 2, .y = 1, .twist = 5 }, Layout.arrange(.{ .stick = .{} }, 6, unknown, .{ .x = .{ .axis = 2 } }));
+    try std.testing.expectEqual(Layout{ .x = 2, .y = 1, .throttle = 2, .twist = 5 }, Layout.arrange(.{ .stick = .{} }, 6, unknown, .{ .x = .{ .axis = 2 }, .throttle = .{ .axis = 2 } }));
+    // A throttle chosen on axis 0 takes it from the automatic X.
+    try std.testing.expectEqual(Layout{ .y = 1, .throttle = 0, .twist = 5 }, Layout.arrange(.{ .stick = .{} }, 6, unknown, .{ .throttle = .{ .axis = 0 } }));
 }
 
 /// Initializes SDL's joystick support for the tests; null if the system doesn't support it.
@@ -1820,6 +1840,16 @@ test "reading a gamepad" {
     try std.testing.expect(button(state, .right_stick_up) and !button(state, .right_stick_down));
     try std.testing.expect(button(state, .right_stick_right));
     try std.testing.expectEqual(18000, state.pov[0]);
+
+    // The settings of each axis apply as on a joystick: X reversed, and the twist inside a full
+    // dead zone.
+    var set_up: Controller = try .open(found, .{ .inverted = .initOne(.x), .dead_zones = .init(.{ .x = null, .y = null, .throttle = null, .twist = 10000 }) });
+    defer set_up.close();
+    var reversed: input.Joystick = .{};
+    reversed.open(set_up.device(), input.default_dead_zone);
+    reversed.read();
+    try std.testing.expectEqual(1000, reversed.state.x);
+    try std.testing.expectEqual(0, reversed.state.rz);
 }
 
 test "controllers of many kinds" {

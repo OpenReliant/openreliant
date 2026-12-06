@@ -124,15 +124,17 @@ If you selected the joystick and no joystick is connected, the keyboard steers u
 
 ## The CONTROLLER tab
 
-The settings screen has a CONTROLLER tab, between CONTROL DEVICES and VIDEO. It shows your controllers live and sets them up, so that you do not have to edit `starlancer.ini`. In CONTROL DEVICES, the first choice of PRIMARY CONTROLLER reads CONTROLLER (SEE THE CONTROLLER TAB).
+The settings screen has a CONTROLLER tab, between CONTROL DEVICES and VIDEO. It shows your controllers live and sets them up, so that you do not have to edit `starlancer.ini`. In CONTROL DEVICES, the first choice of PRIMARY CONTROLLER reads JOYSTICK (SEE THE CONTROLLER TAB).
 
-- On the left, the list of the controllers that the game reads: the stick, marked STICK, and the others, by their names. Click a controller to see its axes. USE AS STICK makes the selected controller the stick.
+- On the left, the list of the controllers that the game reads: the stick, marked STICK, and the others, by their names. Click a controller to see its axes. USE AS STICK makes the selected controller the stick. The axes that you chose stay on the same controllers: an axis of the old stick is then written with the name that `Controllers` gives the old stick. If the old stick has no name there, that axis goes back to AUTOMATIC.
 - On the right, the full name of the selected controller, a bar for each of its axes, and the buttons that you hold down. The bars move as you move the axes. The axes that the game uses are gold, with what the game uses them for: X, Y, THROTTLE or TWIST. Two white marks around the middle show the dead zone of these axes.
 - Below, a row for each of X, Y, the throttle and the twist:
   - The arrows step through AUTOMATIC, NONE and every axis of every controller. AUTO shows the axis that the automatic choice gives.
   - Click the value: it shows MOVE AN AXIS. Move the axis that you want, on any controller, and the row takes it. Escape stops the wait.
   - INVERT reverses the axis.
   - The slider under DEAD ZONE sets the dead zone of the axis, from 0 to 50%. For the throttle, 0% is best: the dead zone is around the middle of its travel, so a larger one makes the throttle stick at half.
+
+On a gamepad, the axes are fixed: the left stick steers and the right stick rolls. The rows show these axes dimmed, and only INVERT and DEAD ZONE work. The throttle's row is dimmed, because the buttons of a gamepad give the throttle.
 
 The tab writes its settings to `starlancer.ini` when you leave the screen, and the game then opens the controllers again with them. CANCEL CHANGES and RESET DEFAULTS act on the tab, as they do on the others.
 
@@ -167,8 +169,8 @@ If you do not give a setting, it keeps its default.
 | `Controller` | `KeyConfig` | 0 | 0: use the joystick or gamepad, and the keyboard while no controller is connected. 1: use the keyboard. 2: steer with the mouse |
 | `ForceFeedback` | `KeyConfig` | 1 | 1: the controller rumbles, if it can. 0: it does not rumble |
 | `DeadZone` | `JoyConfig` | 10 | The distance that an axis must move before the game uses it, in percent of its travel (0 to 100) |
-| `Joystick` | `JoyConfig` | | Part of the name of the controller to use |
-| `XAxis`, `YAxis` | `JoyConfig` | 0 and 1 | Number of the axis on the stick that turns, or that pitches, or the name of a controller and its axis number (`STICK2 0`), or -1 for none |
+| `Joystick` | `JoyConfig` | | Part of the name of the controller to use, optionally followed by its serial number or `#n`, as in the `Controllers` section |
+| `XAxis`, `YAxis` | `JoyConfig` | automatic | Number of the axis on the stick that turns, or that pitches, or the name of a controller and its axis number (`STICK2 0`), or -1 for none |
 | `ThrottleAxis` | `JoyConfig` | automatic | Number of the throttle axis on the stick, or the name of a controller and its axis number (`THROTTLE 0`), or -1 for none |
 | `TwistAxis` | `JoyConfig` | automatic | Number of the twist axis on the stick, or the name of a controller and its axis number (`PEDALS 2`), or -1 for none |
 | `XInvert`, `YInvert`, `ThrottleInvert`, `TwistInvert` | `JoyConfig` | 0 | 1: reverse the axis. `YInvert` adds to `JoystickInvert`: with both, pitch is as without either |
@@ -214,7 +216,7 @@ For example, `STRAFE LEFT=JOY BUTTON 13` and `STRAFE RIGHT=JOY BUTTON 14` strafe
 
 ### Choosing a controller
 
-If more than one controller is connected, `Joystick` selects the first controller whose name contains the given text. Letter case is not important. For example, `Joystick=xbox` uses an Xbox controller when a stick is also connected. If no connected controller has the text in its name, the game selects a controller as it does without the setting. The log of the game tells you this, and `openreliant joysticks` also tells you this.
+If more than one controller is connected, `Joystick` selects the first controller whose name contains the given text. Letter case is not important. For example, `Joystick=xbox` uses an Xbox controller when a stick is also connected. To select one of two identical controllers, add its serial number or `#2`, as in the `Controllers` section ([Using several controllers](#using-several-controllers)): `Joystick=Gladiator NXT #2`. If no connected controller has the text in its name, the game selects a controller as it does without the setting. The log of the game tells you this, and `openreliant joysticks` also tells you this.
 
 ### Using several controllers
 

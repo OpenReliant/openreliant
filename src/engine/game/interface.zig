@@ -455,6 +455,48 @@ pub fn deadZone(settings_file: Profile) u16 {
     return percent * dead_zone_unit;
 }
 
+/// Added by OpenReliant: the setting in `JoyConfig` that gives the axis of `role`, such as
+/// `ThrottleAxis` (`platform.joystick.Choice`).
+pub fn axisSetting(role: input.AxisRole) []const u8 {
+    return switch (role) {
+        .x => "XAxis",
+        .y => "YAxis",
+        .throttle => "ThrottleAxis",
+        .twist => "TwistAxis",
+    };
+}
+
+/// Added by OpenReliant: the setting in `JoyConfig` that reverses the axis of `role`, such as
+/// `ThrottleInvert`.
+pub fn invertSetting(role: input.AxisRole) []const u8 {
+    return switch (role) {
+        .x => "XInvert",
+        .y => "YInvert",
+        .throttle => "ThrottleInvert",
+        .twist => "TwistInvert",
+    };
+}
+
+/// Added by OpenReliant: the setting in `JoyConfig` that gives the dead zone of the axis of
+/// `role`, such as `ThrottleDeadZone`.
+pub fn deadZoneSetting(role: input.AxisRole) []const u8 {
+    return switch (role) {
+        .x => "XDeadZone",
+        .y => "YDeadZone",
+        .throttle => "ThrottleDeadZone",
+        .twist => "TwistDeadZone",
+    };
+}
+
+/// Added by OpenReliant: the dead zone of the axis of `role` (`deadZoneSetting`), in percent of
+/// its travel up to 100, and in hundredths of a percent as `deadZone` gives it; null where the
+/// setting is missing or isn't a number, which leaves `DeadZone` to apply.
+pub fn axisDeadZone(settings_file: Profile, role: input.AxisRole) ?u16 {
+    const text = settings_file.value(joy_section, deadZoneSetting(role)) orelse return null;
+    const percent = std.fmt.parseInt(u16, std.mem.trim(u8, text, " \t"), 10) catch return null;
+    return @as(u16, @min(percent, 100)) * dead_zone_unit;
+}
+
 /// `save_key_config` (`0x0042C630`): writes the input settings to the `KeyConfig` section of
 /// `starlancer.ini`, then each action's key there, by the action's name, after the modifier's name
 /// (`keyValue`), and its button to `JoyConfig`, `JOY BUTTON ` and the button's number, or nothing for
@@ -932,6 +974,16 @@ test deadZone {
     try std.testing.expectEqual(1000, deadZone(.empty));
     try std.testing.expectEqual(0, deadZone(.{ .text = "[JoyConfig]\nDeadZone=0\n" }));
     try std.testing.expectEqual(10000, deadZone(.{ .text = "[JoyConfig]\nDeadZone=250\n" }));
+}
+
+test axisDeadZone {
+    const file: Profile = .{ .text = "[JoyConfig]\nXDeadZone=lots\nYDeadZone=5\nThrottleDeadZone=0\nTwistDeadZone=300\n" };
+    try std.testing.expectEqual(null, axisDeadZone(.empty, .x));
+    try std.testing.expectEqual(null, axisDeadZone(file, .x));
+    try std.testing.expectEqual(500, axisDeadZone(file, .y).?);
+    try std.testing.expectEqual(0, axisDeadZone(file, .throttle).?);
+    // Past 100%, 100%.
+    try std.testing.expectEqual(10000, axisDeadZone(file, .twist).?);
 }
 
 test {
