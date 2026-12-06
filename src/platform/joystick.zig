@@ -137,9 +137,10 @@ fn serialOf(arena: std.mem.Allocator, id: c.SDL_JoystickID) !?[]const u8 {
     return if (text.len == 0) null else try arena.dupe(u8, text);
 }
 
-/// Whether SDL reports `found` as a standalone throttle.
+/// Whether `found` is a standalone throttle: SDL reports it as one, or its name says so, as for
+/// throttles SDL doesn't know, such as the TWCS Throttle on some systems.
 pub fn isThrottle(found: Found) bool {
-    return found.sdl_type == c.SDL_JOYSTICK_TYPE_THROTTLE;
+    return found.sdl_type == c.SDL_JOYSTICK_TYPE_THROTTLE or std.ascii.findIgnoreCase(found.name, "throttle") != null;
 }
 
 /// Selects the controller the game uses. If `preference` (`Joystick` in `JoyConfig`) is set, the
@@ -160,7 +161,7 @@ fn chooseAside(found: []const Found, preference: ?[]const u8, aside: []const c.S
     if (preferred(found, preference)) |each| return each;
     for (found) |each| {
         if (std.mem.findScalar(c.SDL_JoystickID, aside, each.id) != null) continue;
-        if (each.kind == .joystick and each.sdl_type != c.SDL_JOYSTICK_TYPE_THROTTLE) return each;
+        if (each.kind == .joystick and !isThrottle(each)) return each;
     }
     for (found) |each| {
         if (std.mem.findScalar(c.SDL_JoystickID, aside, each.id) != null) continue;
@@ -168,7 +169,7 @@ fn chooseAside(found: []const Found, preference: ?[]const u8, aside: []const c.S
     }
     for (found) |each| {
         if (std.mem.findScalar(c.SDL_JoystickID, gives_axis, each.id) != null) continue;
-        if (each.kind == .joystick and each.sdl_type != c.SDL_JOYSTICK_TYPE_THROTTLE) return each;
+        if (each.kind == .joystick and !isThrottle(each)) return each;
     }
     return if (found.len > 0) found[0] else null;
 }
@@ -197,7 +198,7 @@ pub const mappings_name = "gamecontrollerdb.txt";
 
 /// The section of `starlancer.ini` where the player names the controllers that the game reads
 /// together with the stick, added by OpenReliant (`Named`).
-pub const controllers_section = "Controllers";
+pub const controllers_section = interface.controllers_section;
 
 /// The most controllers `Controllers` names, and the most the game reads together with the stick.
 pub const max_named = 16;
@@ -399,7 +400,16 @@ pub const Lineup = struct {
 
     pub const Other = struct {
         found: Found,
-        alias: []const u8,
+        name: input.ControllerName,
+        /// For a controller that `Controllers` doesn't name, what it should hold to name it
+        /// (`unnamedSpec`), which the game writes there once a binding uses one of its buttons;
+        /// empty for one it names.
+        spec: input.ControllerName = .{},
+
+        /// The name its buttons go by in the bindings.
+        pub fn alias(other: *const Other) []const u8 {
+            return other.name.slice();
+        }
     };
 
     /// The lineup for the controllers in `found`; null when there are none.
@@ -428,7 +438,7 @@ pub const Lineup = struct {
             const each = named.find(found) orelse continue;
             if (each.id == lineup.stick.id) lineup.stick_alias = named.alias;
         }
-        if (lineup.stick.kind == .gamepad or lineup.stick.sdl_type == c.SDL_JOYSTICK_TYPE_THROTTLE) return lineup;
+        if (lineup.stick.kind == .gamepad or isThrottle(lineup.stick)) return lineup;
         for (setup.names(), 0..) |named, index| {
             const each = named.find(found) orelse {
                 lineup.unmatched.set(index);
@@ -438,18 +448,115 @@ pub const Lineup = struct {
         }
         lineup.throttle = lineup.source(setup.throttle, &lineup.throttle_missing);
         if (setup.throttle == .guess) for (found) |each| {
-            if (each.id == lineup.stick.id or each.kind != .joystick or each.sdl_type != c.SDL_JOYSTICK_TYPE_THROTTLE) continue;
-            if (lineup.indexOf(each.id) == null) lineup.add(each, throttle_alias);
+            if (each.id == lineup.stick.id or each.kind != .joystick or !isThrottle(each)) continue;
+            if (lineup.indexOf(each.id) == null) {
+                lineup.add(each, throttle_alias);
+                lineup.others[lineup.count - 1].spec = unnamedSpec(each, found);
+            }
             lineup.throttle = if (lineup.indexOf(each.id)) |index| @intCast(index) else null;
             break;
         };
         lineup.twist = lineup.source(setup.twist, &lineup.twist_missing);
+        for (found) |each| {
+            if (each.id == lineup.stick.id or each.kind != .joystick or lineup.indexOf(each.id) != null) continue;
+            if (lineup.count == max_named) break;
+            lineup.others[lineup.count] = .{ .found = each, .name = lineup.unnamedAlias(each, setup), .spec = unnamedSpec(each, found) };
+            lineup.count += 1;
+        }
+        // An axis can also come from a controller that Controllers doesn't name, by the name its
+        // buttons go by, such as THROTTLE for a TWCS Throttle.
+        if (lineup.throttle_missing) {
+            lineup.throttle_missing = false;
+            lineup.throttle = lineup.source(setup.throttle, &lineup.throttle_missing);
+        }
+        if (lineup.twist_missing) {
+            lineup.twist_missing = false;
+            lineup.twist = lineup.source(setup.twist, &lineup.twist_missing);
+        }
         return lineup;
+    }
+
+    /// The name the buttons of a joystick that `Controllers` doesn't name go by: the last word of
+    /// its device's name with four letters or more, or else three, such as GLADIATOR or BOX, in
+    /// capitals, with a number after it where another controller already goes by it.
+    fn unnamedAlias(lineup: *const Lineup, found: Found, setup: *const Setup) input.ControllerName {
+        var chosen: []const u8 = "CONTROLLER";
+        for ([_]usize{ 4, 3 }) |least| {
+            var words = std.mem.tokenizeAny(u8, found.name, " \t");
+            var last: ?[]const u8 = null;
+            while (words.next()) |word| {
+                var letters: usize = 0;
+                const plain = for (word) |character| {
+                    if (std.ascii.isAlphabetic(character)) {
+                        letters += 1;
+                    } else if (character != '-') break false;
+                } else true;
+                if (plain and letters >= least and !reservedWord(word)) last = word;
+            }
+            if (last) |word| {
+                chosen = word;
+                break;
+            }
+        }
+        var name: input.ControllerName = .of(chosen);
+        for (name.bytes[0..name.len]) |*character| character.* = std.ascii.toUpper(character.*);
+        const base = name;
+        var number: u8 = 2;
+        while (lineup.aliasTaken(name.slice(), setup)) : (number += 1) {
+            var writer: std.Io.Writer = .fixed(&name.bytes);
+            writer.print("{s}{d}", .{ base.bytes[0..@min(base.len, input.ControllerName.max_len - 3)], number }) catch {};
+            name.len = @intCast(writer.end);
+        }
+        return name;
+    }
+
+    /// Whether `word` reads as part of a binding rather than as a name, as in BUTTON BUTTON 3.
+    fn reservedWord(word: []const u8) bool {
+        for ([_][]const u8{ "BUTTON", "BUTTONS", "BTN", stick_alias, "STICK" }) |reserved| {
+            if (std.ascii.eqlIgnoreCase(word, reserved)) return true;
+        }
+        return false;
+    }
+
+    /// Whether a controller already goes by `alias`: JOY, a name in `Controllers`, the stick's or
+    /// another in the lineup.
+    fn aliasTaken(lineup: *const Lineup, alias: []const u8, setup: *const Setup) bool {
+        if (std.ascii.eqlIgnoreCase(alias, stick_alias) or setup.find(alias) != null) return true;
+        if (lineup.stick_alias) |name| if (std.ascii.eqlIgnoreCase(alias, name)) return true;
+        for (lineup.list()) |*other| {
+            if (std.ascii.eqlIgnoreCase(alias, other.alias())) return true;
+        }
+        return false;
+    }
+
+    /// What `Controllers` should hold to name `found` (`Named`): its device's name, then its
+    /// serial number where it has one, or else `#n` where several attached controllers have that
+    /// name.
+    fn unnamedSpec(found: Found, all: []const Found) input.ControllerName {
+        var buffer: [input.ControllerName.max_len]u8 = undefined;
+        var writer: std.Io.Writer = .fixed(&buffer);
+        const name = std.mem.trim(u8, found.name, " \t");
+        if (found.serial) |serial| {
+            writer.print("{s}, serial {s}", .{ name, serial }) catch {};
+            return .of(writer.buffered());
+        }
+        const named: Named = .{ .alias = "", .name = name };
+        var same: u8 = 0;
+        var nth: u8 = 0;
+        for (all) |each| {
+            if (!named.fits(each)) continue;
+            same += 1;
+            if (each.id == found.id) nth = same;
+        }
+        if (same > 1) {
+            writer.print("{s} #{d}", .{ name, nth }) catch {};
+        } else writer.writeAll(name) catch {};
+        return .of(writer.buffered());
     }
 
     fn add(lineup: *Lineup, found: Found, alias: []const u8) void {
         if (lineup.count == max_named) return;
-        lineup.others[lineup.count] = .{ .found = found, .alias = alias };
+        lineup.others[lineup.count] = .{ .found = found, .name = .of(alias) };
         lineup.count += 1;
     }
 
@@ -461,7 +568,7 @@ pub const Lineup = struct {
             else => return null,
         };
         for (lineup.list(), 0..) |other, index| {
-            if (std.ascii.eqlIgnoreCase(other.alias, named.alias)) return @intCast(index);
+            if (std.ascii.eqlIgnoreCase(other.alias(), named.alias)) return @intCast(index);
         }
         missing.* = true;
         return null;
@@ -977,6 +1084,7 @@ pub const Rig = struct {
     names: [max_named]input.ControllerName = undefined,
     devices: [max_named]input.ControllerName = undefined,
     reported: [max_named]input.JoystickDevice.Capabilities.Other = undefined,
+    specs: [max_named]input.ControllerName = undefined,
     /// The name `Controllers` gives the stick, or empty for JOY.
     stick_name: input.ControllerName = .{},
 
@@ -989,7 +1097,8 @@ pub const Rig = struct {
         for (lineup.list()) |other| {
             const part = lineup.partOf(other.found.id).?;
             rig.others[rig.count] = Controller.openAs(other.found, setup, part) catch continue;
-            rig.names[rig.count] = .of(other.alias);
+            rig.names[rig.count] = other.name;
+            rig.specs[rig.count] = other.spec;
             rig.devices[rig.count] = .of(other.found.name);
             rig.count += 1;
             gives.throttle = gives.throttle or part.other.throttle;
@@ -1040,6 +1149,7 @@ pub const Rig = struct {
             rig.reported[index] = .{
                 .name = rig.names[index].slice(),
                 .device = rig.devices[index].slice(),
+                .spec = rig.specs[index].slice(),
                 .buttons = other.device().capabilities().buttons,
             };
         }
@@ -1185,15 +1295,36 @@ test Lineup {
     var setup: Setup = .{};
     var lineup = Lineup.choose(&all, &setup).?;
     try std.testing.expectEqual(3, lineup.stick.id);
-    try std.testing.expectEqual(1, lineup.list().len);
-    try std.testing.expectEqualStrings("THROTTLE", lineup.list()[0].alias);
+    try std.testing.expectEqual(3, lineup.list().len);
+    try std.testing.expectEqualStrings("THROTTLE", lineup.list()[0].alias());
     try std.testing.expectEqual(0, lineup.throttle.?);
     try std.testing.expectEqual(Gives{ .throttle = true }, lineup.othersGive());
+    // The other joysticks join for their buttons alone, by a word of their names, with what
+    // Controllers should hold to name them.
+    try std.testing.expectEqualStrings("T-RUDDER", lineup.list()[1].alias());
+    try std.testing.expectEqualStrings("T-Rudder", lineup.list()[1].spec.slice());
+    try std.testing.expectEqualStrings("BOX", lineup.list()[2].alias());
+    try std.testing.expectEqualStrings("Button Box, serial B1", lineup.list()[2].spec.slice());
+    try std.testing.expectEqual(Part{ .other = .{} }, lineup.partOf(5).?);
+    try std.testing.expectEqualStrings("TWCS Throttle", lineup.list()[0].spec.slice());
     // A throttle axis set on the stick keeps it there.
     setup.throttle = .{ .axis = 3 };
     lineup = Lineup.choose(&all, &setup).?;
-    try std.testing.expectEqual(0, lineup.list().len);
+    try std.testing.expectEqual(3, lineup.list().len);
     try std.testing.expectEqual(null, lineup.throttle);
+    try std.testing.expectEqualStrings("TWCS Throttle", lineup.list()[0].spec.slice());
+
+    // Identical controllers without serial numbers are told apart by #n, and their names by a
+    // number.
+    const left: Found = .{ .id = 7, .name = "Cougar MFD", .kind = .joystick, .sdl_type = c.SDL_JOYSTICK_TYPE_UNKNOWN, .vendor = 0x044F, .product = 0xB351 };
+    const right: Found = .{ .id = 8, .name = "Cougar MFD", .kind = .joystick, .sdl_type = c.SDL_JOYSTICK_TYPE_UNKNOWN, .vendor = 0x044F, .product = 0xB351 };
+    lineup = Lineup.choose(&.{ stick, left, right }, &Setup{}).?;
+    try std.testing.expectEqualStrings("COUGAR", lineup.list()[0].alias());
+    try std.testing.expectEqualStrings("Cougar MFD #1", lineup.list()[0].spec.slice());
+    try std.testing.expectEqualStrings("COUGAR2", lineup.list()[1].alias());
+    try std.testing.expectEqualStrings("Cougar MFD #2", lineup.list()[1].spec.slice());
+    // The spec names the same controller again.
+    try std.testing.expectEqual(8, Named.parse("COUGAR2", lineup.list()[1].spec.slice()).find(&.{ stick, left, right }).?.id);
 
     // Every named controller joins, in the order of `Controllers`; the axes come from their names.
     setup = .read(.{ .text =
@@ -1208,9 +1339,9 @@ test Lineup {
     lineup = Lineup.choose(&all, &setup).?;
     try std.testing.expectEqual(3, lineup.stick.id);
     try std.testing.expectEqual(3, lineup.list().len);
-    try std.testing.expectEqualStrings("BOX", lineup.list()[0].alias);
-    try std.testing.expectEqualStrings("PEDALS", lineup.list()[1].alias);
-    try std.testing.expectEqualStrings("THROTTLE", lineup.list()[2].alias);
+    try std.testing.expectEqualStrings("BOX", lineup.list()[0].alias());
+    try std.testing.expectEqualStrings("PEDALS", lineup.list()[1].alias());
+    try std.testing.expectEqualStrings("THROTTLE", lineup.list()[2].alias());
     try std.testing.expectEqual(1, lineup.twist.?);
     try std.testing.expectEqual(2, lineup.throttle.?);
     try std.testing.expect(lineup.unmatched.isSet(2) and !lineup.unmatched.isSet(0));
@@ -1256,9 +1387,24 @@ test Lineup {
     var with_axis = named;
     with_axis.throttle = .parse("THROTTLE 2");
     try std.testing.expectEqual(3, Lineup.choose(&.{ plain_throttle, stick }, &with_axis).?.stick.id);
+
+    // With nothing named, a throttle that only its name tells apart isn't the stick, and
+    // ThrottleAxis finds it by the name its buttons go by.
+    const vkb: Found = .{ .id = 9, .name = "VKB-Sim Gladiator NXT R", .kind = .joystick, .sdl_type = c.SDL_JOYSTICK_TYPE_UNKNOWN, .vendor = 0x231D, .product = 0x0200 };
+    const axis_only = Setup.read(.{ .text = "[JoyConfig]\nThrottleAxis=THROTTLE 2\n" });
+    lineup = Lineup.choose(&.{ plain_throttle, vkb }, &axis_only).?;
+    try std.testing.expectEqual(9, lineup.stick.id);
+    try std.testing.expectEqualStrings("THROTTLE", lineup.list()[0].alias());
+    try std.testing.expectEqual(0, lineup.throttle.?);
+    try std.testing.expect(!lineup.throttle_missing);
+    // Without ThrottleAxis, it gives the throttle as a throttle SDL knows does.
+    lineup = Lineup.choose(&.{ plain_throttle, vkb }, &Setup{}).?;
+    try std.testing.expectEqual(9, lineup.stick.id);
+    try std.testing.expectEqual(0, lineup.throttle.?);
+    lineup = Lineup.choose(&.{ throttle, stick }, &named).?;
     try std.testing.expectEqualStrings("VKB", lineup.stick_alias.?);
     try std.testing.expectEqual(1, lineup.list().len);
-    try std.testing.expectEqualStrings("THROTTLE", lineup.list()[0].alias);
+    try std.testing.expectEqualStrings("THROTTLE", lineup.list()[0].alias());
     try std.testing.expectEqual(null, Lineup.choose(&.{ throttle, stick }, &setup).?.stick_alias);
 }
 
@@ -1385,8 +1531,10 @@ test "reading a stick, a throttle and pedals together" {
         \\[JoyConfig]
         \\Joystick=OpenReliant Test Stick
         \\TwistAxis=PEDALS
+        \\ThrottleAxis=THROTTLE
         \\[Controllers]
         \\PEDALS=OpenReliant Test Pedals
+        \\THROTTLE=OpenReliant Test Throttle
         \\
     });
     const lineup = Lineup.choose(try attached(arena_state.allocator()), &setup).?;
@@ -1424,6 +1572,14 @@ test "reading a stick, a throttle and pedals together" {
     try std.testing.expectEqual(0, joystick.state.z);
     try std.testing.expectEqual(1000, joystick.state.rz);
     try std.testing.expect(joystick.down(3));
+    // The throttle's buttons are read too, by its name, as controller 2.
+    try std.testing.expectEqualStrings("THROTTLE", joystick.otherName(2).?);
+    try std.testing.expectEqual(14, joystick.buttonCount(2));
+    _ = c.SDL_SetJoystickVirtualButton(throttle, 4, true);
+    update();
+    joystick.read();
+    try std.testing.expect(joystick.held(.{ .controller = 2, .number = 4 }));
+    try std.testing.expect(!joystick.held(.{ .number = 4 }));
 
     _ = c.SDL_SetJoystickVirtualAxis(throttle, 0, 32767);
     update();

@@ -465,6 +465,7 @@ pub fn deadZone(settings_file: Profile) u16 {
 /// another key; OpenReliant writes the key's scan code, as it does with the other modifiers.
 pub fn saveKeyConfig(devices: *const input.Devices, settings_file: *profile.File) Allocator.Error!void {
     try saveModBindings(devices, settings_file);
+    try saveControllerNames(devices, settings_file);
     const held = devices.settings;
     for (std.enums.values(Setting)) |setting| try saveSetting(held, settings_file, setting);
     try settings_file.writeInt(joy_section, "DeadZone", held.dead_zone / dead_zone_unit);
@@ -476,6 +477,31 @@ pub fn saveKeyConfig(devices: *const input.Devices, settings_file: *profile.File
         try settings_file.write(key_section, binding.name, key.buffered());
         var button_buffer: ButtonText = undefined;
         try settings_file.write(buttons, binding.name, bindingButtonValue(&button_buffer, devices, binding));
+    }
+}
+
+/// The section of `starlancer.ini` where the player names the controllers that the game reads
+/// with the stick, added by OpenReliant (`platform.joystick.Setup`).
+pub const controllers_section = "Controllers";
+
+/// Added by OpenReliant: names in `Controllers` the attached controllers it doesn't name yet whose
+/// buttons a binding uses, by the name their buttons go by, so that the bindings find them the
+/// next time the game starts. A controller that isn't used is left out, and `Controllers` keeps
+/// what it holds.
+fn saveControllerNames(devices: *const input.Devices, file: *profile.File) Allocator.Error!void {
+    if (devices.joystick.kind != .joystick) return;
+    var used: std.bit_set.Static(input.max_controllers) = .empty;
+    for (devices.bindings.values) |binding| {
+        if (input.buttonOf(binding)) |button| if (button.controller < input.max_controllers) used.set(button.controller);
+    }
+    if (devices.mod_actions) |registry| for (registry.entries[0..registry.count]) |entry| {
+        if (entry.owner == null) continue;
+        if (input.buttonOf(entry.binding)) |button| if (button.controller < input.max_controllers) used.set(button.controller);
+    };
+    const joystick = &devices.joystick;
+    for (joystick.others[0..joystick.other_count], 1..) |*other, controller| {
+        if (other.spec.len == 0 or !used.isSet(controller)) continue;
+        try file.write(controllers_section, other.name.slice(), other.spec.slice());
     }
 }
 
@@ -722,6 +748,28 @@ test "buttons of other controllers load and save by name" {
     for (std.enums.values(controls.Action)) |action| {
         try std.testing.expectEqual(input.buttonOf(devices.bindings.get(action)), input.buttonOf(again.bindings.get(action)));
     }
+}
+
+test "a controller that Controllers doesn't name is named there once a binding uses it" {
+    const gpa = std.testing.allocator;
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    var devices: input.Devices = .{};
+    devices.joystick.others[0] = .{ .name = .of("BOX"), .device = .of("Button Box"), .spec = .of("Button Box, serial B1"), .buttons = 32 };
+    devices.joystick.others[1] = .{ .name = .of("COUGAR"), .device = .of("Cougar MFD"), .spec = .of("Cougar MFD"), .buttons = 28 };
+    devices.joystick.others[2] = .{ .name = .of("THROTTLE"), .device = .of("TWCS Throttle"), .buttons = 14 };
+    devices.joystick.other_count = 3;
+    loadKeyConfig(&devices, .empty);
+    input.setButton(devices.bindings.getPtr(.eject), .{ .controller = 1, .number = 30 });
+    input.setButton(devices.bindings.getPtr(.help_me), .{ .controller = 3, .number = 2 });
+    var file: profile.File = .{ .arena = arena_state.allocator(), .profile = .{ .text = "[Controllers]\nTHROTTLE=TWCS\n" } };
+    try saveKeyConfig(&devices, &file);
+    const saved = file.profile;
+    // The box, which a binding uses, is named; the Cougar, which none uses, isn't; THROTTLE was.
+    try std.testing.expectEqualStrings("Button Box, serial B1", saved.value(controllers_section, "BOX").?);
+    try std.testing.expectEqual(null, saved.value(controllers_section, "COUGAR"));
+    try std.testing.expectEqualStrings("TWCS", saved.value(controllers_section, "THROTTLE").?);
+    try std.testing.expectEqualStrings("BOX BUTTON 30", saved.value(joy_section, "EJECT").?);
 }
 
 test "mod defaults do not steal controls and bindings persist by qualified name" {

@@ -137,7 +137,7 @@ pub fn main(io: Io, arena: Allocator, args: []const [:0]const u8) !u8 {
         for (rig.list()) |*other| {
             if (other.layout.throttle == null and other.layout.twist == null) continue;
             const index = lineup.indexOf(other.id()) orelse continue;
-            parts[part_count] = .{ other, lineup.list()[index].alias };
+            parts[part_count] = .{ other, lineup.list()[index].alias() };
             part_count += 1;
         }
         for (parts[0..part_count]) |part| {
@@ -239,7 +239,7 @@ fn writeSettingsSource(out: *Io.Writer, directory: []const u8, settings_file: Pr
 fn describe(out: *Io.Writer, number: usize, all: []const joystick.Found, found: joystick.Found, controller: *joystick.Controller, setup: joystick.Setup, lineup: *const joystick.Lineup) !void {
     const plain = controller.sdlJoystick();
     const part = lineup.partOf(found.id);
-    const alias: ?[]const u8 = if (lineup.indexOf(found.id)) |index| lineup.list()[index].alias else if (found.id == lineup.stick.id) lineup.stick_alias else null;
+    const alias: ?[]const u8 = if (lineup.indexOf(found.id)) |index| lineup.list()[index].alias() else if (found.id == lineup.stick.id) lineup.stick_alias else null;
     try out.print("{d}. {s}", .{ number, found.name });
     if (part) |which| switch (which) {
         .stick => if (alias) |name| try out.print(" (used by the game, named {s})", .{name}) else try out.writeAll(" (used by the game)"),
@@ -299,8 +299,8 @@ const SourceNames = struct {
 
 fn sourceNames(lineup: *const joystick.Lineup) SourceNames {
     return .{
-        .throttle = if (lineup.throttle) |index| lineup.list()[index].alias else null,
-        .twist = if (lineup.twist) |index| lineup.list()[index].alias else null,
+        .throttle = if (lineup.throttle) |index| lineup.list()[index].alias() else null,
+        .twist = if (lineup.twist) |index| lineup.list()[index].alias() else null,
     };
 }
 

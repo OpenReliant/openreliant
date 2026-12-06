@@ -130,6 +130,8 @@ pub const ControllerName = struct {
 pub const OtherController = struct {
     name: ControllerName = .{},
     device: ControllerName = .{},
+    /// What `Controllers` should hold to name it, where it doesn't name it yet; empty otherwise.
+    spec: ControllerName = .{},
     buttons: u16 = 0,
 };
 
@@ -206,7 +208,9 @@ pub const JoystickDevice = struct {
         /// shows in place of JOY; empty for none.
         stick_name: []const u8 = "",
 
-        pub const Other = struct { name: []const u8, device: []const u8 = "", buttons: u16 };
+        /// `spec` is what `Controllers` should hold to name a controller it doesn't name yet, and
+        /// empty for one it names.
+        pub const Other = struct { name: []const u8, device: []const u8 = "", spec: []const u8 = "", buttons: u16 };
     };
 
     pub const Kind = enum { joystick, gamepad };
@@ -297,7 +301,7 @@ pub const Joystick = struct {
             .stick_name = .of(found.stick_name),
         };
         for (found.others[0..@min(found.others.len, joystick.others.len)]) |other| {
-            joystick.others[joystick.other_count] = .{ .name = .of(other.name), .device = .of(other.device), .buttons = @min(other.buttons, max_controller_buttons) };
+            joystick.others[joystick.other_count] = .{ .name = .of(other.name), .device = .of(other.device), .spec = .of(other.spec), .buttons = @min(other.buttons, max_controller_buttons) };
             joystick.other_count += 1;
         }
         var axes = found.axes.iterator();

@@ -247,7 +247,7 @@ fn connectController(arena: Allocator, devices: *engine.input.Devices, rig: *?pl
                 const gives = chosen.partOf(other.found.id).?.other;
                 std.log.info("{s} is read as {s}{s}{s}", .{
                     other.found.name,
-                    other.alias,
+                    other.alias(),
                     if (gives.throttle) ", for the throttle" else "",
                     if (gives.twist) ", for the twist" else "",
                 });
