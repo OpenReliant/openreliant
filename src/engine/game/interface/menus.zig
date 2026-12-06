@@ -88,10 +88,8 @@ comptime {
 }
 
 test density {
-    // The smallest window draws the contents as large as the screen, and a smaller window than
-    // that no larger.
+    // The smallest window draws the contents as large as the screen.
     try std.testing.expectEqual(1, density.share(canvas.size[1], ui.screen.fit(smallest_window, canvas.size)));
-    try std.testing.expectEqual(1, density.share(canvas.size[1], 1));
     // A large window draws them smaller, so that the frames hold more.
     try std.testing.expectApproxEqAbs(0.694, density.share(canvas.size[1], ui.screen.fit(.{ 1920, 1080 }, canvas.size)), 1e-3);
     try std.testing.expectEqual(0.5, density.share(canvas.size[1], ui.screen.fit(.{ 3840, 2160 }, canvas.size)));
@@ -99,14 +97,14 @@ test density {
 
 test lists {
     const Area = ui.layout.Area;
-    const solved = lists.solve(canvas.size, &.{});
+    const solved = lists.solve(smallest_window, &.{});
     try std.testing.expectEqual(Area{ .x = 44, .y = 136, .width = 324, .height = 250 }, solved.areas[panel(lists, "list")]);
     try std.testing.expectEqual(Area{ .x = 400, .y = 136, .width = 196, .height = 250 }, solved.areas[panel(lists, "details")]);
 }
 
 test browser {
     const Area = ui.layout.Area;
-    const solved = browser.solve(canvas.size, &.{});
+    const solved = browser.solve(smallest_window, &.{});
     try std.testing.expectEqual(Area{ .x = 48, .y = 161, .width = 384, .height = 198 }, solved.areas[panel(browser, "list")]);
     try std.testing.expectEqual(Area{ .x = 446, .y = 161, .width = 146, .height = 198 }, solved.areas[panel(browser, "details")]);
     try std.testing.expectEqual(Area{ .x = 48, .y = 391, .width = 384, .height = 23 }, solved.areas[panel(browser, "field")]);

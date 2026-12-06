@@ -370,7 +370,7 @@ const Solver = struct {
     }
 };
 
-const test_density: Density = .{ .reference_height = 760, .least = 0.83, .most = 1.22, .text_scale = 1.28, .smallest_share = 0.5 };
+const test_density: Density = .{ .reference_height = 760, .least = 1.25 / 1.28, .most = 1.22, .text_scale = 1.28, .smallest_share = 0.5 };
 
 const test_template: Template = .{
     .name = "test",
@@ -386,9 +386,9 @@ const test_template: Template = .{
     },
 };
 
-test "a template solved at its own size" {
+test "a template solved at full size" {
     try std.testing.expectEqual(null, test_template.problem());
-    const solved = test_template.solve(.{ 640, 480 }, &.{.{ .panel = "note", .size = 15 }});
+    const solved = test_template.solve(.{ 800, 600 }, &.{.{ .panel = "note", .size = 15 }});
     try std.testing.expectEqual(1, solved.share);
     try std.testing.expectEqual(Area{ .x = 0, .y = 0, .width = 640, .height = 136 }, solved.areas[test_template.find("head").?]);
     // The weighted columns share what the margins and the gap leave.
@@ -454,7 +454,7 @@ test "a template that fills the window widens its design" {
     try std.testing.expectEqual([2]u32{ 640, 480 }, template.designIn(.{ 1920, 1080 }));
     template.shape = .fill;
     try std.testing.expectEqual([2]u32{ 853, 480 }, template.designIn(.{ 1920, 1080 }));
-    try std.testing.expectEqual([2]u32{ 640, 480 }, template.designIn(.{ 640, 480 }));
+    try std.testing.expectEqual([2]u32{ 640, 480 }, template.designIn(.{ 800, 600 }));
     // A taller window gives it height in place of width.
     try std.testing.expectEqual([2]u32{ 640, 1280 }, template.designIn(.{ 480, 960 }));
     // The weighted columns take the extra width.
@@ -464,8 +464,8 @@ test "a template that fills the window widens its design" {
 }
 
 test "Density.share" {
-    // At the design's own size the contents are drawn as large as the design.
-    try std.testing.expectEqual(1, test_density.share(480, 1));
+    // In the window the density is set for, the contents are drawn as large as the design.
+    try std.testing.expectEqual(1, test_density.share(480, 1.25));
     // On a large window they are drawn at a smaller share, down to the smallest.
     try std.testing.expectApproxEqAbs(0.694, test_density.share(480, 2.25), 1e-3);
     try std.testing.expectEqual(0.5, test_density.share(480, 4.5));

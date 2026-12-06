@@ -44,7 +44,7 @@ pub const Placement = struct {
 };
 
 test fit {
-    try std.testing.expectEqual(1, fit(.{ 640, 480 }, .{ 640, 480 }));
+    try std.testing.expectEqual(1.25, fit(.{ 800, 600 }, .{ 640, 480 }));
     try std.testing.expectEqual(2, fit(.{ 1280, 960 }, .{ 640, 480 }));
     // A wider window has room for no more than its height gives.
     try std.testing.expectEqual(2.25, fit(.{ 1920, 1080 }, .{ 640, 480 }));

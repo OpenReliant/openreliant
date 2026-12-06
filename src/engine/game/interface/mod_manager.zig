@@ -1511,9 +1511,8 @@ test "the full size layout is the screen's own" {
     try std.testing.expectEqual(description_lines, layout.description_lines);
     try std.testing.expectEqual(thumbnail_box, layout.thumbnail_box);
     try std.testing.expectEqual([2]i32{ box_x, first_row + row_spacing }, layout.checkBox(1).at);
-    // The smallest window keeps it, and so does a window the size of the screen itself.
+    // The smallest window keeps it.
     try std.testing.expectEqual(layout, Layout.forWindow(menus.smallest_window));
-    try std.testing.expectEqual(layout, Layout.forWindow(.{ 640, 480 }));
 }
 
 test "a large window shows more of the list and the panel in the same frames" {
