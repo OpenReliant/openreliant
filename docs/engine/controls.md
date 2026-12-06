@@ -110,9 +110,13 @@ the button from `KeyConfig` as the `JoyConfig` default.
 **Improvement:** a binding can use any of up to 256 buttons, on the stick or on another controller
 read with it (`Binding.controller`). The game still writes `JOY BUTTON n` for the stick, and writes
 `THROTTLE BUTTON n` for a button of the controller named `THROTTLE`. Reading is loose: any case,
-`BTN` for `BUTTON`, part of the device's name in place of its name, and `THROTTLE 3` in `JoyConfig`
-(`interface.namedButton`). A name that matches no attached controller keeps its bindings, which
-the game writes back unchanged (`Devices.controllerFor`).
+`BTN` for `BUTTON`, part of the device's name (the stick's too) in place of its name, and
+`THROTTLE 3` in `JoyConfig` (`interface.namedButton`). A name that `Controllers` defines always
+means its own controller, never another one whose device's name contains it. A name that matches
+no attached controller keeps its bindings, which the game writes back unchanged, however many such
+names there are (`Devices.controllerFor`). Controllers that are not attached are numbered after
+those attached, and a controller plugged in or unplugged loads the bindings again and numbers them
+anew (`Devices.numbering`), which CANCEL CHANGES on the controls screen follows.
 
 ### The defaults
 

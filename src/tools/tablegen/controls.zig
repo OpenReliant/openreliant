@@ -161,7 +161,7 @@ pub fn emit(w: *Io.Writer, bindings: []const Binding, keys: []const Key, rows: [
         \\    button: ?u8,
         \\    /// Added by OpenReliant: the controller the button is on, 0 for the stick
         \\    /// (`input.Button`).
-        \\    controller: u8 = 0,
+        \\    controller: u16 = 0,
         \\};
         \\
         \\/// The bindings the game starts with, indexed by `Action`.

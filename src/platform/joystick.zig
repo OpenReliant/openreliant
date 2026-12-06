@@ -510,10 +510,14 @@ pub const Lineup = struct {
         return name;
     }
 
-    /// Whether `word` reads as part of a binding rather than as a name, as in BUTTON BUTTON 3.
+    /// Whether `word` reads as part of a binding rather than as a name, as in BUTTON BUTTON 3, or
+    /// as a key's modifier, as in SHIFT 3, which `JoyConfig` reads as a key rather than a button.
     fn reservedWord(word: []const u8) bool {
         for ([_][]const u8{ "BUTTON", "BUTTONS", "BTN", stick_alias, "STICK" }) |reserved| {
             if (std.ascii.eqlIgnoreCase(word, reserved)) return true;
+        }
+        for (std.enums.values(input.ControlBinding.Modifier)) |modifier| {
+            if (std.ascii.eqlIgnoreCase(word, modifier.word() orelse continue)) return true;
         }
         return false;
     }
@@ -1171,16 +1175,21 @@ pub const Rig = struct {
     }
 
     /// Reads the stick, then each other controller: its buttons into its place in `presses`, and
-    /// the Z axis and the twist where it gives them.
+    /// the Z axis and the twist where it gives them. It fails once the stick, or a controller that
+    /// gives an axis, is unplugged, so that a lost throttle never stays at full throttle. Another
+    /// controller that is unplugged reads as nothing pressed, and the stick keeps working until
+    /// the controllers are opened again.
     fn poll(context: *anyopaque, state: *JoystickState, presses: *input.Presses) error{Unplugged}!void {
         const rig: *Rig = @ptrCast(@alignCast(context));
         presses.* = input.no_presses;
         try rig.stick.device().poll(state, presses);
         for (rig.list(), presses[1..][0..rig.count]) |*other, *buttons| {
-            if (!c.SDL_JoystickConnected(other.sdlJoystick())) return error.Unplugged;
             var read: JoystickState = undefined;
             var own = input.no_presses;
-            try other.device().poll(&read, &own);
+            other.device().poll(&read, &own) catch |err| {
+                if (other.layout.throttle != null or other.layout.twist != null) return err;
+                continue;
+            };
             buttons.* = own[0];
             if (other.layout.throttle != null) state.z = read.z;
             if (other.layout.twist != null) state.rz = read.rz;
@@ -1325,6 +1334,10 @@ test Lineup {
     try std.testing.expectEqualStrings("Cougar MFD #2", lineup.list()[1].spec.slice());
     // The spec names the same controller again.
     try std.testing.expectEqual(8, Named.parse("COUGAR2", lineup.list()[1].spec.slice()).find(&.{ stick, left, right }).?.id);
+    // A modifier's name isn't one, as SHIFT 3 reads as a key.
+    const shifter: Found = .{ .id = 10, .name = "Gear Shift", .kind = .joystick, .sdl_type = c.SDL_JOYSTICK_TYPE_UNKNOWN, .vendor = 0x1209, .product = 0x0002 };
+    lineup = Lineup.choose(&.{ stick, shifter }, &Setup{}).?;
+    try std.testing.expectEqualStrings("GEAR", lineup.list()[0].alias());
 
     // Every named controller joins, in the order of `Controllers`; the axes come from their names.
     setup = .read(.{ .text =
@@ -1509,6 +1522,7 @@ test "reading a stick, a throttle and pedals together" {
         .{ .name = "OpenReliant Test Stick", .sdl_type = c.SDL_JOYSTICK_TYPE_FLIGHT_STICK, .axes = 4, .buttons = 16 },
         .{ .name = "OpenReliant Test Throttle", .sdl_type = c.SDL_JOYSTICK_TYPE_THROTTLE, .axes = 5, .buttons = 14 },
         .{ .name = "OpenReliant Test Pedals", .sdl_type = c.SDL_JOYSTICK_TYPE_UNKNOWN, .axes = 3, .buttons = 0 },
+        .{ .name = "OpenReliant Test Box", .sdl_type = c.SDL_JOYSTICK_TYPE_UNKNOWN, .axes = 0, .buttons = 8 },
     };
     var ids: [models.len]c.SDL_JoystickID = undefined;
     for (models, &ids) |model, *id| {
@@ -1585,6 +1599,22 @@ test "reading a stick, a throttle and pedals together" {
     update();
     joystick.read();
     try std.testing.expectEqual(1000, joystick.state.z);
+
+    // A controller that only gives buttons, once disconnected, has none down, and the stick goes
+    // on working.
+    const box: u16 = for (rig.list(), 1..) |*other, controller| {
+        if (other.id() == ids[3]) break @intCast(controller);
+    } else return error.TestUnexpectedResult;
+    _ = c.SDL_SetJoystickVirtualButton(rig.list()[box - 1].sdlJoystick(), 2, true);
+    update();
+    joystick.read();
+    try std.testing.expect(joystick.held(.{ .controller = box, .number = 2 }));
+    _ = c.SDL_DetachVirtualJoystick(ids[3]);
+    update();
+    joystick.read();
+    try std.testing.expect(joystick.device != null);
+    try std.testing.expectEqual(1000, joystick.state.x);
+    try std.testing.expect(!joystick.held(.{ .controller = box, .number = 2 }));
 
     // Once the throttle is disconnected, the joystick reads as unplugged, so that the driver can
     // build a rig without it: its axis never reads as full throttle.

@@ -215,9 +215,10 @@ pub fn main(init: std.process.Init) !u8 {
 /// settings and bindings, which depend on the controller. The original does this once at startup in
 /// `input_init` and `load_key_config`; OpenReliant also does it whenever a controller is connected
 /// or disconnected. `platform.joystick.Lineup` selects the stick and, for a joystick, the other
-/// controllers that `Controllers` names, and a throttle that SDL knows; the rest of the setup
-/// (`platform.joystick.Setup`) configures their axes. The game reads them together as one joystick
-/// (`platform.joystick.Rig`).
+/// controllers: those that `Controllers` names, a throttle, and every other joystick attached,
+/// for its buttons, under a name of its own. The rest of the setup (`platform.joystick.Setup`)
+/// configures their axes. The game reads them together as one joystick (`platform.joystick.Rig`),
+/// and the bindings, loaded again, number the controllers anew.
 fn connectController(arena: Allocator, devices: *engine.input.Devices, rig: *?platform.joystick.Rig, settings_file: engine.profile.Profile) void {
     const joystick = platform.joystick;
     const settings = engine.profile.settings_name;

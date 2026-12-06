@@ -89,7 +89,7 @@ pub const no_presses: Presses = @splat(.empty);
 /// A joystick button: the controller it is on, 0 for the stick and then the others in the order
 /// `Joystick.others` and `Devices.unattached` list them, and its number there.
 pub const Button = struct {
-    controller: u8 = 0,
+    controller: u16 = 0,
     number: u8,
 };
 
@@ -394,20 +394,20 @@ pub const Joystick = struct {
 
     /// The name the controls screen shows for controller `controller` in place of JOY: the name
     /// `Controllers` gives the stick, or another controller's; null for JOY.
-    pub fn shownName(joystick: *const Joystick, controller: u8) ?[]const u8 {
+    pub fn shownName(joystick: *const Joystick, controller: u16) ?[]const u8 {
         if (controller == 0) return if (joystick.stick_name.len > 0) joystick.stick_name.slice() else null;
         return joystick.otherName(controller);
     }
 
     /// The name of controller `controller`, or null for the stick or one that isn't attached.
-    pub fn otherName(joystick: *const Joystick, controller: u8) ?[]const u8 {
+    pub fn otherName(joystick: *const Joystick, controller: u16) ?[]const u8 {
         if (controller == 0 or controller > joystick.other_count) return null;
         return joystick.others[controller - 1].name.slice();
     }
 
     /// How many buttons controller `controller` has, the stick's for 0, or 0 for one that isn't
     /// attached.
-    pub fn buttonCount(joystick: *const Joystick, controller: u8) u16 {
+    pub fn buttonCount(joystick: *const Joystick, controller: u16) u16 {
         if (controller == 0) return joystick.buttons;
         if (controller > joystick.other_count) return 0;
         return joystick.others[controller - 1].buttons;
@@ -592,8 +592,8 @@ test "the buttons of the stick past 32, and of another controller" {
     try std.testing.expectEqualStrings("THROTTLE", devices.shownName(1).?);
     devices.joystick.stick_name = .of("VKB");
     try std.testing.expectEqualStrings("VKB", devices.shownName(0).?);
-    try std.testing.expectEqual(0, devices.controllerFor("vkb").?);
-    try std.testing.expectEqual(0, devices.controllerFor("JOY").?);
+    try std.testing.expectEqual(0, devices.controllerFor("vkb", true).?);
+    try std.testing.expectEqual(0, devices.controllerFor("JOY", false).?);
     try std.testing.expectEqual(null, devices.controllerName(0));
     // A controller that isn't attached has no buttons down.
     setButton(binding, .{ .controller = 5, .number = 3 });
@@ -601,6 +601,32 @@ test "the buttons of the stick past 32, and of another controller" {
     setButton(binding, null);
     try std.testing.expectEqual(null, buttonOf(binding.*));
     try std.testing.expectEqual(0, binding.controller);
+}
+
+test "Devices.controllerFor" {
+    var devices: Devices = .{};
+    var stick = testStick();
+    stick.capabilities.others = &.{.{ .name = "PEDALS2", .device = "Saitek Pro Flight Rudder Pedals", .buttons = 4 }};
+    devices.joystick.open(stick.device(), default_dead_zone);
+    // PEDALS, which Controllers gives to pedals that are unplugged, stays theirs: the Saitek
+    // pedals, whose device's name contains it, don't take it.
+    try std.testing.expectEqual(2, devices.controllerFor("PEDALS", true).?);
+    try std.testing.expectEqualStrings("PEDALS", devices.controllerName(2).?);
+    try std.testing.expectEqual(2, devices.controllerFor("pedals", false).?);
+    try std.testing.expectEqual(1, devices.controllerFor("pedals2", true).?);
+    // A name that Controllers doesn't define finds the stick or an attached controller by part
+    // of its device's name.
+    try std.testing.expectEqual(0, devices.controllerFor("stick", false).?);
+    try std.testing.expectEqual(0, devices.controllerFor("TEST", false).?);
+    try std.testing.expectEqual(1, devices.controllerFor("Rudder", false).?);
+    try std.testing.expectEqual(3, devices.controllerFor("Rudder", true).?);
+    // There is room for a different name in every binding.
+    for (0..Devices.max_unattached - devices.unattached_count) |index| {
+        var buffer: [16]u8 = undefined;
+        const name = try std.mem.print(&buffer, "BOX{d}", .{index});
+        try std.testing.expectEqualStrings(name, devices.controllerName(devices.controllerFor(name, false).?).?);
+    }
+    try std.testing.expectEqual(null, devices.controllerFor("ONE MORE", false));
 }
 
 /// A key an action can be bound to, an entry of `key_names` (`0x004E5CD0`): its DirectInput scan
@@ -1202,19 +1228,28 @@ pub const Devices = struct {
     /// OpenReliant's: the controllers that the bindings name but that aren't attached, numbered in
     /// `Button` after those attached. Their buttons are never down, and their bindings are written
     /// back as they were read.
-    unattached: [max_controllers - 1]ControllerName = @splat(.{}),
-    unattached_count: u8 = 0,
+    unattached: [max_unattached]ControllerName = @splat(.{}),
+    unattached_count: u16 = 0,
+    /// OpenReliant's: counts the times `game.interface.loadKeyConfig` has numbered the controllers
+    /// again, as it does when a controller is plugged in or unplugged. A controller's number in a
+    /// binding only holds until the count changes.
+    numbering: u32 = 0,
+
+    /// Room for a different controller in every value that names a button: two for each of the
+    /// game's actions (`KeyConfig` and `JoyConfig`) and one for each mod action, so that no binding
+    /// loses its button for want of room.
+    pub const max_unattached = 2 * std.enums.values(controls.Action).len + actions.max_actions;
 
     /// The name the controls screen shows for controller `controller` (`Button`): the stick's
     /// name in `Controllers`, or null for JOY, or another controller's, attached or not.
-    pub fn shownName(devices: *const Devices, controller: u8) ?[]const u8 {
+    pub fn shownName(devices: *const Devices, controller: u16) ?[]const u8 {
         if (controller == 0) return devices.joystick.shownName(0);
         return devices.controllerName(controller);
     }
 
     /// The name of controller `controller` (`Button`), attached or not, or null for the stick or a
     /// number past them.
-    pub fn controllerName(devices: *const Devices, controller: u8) ?[]const u8 {
+    pub fn controllerName(devices: *const Devices, controller: u16) ?[]const u8 {
         if (devices.joystick.otherName(controller)) |name| return name;
         if (controller <= devices.joystick.other_count) return null;
         const index = controller - devices.joystick.other_count - 1;
@@ -1222,11 +1257,15 @@ pub const Devices = struct {
         return devices.unattached[index].slice();
     }
 
-    /// The controller `name` names in a binding, in any case: the stick for `JOY` (or `STICK`, or
-    /// the name `Controllers` gives it), then an attached controller by the name `starlancer.ini` gives it, then by part of its
-    /// device's name, then a controller already named but not attached. Any other name is kept as
-    /// a controller that isn't attached; null only when there is no room left for it.
-    pub fn controllerFor(devices: *Devices, name: []const u8) ?u8 {
+    /// The controller `name` names in a binding, in any case. The order is: the stick for `JOY`,
+    /// `STICK` or the name `Controllers` gives it, then an attached controller by the name
+    /// `starlancer.ini` gives it, then a controller already kept as not attached. Then, unless
+    /// `defined` says that `Controllers` defines the name, the stick or an attached controller
+    /// whose device's name contains it. Any other name is kept as a controller that isn't
+    /// attached, so a name that `Controllers` gives a controller that is unplugged keeps its
+    /// bindings for that controller. Null only when there is no room left, which a load of the
+    /// bindings never reaches.
+    pub fn controllerFor(devices: *Devices, name: []const u8, defined: bool) ?u16 {
         const joystick = &devices.joystick;
         if (name.len == 0 or std.ascii.eqlIgnoreCase(name, stick_name) or std.ascii.eqlIgnoreCase(name, "STICK")) return 0;
         if (joystick.stick_name.len > 0 and std.ascii.eqlIgnoreCase(name, joystick.stick_name.slice())) return 0;
@@ -1234,17 +1273,21 @@ pub const Devices = struct {
         for (attached, 1..) |*other, controller| {
             if (std.ascii.eqlIgnoreCase(other.name.slice(), name)) return @intCast(controller);
         }
-        for (attached, 1..) |*other, controller| {
-            if (std.ascii.findIgnoreCase(other.device.slice(), name) != null) return @intCast(controller);
-        }
         const first_unattached = joystick.other_count + 1;
         for (devices.unattached[0..devices.unattached_count], first_unattached..) |*other, controller| {
             if (std.ascii.eqlIgnoreCase(other.slice(), name)) return @intCast(controller);
         }
+        if (!defined) {
+            if (std.ascii.findIgnoreCase(joystick.name, name) != null) return 0;
+            for (attached, 1..) |*other, controller| {
+                if (std.ascii.findIgnoreCase(other.device.slice(), name) != null) return @intCast(controller);
+            }
+        }
+        // `max_unattached` leaves room for every name the bindings can hold.
         if (devices.unattached_count == devices.unattached.len) return null;
         devices.unattached[devices.unattached_count] = .of(name);
         devices.unattached_count += 1;
-        return @intCast(first_unattached + devices.unattached_count - 1);
+        return first_unattached + devices.unattached_count - 1;
     }
 
     /// The name of the stick in a binding, as in `JOY BUTTON`.

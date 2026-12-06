@@ -224,7 +224,7 @@ TwistEnable=1
 
 - Letter case is not important, in the names and in the controllers' names.
 - `JOY` is the name of the stick. You cannot give it to another controller. To show the stick's buttons with a name of your choice, give it a line too, such as `VKB=Gladiator`. The controls screen then shows `VKB 5`, and the file keeps `JOY BUTTON 5`.
-- If you rename a controller, change the name in its bindings too. A binding whose controller is not connected is kept as it is.
+- If you rename a controller, change the name in its bindings too. A binding whose controller is not connected is kept as it is, even when another connected controller has the name in its own name.
 - Two identical controllers, such as two Cougar MFDs, are told apart by their serial number: add `, serial` and the number after the name. `openreliant joysticks` shows the serial number and gives the line to copy.
 - A controller without a serial number can be given as `Cougar MFD #2`: the second controller with this name. This order can change when you connect the controllers to different USB ports.
 - A named controller is never selected as the stick while another controller is connected.
