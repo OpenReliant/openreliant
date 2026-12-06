@@ -117,6 +117,17 @@ Both appear in the doc comment and in the docs where the behaviour is described:
 /// point.
 ```
 
+A few kinds of improvement recur:
+
+- **Exact maths.** OpenReliant computes with `std.math` and `@Vector` where the original uses a
+  lookup table or a rounded constant, so `3.14159` becomes `std.math.pi`. Design values such as
+  `0.25` or 200 ticks stay as the game has them.
+- **Modern randomness.** Random numbers come from `std.Random` (`engine/random.zig`) rather than
+  the MSVC runtime's `rand`.
+- **High settings.** A quality or detail setting defaults to the original's highest.
+- **Graceful limits.** An enhancement with a hard limit keeps the most important items on the
+  enhanced path, and sends the rest through the original's.
+
 ### Screen sizes
 
 The smallest window OpenReliant supports is 800 by 600. Every screen, menu and HUD must draw
@@ -131,17 +142,6 @@ supported and need no checks, though the game's screens are laid out in 640 by 4
 - OpenReliant's own screens follow the sizes in
   [Menu layout](docs/engine/front-end.md#menu-layout): the spacing grid, the inset inside frames,
   and how far apart the things the pointer presses are.
-
-A few kinds of improvement recur:
-
-- **Exact maths.** OpenReliant computes with `std.math` and `@Vector` where the original uses a
-  lookup table or a rounded constant, so `3.14159` becomes `std.math.pi`. Design values such as
-  `0.25` or 200 ticks stay as the game has them.
-- **Modern randomness.** Random numbers come from `std.Random` (`engine/random.zig`) rather than
-  the MSVC runtime's `rand`.
-- **High settings.** A quality or detail setting defaults to the original's highest.
-- **Graceful limits.** An enhancement with a hard limit keeps the most important items on the
-  enhanced path, and sends the rest through the original's.
 
 ### Missions and custom content
 
