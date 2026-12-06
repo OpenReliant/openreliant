@@ -300,6 +300,9 @@ pub const Own = struct {
     /// at the next start (`updates.zig`), and whether the mods screen reads the catalogue of mods
     /// for updates to the installed mods, which takes effect at once (`mod_manager`).
     update_check: bool = true,
+    /// Set when the CONTROLLER tab changed the controllers' settings, which the main loop reads
+    /// as it holds the game frames; none in the tests.
+    controllers_changed: ?*bool = null,
 
     pub const Display = struct {
         window: *platform.window.Window,
@@ -314,7 +317,15 @@ pub const Own = struct {
             .setDisplay = setDisplay,
             .graphics = shownGraphics,
             .setGraphics = setGraphics,
+            .reconnect = reconnect,
         } };
+    }
+
+    /// Has the main loop open the controllers again with the settings in `starlancer.ini`
+    /// (`controllers_changed`).
+    fn reconnect(context: *anyopaque) void {
+        const own: *Own = @ptrCast(@alignCast(context));
+        if (own.controllers_changed) |changed| changed.* = true;
     }
 
     /// The graphics' options, and the most samples a pixel the GPU draws with.

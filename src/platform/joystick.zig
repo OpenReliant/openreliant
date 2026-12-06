@@ -216,16 +216,25 @@ pub const throttle_alias = "THROTTLE";
 /// - `Joystick` in `JoyConfig`: part of the name of the controller to choose (`choose`).
 /// - The `Controllers` section: the other controllers the game reads, each under a name that the
 ///   player chooses (`Named`).
-/// - `ThrottleAxis` and `TwistAxis` in `JoyConfig`: the axes of the throttle and the twist, on the
-///   stick or on a named controller (`Choice`).
-/// - `ThrottleInvert` in `JoyConfig`: reverses the throttle.
+/// - `XAxis`, `YAxis`, `ThrottleAxis` and `TwistAxis` in `JoyConfig`: the axes of X, Y, the
+///   throttle and the twist, on the stick or on a named controller (`Choice`).
+/// - `XInvert`, `YInvert`, `ThrottleInvert` and `TwistInvert` in `JoyConfig`: reverse an axis.
+/// - `XDeadZone`, `YDeadZone`, `ThrottleDeadZone` and `TwistDeadZone` in `JoyConfig`: the dead
+///   zone of one axis, in percent, in place of `DeadZone`, which the game sets for every axis.
 pub const Setup = struct {
     preference: ?[]const u8 = null,
     named: [max_named]Named = undefined,
     named_count: u8 = 0,
+    /// The axis of each role, named as `Layout.Role` names it.
+    x: Choice = .guess,
+    y: Choice = .guess,
     throttle: Choice = .guess,
     twist: Choice = .guess,
-    throttle_inverted: bool = false,
+    /// The roles whose axis is reversed.
+    inverted: std.EnumSet(Layout.Role) = .empty,
+    /// The dead zone of each role's axis, in hundredths of a percent of its travel from the
+    /// center; null for the one the game sets (`DeadZone`).
+    dead_zones: Layout.DeadZones = .initFill(null),
 
     /// The setup `settings_file` gives, each setting it lacks left to the automatic choice. Names
     /// after the first `max_named`, a second entry with the same name, and `JOY` are left out.
@@ -233,10 +242,18 @@ pub const Setup = struct {
         const section = interface.joy_section;
         var setup: Setup = .{
             .preference = settings_file.value(section, "Joystick"),
-            .throttle = .parse(settings_file.value(section, "ThrottleAxis")),
-            .twist = .parse(settings_file.value(section, "TwistAxis")),
-            .throttle_inverted = settings_file.int(section, "ThrottleInvert", 0) != 0,
+            .x = .parse(settings_file.value(section, settingOf(.x))),
+            .y = .parse(settings_file.value(section, settingOf(.y))),
+            .throttle = .parse(settings_file.value(section, settingOf(.throttle))),
+            .twist = .parse(settings_file.value(section, settingOf(.twist))),
         };
+        for (std.enums.values(Layout.Role)) |role| {
+            setup.inverted.setPresent(role, settings_file.int(section, invertSettingOf(role), 0) != 0);
+            if (settings_file.value(section, deadZoneSettingOf(role))) |text| {
+                const percent = std.fmt.parseInt(u16, std.mem.trim(u8, text, " \t"), 10) catch continue;
+                setup.dead_zones.set(role, @as(u16, @min(percent, 100)) * 100);
+            }
+        }
         var keys = settings_file.keys(controllers_section);
         while (keys.next()) |alias| {
             if (setup.named_count == max_named) break;
@@ -273,6 +290,11 @@ test Setup {
         \\ThrottleAxis=THROTTLE 2
         \\TwistAxis=-1
         \\ThrottleInvert=1
+        \\YAxis=STICK2 1
+        \\ThrottleDeadZone=0
+        \\XDeadZone=lots
+        \\YDeadZone=5
+        \\TwistDeadZone=250
         \\[Controllers]
         \\THROTTLE=TWCS
         \\MFD1=Cougar MFD, serial 0001A
@@ -285,7 +307,14 @@ test Setup {
     try std.testing.expectEqualStrings("THROTTLE", given.throttle.named.alias);
     try std.testing.expectEqual(2, given.throttle.named.axis.?);
     try std.testing.expectEqual(Choice.none, given.twist);
-    try std.testing.expect(given.throttle_inverted);
+    try std.testing.expect(given.inverted.eql(.initOne(.throttle)));
+    try std.testing.expectEqual(0, given.dead_zones.get(.throttle).?);
+    try std.testing.expectEqual(null, given.dead_zones.get(.x));
+    try std.testing.expectEqual(500, given.dead_zones.get(.y).?);
+    // Past 100%, 100%.
+    try std.testing.expectEqual(10000, given.dead_zones.get(.twist).?);
+    try std.testing.expectEqualStrings("STICK2", given.y.named.alias);
+    try std.testing.expectEqual(Choice.guess, given.x);
     // JOY, a second MFD1 and an empty value are left out.
     try std.testing.expectEqual(2, given.names().len);
     try std.testing.expectEqualStrings("TWCS", given.names()[0].name);
@@ -363,6 +392,8 @@ test Named {
 
 /// The game's axes that a controller other than the stick gives (added by OpenReliant).
 pub const Gives = struct {
+    x: bool = false,
+    y: bool = false,
     throttle: bool = false,
     twist: bool = false,
 };
@@ -388,13 +419,19 @@ pub const Lineup = struct {
     stick_alias: ?[]const u8 = null,
     others: [max_named]Other = undefined,
     count: u8 = 0,
-    /// Which of the others give the throttle and the twist.
+    /// Which of the others give X, Y, the throttle and the twist, named as `Layout.Role` names
+    /// them.
+    x: ?u8 = null,
+    y: ?u8 = null,
     throttle: ?u8 = null,
     twist: ?u8 = null,
     /// The entries of `Controllers` that name no connected controller, by their place in
     /// `Setup.names`.
     unmatched: std.bit_set.Static(max_named) = .empty,
-    /// Whether `ThrottleAxis` or `TwistAxis` takes its axis from a name that isn't in the lineup.
+    /// Whether `XAxis`, `YAxis`, `ThrottleAxis` or `TwistAxis` takes its axis from a name that
+    /// isn't in the lineup.
+    x_missing: bool = false,
+    y_missing: bool = false,
     throttle_missing: bool = false,
     twist_missing: bool = false,
 
@@ -421,9 +458,9 @@ pub const Lineup = struct {
             aside[aside_count] = each.id;
             aside_count += 1;
         }
-        var gives_axis: [2]c.SDL_JoystickID = undefined;
+        var gives_axis: [4]c.SDL_JoystickID = undefined;
         var gives_count: usize = 0;
-        for ([_]Choice{ setup.throttle, setup.twist }) |choice| {
+        for ([_]Choice{ setup.x, setup.y, setup.throttle, setup.twist }) |choice| {
             const alias = switch (choice) {
                 .named => |named| named.alias,
                 else => continue,
@@ -446,6 +483,8 @@ pub const Lineup = struct {
             };
             if (each.id != lineup.stick.id and lineup.indexOf(each.id) == null) lineup.add(each, named.alias);
         }
+        lineup.x = lineup.source(setup.x, &lineup.x_missing);
+        lineup.y = lineup.source(setup.y, &lineup.y_missing);
         lineup.throttle = lineup.source(setup.throttle, &lineup.throttle_missing);
         if (setup.throttle == .guess) for (found) |each| {
             if (each.id == lineup.stick.id or each.kind != .joystick or !isThrottle(each)) continue;
@@ -465,13 +504,13 @@ pub const Lineup = struct {
         }
         // An axis can also come from a controller that Controllers doesn't name, by the name its
         // buttons go by, such as THROTTLE for a TWCS Throttle.
-        if (lineup.throttle_missing) {
-            lineup.throttle_missing = false;
-            lineup.throttle = lineup.source(setup.throttle, &lineup.throttle_missing);
-        }
-        if (lineup.twist_missing) {
-            lineup.twist_missing = false;
-            lineup.twist = lineup.source(setup.twist, &lineup.twist_missing);
+        inline for (comptime std.enums.values(Layout.Role)) |role| {
+            const name = @tagName(role);
+            const missing = &@field(lineup, name ++ "_missing");
+            if (missing.*) {
+                missing.* = false;
+                @field(lineup, name) = lineup.source(@field(setup, name), missing);
+            }
         }
         return lineup;
     }
@@ -591,16 +630,54 @@ pub const Lineup = struct {
     pub fn partOf(lineup: *const Lineup, id: c.SDL_JoystickID) ?Part {
         if (id == lineup.stick.id) return .{ .stick = lineup.othersGive() };
         const index = lineup.indexOf(id) orelse return null;
-        return .{ .other = .{ .throttle = lineup.throttle != null and lineup.throttle.? == index, .twist = lineup.twist != null and lineup.twist.? == index } };
+        var gives: Gives = .{};
+        inline for (comptime std.enums.values(Layout.Role)) |role| {
+            const name = @tagName(role);
+            @field(gives, name) = @field(lineup, name) != null and @field(lineup, name).? == index;
+        }
+        return .{ .other = gives };
     }
 
     /// The axes that the other controllers give in place of the stick.
     pub fn othersGive(lineup: *const Lineup) Gives {
-        return .{ .throttle = lineup.throttle != null, .twist = lineup.twist != null };
+        var gives: Gives = .{};
+        inline for (comptime std.enums.values(Layout.Role)) |role| @field(gives, @tagName(role)) = @field(lineup, @tagName(role)) != null;
+        return gives;
     }
 };
 
-/// The value of `ThrottleAxis` or `TwistAxis` in `JoyConfig` (settings added by OpenReliant):
+/// The setting in `JoyConfig` that gives the axis of `role`.
+pub fn settingOf(role: Layout.Role) []const u8 {
+    return switch (role) {
+        .x => "XAxis",
+        .y => "YAxis",
+        .throttle => "ThrottleAxis",
+        .twist => "TwistAxis",
+    };
+}
+
+/// The setting in `JoyConfig` that gives the dead zone of the axis of `role`.
+pub fn deadZoneSettingOf(role: Layout.Role) []const u8 {
+    return switch (role) {
+        .x => "XDeadZone",
+        .y => "YDeadZone",
+        .throttle => "ThrottleDeadZone",
+        .twist => "TwistDeadZone",
+    };
+}
+
+/// The setting in `JoyConfig` that reverses the axis of `role`.
+pub fn invertSettingOf(role: Layout.Role) []const u8 {
+    return switch (role) {
+        .x => "XInvert",
+        .y => "YInvert",
+        .throttle => "ThrottleInvert",
+        .twist => "TwistInvert",
+    };
+}
+
+/// The value of `XAxis`, `YAxis`, `ThrottleAxis` or `TwistAxis` in `JoyConfig` (settings added by
+/// OpenReliant):
 ///
 /// - an axis of the stick, by SDL's number starting at 0, as `openreliant joysticks` shows it;
 /// - a controller that `Controllers` names, and its axis: `THROTTLE 2`; or the name alone for its
@@ -640,10 +717,15 @@ pub const Layout = struct {
     y: ?u8 = null,
     throttle: ?u8 = null,
     twist: ?u8 = null,
-    /// Reverses the throttle axis (`ThrottleInvert` in `JoyConfig`, added by OpenReliant). The game
-    /// expects a throttle's lowest value to mean full throttle, which is what most levers report
-    /// when pushed forward.
-    throttle_inverted: bool = false,
+    /// The roles whose axis is reversed (`XInvert`, `YInvert`, `ThrottleInvert` and `TwistInvert`
+    /// in `JoyConfig`, added by OpenReliant). The game expects a throttle's lowest value to mean
+    /// full throttle, which is what most levers report when pushed forward.
+    inverted: std.EnumSet(Role) = .empty,
+    /// The dead zone of each role's axis where `starlancer.ini` gives one (`Setup.dead_zones`), in
+    /// place of the one the game sets for the whole device.
+    dead_zones: DeadZones = .initFill(null),
+
+    pub const DeadZones = std.EnumArray(Role, ?u16);
 
     /// Guesses the layout of a joystick with `axes` axes from common devices. SDL orders a
     /// joystick's axes the same way on every system (X, Y, Z, Rx, Ry, Rz, then sliders), but
@@ -683,24 +765,38 @@ pub const Layout = struct {
     }
 
     /// The layout of a joystick with `axes` axes that plays `part` in a lineup, with the settings
-    /// of `setup`. A stick doesn't use its own throttle or twist when another controller gives it.
-    /// Another controller reads only the axes it gives: for the throttle, the axis `ThrottleAxis`
-    /// gives with its name, or else its first axis, reversed by `ThrottleInvert`; for the twist,
-    /// the axis `TwistAxis` gives, or else its third axis, the rudder on common pedals (after the
-    /// two toe brakes), or its only axis.
+    /// of `setup`. A stick doesn't use its own axis for a role that another controller gives.
+    /// Another controller reads only the axes it gives: the axis that the setting gives with its
+    /// name, or else its first axis for X and the throttle, its second for Y, and its third for
+    /// the twist, the rudder on common pedals (after the two toe brakes), or its only axis. Each
+    /// axis is reversed by its setting, such as `ThrottleInvert`.
     pub fn arrange(part: Part, axes: u8, sdl_type: c.SDL_JoystickType, setup: Setup) Layout {
         return switch (part) {
             .stick => |others| stick: {
                 var layout = guess(axes, sdl_type).with(axes, setup.throttle, setup.twist);
-                layout.throttle_inverted = setup.throttle_inverted;
-                if (others.throttle) layout.throttle = null;
-                if (others.twist) layout.twist = null;
+                layout.x = pick(layout.x, axes, setup.x, .stick);
+                layout.y = pick(layout.y, axes, setup.y, .stick);
+                layout.inverted = setup.inverted;
+                layout.dead_zones = setup.dead_zones;
+                inline for (comptime std.enums.values(Role)) |each| {
+                    if (@field(others, @tagName(each))) @field(layout, @tagName(each)) = null;
+                }
                 break :stick layout;
             },
-            .other => |gives| .{
-                .throttle = if (gives.throttle) pick(if (axes > 0) 0 else null, axes, setup.throttle, .other) else null,
-                .throttle_inverted = gives.throttle and setup.throttle_inverted,
-                .twist = if (gives.twist) pick(if (axes > 2) 2 else if (axes > 0) 0 else null, axes, setup.twist, .other) else null,
+            .other => |gives| other: {
+                var giving: std.EnumSet(Role) = .empty;
+                inline for (comptime std.enums.values(Role)) |each| giving.setPresent(each, @field(gives, @tagName(each)));
+                var zones: DeadZones = .initFill(null);
+                var given = giving.iterator();
+                while (given.next()) |each| zones.set(each, setup.dead_zones.get(each));
+                break :other .{
+                    .inverted = setup.inverted.intersectWith(giving),
+                    .dead_zones = zones,
+                    .x = if (gives.x) pick(if (axes > 0) 0 else null, axes, setup.x, .other) else null,
+                    .y = if (gives.y) pick(if (axes > 1) 1 else if (axes > 0) 0 else null, axes, setup.y, .other) else null,
+                    .throttle = if (gives.throttle) pick(if (axes > 0) 0 else null, axes, setup.throttle, .other) else null,
+                    .twist = if (gives.twist) pick(if (axes > 2) 2 else if (axes > 0) 0 else null, axes, setup.twist, .other) else null,
+                };
             },
         };
     }
@@ -717,13 +813,17 @@ pub const Layout = struct {
         return if (wanted.? < axes) wanted else null;
     }
 
-    /// Each of the game's axes and the joystick axis it is read from.
+    /// Each of the game's axes and the joystick axis it is read from, in the order of `Role`.
     fn sources(layout: Layout) [4]struct { Axis, ?u8 } {
         return .{ .{ .x, layout.x }, .{ .y, layout.y }, .{ .z, layout.throttle }, .{ .rz, layout.twist } };
     }
 
     /// What a joystick's axes are used for.
     pub const Role = enum { x, y, throttle, twist };
+
+    comptime {
+        for (std.enums.values(Role)) |each| std.debug.assert(std.mem.eql(u8, @tagName(each), @tagName(roleOf(each))));
+    }
 
     /// What the game reads axis `index` as, or null for an axis it doesn't read.
     pub fn role(layout: Layout, index: u8) ?Role {
@@ -869,6 +969,11 @@ const gamepad_axes = [_]struct { Axis, c.SDL_GamepadAxis }{
     .{ .rz, c.SDL_GAMEPAD_AXIS_RIGHTX },
 };
 
+/// The engine's name for `role`.
+fn roleOf(role: Layout.Role) input.AxisRole {
+    return @fromBackingInt(@intCast(@backingInt(role)));
+}
+
 /// An open controller, used by the game as its joystick.
 pub const Controller = struct {
     handle: Handle,
@@ -952,6 +1057,7 @@ pub const Controller = struct {
             .setDeadZone = setDeadZone,
             .poll = poll,
             .rumble = rumble,
+            .rawAxes = rawAxes,
         } };
     }
 
@@ -976,9 +1082,30 @@ pub const Controller = struct {
                 found.buttons = @intCast(@min(buttonCount(plain), input.max_controller_buttons));
                 found.hats = @intCast(@min(hatCount(plain), JoystickState.max_hats));
                 found.kind = .joystick;
+                for (std.enums.values(Layout.Role)) |role| {
+                    if (controller.layout.axisFor(role)) |axis| found.roles.set(roleOf(role), .{ .axis = axis });
+                }
             },
         }
+        found.axis_count = controller.rawAxisCount();
         return found;
+    }
+
+    /// How many of its axes the CONTROLLER tab shows.
+    fn rawAxisCount(controller: Controller) u8 {
+        return @intCast(@min(axisCount(controller.sdlJoystick()), input.max_raw_axes));
+    }
+
+    /// Reads its axes as SDL reports them into the stick's place in `axes`.
+    fn rawAxes(context: *anyopaque, axes: *input.RawAxes) void {
+        const controller: *Controller = @ptrCast(@alignCast(context));
+        controller.readRaw(&axes[0]);
+    }
+
+    fn readRaw(controller: Controller, into: *[input.max_raw_axes]i16) void {
+        into.* = @splat(0);
+        const plain = controller.sdlJoystick();
+        for (into[0..controller.rawAxisCount()], 0..) |*value, index| value.* = c.SDL_GetJoystickAxis(plain, @intCast(index));
     }
 
     /// Turns the motors (`SDL_RumbleJoystick`): their speeds every `rumble_every_ms` at most while
@@ -1019,11 +1146,11 @@ pub const Controller = struct {
         switch (controller.handle) {
             .joystick => |plain| {
                 if (!c.SDL_JoystickConnected(plain)) return error.Unplugged;
-                for (controller.layout.sources()) |source| {
+                for (controller.layout.sources(), std.enums.values(Layout.Role)) |source, role| {
                     const index = source[1] orelse continue;
                     var raw = c.SDL_GetJoystickAxis(plain, index);
-                    if (source[0] == .z and controller.layout.throttle_inverted) raw = ~raw;
-                    controller.setAxis(state, source[0], raw);
+                    if (controller.layout.inverted.contains(role)) raw = ~raw;
+                    controller.setAxis(state, source[0], raw, controller.layout.dead_zones.get(role) orelse controller.dead_zone);
                 }
                 const buttons = @min(buttonCount(plain), input.max_controller_buttons);
                 for (0..buttons) |index| {
@@ -1039,7 +1166,7 @@ pub const Controller = struct {
             .gamepad => |held| {
                 const gamepad = held.pad;
                 if (!c.SDL_GamepadConnected(gamepad)) return error.Unplugged;
-                for (gamepad_axes) |pair| controller.setAxis(state, pair[0], c.SDL_GetGamepadAxis(gamepad, pair[1]));
+                for (gamepad_axes) |pair| controller.setAxis(state, pair[0], c.SDL_GetGamepadAxis(gamepad, pair[1]), controller.dead_zone);
                 for (&state.buttons, 0..) |*button, index| {
                     const down = switch (sources.get(@fromBackingInt(@intCast(index)))) {
                         .button => |which| c.SDL_GetGamepadButton(gamepad, which),
@@ -1063,15 +1190,15 @@ pub const Controller = struct {
 
     /// Stores an axis's raw value in the state, scaled to the range the game set. Axes without a
     /// range stay at zero; the game doesn't read them.
-    fn setAxis(controller: *Controller, state: *JoystickState, which: Axis, raw: i16) void {
+    fn setAxis(controller: *Controller, state: *JoystickState, which: Axis, raw: i16, zone: u16) void {
         const range = controller.ranges.get(which) orelse return;
-        state.axis(which).* = scale(raw, range, controller.dead_zone);
+        state.axis(which).* = scale(raw, range, zone);
     }
 };
 
 /// **Improvement:** the controllers of a lineup (`Lineup`), open and read by the game as one
-/// joystick. The stick gives everything as it does alone: X and Y, its buttons and hats, and the
-/// rumble, with its throttle and twist unless another controller gives them. The game sets the
+/// joystick. The stick gives everything as it does alone: its buttons and hats, the rumble, and
+/// X, Y, the throttle and the twist, each unless another controller gives it. The game sets the
 /// ranges and the dead zone on every controller of the rig. When any of them is disconnected, the
 /// rig reads as unplugged, and the driver builds a new one from the controllers left. Without
 /// this, a throttle's axis would read 0 until then, which the game takes as full throttle.
@@ -1101,8 +1228,9 @@ pub const Rig = struct {
             rig.specs[rig.count] = other.spec;
             rig.devices[rig.count] = .of(other.found.name);
             rig.count += 1;
-            gives.throttle = gives.throttle or part.other.throttle;
-            gives.twist = gives.twist or part.other.twist;
+            inline for (comptime std.enums.values(Layout.Role)) |role| {
+                @field(gives, @tagName(role)) = @field(gives, @tagName(role)) or @field(part.other, @tagName(role));
+            }
         }
         rig.stick = try Controller.openAs(lineup.stick, setup, .{ .stick = gives });
         return rig;
@@ -1135,6 +1263,7 @@ pub const Rig = struct {
             .setDeadZone = setDeadZone,
             .poll = poll,
             .rumble = rumble,
+            .rawAxes = rawAxes,
         } };
     }
 
@@ -1144,8 +1273,9 @@ pub const Rig = struct {
         const rig: *Rig = @ptrCast(@alignCast(context));
         var found = rig.stick.device().capabilities();
         for (rig.list(), 0..) |*other, index| {
-            if (other.layout.throttle != null) found.axes.insert(.z);
-            if (other.layout.twist != null) found.axes.insert(.rz);
+            for (other.layout.sources()) |source| {
+                if (source[1] != null) found.axes.insert(source[0]);
+            }
             rig.reported[index] = .{
                 .name = rig.names[index].slice(),
                 .device = rig.devices[index].slice(),
@@ -1155,7 +1285,22 @@ pub const Rig = struct {
         }
         found.others = rig.reported[0..rig.count];
         found.stick_name = rig.stick_name.slice();
+        for (rig.list(), 0..) |*other, index| {
+            rig.reported[index].axes = other.rawAxisCount();
+            const controller: u8 = @intCast(index + 1);
+            for (std.enums.values(Layout.Role)) |role| {
+                if (other.layout.axisFor(role)) |axis| found.roles.set(roleOf(role), .{ .controller = controller, .axis = axis });
+            }
+        }
         return found;
+    }
+
+    /// Reads every controller's axes as SDL reports them, the stick's first.
+    fn rawAxes(context: *anyopaque, axes: *input.RawAxes) void {
+        const rig: *Rig = @ptrCast(@alignCast(context));
+        axes.* = input.no_raw_axes;
+        rig.stick.readRaw(&axes[0]);
+        for (rig.list(), axes[1..][0..rig.count]) |*other, *into| other.readRaw(into);
     }
 
     fn setRange(context: *anyopaque, axis: Axis, min: i32, max: i32) void {
@@ -1171,7 +1316,7 @@ pub const Rig = struct {
     }
 
     /// Reads the stick, then each other controller: its buttons into its place in `presses`, and
-    /// the Z axis and the twist where it gives them.
+    /// the axes it gives.
     fn poll(context: *anyopaque, state: *JoystickState, presses: *input.Presses) error{Unplugged}!void {
         const rig: *Rig = @ptrCast(@alignCast(context));
         presses.* = input.no_presses;
@@ -1182,8 +1327,9 @@ pub const Rig = struct {
             var own = input.no_presses;
             try other.device().poll(&read, &own);
             buttons.* = own[0];
-            if (other.layout.throttle != null) state.z = read.z;
-            if (other.layout.twist != null) state.rz = read.rz;
+            for (other.layout.sources()) |source| {
+                if (source[1] != null) state.axis(source[0]).* = read.axis(source[0]).*;
+            }
         }
     }
 
@@ -1350,6 +1496,18 @@ test Lineup {
     try std.testing.expectEqual(Part{ .stick = .{ .throttle = true, .twist = true } }, lineup.partOf(3).?);
     try std.testing.expectEqual(null, lineup.partOf(1));
 
+    // X and Y can come from another controller too, which then gives only them; the stick keeps
+    // the rest.
+    setup = .read(.{ .text = "[JoyConfig]\nXAxis=BOX 1\nYAxis=4\n[Controllers]\nBOX=Button Box\n" });
+    lineup = Lineup.choose(&all, &setup).?;
+    try std.testing.expectEqual(3, lineup.stick.id);
+    const box_place = lineup.indexOf(5).?;
+    try std.testing.expectEqual(box_place, lineup.x.?);
+    try std.testing.expectEqual(null, lineup.y);
+    try std.testing.expectEqual(Part{ .other = .{ .x = true } }, lineup.partOf(5).?);
+    try std.testing.expectEqual(Layout{ .x = 1 }, Layout.arrange(lineup.partOf(5).?, 3, c.SDL_JOYSTICK_TYPE_UNKNOWN, setup));
+    try std.testing.expectEqual(Layout{ .y = 4, .twist = 3 }, Layout.arrange(lineup.partOf(3).?, 5, c.SDL_JOYSTICK_TYPE_UNKNOWN, setup));
+
     // An axis taken from a name that isn't connected is reported.
     setup = .read(.{ .text = "[JoyConfig]\nThrottleAxis=TQ 1\n" });
     lineup = Lineup.choose(&all, &setup).?;
@@ -1418,7 +1576,7 @@ test "Layout.arrange" {
     const named: Setup = .{ .throttle = .{ .named = .{ .alias = "THROTTLE" } }, .twist = .{ .named = .{ .alias = "PEDALS", .axis = 1 } } };
     try std.testing.expectEqual(Layout{ .x = 0, .y = 1 }, Layout.arrange(.{ .stick = .{} }, 4, flight_stick, named));
     // A throttle's first axis, reversed by `ThrottleInvert`, or the one its name gives.
-    try std.testing.expectEqual(Layout{ .throttle = 0, .throttle_inverted = true }, Layout.arrange(.{ .other = .{ .throttle = true } }, 5, c.SDL_JOYSTICK_TYPE_THROTTLE, .{ .throttle_inverted = true }));
+    try std.testing.expectEqual(Layout{ .throttle = 0, .inverted = .initOne(.throttle) }, Layout.arrange(.{ .other = .{ .throttle = true } }, 5, c.SDL_JOYSTICK_TYPE_THROTTLE, .{ .inverted = .initMany(&.{ .throttle, .x }) }));
     try std.testing.expectEqual(Layout{ .throttle = 2 }, Layout.arrange(.{ .other = .{ .throttle = true } }, 5, unknown, .{ .throttle = .{ .named = .{ .alias = "T", .axis = 2 } } }));
     try std.testing.expectEqual(Layout{}, Layout.arrange(.{ .other = .{ .throttle = true } }, 2, unknown, .{ .throttle = .{ .named = .{ .alias = "T", .axis = 2 } } }));
     // Pedals with toe brakes give the third axis, pedals with one axis that one.

@@ -1048,7 +1048,7 @@ fn optionsContext(front: *const Interface, context: Context, source: mod_manager
 fn screenOf(tab: settings.Tab) Screen {
     return switch (tab) {
         .audio => .audio,
-        .controls => .controls,
+        .controls, .controller => .controls,
         .video => .video,
     };
 }

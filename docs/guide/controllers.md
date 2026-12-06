@@ -106,7 +106,7 @@ Axis  3:    0% (throttle)
 
 The view updates when you move the controls. The first line shows the values as the game reads them. The second line shows the numbers of the buttons that you hold down. On a gamepad, it also shows the name of each button. For a joystick, each axis then has a line. The line gives its number, its position from -100% to 100% of its travel, and its function in the game.
 
-Move a control or push a button, and look at the number that changes. Give this number to `ThrottleAxis`, `TwistAxis` or `JOY BUTTON`. Axis and button numbers start at 0. A button of another controller shows with that controller's name, such as `THROTTLE 5`. To stop, push Ctrl+C.
+Move a control or push a button, and look at the number that changes. Give this number to `XAxis`, `YAxis`, `ThrottleAxis`, `TwistAxis` or `JOY BUTTON`. The CONTROLLER tab of the game shows the same axes ([The CONTROLLER tab](#the-controller-tab)). Axis and button numbers start at 0. A button of another controller shows with that controller's name, such as `THROTTLE 5`. To stop, push Ctrl+C.
 
 ## The controls screen
 
@@ -121,6 +121,20 @@ To bind an action, click its row. Then push a key, alone or with Shift or Ctrl, 
 The keys show the names that your keyboard layout gives them. For example, on a French keyboard, the key that the US layout calls Q shows as A. To scroll the list, use the mouse wheel, or Up and Down. CANCEL CHANGES removes your changes since the screen opened. RESET DEFAULTS sets the defaults again. The screen saves your changes to `starlancer.ini` ([Settings](#settings)). It does not change the other lines of the file.
 
 If you selected the joystick and no joystick is connected, the keyboard steers until a controller is connected. The joystick stays your selection. The right stick of a gamepad always rolls. Thus, its JOYSTICK ROLL box shows ticked and dimmed.
+
+## The CONTROLLER tab
+
+The settings screen has a CONTROLLER tab, between CONTROL DEVICES and VIDEO. It shows your controllers live and sets them up, so that you do not have to edit `starlancer.ini`. In CONTROL DEVICES, the first choice of PRIMARY CONTROLLER reads CONTROLLER (SEE THE CONTROLLER TAB).
+
+- On the left, the list of the controllers that the game reads: the stick, marked STICK, and the others, by their names. Click a controller to see its axes. USE AS STICK makes the selected controller the stick.
+- On the right, the full name of the selected controller, a bar for each of its axes, and the buttons that you hold down. The bars move as you move the axes. The axes that the game uses are gold, with what the game uses them for: X, Y, THROTTLE or TWIST. Two white marks around the middle show the dead zone of these axes.
+- Below, a row for each of X, Y, the throttle and the twist:
+  - The arrows step through AUTOMATIC, NONE and every axis of every controller. AUTO shows the axis that the automatic choice gives.
+  - Click the value: it shows MOVE AN AXIS. Move the axis that you want, on any controller, and the row takes it. Escape stops the wait.
+  - INVERT reverses the axis.
+  - The slider under DEAD ZONE sets the dead zone of the axis, from 0 to 50%. For the throttle, 0% is best: the dead zone is around the middle of its travel, so a larger one makes the throttle stick at half.
+
+The tab writes its settings to `starlancer.ini` when you leave the screen, and the game then opens the controllers again with them. CANCEL CHANGES and RESET DEFAULTS act on the tab, as they do on the others.
 
 ## Settings
 
@@ -154,11 +168,13 @@ If you do not give a setting, it keeps its default.
 | `ForceFeedback` | `KeyConfig` | 1 | 1: the controller rumbles, if it can. 0: it does not rumble |
 | `DeadZone` | `JoyConfig` | 10 | The distance that an axis must move before the game uses it, in percent of its travel (0 to 100) |
 | `Joystick` | `JoyConfig` | | Part of the name of the controller to use |
+| `XAxis`, `YAxis` | `JoyConfig` | 0 and 1 | Number of the axis on the stick that turns, or that pitches, or the name of a controller and its axis number (`STICK2 0`), or -1 for none |
 | `ThrottleAxis` | `JoyConfig` | automatic | Number of the throttle axis on the stick, or the name of a controller and its axis number (`THROTTLE 0`), or -1 for none |
 | `TwistAxis` | `JoyConfig` | automatic | Number of the twist axis on the stick, or the name of a controller and its axis number (`PEDALS 2`), or -1 for none |
-| `ThrottleInvert` | `JoyConfig` | 0 | 1: reverse the throttle axis |
+| `XInvert`, `YInvert`, `ThrottleInvert`, `TwistInvert` | `JoyConfig` | 0 | 1: reverse the axis. `YInvert` adds to `JoystickInvert`: with both, pitch is as without either |
+| `XDeadZone`, `YDeadZone`, `ThrottleDeadZone`, `TwistDeadZone` | `JoyConfig` | `DeadZone` | The dead zone of one axis, in percent (0 to 100), in place of `DeadZone` |
 
-**Improvement:** `DeadZone`, `Joystick`, `ThrottleAxis`, `TwistAxis`, `ThrottleInvert` and the `Controllers` section are OpenReliant settings. The original game ignores them. The axis numbers are the numbers that `openreliant joysticks` shows.
+**Improvement:** `DeadZone`, `Joystick`, the settings of each axis and the `Controllers` section are OpenReliant settings. The CONTROLLER tab sets them ([The CONTROLLER tab](#the-controller-tab)). The original game ignores them. The axis numbers are the numbers that `openreliant joysticks` shows.
 
 ### Button bindings
 
@@ -229,7 +245,7 @@ TwistEnable=1
 - A controller without a serial number can be given as `Cougar MFD #2`: the second controller with this name. This order can change when you connect the controllers to different USB ports.
 - A named controller is never selected as the stick while another controller is connected.
 
-`ThrottleAxis` and `TwistAxis` take the name of a controller and an axis number on that controller. Without the axis number, a throttle uses its first axis, and pedals use their third axis, which is the rudder on most pedals (the first two are the toe brakes). A number alone is an axis of the stick, as before. `ThrottleInvert` reverses the throttle, on whichever controller it is. When another controller gives the throttle or the twist, the stick's own axis does nothing.
+`XAxis`, `YAxis`, `ThrottleAxis` and `TwistAxis` take the name of a controller and an axis number on that controller. Without the axis number, X and a throttle use the first axis, Y the second, and pedals use their third axis, which is the rudder on most pedals (the first two are the toe brakes). A number alone is an axis of the stick, as before. `ThrottleInvert` and the other inversions reverse the axis on whichever controller it is. When another controller gives an axis, the stick's own axis for it does nothing.
 
 If `ThrottleAxis` is not set, a throttle gives the throttle, with its first axis. A throttle is a controller that SDL knows as one, or that has "throttle" in its name. If `Controllers` does not name it, it gets the name `THROTTLE`. If the lever is not its first axis, as on the TWCS (axis 2), set `ThrottleAxis=THROTTLE 2`.
 
@@ -276,5 +292,5 @@ If your controller needs one of these settings, or does not work, open an issue 
 - **The controller is not in the list**: Make sure that your system finds it. On Linux, you need read access to its device in `/dev/input`. Usually, desktop sessions give this access to the logged-in user.
 - **The ship drifts or turns by itself**: Your stick does not stop exactly in the centre. Increase `DeadZone`.
 - **Small movements do nothing**: Decrease `DeadZone`. The default of 10 is large for a modern stick.
-- **The throttle works in reverse**: Set `ThrottleInvert=1`.
-- **The wrong axis controls the throttle or twist**: Find the correct axes with `openreliant joysticks --watch`. Then set `ThrottleAxis` and `TwistAxis`.
+- **The throttle works in reverse**: Tick INVERT on the throttle's row of the CONTROLLER tab, or set `ThrottleInvert=1`.
+- **The wrong axis controls the throttle or twist**: On the CONTROLLER tab, click the row's value and move the correct axis. You can also find the axes with `openreliant joysticks --watch`, then set `ThrottleAxis` and `TwistAxis`.

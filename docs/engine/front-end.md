@@ -381,7 +381,7 @@ Its drawing (`game_options_draw`, `0x0042AFB0`), the render hook:
 
 ## The settings screen
 
-OpenReliant shows one settings screen where the game has a screen for each setting's kind: GAME OPTIONS' and the in-game options' AUDIO, CONTROL DEVICES and VIDEO (screens 3, 16 and 15), and the pause menu's audio, controls and video ([Pause menu](pause-menu.md#screens)). It is laid out on the front end's screen as the game's are, with their buttons and their shapes: `interface\frntend5.spr`, the audio and video screens' set, which holds the controls screen's widgets too, its buttons in a smoother palette than screen 16's own. A tab for each kind stands in place of their titles, in `interface_font_large`, each above its icon's column in GAME OPTIONS: AUDIO (`0x109`) centred on (133, 95), CONTROL DEVICES (`0x10A`) on (320, 95) and VIDEO (`0x10B`) on (511, 95), the shown tab's white, the one under the pointer gold, the others blue. A click on a label shows its tab; leaving the controls ends a row's wait. Each menu's AUDIO, CONTROL DEVICES and VIDEO open the screen on that tab, as F1 does in flight on the controls.
+OpenReliant shows one settings screen where the game has a screen for each setting's kind: GAME OPTIONS' and the in-game options' AUDIO, CONTROL DEVICES and VIDEO (screens 3, 16 and 15), and the pause menu's audio, controls and video ([Pause menu](pause-menu.md#screens)). It is laid out on the front end's screen as the game's are, with their buttons and their shapes: `interface\frntend5.spr`, the audio and video screens' set, which holds the controls screen's widgets too, its buttons in a smoother palette than screen 16's own. A tab for each kind stands in place of their titles, in `interface_font_large`: AUDIO (`0x109`) centred on (95, 95), CONTROL DEVICES (`0x10A`) on (240, 95), OpenReliant's CONTROLLER on (400, 95) and VIDEO (`0x10B`) on (545, 95), the shown tab's white, the one under the pointer gold, the others blue. The game writes each title above its icon's column in GAME OPTIONS, at x 133, 320 and 511; the labels move closer together to make room for CONTROLLER. A click on a label shows its tab; leaving the controls ends a row's wait. Each menu's AUDIO, CONTROL DEVICES and VIDEO open the screen on that tab, as F1 does in flight on the controls.
 
 | Opened from | Movie in | Behind | OK, Escape | MAIN MENU |
 |---|---|---|---|---|
@@ -450,7 +450,7 @@ A binding is written SHIFT + K (`0x311`), CONTROL + K (`0x312`) or K, then AND (
 **Improvements:**
 
 - PRIMARY CONTROLLER offers MOUSE, `Controller` 2, which steers by the mouse ([Controls](controls.md#steering)). The game has its case (`0x0042BF15`) and its string, but neither a place nor a label, so only the file sets it.
-- JOYSTICK is followed by the joystick's name, in capitals, cut short where it would reach the check boxes.
+- JOYSTICK reads CONTROLLER, followed by (SEE THE CONTROLLER TAB) while a controller is attached and the words fit before the check boxes. OpenReliant reads gamepads and several controllers at once, which the CONTROLLER tab sets up ([Controllers](../guide/controllers.md#the-controller-tab)).
 - A row waiting with nothing taken shows PRESS (`0x5AE`, the string the game's training prompts write), where the game leaves it blank.
 - Escape while a row waits only ends the wait, as a click on nothing does. The game leaves the screen.
 - Up and Down scroll the list as its arrows do while no row waits, and the mouse's wheel scrolls it. The game scrolls it by its arrows alone.

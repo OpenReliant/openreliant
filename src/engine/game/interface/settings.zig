@@ -6,7 +6,8 @@
 //! DEFAULTS and CANCEL CHANGES, which act on the tab shown.
 //!
 //! The tabs: the audio ([`settings/audio.zig`](settings/audio.zig)), the controls
-//! ([`settings/controls.zig`](settings/controls.zig)), and the video
+//! ([`settings/controls.zig`](settings/controls.zig)), OpenReliant's controller
+//! ([`settings/controller.zig`](settings/controller.zig)), and the video
 //! ([`settings/video.zig`](settings/video.zig)), which holds OpenReliant's graphics options in a list
 //! of its own ([`settings/graphics.zig`](settings/graphics.zig)).
 
@@ -34,6 +35,7 @@ const dialog = @import("dialog.zig");
 
 pub const audio = @import("settings/audio.zig");
 pub const controls = @import("settings/controls.zig");
+pub const controller = @import("settings/controller.zig");
 pub const video = @import("settings/video.zig");
 pub const graphics = @import("settings/graphics.zig");
 pub const widgets = @import("settings/widgets.zig");
@@ -49,15 +51,22 @@ pub const shapes_name = "interface\\frntend5.spr";
 pub const Tab = enum {
     audio,
     controls,
+    /// OpenReliant's.
+    controller,
     video,
 
-    /// Its label, the one the menus' icon for it has, where the game's screens write their titles
-    /// (`0x0042CDA9`), each above its icon's column in GAME OPTIONS (`0x0042B320` on).
+    /// Its label: the one the menus' icon for it has, or OpenReliant's words for its own tab.
+    /// The game's screens write their titles there (`0x0042CDA9`).
+    ///
+    /// **Improvement:** the labels move closer together to make room for CONTROLLER. The game
+    /// writes each above its icon's column in GAME OPTIONS (`0x0042B320` on), at x 133, 320 and
+    /// 511.
     fn label(tab: Tab) Label {
         return switch (tab) {
-            .audio => .of(0x109, .{ 133, title_y }, .centre),
-            .controls => .of(0x10A, .{ 320, title_y }, .centre),
-            .video => .of(0x10B, .{ 511, title_y }, .centre),
+            .audio => .of(0x109, .{ 95, title_y }, .centre),
+            .controls => .of(0x10A, .{ 240, title_y }, .centre),
+            .controller => .{ .text = .{ .words = "CONTROLLER" }, .at = .{ 400, title_y }, .alignment = .centre },
+            .video => .of(0x10B, .{ 545, title_y }, .centre),
         };
     }
 
@@ -66,6 +75,7 @@ pub const Tab = enum {
         const half_width: i16 = switch (tab) {
             .audio, .video => 50,
             .controls => 80,
+            .controller => 70,
         };
         const centre: i16 = @intCast(tab.label().at[0]);
         return .{ .x = centre - half_width, .y = title_y - tab_above, .width = 2 * half_width, .height = tab_height };
@@ -94,7 +104,7 @@ pub fn opening(from: From, tab: Tab) ?struct { movie: []const u8, background: []
         .game_options => .{ .movie = "interface\\optfade.bik", .background = "interface\\optfade.tga" },
         .in_game_options => .{ .movie = "interface\\igofade.bik", .background = switch (tab) {
             .audio, .video => "interface\\igoptfad.tga",
-            .controls => "interface\\igofade.tga",
+            .controls, .controller => "interface\\igofade.tga",
         } },
         .pause_menu => null,
     };
@@ -113,6 +123,9 @@ pub const Own = struct {
         setDisplay: *const fn (context: *anyopaque, chosen: Display.Chosen) void,
         graphics: *const fn (context: *anyopaque) Graphics,
         setGraphics: *const fn (context: *anyopaque, chosen: Graphics.Chosen) void,
+        /// Opens the controllers again with the settings in `starlancer.ini`, once the screen is
+        /// left.
+        reconnect: *const fn (context: *anyopaque) void,
     };
 
     /// The sound's options: how OpenAL Soft renders the 3D sounds, for headphones (HRTF) by the
@@ -317,6 +330,10 @@ pub const Own = struct {
     pub fn setGraphics(own: Own, chosen: Graphics.Chosen) void {
         own.vtable.setGraphics(own.context, chosen);
     }
+
+    pub fn reconnect(own: Own) void {
+        own.vtable.reconnect(own.context);
+    }
 };
 
 /// The game's video settings, where the driver keeps them, which the video changes.
@@ -426,6 +443,7 @@ const Item = union(enum) {
     button: Button,
     audio: audio.Item,
     controls: controls.Item,
+    controller: controller.Item,
     video: video.Item,
 };
 
@@ -435,6 +453,7 @@ pub const Settings = struct {
     tab: Tab = .controls,
     audio: audio.Audio = .{},
     controls: controls.Controls = .{},
+    controller: controller.Controller = .{},
     video: video.Video = .{},
     /// The tab's label under the pointer, gold.
     lit_tab: ?Tab = null,
@@ -451,6 +470,7 @@ pub const Settings = struct {
         screen.* = .{ .from = from, .tab = tab };
         screen.audio.enter(context);
         screen.controls.enter(context);
+        screen.controller.enter(context);
         screen.video.enter(context);
     }
 
@@ -484,6 +504,7 @@ pub const Settings = struct {
         }
         if (bindings.busy(context, escaped)) return null;
         if (escaped) {
+            if (screen.controller.stopPicking()) return null;
             if (bindings.waiting != null) {
                 bindings.endWait(devices);
                 return null;
@@ -500,14 +521,19 @@ pub const Settings = struct {
         screen.lit_tab = null;
         screen.audio.arrow = null;
         screen.video.unlight();
+        screen.controller.unlight();
         bindings.arrow = null;
         switch (screen.tab) {
             .audio => screen.audio.slide(context),
             .controls => bindings.scrollKeys(context),
+            .controller => screen.controller.update(context),
             .video => screen.video.slide(context),
         }
         const under = screen.itemAt(context, pointer.at) orelse {
-            if (pointer.down) bindings.endWait(devices);
+            if (pointer.down) {
+                bindings.endWait(devices);
+                _ = screen.controller.stopPicking();
+            }
             bindings.wait(context);
             return null;
         };
@@ -517,6 +543,7 @@ pub const Settings = struct {
                 .button => |button| screen.lit = button,
                 .audio => |item| screen.audio.hover(item),
                 .controls => |item| bindings.hover(item),
+                .controller => |item| screen.controller.hover(item),
                 .video => |item| screen.video.hover(item),
             }
         } else {
@@ -524,6 +551,7 @@ pub const Settings = struct {
             switch (under) {
                 .tab => |tab| if (tab != screen.tab) {
                     bindings.endWait(devices);
+                    _ = screen.controller.stopPicking();
                     screen.tab = tab;
                 },
                 .button => |button| switch (button) {
@@ -532,11 +560,13 @@ pub const Settings = struct {
                     .reset_defaults => switch (screen.tab) {
                         .audio => try screen.audio.reset(context),
                         .controls => try bindings.reset(devices, context.settings_file),
+                        .controller => screen.controller.reset(),
                         .video => try screen.video.reset(context),
                     },
                     .cancel_changes => switch (screen.tab) {
                         .audio => screen.audio.cancel(context),
                         .controls => bindings.cancel(devices),
+                        .controller => screen.controller.cancel(),
                         .video => try screen.video.cancel(context),
                     },
                 },
@@ -547,6 +577,7 @@ pub const Settings = struct {
                 .controls => |item| if (try bindings.choose(item, context)) {
                     screen.held = false;
                 },
+                .controller => |item| screen.controller.choose(item, context),
             }
         }
         bindings.wait(context);
@@ -561,6 +592,7 @@ pub const Settings = struct {
     fn leave(screen: *Settings, end: End, context: Context) Allocator.Error!End {
         screen.controls.endWait(context.devices);
         try screen.controls.save(context.devices, context.settings_file);
+        try screen.controller.save(context);
         try screen.audio.save(context);
         try screen.video.save(context);
         return end;
@@ -574,6 +606,7 @@ pub const Settings = struct {
         return switch (screen.tab) {
             .audio => .{ .audio = audio.itemAt(context, at) orelse return null },
             .controls => .{ .controls = controls.Controls.itemAt(at) orelse return null },
+            .controller => .{ .controller = screen.controller.itemAt(context.devices, at) orelse return null },
             .video => .{ .video = screen.video.itemAt(context, at) orelse return null },
         };
     }
@@ -592,6 +625,7 @@ pub const Settings = struct {
         switch (screen.tab) {
             .audio => try screen.audio.draw(canvas, art, shown.sound),
             .controls => try screen.controls.draw(canvas, art, dialog_art, shown.devices),
+            .controller => try screen.controller.draw(canvas, art, shown.devices),
             .video => try screen.video.draw(canvas, art, shown.video),
         }
         if (screen.question) |question| try question.draw(canvas, dialog_art);
@@ -614,6 +648,8 @@ pub const testing = struct {
         display: Own.Display = .{},
         graphics: Own.Graphics = .{},
         given: usize = 0,
+        /// How often the controllers were opened again.
+        reconnected: usize = 0,
 
         pub fn own(recorder: *Recorder) Own {
             return .{ .context = recorder, .vtable = &.{
@@ -623,7 +659,12 @@ pub const testing = struct {
                 .setDisplay = setDisplay,
                 .graphics = getGraphics,
                 .setGraphics = setGraphics,
+                .reconnect = reconnect,
             } };
+        }
+
+        fn reconnect(context: *anyopaque) void {
+            from(context).reconnected += 1;
         }
 
         fn from(context: *anyopaque) *Recorder {

@@ -86,6 +86,23 @@ pub const Presses = [max_controllers]ButtonSet;
 pub const ButtonSet = std.bit_set.Static(max_controller_buttons);
 pub const no_presses: Presses = @splat(.empty);
 
+/// OpenReliant's: the most axes of each controller that the CONTROLLER tab shows.
+pub const max_raw_axes = 16;
+
+/// OpenReliant's: each controller's axes as SDL reports them, from -32768 to 32767, before the
+/// game's ranges and dead zone, the stick's first. The CONTROLLER tab shows them.
+pub const RawAxes = [max_controllers][max_raw_axes]i16;
+pub const no_raw_axes: RawAxes = @splat(@splat(0));
+
+/// OpenReliant's: what the game uses an axis for.
+pub const AxisRole = enum { x, y, throttle, twist };
+
+/// OpenReliant's: an axis of a controller read with the stick, the stick being controller 0.
+pub const AxisAt = struct { controller: u8 = 0, axis: u8 };
+
+/// OpenReliant's: the axis each role is read from, or null for none.
+pub const AxisRoles = std.EnumArray(AxisRole, ?AxisAt);
+
 /// A joystick button: the controller it is on, 0 for the stick and then the others in the order
 /// `Joystick.others` and `Devices.unattached` list them, and its number there.
 pub const Button = struct {
@@ -132,6 +149,8 @@ pub const OtherController = struct {
     device: ControllerName = .{},
     /// What `Controllers` should hold to name it, where it doesn't name it yet; empty otherwise.
     spec: ControllerName = .{},
+    /// How many axes it has (`max_raw_axes` at most).
+    axes: u8 = 0,
     buttons: u16 = 0,
 };
 
@@ -182,6 +201,9 @@ pub const JoystickDevice = struct {
         poll: *const fn (context: *anyopaque, state: *JoystickState, presses: *Presses) error{Unplugged}!void,
         /// OpenReliant's: turns the motors of a controller that rumbles.
         rumble: *const fn (context: *anyopaque, motors: force.Motors) void,
+        /// OpenReliant's: reads every controller's axes as SDL reports them. Null for a device
+        /// that has none to show.
+        rawAxes: ?*const fn (context: *anyopaque, axes: *RawAxes) void = null,
     };
 
     /// What `joystick_found` needs from the device: the counts from `GetCapabilities`, the axes
@@ -207,10 +229,13 @@ pub const JoystickDevice = struct {
         /// Added by OpenReliant: the name `Controllers` gives the stick, which the controls screen
         /// shows in place of JOY; empty for none.
         stick_name: []const u8 = "",
+        /// Added by OpenReliant: how many axes the stick has, and the axis each role is read from.
+        axis_count: u8 = 0,
+        roles: AxisRoles = .initFill(null),
 
         /// `spec` is what `Controllers` should hold to name a controller it doesn't name yet, and
         /// empty for one it names.
-        pub const Other = struct { name: []const u8, device: []const u8 = "", spec: []const u8 = "", buttons: u16 };
+        pub const Other = struct { name: []const u8, device: []const u8 = "", spec: []const u8 = "", buttons: u16, axes: u8 = 0 };
     };
 
     pub const Kind = enum { joystick, gamepad };
@@ -264,6 +289,11 @@ pub const Joystick = struct {
     other_count: u8 = 0,
     /// OpenReliant's: the name `Controllers` gives the stick, or empty for JOY.
     stick_name: ControllerName = .{},
+    /// OpenReliant's: how many axes the stick has, the axis each role is read from, and every
+    /// controller's axes as the last read found them (`RawAxes`).
+    axis_count: u8 = 0,
+    roles: AxisRoles = .initFill(null),
+    raw: RawAxes = no_raw_axes,
     /// OpenReliant's: every controller's buttons down, as the last read found them. In the game,
     /// `state` holds the only buttons it reads.
     pressed: Presses = no_presses,
@@ -276,7 +306,7 @@ pub const Joystick = struct {
     /// place of polling. Null for the main thread's joystick, which polls its device.
     handed: ?Handed = null,
 
-    pub const Handed = struct { state: JoystickState, pressed: Presses };
+    pub const Handed = struct { state: JoystickState, pressed: Presses, raw: RawAxes = no_raw_axes };
 
     /// The state when there is no device: all zero, as `read_joystick` leaves it.
     const idle = std.mem.zeroes(JoystickState);
@@ -299,9 +329,11 @@ pub const Joystick = struct {
             .kind = found.kind,
             .rumbles = found.rumbles,
             .stick_name = .of(found.stick_name),
+            .axis_count = @min(found.axis_count, max_raw_axes),
+            .roles = found.roles,
         };
         for (found.others[0..@min(found.others.len, joystick.others.len)]) |other| {
-            joystick.others[joystick.other_count] = .{ .name = .of(other.name), .device = .of(other.device), .spec = .of(other.spec), .buttons = @min(other.buttons, max_controller_buttons) };
+            joystick.others[joystick.other_count] = .{ .name = .of(other.name), .device = .of(other.device), .spec = .of(other.spec), .buttons = @min(other.buttons, max_controller_buttons), .axes = @min(other.axes, max_raw_axes) };
             joystick.other_count += 1;
         }
         var axes = found.axes.iterator();
@@ -352,6 +384,7 @@ pub const Joystick = struct {
         if (joystick.handed) |polled| {
             joystick.state = polled.state;
             joystick.pressed = polled.pressed;
+            joystick.raw = polled.raw;
         } else {
             joystick.state = idle;
             joystick.pressed = no_presses;
@@ -360,6 +393,7 @@ pub const Joystick = struct {
                 joystick.close();
                 return;
             };
+            if (device.vtable.rawAxes) |rawAxes| rawAxes(device.context, &joystick.raw);
         }
         for (&joystick.latched, &joystick.taken, joystick.pressed) |*latched, *taken, now| {
             latched.setIntersection(now);
@@ -416,6 +450,22 @@ pub const Joystick = struct {
     /// The controllers the joystick reads, the stick's first: 1 and the others.
     pub fn controllerCount(joystick: *const Joystick) u8 {
         return 1 + joystick.other_count;
+    }
+
+    /// How many axes controller `controller` has, the stick's for 0, or 0 for one that isn't
+    /// attached.
+    pub fn axisCount(joystick: *const Joystick, controller: u8) u8 {
+        if (controller == 0) return joystick.axis_count;
+        if (controller > joystick.other_count) return 0;
+        return joystick.others[controller - 1].axes;
+    }
+
+    /// The role the game reads `at` as, or null for an axis it doesn't read.
+    pub fn roleOf(joystick: *const Joystick, at: AxisAt) ?AxisRole {
+        for (std.enums.values(AxisRole)) |role| {
+            if (joystick.roles.get(role)) |source| if (std.meta.eql(source, at)) return role;
+        }
+        return null;
     }
 };
 
@@ -558,6 +608,30 @@ test ButtonName {
     try std.testing.expectEqualStrings(" 3", try std.mem.print(&buffer, "{f}", .{ButtonName{ .strings = &strings, .button = 3 }}));
     // Another controller's button shows the controller's name.
     try std.testing.expectEqualStrings("THROTTLE 5", try std.mem.print(&buffer, "{f}", .{ButtonName{ .strings = &strings, .button = 5, .controller = "THROTTLE" }}));
+}
+
+test "every controller's raw axes and roles, handed over to the game frames" {
+    var devices: Devices = .{};
+    var stick = testStick();
+    stick.capabilities.axis_count = 8;
+    stick.capabilities.others = &.{.{ .name = "THROTTLE", .buttons = 14, .axes = 5 }};
+    stick.capabilities.roles = .init(.{ .x = .{ .axis = 0 }, .y = .{ .axis = 1 }, .throttle = .{ .controller = 1, .axis = 2 }, .twist = null });
+    devices.joystick.open(stick.device(), default_dead_zone);
+    try std.testing.expectEqual(8, devices.joystick.axisCount(0));
+    try std.testing.expectEqual(5, devices.joystick.axisCount(1));
+    try std.testing.expectEqual(0, devices.joystick.axisCount(2));
+    try std.testing.expectEqual(.throttle, devices.joystick.roleOf(.{ .controller = 1, .axis = 2 }).?);
+    try std.testing.expectEqual(null, devices.joystick.roleOf(.{ .axis = 2 }));
+    stick.raw[1][2] = -32768;
+    devices.joystick.read();
+    try std.testing.expectEqual(-32768, devices.joystick.raw[1][2]);
+    // The game frames' joystick reads them from what the main thread handed over.
+    var reading: Reading = .{};
+    devices.handOver(&reading);
+    var frames: Devices = .{};
+    frames.takeUp(&reading);
+    frames.joystick.read();
+    try std.testing.expectEqual(-32768, frames.joystick.raw[1][2]);
 }
 
 test "the buttons of the stick past 32, and of another controller" {
@@ -1291,7 +1365,7 @@ pub const Devices = struct {
         reading.keyboard = devices.keyboard;
         reading.joystick = devices.joystick;
         reading.joystick.device = null;
-        reading.joystick.handed = if (devices.joystick.device != null) .{ .state = devices.joystick.state, .pressed = devices.joystick.pressed } else null;
+        reading.joystick.handed = if (devices.joystick.device != null) .{ .state = devices.joystick.state, .pressed = devices.joystick.pressed, .raw = devices.joystick.raw } else null;
         reading.motion = @as(@Vector(2, f32), reading.motion) + devices.mouse.motion;
         devices.mouse.motion = .{ 0, 0 };
         reading.buttons = devices.mouse.buttons;
@@ -1312,6 +1386,7 @@ pub const Devices = struct {
         devices.joystick = reading.joystick;
         devices.joystick.state = own.state;
         devices.joystick.pressed = own.pressed;
+        devices.joystick.raw = own.raw;
         devices.joystick.latched = own.latched;
         devices.joystick.taken = reading.joystick.latched;
         devices.mouse.motion = @as(@Vector(2, f32), devices.mouse.motion) + reading.motion;
@@ -1474,6 +1549,7 @@ const TestDevice = struct {
     state: JoystickState = Joystick.idle,
     /// Buttons down past those of `state`: the stick's past 32, and the other controllers'.
     extra: Presses = no_presses,
+    raw: RawAxes = no_raw_axes,
     capabilities: JoystickDevice.Capabilities,
     ranges: std.EnumArray(Axis, ?[2]i32) = .initFill(null),
     dead_zone: ?u16 = null,
@@ -1487,7 +1563,13 @@ const TestDevice = struct {
             .setDeadZone = setDeadZone,
             .poll = poll,
             .rumble = rumble,
+            .rawAxes = rawAxes,
         } };
+    }
+
+    fn rawAxes(context: *anyopaque, axes: *RawAxes) void {
+        const test_device: *TestDevice = @ptrCast(@alignCast(context));
+        axes.* = test_device.raw;
     }
 
     fn rumble(context: *anyopaque, motors: force.Motors) void {
