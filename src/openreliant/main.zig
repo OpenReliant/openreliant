@@ -1062,6 +1062,9 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     // The Reliant's rooms and the briefing, which run in loops of their own, with what they read,
     // play and draw with: made as the front end's resources open.
     var rooms: ?Rooms = null;
+    // Quitting during a simulator pod mission leaves the rooms and the pod open, so close them
+    // here, before the front end's resources they draw with.
+    defer if (rooms) |*open| open.closeRooms();
     // A piece of music asked for, played as a mission's script plays one (`cmd_PlayMusic`).
     if (options.music) |name| game.executor.playPiece(sound, name, game.executor.music_forever, .now);
     // A screenshot waits for the chase view to settle, then runs its ticks, one a frame, at least
