@@ -18,7 +18,6 @@ const hud = @import("../hud.zig");
 const canvas_module = @import("canvas.zig");
 const Canvas = canvas_module.Canvas;
 const Pointer = canvas_module.Pointer;
-const Rect = canvas_module.Rect;
 const Arrow = canvas_module.Arrow;
 const settings = @import("settings.zig");
 const skin = @import("skin.zig");
@@ -286,11 +285,11 @@ fn nameWidth(layout: Layout) i32 {
 }
 
 /// Where the pointer finds the name of the row shown `place`th from the top.
-fn nameRect(layout: Layout, place: usize) Rect {
+fn nameRect(layout: Layout, place: usize) ui.layout.Area {
     return .{
-        .x = @intCast(layout.boxX() - name_inside),
-        .y = @intCast(layout.rowTop(place)),
-        .width = @intCast(nameWidth(layout) + 2 * name_inside),
+        .x = layout.boxX() - name_inside,
+        .y = layout.rowTop(place),
+        .width = nameWidth(layout) + 2 * name_inside,
         .height = skin.settings.check.size,
     };
 }

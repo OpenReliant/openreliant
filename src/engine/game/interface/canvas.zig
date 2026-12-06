@@ -537,37 +537,14 @@ pub const Rect = extern struct {
 
     /// Its middle, which lies inside it where it is more than a pixel across.
     pub fn centre(rect: Rect) [2]i32 {
-        return .{ rect.x + @divTrunc(rect.width, 2), rect.y + @divTrunc(rect.height, 2) };
+        return rect.area().middle();
     }
 
     /// Whether `at` lies inside it, its edges left out, as `interface_hit` tests.
     pub fn holds(rect: Rect, at: [2]i32) bool {
-        return rect.x < at[0] and at[0] < @as(i32, rect.x) + rect.width and rect.y < at[1] and at[1] < @as(i32, rect.y) + rect.height;
-    }
-
-    /// What lies inside both.
-    pub fn intersect(a: Rect, b: Rect) Rect {
-        const left = @max(a.x, b.x);
-        const top = @max(a.y, b.y);
-        const right = @min(@as(i32, a.x) + a.width, @as(i32, b.x) + b.width);
-        const bottom = @min(@as(i32, a.y) + a.height, @as(i32, b.y) + b.height);
-        return .{ .x = left, .y = top, .width = @intCast(@max(right - left, 0)), .height = @intCast(@max(bottom - top, 0)) };
-    }
-
-    /// A row clipped to the inside of the two-pixel frame drawn by Canvas.box.
-    pub fn framedRow(frame: Rect, y: i16, height: i16) Rect {
-        const border = 2;
-        const edges = 2 * border - 1;
-        const inner: Rect = .{ .x = frame.x + border, .y = frame.y + border, .width = frame.width - edges, .height = frame.height - edges };
-        return inner.intersect(.{ .x = inner.x, .y = y, .width = inner.width, .height = height });
+        return rect.area().holds(at);
     }
 };
-
-test "framed rows meet both inner sides and stop at the top and bottom borders" {
-    const frame: Rect = .{ .x = 45, .y = 126, .width = 530, .height = 36 };
-    try std.testing.expectEqual(Rect{ .x = 47, .y = 128, .width = 527, .height = 16 }, frame.framedRow(126, 18));
-    try std.testing.expectEqual(Rect{ .x = 47, .y = 144, .width = 527, .height = 17 }, frame.framedRow(144, 18));
-}
 
 comptime {
     std.debug.assert(@sizeOf(Rect) == 8);
