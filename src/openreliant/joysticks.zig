@@ -208,7 +208,7 @@ const Section = struct {
 fn writeView(out: *Io.Writer, read: input.Joystick, sections: []const Section) Io.Writer.Error!void {
     try writeState(out, read);
     try out.writeByte('\n');
-    try writeButtons(out, read);
+    try writeButtons(out, &read);
     try out.writeByte('\n');
     for (sections) |section| {
         if (section.name) |name| try out.print("{s}:\n", .{name});
@@ -239,10 +239,10 @@ fn writeSettingsSource(out: *Io.Writer, directory: []const u8, settings_file: Pr
 fn describe(out: *Io.Writer, number: usize, all: []const joystick.Found, found: joystick.Found, controller: *joystick.Controller, setup: joystick.Setup, lineup: *const joystick.Lineup) !void {
     const plain = controller.sdlJoystick();
     const part = lineup.partOf(found.id);
-    const alias: ?[]const u8 = if (lineup.indexOf(found.id)) |index| lineup.list()[index].alias else null;
+    const alias: ?[]const u8 = if (lineup.indexOf(found.id)) |index| lineup.list()[index].alias else if (found.id == lineup.stick.id) lineup.stick_alias else null;
     try out.print("{d}. {s}", .{ number, found.name });
     if (part) |which| switch (which) {
-        .stick => try out.writeAll(" (used by the game)"),
+        .stick => if (alias) |name| try out.print(" (used by the game, named {s})", .{name}) else try out.writeAll(" (used by the game)"),
         .other => try out.print(" (read as {s})", .{alias.?}),
     };
     try out.print("\n   {s}, USB ID {x:0>4}:{x:0>4}", .{ @tagName(found.kind), found.vendor, found.product });
@@ -410,15 +410,23 @@ fn padded(value: i32, width: u8) Padded {
     return .{ .value = value, .width = width };
 }
 
-/// The buttons held, by the numbers `JOY BUTTON` takes, with what each is on a gamepad.
-fn writeButtons(out: *Io.Writer, read: input.Joystick) Io.Writer.Error!void {
+/// The buttons held, by the numbers `JOY BUTTON` takes, with what each is on a gamepad, then those
+/// of the other controllers, by the name their bindings take, as in `THROTTLE 5`.
+fn writeButtons(out: *Io.Writer, read: *const input.Joystick) Io.Writer.Error!void {
     try out.writeAll("Buttons down:");
     var held: usize = 0;
-    for (read.state.buttons[0..read.buttons], 0..) |button, index| {
-        if (button == 0) continue;
-        try out.print("{s} {d}", .{ if (held > 0) "," else "", index });
-        if (read.kind == .gamepad) try out.print(" ({s})", .{buttonName(@fromBackingInt(@as(u5, @intCast(index))))});
-        held += 1;
+    for (0..read.controllerCount()) |at| {
+        const controller: u8 = @intCast(at);
+        for (0..read.buttonCount(controller)) |index| {
+            if (!read.held(.{ .controller = controller, .number = @intCast(index) })) continue;
+            try out.writeAll(if (held > 0) ", " else " ");
+            if (read.shownName(controller)) |name| try out.print("{s} ", .{name});
+            try out.print("{d}", .{index});
+            if (read.kind == .gamepad and index < input.JoystickState.max_buttons) {
+                try out.print(" ({s})", .{buttonName(@fromBackingInt(@as(u5, @intCast(index))))});
+            }
+            held += 1;
+        }
     }
     if (held == 0) try out.writeAll(" none");
 }
@@ -500,20 +508,28 @@ test writeState {
 test writeButtons {
     var buffer: [256]u8 = undefined;
     var out: Io.Writer = .fixed(&buffer);
-    var read: input.Joystick = .{ .buttons = 12 };
-    try writeButtons(&out, read);
+    var read: input.Joystick = .{ .buttons = 68 };
+    try writeButtons(&out, &read);
     try std.testing.expectEqualStrings("Buttons down: none", out.buffered());
-    read.state.buttons[0] = input.JoystickState.pressed;
-    read.state.buttons[11] = input.JoystickState.pressed;
+    read.pressed[0].set(0);
+    read.pressed[0].set(11);
+    read.pressed[0].set(40);
     out = .fixed(&buffer);
-    try writeButtons(&out, read);
-    try std.testing.expectEqualStrings("Buttons down: 0, 11", out.buffered());
+    try writeButtons(&out, &read);
+    try std.testing.expectEqualStrings("Buttons down: 0, 11, 40", out.buffered());
+    // Another controller's buttons follow, by the name their bindings take.
+    read.others[0] = .{ .name = .of("THROTTLE"), .buttons = 14 };
+    read.other_count = 1;
+    read.pressed[1].set(5);
+    out = .fixed(&buffer);
+    try writeButtons(&out, &read);
+    try std.testing.expectEqualStrings("Buttons down: 0, 11, 40, THROTTLE 5", out.buffered());
     // A gamepad's buttons are named, the right stick's directions among them.
     read = .{ .buttons = input.JoystickState.max_buttons, .kind = .gamepad };
-    read.state.buttons[@backingInt(input.GamepadButton.south)] = input.JoystickState.pressed;
-    read.state.buttons[@backingInt(input.GamepadButton.right_stick_right)] = input.JoystickState.pressed;
+    read.pressed[0].set(@backingInt(input.GamepadButton.south));
+    read.pressed[0].set(@backingInt(input.GamepadButton.right_stick_right));
     out = .fixed(&buffer);
-    try writeButtons(&out, read);
+    try writeButtons(&out, &read);
     try std.testing.expectEqualStrings("Buttons down: 0 (bottom face button), 31 (right stick right)", out.buffered());
 }
 
@@ -525,7 +541,7 @@ test writeView {
     read.axes.rz = true;
     read.state.x = 1000;
     read.state.rz = 1000;
-    read.state.buttons[3] = input.JoystickState.pressed;
+    read.pressed[0].set(3);
     const layout: joystick.Layout = .{ .x = 0, .y = 1, .twist = 2, .throttle = 3 };
     try writeView(&out, read, &.{.{ .readings = &.{ 32767, 0, 32767, -32768, 5000 }, .layout = layout }});
     try std.testing.expectEqualStrings(

@@ -98,6 +98,9 @@ pub const Binding = struct {
     modifier: Modifier,
     /// A joystick button, or null for none.
     button: ?u8,
+    /// Added by OpenReliant: the controller the button is on, 0 for the stick
+    /// (`input.Button`).
+    controller: u8 = 0,
 };
 
 /// The bindings the game starts with, indexed by `Action`.

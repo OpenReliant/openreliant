@@ -148,12 +148,15 @@ pub fn isThrottle(found: Found) bool {
 /// first gamepad; then any controller. The original game picks the first joystick with force
 /// feedback, then the first of any kind.
 pub fn choose(found: []const Found, preference: ?[]const u8) ?Found {
-    return chooseAside(found, preference, &.{});
+    return chooseAside(found, preference, &.{}, &.{});
 }
 
 /// `choose`, where the automatic choice takes the controllers in `aside` only when there is no
-/// other: they are the ones that `Controllers` names (`Lineup`).
-fn chooseAside(found: []const Found, preference: ?[]const u8, aside: []const c.SDL_JoystickID) ?Found {
+/// other: they are the ones that `Controllers` names (`Lineup`). Even then, a joystick that isn't a
+/// throttle, nor in `gives_axis` (those `ThrottleAxis` and `TwistAxis` take an axis from), comes
+/// first, so that naming the stick in `Controllers`, to give its buttons a name, keeps it the
+/// stick.
+fn chooseAside(found: []const Found, preference: ?[]const u8, aside: []const c.SDL_JoystickID, gives_axis: []const c.SDL_JoystickID) ?Found {
     if (preferred(found, preference)) |each| return each;
     for (found) |each| {
         if (std.mem.findScalar(c.SDL_JoystickID, aside, each.id) != null) continue;
@@ -162,6 +165,10 @@ fn chooseAside(found: []const Found, preference: ?[]const u8, aside: []const c.S
     for (found) |each| {
         if (std.mem.findScalar(c.SDL_JoystickID, aside, each.id) != null) continue;
         if (each.kind == .gamepad) return each;
+    }
+    for (found) |each| {
+        if (std.mem.findScalar(c.SDL_JoystickID, gives_axis, each.id) != null) continue;
+        if (each.kind == .joystick and each.sdl_type != c.SDL_JOYSTICK_TYPE_THROTTLE) return each;
     }
     return if (found.len > 0) found[0] else null;
 }
@@ -375,6 +382,9 @@ pub const Part = union(enum) {
 /// `Controllers` doesn't name it. A gamepad is always read alone.
 pub const Lineup = struct {
     stick: Found,
+    /// The name `Controllers` gives the stick, if it names it, which the controls screen shows in
+    /// place of JOY.
+    stick_alias: ?[]const u8 = null,
     others: [max_named]Other = undefined,
     count: u8 = 0,
     /// Which of the others give the throttle and the twist.
@@ -401,7 +411,23 @@ pub const Lineup = struct {
             aside[aside_count] = each.id;
             aside_count += 1;
         }
-        var lineup: Lineup = .{ .stick = chooseAside(found, setup.preference, aside[0..aside_count]) orelse return null };
+        var gives_axis: [2]c.SDL_JoystickID = undefined;
+        var gives_count: usize = 0;
+        for ([_]Choice{ setup.throttle, setup.twist }) |choice| {
+            const alias = switch (choice) {
+                .named => |named| named.alias,
+                else => continue,
+            };
+            const place = setup.find(alias) orelse continue;
+            const each = setup.names()[place].find(found) orelse continue;
+            gives_axis[gives_count] = each.id;
+            gives_count += 1;
+        }
+        var lineup: Lineup = .{ .stick = chooseAside(found, setup.preference, aside[0..aside_count], gives_axis[0..gives_count]) orelse return null };
+        for (setup.names()) |named| {
+            const each = named.find(found) orelse continue;
+            if (each.id == lineup.stick.id) lineup.stick_alias = named.alias;
+        }
         if (lineup.stick.kind == .gamepad or lineup.stick.sdl_type == c.SDL_JOYSTICK_TYPE_THROTTLE) return lineup;
         for (setup.names(), 0..) |named, index| {
             const each = named.find(found) orelse {
@@ -840,7 +866,7 @@ pub const Controller = struct {
                 for (controller.layout.sources()) |source| {
                     if (source[1] != null) found.axes.insert(source[0]);
                 }
-                found.buttons = @intCast(@min(buttonCount(plain), JoystickState.max_buttons));
+                found.buttons = @intCast(@min(buttonCount(plain), input.max_controller_buttons));
                 found.hats = @intCast(@min(hatCount(plain), JoystickState.max_hats));
                 found.kind = .joystick;
             },
@@ -873,10 +899,16 @@ pub const Controller = struct {
         controller.dead_zone = zone;
     }
 
-    fn poll(context: *anyopaque, state: *JoystickState) error{Unplugged}!void {
+    /// Reads the controller into `state`, and all its buttons into the stick's place in `presses`,
+    /// up to `input.max_controller_buttons` where `state` holds 32.
+    fn poll(context: *anyopaque, state: *JoystickState, presses: *input.Presses) error{Unplugged}!void {
         const controller: *Controller = @ptrCast(@alignCast(context));
         state.* = std.mem.zeroes(JoystickState);
         state.pov = @splat(JoystickState.centred);
+        presses[0] = .empty;
+        defer if (controller.handle == .gamepad) {
+            presses[0] = state.buttonSet();
+        };
         switch (controller.handle) {
             .joystick => |plain| {
                 if (!c.SDL_JoystickConnected(plain)) return error.Unplugged;
@@ -886,9 +918,11 @@ pub const Controller = struct {
                     if (source[0] == .z and controller.layout.throttle_inverted) raw = ~raw;
                     controller.setAxis(state, source[0], raw);
                 }
-                const buttons = @min(buttonCount(plain), JoystickState.max_buttons);
-                for (state.buttons[0..buttons], 0..) |*button, index| {
-                    button.* = if (c.SDL_GetJoystickButton(plain, @intCast(index))) JoystickState.pressed else 0;
+                const buttons = @min(buttonCount(plain), input.max_controller_buttons);
+                for (0..buttons) |index| {
+                    const down = c.SDL_GetJoystickButton(plain, @intCast(index));
+                    presses[0].setValue(index, down);
+                    if (index < state.buttons.len) state.buttons[index] = if (down) JoystickState.pressed else 0;
                 }
                 const hats = @min(hatCount(plain), JoystickState.max_hats);
                 for (state.pov[0..hats], 0..) |*angle, index| {
@@ -938,16 +972,25 @@ pub const Rig = struct {
     stick: Controller,
     others: [max_named]Controller = undefined,
     count: u8 = 0,
+    /// Each other controller's name in `Controllers` and its device's name, which the bindings
+    /// name its buttons by, and what `capabilities` reports of it.
+    names: [max_named]input.ControllerName = undefined,
+    devices: [max_named]input.ControllerName = undefined,
+    reported: [max_named]input.JoystickDevice.Capabilities.Other = undefined,
+    /// The name `Controllers` gives the stick, or empty for JOY.
+    stick_name: input.ControllerName = .{},
 
     /// Opens the controllers of `lineup`. Another controller that fails to open is left out, and
     /// the stick gives its axes if it has them.
     pub fn open(lineup: Lineup, setup: Setup) Error!Rig {
-        var rig: Rig = .{ .stick = undefined };
+        var rig: Rig = .{ .stick = undefined, .stick_name = .of(lineup.stick_alias orelse "") };
         errdefer for (rig.list()) |*other| other.close();
         var gives: Gives = .{};
         for (lineup.list()) |other| {
             const part = lineup.partOf(other.found.id).?;
             rig.others[rig.count] = Controller.openAs(other.found, setup, part) catch continue;
+            rig.names[rig.count] = .of(other.alias);
+            rig.devices[rig.count] = .of(other.found.name);
             rig.count += 1;
             gives.throttle = gives.throttle or part.other.throttle;
             gives.twist = gives.twist or part.other.twist;
@@ -986,14 +1029,22 @@ pub const Rig = struct {
         } };
     }
 
-    /// The stick's capabilities, with the Z axis and the twist that other controllers give.
+    /// The stick's capabilities, with the Z axis and the twist that other controllers give, and
+    /// the other controllers, whose buttons the bindings can name.
     fn capabilities(context: *anyopaque) input.JoystickDevice.Capabilities {
         const rig: *Rig = @ptrCast(@alignCast(context));
         var found = rig.stick.device().capabilities();
-        for (rig.list()) |other| {
+        for (rig.list(), 0..) |*other, index| {
             if (other.layout.throttle != null) found.axes.insert(.z);
             if (other.layout.twist != null) found.axes.insert(.rz);
+            rig.reported[index] = .{
+                .name = rig.names[index].slice(),
+                .device = rig.devices[index].slice(),
+                .buttons = other.device().capabilities().buttons,
+            };
         }
+        found.others = rig.reported[0..rig.count];
+        found.stick_name = rig.stick_name.slice();
         return found;
     }
 
@@ -1009,15 +1060,18 @@ pub const Rig = struct {
         for (rig.list()) |*other| other.device().setDeadZone(zone);
     }
 
-    /// Reads the stick, then takes the Z axis and the twist from the controllers that give them.
-    fn poll(context: *anyopaque, state: *JoystickState) error{Unplugged}!void {
+    /// Reads the stick, then each other controller: its buttons into its place in `presses`, and
+    /// the Z axis and the twist where it gives them.
+    fn poll(context: *anyopaque, state: *JoystickState, presses: *input.Presses) error{Unplugged}!void {
         const rig: *Rig = @ptrCast(@alignCast(context));
-        try rig.stick.device().poll(state);
-        for (rig.list()) |*other| {
+        presses.* = input.no_presses;
+        try rig.stick.device().poll(state, presses);
+        for (rig.list(), presses[1..][0..rig.count]) |*other, *buttons| {
             if (!c.SDL_JoystickConnected(other.sdlJoystick())) return error.Unplugged;
-            if (other.layout.throttle == null and other.layout.twist == null) continue;
             var read: JoystickState = undefined;
-            try other.device().poll(&read);
+            var own = input.no_presses;
+            try other.device().poll(&read, &own);
+            buttons.* = own[0];
             if (other.layout.throttle != null) state.z = read.z;
             if (other.layout.twist != null) state.rz = read.rz;
         }
@@ -1186,6 +1240,26 @@ test Lineup {
     try std.testing.expectEqual(2, lineup.stick.id);
     try std.testing.expectEqual(0, lineup.list().len);
     try std.testing.expectEqual(null, Lineup.choose(&.{}, &Setup{}));
+
+    // Naming the stick in Controllers gives its buttons a name, and keeps it the stick, before a
+    // throttle; the stick isn't one of the others.
+    const named = Setup.read(.{ .text =
+        \\[Controllers]
+        \\VKB=T.16000
+        \\THROTTLE=TWCS
+    });
+    lineup = Lineup.choose(&.{ throttle, stick }, &named).?;
+    try std.testing.expectEqual(3, lineup.stick.id);
+    // Some throttles aren't known to SDL as throttles: the one ThrottleAxis takes an axis from
+    // isn't the stick either.
+    const plain_throttle: Found = .{ .id = 6, .name = "TWCS Throttle", .kind = .joystick, .sdl_type = c.SDL_JOYSTICK_TYPE_UNKNOWN, .vendor = 0x044F, .product = 0xB687 };
+    var with_axis = named;
+    with_axis.throttle = .parse("THROTTLE 2");
+    try std.testing.expectEqual(3, Lineup.choose(&.{ plain_throttle, stick }, &with_axis).?.stick.id);
+    try std.testing.expectEqualStrings("VKB", lineup.stick_alias.?);
+    try std.testing.expectEqual(1, lineup.list().len);
+    try std.testing.expectEqualStrings("THROTTLE", lineup.list()[0].alias);
+    try std.testing.expectEqual(null, Lineup.choose(&.{ throttle, stick }, &setup).?.stick_alias);
 }
 
 test "Layout.arrange" {
@@ -1458,7 +1532,7 @@ test "controllers of many kinds" {
         .{ .name = "Xbox 360 Controller", .sdl_type = c.SDL_JOYSTICK_TYPE_GAMEPAD, .vendor = 0x045E, .product = 0x028E, .axes = c.SDL_GAMEPAD_AXIS_COUNT, .buttons = c.SDL_GAMEPAD_BUTTON_COUNT, .hats = 0, .gamepad = true, .kind = .gamepad, .game_axes = &.{ .x, .y, .rz }, .game_buttons = 32, .game_hats = 1 },
         .{ .name = "DualSense Wireless Controller", .sdl_type = c.SDL_JOYSTICK_TYPE_GAMEPAD, .vendor = 0x054C, .product = 0x0CE6, .axes = c.SDL_GAMEPAD_AXIS_COUNT, .buttons = c.SDL_GAMEPAD_BUTTON_COUNT, .hats = 0, .gamepad = true, .kind = .gamepad, .game_axes = &.{ .x, .y, .rz }, .game_buttons = 32, .game_hats = 1 },
         .{ .name = "Logitech Extreme 3D Pro", .sdl_type = c.SDL_JOYSTICK_TYPE_FLIGHT_STICK, .vendor = 0x046D, .product = 0xC215, .axes = 4, .buttons = 12, .hats = 1, .kind = .joystick, .game_axes = &.{ .x, .y, .z, .rz }, .game_buttons = 12, .game_hats = 1 },
-        .{ .name = "Saitek X52 Flight Control System", .sdl_type = c.SDL_JOYSTICK_TYPE_FLIGHT_STICK, .vendor = 0x06A3, .product = 0x0255, .axes = 7, .buttons = 39, .hats = 3, .kind = .joystick, .game_axes = &.{ .x, .y, .z, .rz }, .game_buttons = 32, .game_hats = 3 },
+        .{ .name = "Saitek X52 Flight Control System", .sdl_type = c.SDL_JOYSTICK_TYPE_FLIGHT_STICK, .vendor = 0x06A3, .product = 0x0255, .axes = 7, .buttons = 39, .hats = 3, .kind = .joystick, .game_axes = &.{ .x, .y, .z, .rz }, .game_buttons = 39, .game_hats = 3 },
         .{ .name = "CH Products Fighterstick", .sdl_type = c.SDL_JOYSTICK_TYPE_UNKNOWN, .vendor = 0x068E, .product = 0x00F3, .axes = 3, .buttons = 8, .hats = 4, .kind = .joystick, .game_axes = &.{ .x, .y, .z }, .game_buttons = 8, .game_hats = 4 },
         .{ .name = "Gameport Adapter Stick", .sdl_type = c.SDL_JOYSTICK_TYPE_UNKNOWN, .vendor = 0x1209, .product = 0x0001, .axes = 2, .buttons = 4, .hats = 0, .kind = .joystick, .game_axes = &.{ .x, .y }, .game_buttons = 4, .game_hats = 0 },
         .{ .name = "TWCS Throttle", .sdl_type = c.SDL_JOYSTICK_TYPE_THROTTLE, .vendor = 0x044F, .product = 0xB687, .axes = 5, .buttons = 14, .hats = 1, .kind = .joystick, .game_axes = &.{.z}, .game_buttons = 14, .game_hats = 1 },
