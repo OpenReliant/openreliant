@@ -4,7 +4,8 @@ OpenReliant supports joysticks and gamepads:
 
 - flight sticks
 - sticks with a throttle
-- HOTAS sets that connect with one USB cable
+- HOTAS sets, with one USB cable or with the stick and the throttle on separate cables
+- rudder pedals, together with a stick
 - old gameport sticks on USB adapters
 - gamepads, such as Xbox, PlayStation and Nintendo Switch controllers.
 
@@ -12,7 +13,14 @@ You can connect a controller before you start the game or while the game runs. T
 
 ## Which controller is used
 
-OpenReliant uses one controller at a time. If more than one controller is connected, it uses a joystick before a gamepad. While a stick is connected, it never selects a standalone throttle. To select a controller yourself, see [Choosing a controller](#choosing-a-controller).
+OpenReliant flies with one controller: the stick or the gamepad. If more than one controller is connected, it uses a joystick before a gamepad. While a stick is connected, it never selects a standalone throttle as the stick. To select a controller yourself, see [Choosing a controller](#choosing-a-controller).
+
+A stick can work together with a throttle and rudder pedals on their own cables:
+
+- **A separate throttle** gives the throttle. A throttle that SDL knows as one, such as the Thrustmaster TWCS, is used without any setup. For other throttles, give part of the name in `Throttle`.
+- **Rudder pedals** give the twist. Give part of their name in `Pedals`. SDL cannot tell pedals from other controllers, so OpenReliant never uses them without this setting.
+
+The buttons of the throttle and the pedals cannot be bound yet: the game reads the buttons of the stick only. See [Using a separate throttle and pedals](#using-a-separate-throttle-and-pedals).
 
 ## Gamepad controls
 
@@ -151,11 +159,13 @@ If you do not give a setting, it keeps its default.
 | `ForceFeedback` | `KeyConfig` | 1 | 1: the controller rumbles, if it can. 0: it does not rumble |
 | `DeadZone` | `JoyConfig` | 10 | The distance that an axis must move before the game uses it, in percent of its travel (0 to 100) |
 | `Joystick` | `JoyConfig` | | Part of the name of the controller to use |
-| `ThrottleAxis` | `JoyConfig` | automatic | Number of the throttle axis, or -1 for none |
-| `TwistAxis` | `JoyConfig` | automatic | Number of the twist axis, or -1 for none |
+| `Throttle` | `JoyConfig` | automatic | Part of the name of a separate throttle |
+| `Pedals` | `JoyConfig` | | Part of the name of rudder pedals |
+| `ThrottleAxis` | `JoyConfig` | automatic | Number of the throttle axis, or -1 for none. With a separate throttle, the axis number on the throttle |
+| `TwistAxis` | `JoyConfig` | automatic | Number of the twist axis, or -1 for none. With pedals, the axis number on the pedals |
 | `ThrottleInvert` | `JoyConfig` | 0 | 1: reverse the throttle axis |
 
-**Improvement:** `DeadZone`, `Joystick`, `ThrottleAxis`, `TwistAxis` and `ThrottleInvert` are OpenReliant settings. The original game ignores them. The axis numbers are the numbers that `openreliant joysticks` shows.
+**Improvement:** `DeadZone`, `Joystick`, `Throttle`, `Pedals`, `ThrottleAxis`, `TwistAxis` and `ThrottleInvert` are OpenReliant settings. The original game ignores them. The axis numbers are the numbers that `openreliant joysticks` shows.
 
 ### Button bindings
 
@@ -196,12 +206,53 @@ For example, `STRAFE LEFT=JOY BUTTON 13` and `STRAFE RIGHT=JOY BUTTON 14` strafe
 
 If more than one controller is connected, `Joystick` selects the first controller whose name contains the given text. Letter case is not important. For example, `Joystick=xbox` uses an Xbox controller when a stick is also connected. If no connected controller has the text in its name, the game selects a controller as it does without the setting. The log of the game tells you this, and `openreliant joysticks` also tells you this.
 
+### Using a separate throttle and pedals
+
+With a separate throttle and pedals, the settings look like this:
+
+```ini
+[JoyConfig]
+Joystick=T.16000M
+Throttle=TWCS
+Pedals=Rudder
+TwistAxis=2
+
+[KeyConfig]
+TwistEnable=1
+```
+
+`Throttle` and `Pedals` select a controller by part of its name, as `Joystick` does. A separate throttle uses its first axis, and pedals use their third axis, which is the rudder on most pedals (the first two are the toe brakes). If this is not correct, set `ThrottleAxis` or `TwistAxis` to the axis number on that controller. `ThrottleInvert` reverses the axis of the throttle. With a separate throttle, the stick's own throttle axis does nothing. With pedals, the stick's twist does nothing.
+
+The game uses the twist to roll the ship, and only with `TwistEnable=1`. Thus, the pedals also roll the ship, and only with this setting.
+
+If one of these controllers is disconnected, the game continues with the others. Without the throttle, the throttle keys set the speed again.
+
+`openreliant joysticks` shows which controller gives which axis:
+
+```text
+1. T.16000M (used by the game)
+   joystick, USB ID 044f:b10a, 4 axes, 16 buttons, 1 hat
+   X: axis 0, Y: axis 1, throttle: from another controller, twist: from another controller
+   To choose it: Joystick=T.16000M
+2. TWCS Throttle (used by the game for the throttle)
+   joystick, USB ID 044f:b687, 5 axes, 14 buttons, 1 hat
+   throttle: axis 0 (automatic)
+   To choose it: Throttle=TWCS Throttle
+3. T-Rudder (used by the game for the twist)
+   joystick, USB ID 044f:b679, 3 axes, 0 buttons, 0 hats
+   twist: axis 2 (automatic)
+   To choose it: Pedals=T-Rudder
+```
+
+With `--watch`, the axes of each controller show under its name.
+
 ## Common controllers
 
 - **Xbox, PlayStation, Nintendo Switch and most other gamepads**: work with no setup, with the gamepad controls above.
 - **Sticks with a twist and a throttle**, such as the Logitech Extreme 3D Pro: work with no setup. To roll with the twist, set `TwistEnable=1`.
 - **HOTAS sets with one USB cable**, such as the Saitek/Logitech X52: work with no setup. With `openreliant joysticks --watch`, make sure that the correct axis is the throttle. If it is not, set `ThrottleAxis`.
-- **Stick and throttle with separate USB cables**: at this time, OpenReliant reads only the stick ([#114](https://github.com/OpenReliant/openreliant/issues/114)). Use the keyboard for the throttle, or bind ACCELERATE and DECELERATE to buttons on the stick.
+- **Stick and throttle with separate USB cables**, such as the Thrustmaster T.16000M and TWCS: the throttle works with no setup if SDL knows it as a throttle. If it does not, set `Throttle` ([Using a separate throttle and pedals](#using-a-separate-throttle-and-pedals)). The buttons of the throttle cannot be bound yet.
+- **Rudder pedals**: set `Pedals` and `TwistEnable=1` ([Using a separate throttle and pedals](#using-a-separate-throttle-and-pedals)).
 - **Old gameport sticks on a USB adapter**: steering and buttons work. Use the keyboard for the throttle.
 - **Gamepads listed as a joystick**: SDL, the library that OpenReliant uses for controllers, does not know the gamepad. Thus, OpenReliant uses its right stick as a throttle. Set `ThrottleAxis=-1` and `TwistAxis=2`. You can also add a mapping for the gamepad to a `gamecontrollerdb.txt` file in the game folder. You then get the full gamepad controls. The [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) project has mappings for thousands of gamepads.
 

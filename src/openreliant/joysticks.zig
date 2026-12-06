@@ -1,6 +1,7 @@
-//! `openreliant joysticks`: lists the connected joysticks and gamepads, shows which one the game
-//! will use and, for joysticks, which axis is used for what, and whether `starlancer.ini` chose it.
-//! With `--watch` it shows live input from the selected controller as the game sees it: the buttons
+//! `openreliant joysticks`: lists the connected joysticks and gamepads, shows which ones the game
+//! will use (the stick, and a separate throttle and pedals) and, for joysticks, which axis is used
+//! for what, and whether `starlancer.ini` chose it. With `--watch` it shows live input from the
+//! selected controllers as the game sees it: the buttons
 //! held by the numbers `JOY BUTTON` takes and, for a joystick, every axis by the number
 //! `ThrottleAxis` and `TwistAxis` take, to help find them for `starlancer.ini`. On a terminal the
 //! view is redrawn in place.
@@ -83,25 +84,31 @@ pub fn main(io: Io, arena: Allocator, args: []const [:0]const u8) !u8 {
         try out.writeAll("No joystick or gamepad is attached.\n");
         return 1;
     }
-    const chosen = joystick.choose(found, setup.preference).?;
+    const lineup = joystick.Lineup.choose(found, setup).?;
+    const chosen = lineup.stick;
     if (joystick.unmatched(found, setup.preference)) {
         try out.print("No controller's name contains \"{s}\" (Joystick in {s}), so the game uses {s}.\n", .{ setup.preference.?, settings_name, chosen.name });
     }
+    const missing = lineup.unmatched(setup);
+    if (missing.throttle) try out.print("No controller other than {s} has \"{s}\" in its name (Throttle in {s}).\n", .{ chosen.name, setup.throttle_device.?, settings_name });
+    if (missing.pedals) try out.print("No controller other than {s} has \"{s}\" in its name (Pedals in {s}).\n", .{ chosen.name, setup.pedals.?, settings_name });
     for (found, 1..) |each, number| {
-        var controller = joystick.Controller.open(each, setup) catch {
+        const part = lineup.partOf(each.id);
+        const others: joystick.Others = if (part == .stick) lineup.others() else .{};
+        var controller = joystick.Controller.openAs(each, setup, part orelse .stick, others) catch {
             try out.print("{d}. {s}: can't be opened.\n", .{ number, each.name });
             continue;
         };
         defer controller.close();
-        try describe(out, number, each, &controller, setup, each.id == chosen.id);
+        try describe(out, number, each, &controller, setup, part, others);
     }
     try out.flush();
     if (!options.watch) return 0;
 
-    var controller = try joystick.Controller.open(chosen, setup);
-    defer controller.close();
+    var rig: joystick.Rig = try .open(lineup, setup);
+    defer rig.close();
     var devices: input.Devices = .{};
-    devices.joystick.open(controller.device(), interface.deadZone(settings_file));
+    devices.joystick.open(rig.device(), interface.deadZone(settings_file));
     // On a terminal each view is drawn over the last; otherwise, as into a file, it follows it.
     const in_place = if (Io.File.stdout().enableAnsiEscapeCodes(io)) |_| true else |err| switch (err) {
         error.Canceled => return error.Canceled,
@@ -118,17 +125,26 @@ pub fn main(io: Io, arena: Allocator, args: []const [:0]const u8) !u8 {
             try out.writeAll("The controller was disconnected.\n");
             return 1;
         }
-        var readings: [max_axes]i16 = undefined;
-        var axes: usize = 0;
-        if (controller.handle == .joystick) {
+        // The axes of each joystick of the rig, under its name when there is more than one.
+        var readings: [3][max_axes]i16 = undefined;
+        var sections: [3]Section = undefined;
+        var shown: usize = 0;
+        const several = rig.throttle != null or rig.pedals != null;
+        const parts = [_]?*joystick.Controller{ &rig.stick, if (rig.throttle) |*part| part else null, if (rig.pedals) |*part| part else null };
+        const names = [_]?joystick.Found{ lineup.stick, lineup.throttle, lineup.pedals };
+        for (parts, names) |part, found_part| {
+            const controller = part orelse continue;
+            if (controller.handle != .joystick) continue;
             const plain = controller.sdlJoystick();
-            axes = @min(joystick.axisCount(plain), max_axes);
-            for (readings[0..axes], 0..) |*reading, index| reading.* = joystick.axisValue(plain, @intCast(index));
+            const axes = @min(joystick.axisCount(plain), max_axes);
+            for (readings[shown][0..axes], 0..) |*reading, index| reading.* = joystick.axisValue(plain, @intCast(index));
+            sections[shown] = .{ .name = if (several) found_part.?.name else null, .readings = readings[shown][0..axes], .layout = controller.layout };
+            shown += 1;
         }
         var view_buffer: [watch_size]u8 = undefined;
         var view: Io.Writer = .fixed(&view_buffer);
         // A view too long for the buffer is cut short.
-        writeView(&view, devices.joystick, readings[0..axes], controller.layout) catch {};
+        writeView(&view, devices.joystick, sections[0..shown]) catch {};
         const text = view.buffered();
         if (!std.mem.eql(u8, text, last[0..last_len])) {
             if (in_place) {
@@ -171,16 +187,27 @@ fn redraw(out: *Io.Writer, view: []const u8, drawn: usize) Io.Writer.Error!void 
     try out.writeAll(erase_below);
 }
 
+/// The axes of one joystick of the rig for `--watch`: their readings, and what the game uses them
+/// for. `name` heads them when the game reads more than one controller.
+const Section = struct {
+    name: ?[]const u8 = null,
+    readings: []const i16,
+    layout: joystick.Layout,
+};
+
 /// What `--watch` shows at a time, a line each: the state as the game reads it, the buttons held,
-/// and each of a joystick's axes from `readings` (none for a gamepad).
-fn writeView(out: *Io.Writer, read: input.Joystick, readings: []const i16, layout: joystick.Layout) Io.Writer.Error!void {
+/// and each axis of the rig's joysticks (none for a gamepad).
+fn writeView(out: *Io.Writer, read: input.Joystick, sections: []const Section) Io.Writer.Error!void {
     try writeState(out, read);
     try out.writeByte('\n');
     try writeButtons(out, read);
     try out.writeByte('\n');
-    for (readings, 0..) |reading, index| {
-        try writeAxis(out, @intCast(index), reading, layout);
-        try out.writeByte('\n');
+    for (sections) |section| {
+        if (section.name) |name| try out.print("{s}:\n", .{name});
+        for (section.readings, 0..) |reading, index| {
+            try writeAxis(out, @intCast(index), reading, section.layout);
+            try out.writeByte('\n');
+        }
     }
 }
 
@@ -199,14 +226,18 @@ fn writeSettingsSource(out: *Io.Writer, directory: []const u8, settings_file: Pr
     try out.writeAll("Name the folder the game is installed in: openreliant joysticks <game folder> [--watch]\n\n");
 }
 
-/// Prints a controller's entry in the list: its name, type, axis layout, and the setting that
-/// chooses it.
-fn describe(out: *Io.Writer, number: usize, found: joystick.Found, controller: *joystick.Controller, setup: joystick.Setup, chosen: bool) !void {
+/// Prints a controller's entry in the list: its name, the part it plays for the game, its type,
+/// its axis layout, and the setting that chooses it.
+fn describe(out: *Io.Writer, number: usize, found: joystick.Found, controller: *joystick.Controller, setup: joystick.Setup, part: ?joystick.Part, others: joystick.Others) !void {
     const plain = controller.sdlJoystick();
     try out.print("{d}. {s}{s}\n   {s}, USB ID {x:0>4}:{x:0>4}", .{
         number,
         found.name,
-        if (chosen) " (used by the game)" else "",
+        if (part) |which| switch (which) {
+            .stick => " (used by the game)",
+            .throttle => " (used by the game for the throttle)",
+            .pedals => " (used by the game for the twist)",
+        } else "",
         @tagName(found.kind),
         found.vendor,
         found.product,
@@ -222,20 +253,37 @@ fn describe(out: *Io.Writer, number: usize, found: joystick.Found, controller: *
             try count(out, joystick.buttonCount(plain), "button", "buttons");
             try count(out, joystick.hatCount(plain), "hat", "hats");
             try out.writeAll("\n   ");
-            try writeLayout(out, controller.layout, setup);
+            try writeLayout(out, controller.layout, setup, part orelse .stick, others);
             try out.writeAll("\n");
         },
     }
-    // `Joystick=` picks the first controller whose name holds what it gives.
-    try out.print("   To choose it: Joystick={s}\n", .{found.name});
+    // Each setting picks the first controller whose name contains what it gives.
+    const key = if (part) |which| switch (which) {
+        .stick => "Joystick",
+        .throttle => "Throttle",
+        .pedals => "Pedals",
+    } else "Joystick";
+    try out.print("   To choose it: {s}={s}\n", .{ key, found.name });
 }
 
 /// A joystick's axis for each of its uses, and for the throttle and the twist, whether it is the
-/// automatic choice or the one `starlancer.ini` gives.
-fn writeLayout(out: *Io.Writer, layout: joystick.Layout, setup: joystick.Setup) !void {
-    for (std.enums.values(joystick.Layout.Role), 0..) |which, index| {
-        if (index > 0) try out.writeAll(", ");
+/// automatic choice or the one `starlancer.ini` gives. A separate throttle or pedals show only the
+/// axis they give, and a stick names the axes it leaves to them (`others`).
+fn writeLayout(out: *Io.Writer, layout: joystick.Layout, setup: joystick.Setup, part: joystick.Part, others: joystick.Others) !void {
+    var written: usize = 0;
+    for (std.enums.values(joystick.Layout.Role)) |which| {
+        switch (part) {
+            .stick => {},
+            .throttle => if (which != .throttle) continue,
+            .pedals => if (which != .twist) continue,
+        }
+        if (written > 0) try out.writeAll(", ");
+        written += 1;
         try out.print("{s}: ", .{label(which)});
+        if (part == .stick and ((which == .throttle and others.throttle) or (which == .twist and others.pedals))) {
+            try out.writeAll("from another controller");
+            continue;
+        }
         if (layout.axisFor(which)) |axis| try out.print("axis {d}", .{axis}) else try out.writeAll("none");
         const choice = switch (which) {
             .x, .y => continue,
@@ -428,7 +476,7 @@ test writeView {
     read.state.rz = 1000;
     read.state.buttons[3] = input.JoystickState.pressed;
     const layout: joystick.Layout = .{ .x = 0, .y = 1, .twist = 2, .throttle = 3 };
-    try writeView(&out, read, &.{ 32767, 0, 32767, -32768, 5000 }, layout);
+    try writeView(&out, read, &.{.{ .readings = &.{ 32767, 0, 32767, -32768, 5000 }, .layout = layout }});
     try std.testing.expectEqualStrings(
         \\X  1000  Y     0  throttle     0  twist  1000
         \\Buttons down: 3
@@ -437,6 +485,22 @@ test writeView {
         \\Axis  2:  100% (twist)
         \\Axis  3: -100% (throttle)
         \\Axis  4:   15%
+        \\
+    , out.buffered());
+    // With a separate throttle, each controller's axes come under its name.
+    out = .fixed(&buffer);
+    try writeView(&out, read, &.{
+        .{ .name = "T.16000M", .readings = &.{ 32767, 0 }, .layout = .{ .x = 0, .y = 1 } },
+        .{ .name = "TWCS Throttle", .readings = &.{-32768}, .layout = .{ .throttle = 0 } },
+    });
+    try std.testing.expectEqualStrings(
+        \\X  1000  Y     0  throttle     0  twist  1000
+        \\Buttons down: 3
+        \\T.16000M:
+        \\Axis  0:  100% (X)
+        \\Axis  1:    0% (Y)
+        \\TWCS Throttle:
+        \\Axis  0: -100% (throttle)
         \\
     , out.buffered());
 }
@@ -457,11 +521,22 @@ test writeLayout {
     var buffer: [256]u8 = undefined;
     var out: Io.Writer = .fixed(&buffer);
     const layout: joystick.Layout = .{ .x = 0, .y = 1, .throttle = 2, .twist = 4 };
-    try writeLayout(&out, layout, .{ .twist = .{ .axis = 4 } });
+    try writeLayout(&out, layout, .{ .twist = .{ .axis = 4 } }, .stick, .{});
     try std.testing.expectEqualStrings("X: axis 0, Y: axis 1, throttle: axis 2 (automatic), twist: axis 4 (TwistAxis)", out.buffered());
     out = .fixed(&buffer);
-    try writeLayout(&out, .{ .x = 0, .y = 1 }, .{ .throttle = .none });
+    try writeLayout(&out, .{ .x = 0, .y = 1 }, .{ .throttle = .none }, .stick, .{});
     try std.testing.expectEqualStrings("X: axis 0, Y: axis 1, throttle: none (ThrottleAxis), twist: none (automatic)", out.buffered());
+    // A separate throttle and pedals show only their axis.
+    out = .fixed(&buffer);
+    try writeLayout(&out, .{ .throttle = 0 }, .{}, .throttle, .{});
+    try std.testing.expectEqualStrings("throttle: axis 0 (automatic)", out.buffered());
+    out = .fixed(&buffer);
+    try writeLayout(&out, .{ .twist = 1 }, .{ .twist = .{ .axis = 1 } }, .pedals, .{});
+    try std.testing.expectEqualStrings("twist: axis 1 (TwistAxis)", out.buffered());
+    // A stick says which axes it leaves to them.
+    out = .fixed(&buffer);
+    try writeLayout(&out, .{ .x = 0, .y = 1 }, .{}, .stick, .{ .throttle = true, .pedals = true });
+    try std.testing.expectEqualStrings("X: axis 0, Y: axis 1, throttle: from another controller, twist: from another controller", out.buffered());
 }
 
 test writeAxis {
