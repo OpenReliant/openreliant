@@ -223,8 +223,12 @@ fn connectController(arena: Allocator, devices: *engine.input.Devices, rig: *?pl
     const settings = engine.profile.settings_name;
     const setup: joystick.Setup = .read(settings_file);
     const found = joystick.attached(arena) catch &.{};
-    const lineup = joystick.Lineup.choose(found, &setup);
-    if (found.len > 0 and joystick.unmatched(found, setup.preference)) {
+    var lineup = joystick.Lineup.choose(found, &setup);
+    // A throttle that gave the speed and is now gone leaves it to the keys.
+    if (lineup) |*chosen| chosen.keepKeys(if (rig.*) |*open| open.gives.throttle else false);
+    if (found.len > 0 and lineup == null) {
+        std.log.warn("every attached controller is named in [{s}] of {s}, so none is used as the stick", .{ joystick.controllers_section, settings });
+    } else if (found.len > 0 and joystick.unmatched(found, setup.preference)) {
         std.log.warn("no attached controller's name contains '{s}' (Joystick in {s}), so the game uses {s}", .{ setup.preference.?, settings, lineup.?.stick.name });
     }
     if (lineup) |chosen| {
@@ -243,8 +247,8 @@ fn connectController(arena: Allocator, devices: *engine.input.Devices, rig: *?pl
     if (lineup) |chosen| {
         rig.* = joystick.Rig.open(chosen, setup) catch null;
         if (rig.*) |*open| {
-            for (chosen.list()) |other| {
-                const gives = chosen.partOf(other.found.id).?.other;
+            for (open.lineup.list()) |other| {
+                const gives = open.lineup.partOf(other.found.id).?.other;
                 std.log.info("{s} is read as {s}{s}{s}", .{
                     other.found.name,
                     other.alias,
