@@ -529,8 +529,9 @@ pub const Driver = struct {
         driver.rooms_mission = mission;
     }
 
-    /// Lets go of the rooms and the pod, where they are open.
-    fn closeRooms(driver: *Driver) void {
+    /// Closes the rooms and the pod if they are open. The game also calls it when it quits, since
+    /// the rooms and the pod stay open during a simulator pod mission.
+    pub fn closeRooms(driver: *Driver) void {
         driver.closePod();
         if (driver.inside) |*inside| inside.close();
         driver.inside = null;
