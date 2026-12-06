@@ -1,8 +1,9 @@
-//! The multiplayer browser fits the 4:3 backdrop. On larger windows its panels
-//! grow faster than its text and controls, leaving room for more server rows.
-const std = @import("std");
+//! The multiplayer browser fits the 4:3 backdrop. On larger windows its text and controls grow more
+//! slowly than the window (`menus.density`), so its panels hold more, leaving room for more server
+//! rows. The panels are the browser's template's (`menus.browser`).
 const ui = @import("../canvas.zig");
-const hud = @import("../../hud.zig");
+const templates = @import("../../../ui.zig").layout;
+const menus = @import("../menus.zig");
 
 pub const Layout = @This();
 pub const inset = 7;
@@ -12,58 +13,42 @@ pub const button_left_overhang = 1;
 // The button's last painted row is 13 layout units below the hit target's top.
 pub const button_last_row = 13;
 pub const row_height = 21;
-pub const text_scale = 1.28;
+pub const text_scale = menus.density.text_scale;
 pub const label_offset = 25;
 pub const Control = enum { internet, lan, refresh, host, selected, connect, back };
 pub const Point = [2]i32;
 
+/// The browser's panels solved for the window (`menus.browser`), which the points of the backdrop
+/// are mapped by.
+solved: templates.Solved,
 share: f32,
 list: ui.Rect,
 details: ui.Rect,
 field: ui.Rect,
 
-/// How large the browser's text and controls are drawn in a window of `window`, as a share of the
-/// size that fits the window (`ui.Canvas.share`). On a large window they grow more slowly than the
-/// window, so the panels hold more. The mods screens use the same share.
-pub fn shareFor(window: [2]u32) f32 {
-    const scale = @max(0.01, ui.scaleFor(window));
-    const control_scale = std.math.clamp(scale * 480 / 760, 0.83, 1.22);
-    return std.math.clamp(control_scale * text_scale / scale, 0.5, 1);
-}
-
 pub fn init(window: [2]u32) Layout {
-    const share = shareFor(window);
-    const left = axis(48, 320, share);
-    const right = axis(592, 320, share);
-    const split = axis(432, 320, share);
-    const top = axis(161, 240, share);
-    const bottom = axis(359, 240, share);
+    const solved = menus.browser.solve(window, &.{});
     return .{
-        .share = share,
-        .list = .{ .x = left, .y = top, .width = split - left, .height = bottom - top },
-        .details = .{ .x = split + 2 * inset, .y = top, .width = right - split - 2 * inset, .height = bottom - top },
-        .field = .{ .x = left, .y = axis(391, 240, share), .width = split - left, .height = 23 },
+        .solved = solved,
+        .share = solved.share,
+        .list = rectOf(solved.areas[menus.panel(menus.browser, "list")]),
+        .details = rectOf(solved.areas[menus.panel(menus.browser, "details")]),
+        .field = rectOf(solved.areas[menus.panel(menus.browser, "field")]),
     };
 }
 
-fn axis(value: i32, centre: i16, share: f32) i16 {
-    return centre + @as(i16, @intCast(hud.round(@as(f32, @floatFromInt(value - centre)) / share)));
+fn rectOf(area: templates.Area) ui.Rect {
+    return .{ .x = @intCast(area.x), .y = @intCast(area.y), .width = @intCast(area.width), .height = @intCast(area.height) };
 }
 
-pub fn point(layout: Layout, from: Point) Point {
-    return .{ axis(from[0], 320, layout.share), axis(from[1], 240, layout.share) };
+/// The point `from` of the backdrop, on the screen the browser's text and controls are drawn on.
+pub fn point(browser: Layout, from: Point) Point {
+    return browser.solved.point(from);
 }
 
 /// Convert a browser hit box to the backdrop's normal coordinates for stock tooltips.
-pub fn backdropRect(layout: Layout, rect: ui.Rect) ui.Rect {
-    const left = axis(rect.x, 320, 1 / layout.share);
-    const top = axis(rect.y, 240, 1 / layout.share);
-    return .{
-        .x = left,
-        .y = top,
-        .width = axis(rect.x + rect.width, 320, 1 / layout.share) - left,
-        .height = axis(rect.y + rect.height, 240, 1 / layout.share) - top,
-    };
+pub fn backdropRect(browser: Layout, rect: ui.Rect) ui.Rect {
+    return rectOf(browser.solved.onDesign(.{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height }));
 }
 
 pub fn title(layout: Layout) Point {

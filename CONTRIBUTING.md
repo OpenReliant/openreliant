@@ -128,6 +128,21 @@ A few kinds of improvement recur:
 - **Graceful limits.** An enhancement with a hard limit keeps the most important items on the
   enhanced path, and sends the rest through the original's.
 
+### Screen sizes
+
+The smallest window OpenReliant supports is 800 by 600. Every screen, menu and HUD must draw
+correctly and be usable at that size, so check each screen you add or change in an 800 by 600
+window, and in a large one such as 1920 by 1080. Smaller windows, 640 by 480 included, are not
+supported and need no checks, though the game's screens are laid out in 640 by 480 units.
+
+- At 800 by 600 the game's own screens look as the original lays them out. OpenReliant's own
+  screens and additions are drawn at full size there.
+- In a larger window a screen scales from that: lists show more rows and panels hold longer lines,
+  where simply drawing everything larger would waste the room.
+- OpenReliant's own screens follow the sizes in
+  [Menu layout](docs/engine/front-end.md#menu-layout): the spacing grid, the inset inside frames,
+  and how far apart the things the pointer presses are.
+
 ### Missions and custom content
 
 OpenReliant plays any mission made for StarLancer, not only the ones the game ships, so the mission
@@ -395,6 +410,7 @@ files from its SVG.
 - **Bodies.** Keep the body short: what changed and what is left, a few lines each. End with
   `Closes #N` for each issue the pull request finishes.
 - **Screenshots.** A pull request that changes what players see, such as a screen, a menu, the
-  HUD or the rendering, includes screenshots of it. For a change to something that already exists,
+  HUD or the rendering, includes screenshots of it. Take them at 800 by 600, the smallest
+  supported window, and at a large size. For a change to something that already exists,
   show the same scene before and after.
 - **Commit messages.** Explain why the change exists.

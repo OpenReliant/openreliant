@@ -23,6 +23,7 @@ pub const induction = @import("interface/induction.zig");
 pub const locker = @import("interface/locker.zig");
 pub const Connection = @import("interface/connection.zig");
 pub const main_menu = @import("interface/main_menu.zig");
+pub const menus = @import("interface/menus.zig");
 pub const mod_catalogue = @import("interface/mod_catalogue.zig");
 pub const mod_manager = @import("interface/mod_manager.zig");
 pub const mod_options = @import("interface/mod_options.zig");

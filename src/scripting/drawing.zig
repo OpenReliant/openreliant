@@ -503,7 +503,7 @@ fn screenPoint(at: @Vector(3, f32)) [2]f32 {
 /// Where the front end and the rooms place the game's 640 by 480 screen in the window that `view`
 /// is drawn on.
 fn gameScreen(view: View) canvas.Placement {
-    return .of(view.screen, canvas.fitted);
+    return canvas.placed(view.screen, canvas.fitted);
 }
 
 /// Records text at `at` on the layer `which`.

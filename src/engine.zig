@@ -27,6 +27,7 @@ pub const profile = @import("engine/profile.zig");
 pub const random = @import("engine/random.zig");
 pub const sources = @import("engine/sources.zig");
 pub const surrender = @import("engine/surrender.zig");
+pub const ui = @import("engine/ui.zig");
 pub const vm = @import("engine/vm.zig");
 pub const web = @import("engine/web.zig");
 
