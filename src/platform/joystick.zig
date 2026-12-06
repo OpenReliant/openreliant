@@ -5,6 +5,10 @@
 //! system: flight sticks, throttles, wheels and old gameport sticks on USB adapters as plain
 //! joysticks, and the gamepads in its mapping database (Xbox, PlayStation, Nintendo and many
 //! others) with a standard layout.
+//!
+//! **Improvement:** a stick can share its device with a throttle and rudder pedals on their own
+//! cables (`Rig`). The game still reads one `DIJOYSTATE`: the throttle fills its Z axis and the
+//! pedals its twist.
 
 const std = @import("std");
 const c = @import("sdl");
@@ -122,11 +126,19 @@ pub fn attached(arena: std.mem.Allocator) ![]Found {
 /// first gamepad; then any controller. The original game picks the first joystick with force
 /// feedback, then the first of any kind.
 pub fn choose(found: []const Found, preference: ?[]const u8) ?Found {
+    return chooseAside(found, preference, &.{});
+}
+
+/// `choose`, where the automatic choice takes the controllers in `aside` only when there is no
+/// other: they are the ones that `Throttle` and `Pedals` name (`Lineup`).
+fn chooseAside(found: []const Found, preference: ?[]const u8, aside: []const c.SDL_JoystickID) ?Found {
     if (preferred(found, preference)) |each| return each;
     for (found) |each| {
+        if (std.mem.findScalar(c.SDL_JoystickID, aside, each.id) != null) continue;
         if (each.kind == .joystick and each.sdl_type != c.SDL_JOYSTICK_TYPE_THROTTLE) return each;
     }
     for (found) |each| {
+        if (std.mem.findScalar(c.SDL_JoystickID, aside, each.id) != null) continue;
         if (each.kind == .gamepad) return each;
     }
     return if (found.len > 0) found[0] else null;
@@ -135,10 +147,17 @@ pub fn choose(found: []const Found, preference: ?[]const u8) ?Found {
 /// The first controller whose name contains `preference` (`Joystick` in `JoyConfig`), in any case;
 /// null when no preference is set or no controller matches it.
 pub fn preferred(found: []const Found, preference: ?[]const u8) ?Found {
-    const text = preference orelse return null;
-    if (text.len == 0) return null;
+    return named(found, preference, &.{});
+}
+
+/// The first controller whose name contains `text`, in any case, other than the controllers in
+/// `taken`; null when `text` is null or empty, or no other controller matches it.
+fn named(found: []const Found, text: ?[]const u8, taken: []const c.SDL_JoystickID) ?Found {
+    const wanted = text orelse return null;
+    if (wanted.len == 0) return null;
     for (found) |each| {
-        if (std.ascii.findIgnoreCase(each.name, text) != null) return each;
+        if (std.mem.findScalar(c.SDL_JoystickID, taken, each.id) != null) continue;
+        if (std.ascii.findIgnoreCase(each.name, wanted) != null) return each;
     }
     return null;
 }
@@ -154,12 +173,19 @@ pub fn unmatched(found: []const Found, preference: ?[]const u8) bool {
 /// format, for gamepads missing from SDL's database (`addMappings`).
 pub const mappings_name = "gamecontrollerdb.txt";
 
-/// What `JoyConfig` in `starlancer.ini` says of the controller the game uses, in settings added by
-/// OpenReliant: `Joystick`, part of the name of the controller to choose (`choose`);
-/// `ThrottleAxis` and `TwistAxis`, the axes of a joystick's throttle and twist; and
-/// `ThrottleInvert`, which reverses its throttle.
+/// What `JoyConfig` in `starlancer.ini` says about the controllers the game uses. These settings
+/// are added by OpenReliant:
+///
+/// - `Joystick`: part of the name of the controller to choose (`choose`).
+/// - `Throttle` and `Pedals`: part of the name of a separate throttle and of rudder pedals, read
+///   together with a joystick (`Lineup`).
+/// - `ThrottleAxis` and `TwistAxis`: the axes of the throttle and the twist, on the device that
+///   gives them.
+/// - `ThrottleInvert`: reverses the throttle.
 pub const Setup = struct {
     preference: ?[]const u8 = null,
+    throttle_device: ?[]const u8 = null,
+    pedals: ?[]const u8 = null,
     throttle: Choice = .guess,
     twist: Choice = .guess,
     throttle_inverted: bool = false,
@@ -169,6 +195,8 @@ pub const Setup = struct {
         const section = interface.joy_section;
         return .{
             .preference = settings_file.value(section, "Joystick"),
+            .throttle_device = settings_file.value(section, "Throttle"),
+            .pedals = settings_file.value(section, "Pedals"),
             .throttle = .parse(settings_file.value(section, "ThrottleAxis")),
             .twist = .parse(settings_file.value(section, "TwistAxis")),
             .throttle_inverted = settings_file.int(section, "ThrottleInvert", 0) != 0,
@@ -178,12 +206,81 @@ pub const Setup = struct {
 
 test Setup {
     try std.testing.expectEqual(Setup{}, Setup.read(.empty));
-    const given = Setup.read(.{ .text = "[JoyConfig]\nJoystick=T.16000M\nThrottleAxis=3\nTwistAxis=-1\nThrottleInvert=1\n" });
+    const given = Setup.read(.{ .text = "[JoyConfig]\nJoystick=T.16000M\nThrottle=TWCS\nPedals=TFRP\nThrottleAxis=3\nTwistAxis=-1\nThrottleInvert=1\n" });
     try std.testing.expectEqualStrings("T.16000M", given.preference.?);
+    try std.testing.expectEqualStrings("TWCS", given.throttle_device.?);
+    try std.testing.expectEqualStrings("TFRP", given.pedals.?);
     try std.testing.expectEqual(Choice{ .axis = 3 }, given.throttle);
     try std.testing.expectEqual(Choice.none, given.twist);
     try std.testing.expect(given.throttle_inverted);
 }
+
+/// What a controller does for the game (added by OpenReliant): it is the stick, or it gives only
+/// the throttle or only the twist (`Lineup`).
+pub const Part = enum { stick, throttle, pedals };
+
+/// The controllers the game reads together (added by OpenReliant). The stick is the controller
+/// `choose` selects. When it is a plain joystick, a separate throttle and rudder pedals can join
+/// it: the throttle is the controller `Throttle` names, or else the first controller SDL reports
+/// as a throttle; the pedals are the controller `Pedals` names. SDL has no type for pedals, so they
+/// are never chosen automatically. A gamepad is always read alone.
+pub const Lineup = struct {
+    stick: Found,
+    throttle: ?Found = null,
+    pedals: ?Found = null,
+
+    /// The lineup for the controllers in `found`; null when there are none.
+    pub fn choose(found: []const Found, setup: Setup) ?Lineup {
+        // The controllers that `Throttle` and `Pedals` name aren't the automatic choice for the
+        // stick, so that pedals, which SDL reports as a plain joystick, don't take its place.
+        const aside = [_]c.SDL_JoystickID{
+            if (named(found, setup.throttle_device, &.{})) |each| each.id else 0,
+            if (named(found, setup.pedals, &.{})) |each| each.id else 0,
+        };
+        var lineup: Lineup = .{ .stick = chooseAside(found, setup.preference, &aside) orelse return null };
+        if (lineup.stick.kind == .gamepad or lineup.stick.sdl_type == c.SDL_JOYSTICK_TYPE_THROTTLE) return lineup;
+        if (setup.throttle_device != null and setup.throttle_device.?.len > 0) {
+            lineup.throttle = named(found, setup.throttle_device, &.{lineup.stick.id});
+        } else for (found) |each| {
+            if (each.id != lineup.stick.id and each.kind == .joystick and each.sdl_type == c.SDL_JOYSTICK_TYPE_THROTTLE) {
+                lineup.throttle = each;
+                break;
+            }
+        }
+        const taken = [_]c.SDL_JoystickID{ lineup.stick.id, if (lineup.throttle) |throttle| throttle.id else 0 };
+        lineup.pedals = named(found, setup.pedals, &taken);
+        return lineup;
+    }
+
+    /// The part `id` plays in the lineup, or null when it isn't in it.
+    pub fn partOf(lineup: Lineup, id: c.SDL_JoystickID) ?Part {
+        if (lineup.stick.id == id) return .stick;
+        if (lineup.throttle) |throttle| if (throttle.id == id) return .throttle;
+        if (lineup.pedals) |pedals| if (pedals.id == id) return .pedals;
+        return null;
+    }
+
+    /// Which parts the stick leaves to other controllers.
+    pub fn others(lineup: Lineup) Others {
+        return .{ .throttle = lineup.throttle != null, .pedals = lineup.pedals != null };
+    }
+
+    /// The names in `setup` that match no controller of the lineup: `Throttle` when it is set but
+    /// no controller other than the stick has it in its name, and the same for `Pedals`.
+    pub fn unmatched(lineup: Lineup, setup: Setup) struct { throttle: bool, pedals: bool } {
+        const usable = lineup.stick.kind == .joystick and lineup.stick.sdl_type != c.SDL_JOYSTICK_TYPE_THROTTLE;
+        return .{
+            .throttle = usable and lineup.throttle == null and setup.throttle_device != null and setup.throttle_device.?.len > 0,
+            .pedals = usable and lineup.pedals == null and setup.pedals != null and setup.pedals.?.len > 0,
+        };
+    }
+};
+
+/// The parts of a lineup that other controllers give in place of the stick.
+pub const Others = struct {
+    throttle: bool = false,
+    pedals: bool = false,
+};
 
 /// The value of `ThrottleAxis` or `TwistAxis` in `JoyConfig` (settings added by OpenReliant): an
 /// SDL axis number, starting at 0 as `openreliant joysticks` shows it; -1 for none; or no entry,
@@ -248,6 +345,29 @@ pub const Layout = struct {
         chosen.throttle = pick(layout.throttle, axes, throttle);
         chosen.twist = pick(layout.twist, axes, twist);
         return chosen;
+    }
+
+    /// The layout of a joystick with `axes` axes that plays `part` in a lineup, with the settings
+    /// of `setup`. `ThrottleAxis`, `TwistAxis` and `ThrottleInvert` apply to the controller that
+    /// gives the throttle or the twist. A stick doesn't use its own throttle or twist when another
+    /// controller gives it (`others`). A separate throttle uses its first axis unless
+    /// `ThrottleAxis` says otherwise. Pedals give the twist from their third axis, the rudder on
+    /// common pedals (after the two toe brakes), or from their only axis.
+    pub fn arrange(part: Part, axes: u8, sdl_type: c.SDL_JoystickType, setup: Setup, others: Others) Layout {
+        return switch (part) {
+            .stick => stick: {
+                var layout = guess(axes, sdl_type).with(axes, setup.throttle, setup.twist);
+                layout.throttle_inverted = setup.throttle_inverted;
+                if (others.throttle) layout.throttle = null;
+                if (others.pedals) layout.twist = null;
+                break :stick layout;
+            },
+            .throttle => .{
+                .throttle = pick(if (axes > 0) 0 else null, axes, setup.throttle),
+                .throttle_inverted = setup.throttle_inverted,
+            },
+            .pedals => .{ .twist = pick(if (axes > 2) 2 else if (axes > 0) 0 else null, axes, setup.twist) },
+        };
     }
 
     fn pick(guessed: ?u8, axes: u8, choice: Choice) ?u8 {
@@ -440,9 +560,15 @@ pub const Controller = struct {
         joystick: *c.SDL_Joystick,
     };
 
-    /// Opens `found`, applying `setup`'s throttle and twist, and its reversed throttle, to a plain
-    /// joystick.
+    /// Opens `found` as the stick, alone, applying `setup`'s throttle and twist, and its reversed
+    /// throttle, to a plain joystick.
     pub fn open(found: Found, setup: Setup) Error!Controller {
+        return openAs(found, setup, .stick, .{});
+    }
+
+    /// Opens `found` to play `part` in a lineup (`Layout.arrange`). A gamepad is always opened as a
+    /// gamepad.
+    pub fn openAs(found: Found, setup: Setup, part: Part, others: Others) Error!Controller {
         switch (found.kind) {
             .gamepad => {
                 const gamepad = c.SDL_OpenGamepad(found.id) orelse return fail("SDL_OpenGamepad");
@@ -455,9 +581,7 @@ pub const Controller = struct {
             .joystick => {
                 const plain = c.SDL_OpenJoystick(found.id) orelse return fail("SDL_OpenJoystick");
                 const axes: u8 = @intCast(@min(axisCount(plain), std.math.maxInt(u8)));
-                var layout = Layout.guess(axes, found.sdl_type).with(axes, setup.throttle, setup.twist);
-                layout.throttle_inverted = setup.throttle_inverted;
-                return .{ .handle = .{ .joystick = plain }, .layout = layout };
+                return .{ .handle = .{ .joystick = plain }, .layout = .arrange(part, axes, found.sdl_type, setup, others) };
             },
         }
     }
@@ -598,6 +722,110 @@ pub const Controller = struct {
     }
 };
 
+/// **Improvement:** the controllers of a lineup (`Lineup`), open and read by the game as one
+/// joystick. The stick gives everything as it does alone: X and Y, its buttons and hats, and the
+/// rumble. A separate throttle gives the Z axis, and pedals give the twist. The game sets the
+/// ranges and the dead zone on every controller of the rig. When any of them is disconnected, the
+/// rig reads as unplugged, and the driver builds a new one from the controllers left. Without
+/// this, the throttle's axis would read 0 until then, which the game takes as full throttle.
+pub const Rig = struct {
+    stick: Controller,
+    throttle: ?Controller = null,
+    pedals: ?Controller = null,
+
+    /// Opens the controllers of `lineup`. A throttle or pedals that fail to open are left out, and
+    /// the stick gives their axis if it has one.
+    pub fn open(lineup: Lineup, setup: Setup) Error!Rig {
+        var others = lineup.others();
+        var rig: Rig = undefined;
+        rig.throttle = if (lineup.throttle) |found| Controller.openAs(found, setup, .throttle, .{}) catch null else null;
+        errdefer if (rig.throttle) |*throttle| throttle.close();
+        rig.pedals = if (lineup.pedals) |found| Controller.openAs(found, setup, .pedals, .{}) catch null else null;
+        errdefer if (rig.pedals) |*pedals| pedals.close();
+        others.throttle = rig.throttle != null;
+        others.pedals = rig.pedals != null;
+        rig.stick = try Controller.openAs(lineup.stick, setup, .stick, others);
+        return rig;
+    }
+
+    pub fn close(rig: *Rig) void {
+        for (rig.parts()) |part| if (part) |controller| controller.close();
+    }
+
+    /// The rig's controllers, stick first; null for a part it lacks.
+    fn parts(rig: *Rig) [3]?*Controller {
+        return .{
+            &rig.stick,
+            if (rig.throttle) |*throttle| throttle else null,
+            if (rig.pedals) |*pedals| pedals else null,
+        };
+    }
+
+    /// Whether the rig holds exactly the controllers of `lineup`.
+    pub fn holds(rig: *Rig, lineup: Lineup) bool {
+        const want = [3]?c.SDL_JoystickID{
+            lineup.stick.id,
+            if (lineup.throttle) |found| found.id else null,
+            if (lineup.pedals) |found| found.id else null,
+        };
+        for (rig.parts(), want) |part, id| {
+            const have: ?c.SDL_JoystickID = if (part) |controller| controller.id() else null;
+            if (have != id) return false;
+        }
+        return true;
+    }
+
+    /// The rig as a joystick device for the game.
+    pub fn device(rig: *Rig) input.JoystickDevice {
+        return .{ .context = rig, .vtable = &.{
+            .capabilities = capabilities,
+            .setRange = setRange,
+            .setDeadZone = setDeadZone,
+            .poll = poll,
+            .rumble = rumble,
+        } };
+    }
+
+    /// The stick's capabilities, with the throttle's Z axis and the pedals' twist.
+    fn capabilities(context: *anyopaque) input.JoystickDevice.Capabilities {
+        const rig: *Rig = @ptrCast(@alignCast(context));
+        var found = rig.stick.device().capabilities();
+        if (rig.throttle) |throttle| if (throttle.layout.throttle != null) found.axes.insert(.z);
+        if (rig.pedals) |pedals| if (pedals.layout.twist != null) found.axes.insert(.rz);
+        return found;
+    }
+
+    fn setRange(context: *anyopaque, axis: Axis, min: i32, max: i32) void {
+        const rig: *Rig = @ptrCast(@alignCast(context));
+        for (rig.parts()) |part| if (part) |controller| controller.device().setRange(axis, min, max);
+    }
+
+    fn setDeadZone(context: *anyopaque, zone: u16) void {
+        const rig: *Rig = @ptrCast(@alignCast(context));
+        for (rig.parts()) |part| if (part) |controller| controller.device().setDeadZone(zone);
+    }
+
+    /// Reads the stick, then takes the Z axis from the throttle and the twist from the pedals.
+    fn poll(context: *anyopaque, state: *JoystickState) error{Unplugged}!void {
+        const rig: *Rig = @ptrCast(@alignCast(context));
+        try rig.stick.device().poll(state);
+        var other: JoystickState = undefined;
+        if (rig.throttle) |*throttle| if (throttle.layout.throttle != null) {
+            try throttle.device().poll(&other);
+            state.z = other.z;
+        };
+        if (rig.pedals) |*pedals| if (pedals.layout.twist != null) {
+            try pedals.device().poll(&other);
+            state.rz = other.rz;
+        };
+    }
+
+    fn rumble(context: *anyopaque, motors: input.force.Motors) void {
+        const rig: *Rig = @ptrCast(@alignCast(context));
+        rig.stick.device().rumble(motors);
+    }
+};
+
 test scale {
     // The center, the dead zone and both ends, for a stick's range and a throttle's.
     try std.testing.expectEqual(0, scale(0, .{ -1000, 1000 }, 1000));
@@ -679,6 +907,74 @@ test choose {
     try std.testing.expect(!unmatched(&.{ pad, stick }, null));
 }
 
+test Lineup {
+    const pad: Found = .{ .id = 1, .name = "Xbox Wireless Controller", .kind = .gamepad, .sdl_type = c.SDL_JOYSTICK_TYPE_GAMEPAD, .vendor = 0x045E, .product = 0x0B13 };
+    const throttle: Found = .{ .id = 2, .name = "TWCS Throttle", .kind = .joystick, .sdl_type = c.SDL_JOYSTICK_TYPE_THROTTLE, .vendor = 0x044F, .product = 0xB687 };
+    const stick: Found = .{ .id = 3, .name = "T.16000M", .kind = .joystick, .sdl_type = c.SDL_JOYSTICK_TYPE_FLIGHT_STICK, .vendor = 0x044F, .product = 0xB10A };
+    const pedals: Found = .{ .id = 4, .name = "T-Rudder", .kind = .joystick, .sdl_type = c.SDL_JOYSTICK_TYPE_UNKNOWN, .vendor = 0x044F, .product = 0xB679 };
+    const x56_throttle: Found = .{ .id = 5, .name = "Saitek Pro Flight X-56 Rhino Throttle", .kind = .joystick, .sdl_type = c.SDL_JOYSTICK_TYPE_UNKNOWN, .vendor = 0x0738, .product = 0xA221 };
+    const all = [_]Found{ pad, throttle, stick, pedals };
+
+    // A throttle SDL knows joins the stick on its own; pedals only when `Pedals` names them.
+    var lineup = Lineup.choose(&all, .{}).?;
+    try std.testing.expectEqual(3, lineup.stick.id);
+    try std.testing.expectEqual(2, lineup.throttle.?.id);
+    try std.testing.expectEqual(null, lineup.pedals);
+    lineup = Lineup.choose(&all, .{ .pedals = "rudder" }).?;
+    try std.testing.expectEqual(4, lineup.pedals.?.id);
+    try std.testing.expectEqual(.pedals, lineup.partOf(4));
+    try std.testing.expectEqual(.throttle, lineup.partOf(2));
+    try std.testing.expectEqual(null, lineup.partOf(1));
+    try std.testing.expectEqual(Others{ .throttle = true, .pedals = true }, lineup.others());
+
+    // `Throttle` names a throttle SDL doesn't know as one.
+    lineup = Lineup.choose(&.{ stick, x56_throttle }, .{}).?;
+    try std.testing.expectEqual(null, lineup.throttle);
+    lineup = Lineup.choose(&.{ stick, x56_throttle }, .{ .throttle_device = "x-56" }).?;
+    try std.testing.expectEqual(5, lineup.throttle.?.id);
+    // A name that matches only the stick, or nothing, gives no part, and is reported.
+    lineup = Lineup.choose(&.{ stick, pedals }, .{ .preference = "T.16000M", .throttle_device = "T.16000M", .pedals = "MFG" }).?;
+    try std.testing.expectEqual(null, lineup.throttle);
+    try std.testing.expectEqual(null, lineup.pedals);
+    const missing = lineup.unmatched(.{ .throttle_device = "T.16000M", .pedals = "MFG" });
+    try std.testing.expect(missing.throttle and missing.pedals);
+    try std.testing.expect(!Lineup.choose(&all, .{}).?.unmatched(.{}).throttle);
+
+    // Pedals that `Pedals` names never become the stick while there is another controller.
+    try std.testing.expectEqual(4, Lineup.choose(&.{ pedals, pad }, .{}).?.stick.id);
+    try std.testing.expectEqual(1, Lineup.choose(&.{ pedals, pad }, .{ .pedals = "rudder" }).?.stick.id);
+    try std.testing.expectEqual(4, Lineup.choose(&.{pedals}, .{ .pedals = "rudder" }).?.stick.id);
+    try std.testing.expectEqual(3, Lineup.choose(&.{ pedals, stick }, .{ .pedals = "rudder" }).?.stick.id);
+
+    // A gamepad, and a throttle alone, are read alone.
+    lineup = Lineup.choose(&.{ pad, throttle, pedals }, .{ .pedals = "rudder" }).?;
+    try std.testing.expectEqual(1, lineup.stick.id);
+    try std.testing.expectEqual(null, lineup.throttle);
+    try std.testing.expectEqual(null, lineup.pedals);
+    try std.testing.expect(!lineup.unmatched(.{ .pedals = "rudder" }).pedals);
+    lineup = Lineup.choose(&.{throttle}, .{}).?;
+    try std.testing.expectEqual(2, lineup.stick.id);
+    try std.testing.expectEqual(null, lineup.throttle);
+    try std.testing.expectEqual(null, Lineup.choose(&.{}, .{}));
+}
+
+test "Layout.arrange" {
+    const flight_stick = c.SDL_JOYSTICK_TYPE_FLIGHT_STICK;
+    const unknown = c.SDL_JOYSTICK_TYPE_UNKNOWN;
+    // Alone, a stick with four axes keeps its own throttle and twist.
+    try std.testing.expectEqual(Layout{ .x = 0, .y = 1, .twist = 2, .throttle = 3 }, Layout.arrange(.stick, 4, flight_stick, .{}, .{}));
+    // With a throttle and pedals, it gives only X and Y.
+    try std.testing.expectEqual(Layout{ .x = 0, .y = 1 }, Layout.arrange(.stick, 4, flight_stick, .{}, .{ .throttle = true, .pedals = true }));
+    // A throttle's first axis, reversed by `ThrottleInvert`; `ThrottleAxis` counts on the throttle.
+    try std.testing.expectEqual(Layout{ .throttle = 0, .throttle_inverted = true }, Layout.arrange(.throttle, 5, c.SDL_JOYSTICK_TYPE_THROTTLE, .{ .throttle_inverted = true }, .{}));
+    try std.testing.expectEqual(Layout{ .throttle = 2 }, Layout.arrange(.throttle, 5, unknown, .{ .throttle = .{ .axis = 2 } }, .{}));
+    // Pedals with toe brakes give the third axis, and pedals with one axis that one.
+    try std.testing.expectEqual(Layout{ .twist = 2 }, Layout.arrange(.pedals, 3, unknown, .{}, .{}));
+    try std.testing.expectEqual(Layout{ .twist = 0 }, Layout.arrange(.pedals, 1, unknown, .{}, .{}));
+    try std.testing.expectEqual(Layout{ .twist = 1 }, Layout.arrange(.pedals, 3, unknown, .{ .twist = .{ .axis = 1 } }, .{}));
+    try std.testing.expectEqual(Layout{}, Layout.arrange(.pedals, 0, unknown, .{}, .{}));
+}
+
 /// Initializes SDL's joystick support for the tests; null if the system doesn't support it.
 fn testInit() ?void {
     init(.tool) catch return null;
@@ -749,6 +1045,104 @@ test "reading a flight stick" {
     update();
     joystick.read();
     try std.testing.expectEqual(null, joystick.device);
+}
+
+test "reading a stick, a throttle and pedals together" {
+    testInit() orelse return error.SkipZigTest;
+    defer deinit();
+    const Model = struct { name: [:0]const u8, sdl_type: c.SDL_JoystickType, axes: u16, buttons: u16 };
+    const models = [_]Model{
+        .{ .name = "OpenReliant Test Stick", .sdl_type = c.SDL_JOYSTICK_TYPE_FLIGHT_STICK, .axes = 4, .buttons = 16 },
+        .{ .name = "OpenReliant Test Throttle", .sdl_type = c.SDL_JOYSTICK_TYPE_THROTTLE, .axes = 5, .buttons = 14 },
+        .{ .name = "OpenReliant Test Pedals", .sdl_type = c.SDL_JOYSTICK_TYPE_UNKNOWN, .axes = 3, .buttons = 0 },
+    };
+    var ids: [models.len]c.SDL_JoystickID = undefined;
+    for (models, &ids) |model, *id| {
+        var desc = std.mem.zeroes(c.SDL_VirtualJoystickDesc);
+        desc.version = @sizeOf(c.SDL_VirtualJoystickDesc);
+        desc.type = @intCast(model.sdl_type);
+        desc.naxes = model.axes;
+        desc.nbuttons = model.buttons;
+        desc.name = model.name;
+        id.* = c.SDL_AttachVirtualJoystick(&desc);
+        try std.testing.expect(id.* != 0);
+    }
+    defer for (ids) |id| {
+        _ = c.SDL_DetachVirtualJoystick(id);
+    };
+
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const setup: Setup = .{ .preference = "OpenReliant Test Stick", .pedals = "OpenReliant Test Pedals" };
+    const lineup = Lineup.choose(try attached(arena_state.allocator()), setup).?;
+    try std.testing.expectEqual(ids[0], lineup.stick.id);
+    try std.testing.expectEqual(ids[1], lineup.throttle.?.id);
+    try std.testing.expectEqual(ids[2], lineup.pedals.?.id);
+    var rig: Rig = try .open(lineup, setup);
+    defer rig.close();
+    try std.testing.expect(rig.holds(lineup));
+    try std.testing.expect(!rig.holds(.{ .stick = lineup.stick }));
+
+    var joystick: input.Joystick = .{};
+    joystick.open(rig.device(), input.default_dead_zone);
+    // The game sees one joystick: the stick's buttons, with the throttle and the twist.
+    try std.testing.expect(joystick.axes.x and joystick.axes.y and joystick.axes.z and joystick.axes.rz);
+    try std.testing.expectEqual(16, joystick.buttons);
+    try std.testing.expectEqualStrings("OpenReliant Test Stick", joystick.name);
+
+    const stick = rig.stick.sdlJoystick();
+    const throttle = rig.throttle.?.sdlJoystick();
+    const pedals = rig.pedals.?.sdlJoystick();
+    _ = c.SDL_SetJoystickVirtualAxis(stick, 0, 32767);
+    // The stick's own twist and throttle are left alone.
+    _ = c.SDL_SetJoystickVirtualAxis(stick, 2, -32768);
+    _ = c.SDL_SetJoystickVirtualAxis(stick, 3, 32767);
+    _ = c.SDL_SetJoystickVirtualAxis(throttle, 0, -32768);
+    _ = c.SDL_SetJoystickVirtualAxis(pedals, 2, 32767);
+    _ = c.SDL_SetJoystickVirtualButton(stick, 3, true);
+    update();
+    joystick.read();
+    try std.testing.expectEqual(1000, joystick.state.x);
+    // The throttle pushed forward: full throttle, and the rudder pushed right.
+    try std.testing.expectEqual(0, joystick.state.z);
+    try std.testing.expectEqual(1000, joystick.state.rz);
+    try std.testing.expect(joystick.down(3));
+
+    _ = c.SDL_SetJoystickVirtualAxis(throttle, 0, 32767);
+    update();
+    joystick.read();
+    try std.testing.expectEqual(1000, joystick.state.z);
+
+    // Once the throttle is disconnected, the joystick reads as unplugged, so that the driver can
+    // build a rig without it: its axis never reads as full throttle.
+    _ = c.SDL_DetachVirtualJoystick(ids[1]);
+    update();
+    joystick.read();
+    try std.testing.expectEqual(null, joystick.device);
+    try std.testing.expectEqual(0, joystick.state.x);
+}
+
+test "a throttle that the stick can do without" {
+    testInit() orelse return error.SkipZigTest;
+    defer deinit();
+    const stick_id = try attachVirtual(c.SDL_JOYSTICK_TYPE_FLIGHT_STICK, 4, 12, 1, null);
+    defer _ = c.SDL_DetachVirtualJoystick(stick_id);
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const found = try attached(arena_state.allocator());
+    const stick = for (found) |each| {
+        if (each.id == stick_id) break each;
+    } else return error.TestUnexpectedResult;
+    // A rig of the stick alone reads as the stick alone did.
+    var rig: Rig = try .open(.{ .stick = stick }, .{});
+    defer rig.close();
+    var joystick: input.Joystick = .{};
+    joystick.open(rig.device(), input.default_dead_zone);
+    try std.testing.expect(joystick.axes.z and joystick.axes.rz);
+    _ = c.SDL_SetJoystickVirtualAxis(rig.stick.sdlJoystick(), 3, 32767);
+    update();
+    joystick.read();
+    try std.testing.expectEqual(1000, joystick.state.z);
 }
 
 test "reading a gamepad" {
