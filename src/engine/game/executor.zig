@@ -952,8 +952,8 @@ fn bindingHeld(devices: *const input.Devices, binding: input.controls.Binding) b
     if (std.math.cast(u8, binding.key)) |key| {
         if (devices.keyboard.heldWith(key, binding.modifier)) return true;
     }
-    const button = binding.button orelse return false;
-    return devices.joystick.down(button);
+    const button = input.buttonOf(binding) orelse return false;
+    return devices.joystick.held(button);
 }
 
 /// `cmd_ShowHudIcon` (`0x0045A1F0`, command `0x5B`): sets the display's icon the first argument
