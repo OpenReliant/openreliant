@@ -211,28 +211,58 @@ pub fn main(init: std.process.Init) !u8 {
     return 0;
 }
 
-/// Opens the controller the game should use, unless it is already open, and loads the input
+/// Opens the controllers the game should use, unless they are already open, and loads the input
 /// settings and bindings, which depend on the controller. The original does this once at startup in
 /// `input_init` and `load_key_config`; OpenReliant also does it whenever a controller is connected
-/// or disconnected. `platform.joystick.choose` selects the controller, and the rest of
-/// `JoyConfig`'s setup (`platform.joystick.Setup`) configures a joystick's throttle and twist axes.
-fn connectController(arena: Allocator, devices: *engine.input.Devices, controller: *?platform.joystick.Controller, settings_file: engine.profile.Profile) void {
+/// or disconnected. `platform.joystick.Lineup` selects the stick and, for a joystick, the other
+/// controllers: those that `Controllers` names, a throttle, and every other joystick attached,
+/// for its buttons, under a name of its own. The rest of the setup (`platform.joystick.Setup`)
+/// configures their axes. The game reads them together as one joystick (`platform.joystick.Rig`),
+/// and the bindings, loaded again, number the controllers anew. With `again`, as after the
+/// CONTROLLER tab changed the settings, the controllers open again even where they are the same.
+fn connectController(arena: Allocator, devices: *engine.input.Devices, rig: *?platform.joystick.Rig, settings_file: engine.profile.Profile, again: bool) void {
     const joystick = platform.joystick;
+    const settings = engine.profile.settings_name;
     const setup: joystick.Setup = .read(settings_file);
     const found = joystick.attached(arena) catch &.{};
-    const chosen = joystick.choose(found, setup.preference);
-    if (found.len > 0 and joystick.unmatched(found, setup.preference)) {
-        std.log.warn("no attached controller's name contains '{s}' (Joystick in {s}), so the game uses {s}", .{ setup.preference.?, engine.profile.settings_name, chosen.?.name });
+    var lineup = joystick.Lineup.choose(found, &setup);
+    // A throttle that gave the speed and is now gone leaves it to the keys.
+    if (lineup) |*chosen| chosen.keepKeys(if (rig.*) |*open| open.gives.throttle else false);
+    if (found.len > 0 and lineup == null) {
+        std.log.warn("every attached controller is named in [{s}] of {s}, and each is a throttle, pedals, or gives an axis to XAxis, YAxis, ThrottleAxis or TwistAxis, so none is used as the stick", .{ joystick.controllers_section, settings });
+    } else if (found.len > 0 and joystick.unmatched(found, setup.preference)) {
+        std.log.warn("no attached controller's name contains '{s}' (Joystick in {s}), so the game uses {s}", .{ setup.preference.?, settings, lineup.?.stick.name });
     }
-    if (controller.*) |*open| {
-        if (chosen != null and chosen.?.id == open.id() and devices.joystick.device != null) return;
+    if (lineup) |chosen| {
+        for (setup.names(), 0..) |named, index| {
+            if (chosen.unmatched.isSet(index)) std.log.warn("no attached controller matches {s} in [{s}] of {s}", .{ named.alias, joystick.controllers_section, settings });
+        }
+        inline for (comptime std.enums.values(joystick.Layout.Role)) |role| {
+            if (@field(chosen, @tagName(role) ++ "_missing")) std.log.warn("{s} in {s} takes its axis from {s}, which isn't attached or named in [{s}]", .{ joystick.settingOf(role), settings, @field(setup, @tagName(role)).named.alias, joystick.controllers_section });
+        }
+    }
+    if (rig.*) |*open| {
+        if (!again and lineup != null and open.holds(lineup.?) and devices.joystick.device != null) return;
         devices.joystick.close();
         open.close();
-        controller.* = null;
+        rig.* = null;
     }
-    if (chosen) |which| {
-        controller.* = joystick.Controller.open(which, setup) catch null;
-        if (controller.*) |*open| devices.joystick.open(open.device(), game.interface.deadZone(settings_file));
+    if (lineup) |chosen| {
+        rig.* = joystick.Rig.open(chosen, setup) catch null;
+        if (rig.*) |*open| {
+            for (open.lineup.list()) |*other| {
+                const gives = open.lineup.partOf(other.found.id).?.other;
+                std.log.info("{s} is read as {s}{s}{s}{s}{s}", .{
+                    other.found.name,
+                    other.alias(),
+                    if (gives.x) ", for X" else "",
+                    if (gives.y) ", for Y" else "",
+                    if (gives.throttle) ", for the throttle" else "",
+                    if (gives.twist) ", for the twist" else "",
+                });
+            }
+            devices.joystick.open(open.device(), game.interface.deadZone(settings_file));
+        }
     }
     game.interface.loadKeyConfig(devices, settings_file);
 }
@@ -560,6 +590,8 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     // in see, which the settings screen changes as the game plays.
     var smooth_motion = options.smooth_motion;
     var field_of_view = options.field_of_view;
+    // Set when the settings screen's CONTROLLER tab changed the controllers' settings.
+    var controller_settings_changed = false;
     // OpenReliant's own options as the settings screen shows and changes them.
     var own: settings_module.Own = .{
         .settings_file = settings_file,
@@ -572,6 +604,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         .mod_effects = &gpu.mod_effects,
         .field_of_view = &field_of_view,
         .update_check = options.update_check,
+        .controllers_changed = &controller_settings_changed,
     };
     // The screenshots the 0 key saves in flight and O in the briefing, in the game's folder.
     var screenshots: game.xtrabits.screenshot.Screenshots = .{ .io = io, .directory = directory };
@@ -706,15 +739,16 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     objects.bullets.shot_lights = options.shot_lights;
     own.shot_lights = &objects.bullets.shot_lights;
     const player = &kept.player;
-    // The joystick or gamepad the game uses, opened as `input_init` opens a joystick, and again
+    // The joystick or gamepad the game uses, with a separate throttle and pedals, opened as
+    // `input_init` opens a joystick, and again
     // whenever a controller is connected or disconnected.
     try platform.joystick.init(.game);
     defer platform.joystick.deinit();
     _ = platform.joystick.addMappings(try std.Io.Dir.path.joinZ(arena, &.{ game_path, platform.joystick.mappings_name }));
-    var controller: ?platform.joystick.Controller = null;
+    var controller: ?platform.joystick.Rig = null;
     defer if (controller) |*open| open.close();
     // A screenshot reads no controls, so that it comes out the same whatever is plugged in.
-    if (options.screenshot == null) connectController(arena, &devices, &controller, settings_file.profile);
+    if (options.screenshot == null) connectController(arena, &devices, &controller, settings_file.profile, false);
 
     try loading.show(game.xtrabits.loading.startup_step);
     // The radio's lines, from the game's speech archive, said through the sound's speech sample,
@@ -1159,9 +1193,13 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             storage.flush();
             storage_written_at = platform.window.nanoseconds();
         }
+        if (controller_settings_changed) {
+            controller_settings_changed = false;
+            if (options.screenshot == null) connectController(arena, &devices, &controller, settings_file.profile, true);
+        }
         if (movies.controllers_changed) {
             movies.controllers_changed = false;
-            if (options.screenshot == null) connectController(arena, &devices, &controller, settings_file.profile);
+            if (options.screenshot == null) connectController(arena, &devices, &controller, settings_file.profile, false);
         }
         if (movies.fullscreen_changed) |on| {
             movies.fullscreen_changed = null;
@@ -1183,7 +1221,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 if (script_frames) |*frames| frames.key(key.scan, key.down);
             },
             .typed => |character| if (options.screenshot == null) typed.push(game.language.fromUnicode(character)),
-            .controllers => if (options.screenshot == null) connectController(arena, &devices, &controller, settings_file.profile),
+            .controllers => if (options.screenshot == null) connectController(arena, &devices, &controller, settings_file.profile, false),
             .fullscreen => |on| settings_module.keepFullscreen(settings_file, on),
             // **Improvement:** the keys named again as the layout changes, where the game names
             // them once, as it starts.

@@ -269,14 +269,11 @@ const Waiting = struct {
     generation: u64 = 0,
 };
 
-/// A set of joystick buttons, by their numbers.
-const Buttons = std.bit_set.Static(input.JoystickState.max_buttons);
-
 /// What a waiting row has taken that another action holds: a key of `controls.keys`, by its place
-/// there, with its modifier, or a joystick button.
+/// there, with its modifier, or a joystick button, on the stick or another controller.
 const Taken = union(enum) {
     key: struct { index: u8, modifier: Modifier },
-    button: u8,
+    button: input.Button,
 };
 
 /// The question a key or a button another action holds asks (`interface_confirm(-1)`,
@@ -355,12 +352,14 @@ pub const Controls = struct {
     /// The question a key or a button another action holds asks, while it is up.
     conflict: ?Conflict = null,
     /// The joystick buttons a waiting row doesn't take: those down as the wait began or taken since,
-    /// each until it comes up (`freshButton`).
-    stale: Buttons = .empty,
+    /// each until it comes up (`freshButton`), on every controller.
+    stale: input.Presses = input.no_presses,
     /// The arrow under the pointer, lit (`0x0051DA04`).
     arrow: ?Arrow = null,
     kept_mod: [input.actions.max_actions]?Binding = @splat(null),
     kept_generations: [input.actions.max_actions]u64 = @splat(0),
+    /// The controllers' numbering the kept bindings use (`input.Devices.numbering`).
+    kept_numbering: u32 = 0,
 
     /// `controls_screen`'s start (`0x0042BA75` on): the bindings read again from `starlancer.ini`,
     /// kept for CANCEL CHANGES, and the list at its top.
@@ -371,12 +370,19 @@ pub const Controls = struct {
             .kept = .{ .settings = devices.settings, .bindings = devices.bindings },
             .list = widgets.list(controls.list.len, rows, context.ticks),
         };
-        if (devices.mod_actions) |registry| {
-            tab.list.rows.count = registry.rowCount();
-            for (registry.entries[0..registry.count], 0..) |entry, index| {
-                tab.kept_mod[index] = entry.binding;
-                tab.kept_generations[index] = entry.generation;
-            }
+        tab.keepBindings(devices);
+        if (devices.mod_actions) |registry| tab.list.rows.count = registry.rowCount();
+    }
+
+    /// Keeps the bindings as they are for CANCEL CHANGES, the mods' too, with the controllers'
+    /// numbering they use.
+    fn keepBindings(tab: *Controls, devices: *const input.Devices) void {
+        tab.kept.bindings = devices.bindings;
+        tab.kept_numbering = devices.numbering;
+        const registry = devices.mod_actions orelse return;
+        for (registry.entries[0..registry.count], 0..) |entry, index| {
+            tab.kept_mod[index] = entry.binding;
+            tab.kept_generations[index] = entry.generation;
         }
     }
 
@@ -411,8 +417,8 @@ pub const Controls = struct {
                     holder.modifier = .none;
                 },
                 .button => |button| {
-                    binding.button = button;
-                    holder.button = null;
+                    input.setButton(binding, button);
+                    input.setButton(holder, null);
                 },
             }
             tab.changed = true;
@@ -424,16 +430,20 @@ pub const Controls = struct {
     /// The lowest joystick button pressed since the row began to wait, which then counts as taken
     /// until it comes up. A button down as the wait began doesn't count until it has come up
     /// (`stale`).
-    fn freshButton(tab: *Controls, joystick: input.Joystick) ?u8 {
-        var fresh: ?u8 = null;
-        for (0..joystick.buttons) |number| {
-            if (!joystick.down(@intCast(number))) {
-                tab.stale.unset(number);
-            } else if (fresh == null and !tab.stale.isSet(number)) {
-                fresh = @intCast(number);
-            }
+    ///
+    /// **Improvement:** the buttons of the other controllers read with the stick count too, after
+    /// the stick's, and so do the stick's past the 32 the game reads.
+    fn freshButton(tab: *Controls, joystick: *const input.Joystick) ?input.Button {
+        var fresh: ?input.Button = null;
+        for (&tab.stale, joystick.pressed, 0..) |*stale, down, controller| {
+            stale.setIntersection(down);
+            if (fresh != null) continue;
+            var new = down;
+            new.setIntersection(stale.complement());
+            const number = new.findFirstSet() orelse continue;
+            fresh = .{ .controller = @intCast(controller), .number = @intCast(number) };
         }
-        if (fresh) |button| tab.stale.set(button);
+        if (fresh) |button| tab.stale[button.controller].set(button.number);
         return fresh;
     }
 
@@ -474,10 +484,9 @@ pub const Controls = struct {
                 const action = actionAt(devices, tab.list.rows.first + row) orelse return false;
                 const binding = action.mutable(devices);
                 tab.waiting = .{ .action = action, .old = binding.*, .generation = action.generation(devices) };
-                tab.stale = .empty;
-                for (0..devices.joystick.buttons) |number| tab.stale.setValue(number, devices.joystick.down(@intCast(number)));
+                tab.stale = devices.joystick.pressed;
                 binding.key = 0;
-                binding.button = null;
+                input.setButton(binding, null);
                 binding.modifier = .none;
             },
             .controller => |controller| if (controller.usable(devices)) {
@@ -549,17 +558,18 @@ pub const Controls = struct {
         }
         const joystick = &devices.joystick;
         if (joystick.device == null) return;
-        const button = tab.freshButton(joystick.*) orelse return;
+        const button = tab.freshButton(joystick) orelse return;
         if (conflictAt(devices, waiting.action, .{ .button = button })) |holder| {
             tab.conflict = .{ .taken = .{ .button = button }, .holder = holder, .generation = holder.generation(devices) };
             return;
         }
-        binding.button = button;
+        input.setButton(binding, button);
         tab.changed = true;
     }
 
     /// CANCEL CHANGES (`0x0042BC9C`): the settings and the bindings as the screen opened.
     pub fn cancel(tab: *Controls, devices: *input.Devices) void {
+        tab.refresh(devices);
         devices.settings = tab.kept.settings;
         devices.bindings = tab.kept.bindings;
         if (devices.mod_actions) |registry| for (registry.entries[0..registry.count], 0..) |*entry, index| {
@@ -571,7 +581,18 @@ pub const Controls = struct {
     }
 
     /// A reload can remove actions while the tab is open. Cancel a stale wait before using it.
+    ///
+    /// A controller plugged in or unplugged loads the bindings again from `starlancer.ini`, with
+    /// the controllers numbered anew (`input.Devices.numbering`). The bindings loaded are then the
+    /// ones CANCEL CHANGES puts back, so that it never puts back a button on the wrong controller,
+    /// and a wait ends.
     fn refresh(tab: *Controls, devices: *const input.Devices) void {
+        if (tab.kept_numbering != devices.numbering) {
+            tab.keepBindings(devices);
+            tab.waiting = null;
+            tab.conflict = null;
+            tab.changed = false;
+        }
         if (devices.mod_actions) |registry| {
             tab.list.rows.count = registry.rowCount();
             tab.list.rows.first = @min(tab.list.rows.first, tab.list.rows.count -| tab.list.rows.shown);
@@ -605,12 +626,16 @@ pub const Controls = struct {
     ///
     /// **Fix:** the game writes them all as its controls screen is left, and OpenReliant's one
     /// screen is left from any tab, so that a visit to another wrote the defaults of the controller
-    /// attached, or of none, as though they had been chosen.
+    /// attached, or of none, as though they had been chosen. The mods' bindings, and the names of
+    /// the controllers the bindings use (`interface.saveControllerNames`), are written either way.
     pub fn save(_: *Controls, devices: *const input.Devices, settings_file: *profile.File) Allocator.Error!void {
-        try interface.saveModBindings(devices, settings_file);
         var filed: input.Devices = .{ .joystick = devices.joystick };
         interface.loadKeyConfig(&filed, settings_file.profile);
-        if (std.meta.eql(filed.settings, devices.settings) and std.meta.eql(filed.bindings, devices.bindings)) return;
+        if (std.meta.eql(filed.settings, devices.settings) and std.meta.eql(filed.bindings, devices.bindings)) {
+            try interface.saveModBindings(devices, settings_file);
+            try interface.saveControllerNames(devices, settings_file);
+            return;
+        }
         try interface.saveKeyConfig(devices, settings_file);
     }
 
@@ -629,7 +654,7 @@ pub const Controls = struct {
         for (std.enums.values(Controller)) |controller| {
             var buffer: [96]u8 = undefined;
             const text: Label.Text = if (controller == .joystick)
-                .{ .words = joystickLabel(&buffer, &devices.joystick, canvas.strings, small) }
+                .{ .words = controllerLabel(&buffer, &devices.joystick, canvas.strings, small) }
             else
                 .{ .string = controller.string() };
             try controller.box().draw(canvas, art, text, devices.controlMode() == controller.mode(), controller.usable(devices));
@@ -676,7 +701,7 @@ pub const Controls = struct {
                 },
             }
             var buffer: [96]u8 = undefined;
-            const shown = bindingText(&buffer, binding, canvas.strings, &devices.key_names);
+            const shown = bindingText(&buffer, binding, canvas.strings, &devices.key_names, devices.shownName(binding.controller));
             if (shown.len != 0) {
                 try canvas.text(small, .{ binding_x, y }, shown, colour, .left);
             } else if (waiting) {
@@ -688,37 +713,23 @@ pub const Controls = struct {
     }
 };
 
-/// JOYSTICK's label, followed by the joystick's name where there is one, in capitals, cut short
-/// with "..." where it would reach the check boxes.
+/// The first choice's label: the game's JOYSTICK (string `0x235`, in the game's language), and
+/// while a controller is attached, where its settings are, unless that would reach the check boxes.
 ///
-/// **Improvement:** the game writes JOYSTICK alone.
-fn joystickLabel(buffer: []u8, joystick: *const input.Joystick, strings: *const language.Language, font: *hud.Opened) []const u8 {
+/// **Improvement:** the game writes JOYSTICK alone. OpenReliant also reads gamepads and several
+/// controllers at once, which the CONTROLLER tab sets up.
+fn controllerLabel(buffer: []u8, joystick: *const input.Joystick, strings: *const language.Language, font: *hud.Opened) []const u8 {
     const label = strings.string(Controller.joystick.string()) orelse "";
-    if (joystick.device == null) return label;
-    var name_buffer: [64]u8 = undefined;
-    const name = capitals(&name_buffer, joystick.name);
-    if (name.len == 0) return label;
-    var kept = name.len;
-    while (true) : (kept -= 1) {
-        const cut = if (kept < name.len) "..." else "";
-        const shown = std.mem.print(buffer, "{s} ({s}{s})", .{ label, name[0..kept], cut }) catch return label;
-        if (kept == 0 or font.textWidth(shown) <= Controller.room) return shown;
-    }
-}
-
-/// `text`, UTF-8, in capitals, in the game's code page (`language.encode`), as much of it as
-/// `buffer` holds; empty where it isn't UTF-8.
-fn capitals(buffer: []u8, text: []const u8) []const u8 {
-    const encoded = language.encode(buffer, text);
-    for (encoded) |*character| character.* = std.ascii.toUpper(character.*);
-    return encoded;
+    if (!joystick.attached()) return label;
+    const shown = std.fmt.bufPrint(buffer, "{s} (SEE THE CONTROLLER TAB)", .{label}) catch return label;
+    return if (font.textWidth(shown) <= Controller.room) shown else label;
 }
 
 /// A binding as the list writes it (`0x0042D214` on): SHIFT + K, CONTROL + K or K, the key by its
 /// name in `names`, then AND JOY n for a button, n as the file numbers it; empty for none. Alt
 /// isn't written. A binding without a key has no name, as the loaders leave it none
 /// (`0x0042CA2B`).
-fn bindingText(buffer: []u8, binding: Binding, strings: *const language.Language, names: *const input.KeyNames) []const u8 {
+fn bindingText(buffer: []u8, binding: Binding, strings: *const language.Language, names: *const input.KeyNames, controller: ?[]const u8) []const u8 {
     var writer: std.Io.Writer = .fixed(buffer);
     const name = names.ofBound(binding.key);
     const modifier: ?u32 = switch (binding.modifier) {
@@ -733,7 +744,7 @@ fn bindingText(buffer: []u8, binding: Binding, strings: *const language.Language
     }
     if (binding.button) |button| {
         if (writer.end != 0) writer.writeAll(strings.string(and_string) orelse "") catch {};
-        writer.print("{f}", .{input.ButtonName{ .strings = strings, .button = button }}) catch {};
+        writer.print("{f}", .{input.ButtonName{ .strings = strings, .button = button, .controller = controller }}) catch {};
     }
     return writer.buffered();
 }
@@ -757,7 +768,7 @@ fn question(buffer: []u8, conflict: Conflict, strings: *const language.Language,
                 writer.print("\"{s}\"", .{name}) catch {};
             }
         },
-        .button => |button| writer.print("\"{f}\"", .{input.ButtonName{ .strings = strings, .button = button }}) catch {},
+        .button => |button| writer.print("\"{f}\"", .{input.ButtonName{ .strings = strings, .button = button.number, .controller = devices.shownName(button.controller) }}) catch {},
     }
     const holder = conflict.holder.label(devices, strings);
     writer.print("\n{s} {s}\n{s}", .{ strings.string(assigned_string) orelse "", holder, strings.string(anyway_string) orelse "" }) catch {};
@@ -876,7 +887,7 @@ test "reused mod action slots cannot receive stale conflicts or cancelled bindin
     fixture.devices.mod_actions = &registry;
     fixture.enter();
     fixture.tab.waiting = .{ .action = .{ .original = .cockpit_camera }, .old = fixture.devices.bindings.get(.cockpit_camera) };
-    fixture.tab.conflict = .{ .holder = .{ .custom = index }, .generation = registry.entries[index].generation, .taken = .{ .button = 3 } };
+    fixture.tab.conflict = .{ .holder = .{ .custom = index }, .generation = registry.entries[index].generation, .taken = .{ .button = .{ .number = 3 } } };
     registry.removeOwner(&owner);
     var replacement = empty;
     replacement.key = @backingInt(input.Key.f12);
@@ -933,14 +944,14 @@ test "a joystick button is taken as it is pressed, and held, holds nothing" {
     const devices = &fixture.devices;
     var stick = input.testing.stick();
     devices.joystick.open(stick.device(), input.default_dead_zone);
-    const buttons = &devices.joystick.state.buttons;
+    const buttons = &devices.joystick.pressed[0];
     const row = for (controls.list, 0..) |entry, at| {
         if (entry == .countermeasures) break at;
     } else unreachable;
     fixture.tab.list.rows.first = @intCast(row);
     // Button 8 is down before the click on COUNTERMEASURES' row, as a switch that stays on is: the
     // row doesn't take it, and takes a key.
-    buttons[8] = input.JoystickState.pressed;
+    buttons.set(8);
     _ = try fixture.tab.choose(.{ .row = 0 }, fixture.context(.{}));
     fixture.tab.wait(fixture.context(.{}));
     try std.testing.expectEqual(null, devices.bindings.get(.countermeasures).button);
@@ -955,7 +966,7 @@ test "a joystick button is taken as it is pressed, and held, holds nothing" {
     try std.testing.expectEqual(null, devices.bindings.get(.countermeasures).button);
     // Button 6, pressed, is taken, which no action holds. Held, it holds nothing: the screen goes
     // on, and the row doesn't take it again.
-    buttons[6] = input.JoystickState.pressed;
+    buttons.set(6);
     fixture.tab.wait(fixture.context(.{}));
     try std.testing.expectEqual(6, devices.bindings.get(.countermeasures).button.?);
     try std.testing.expect(!fixture.tab.busy(fixture.context(.{}), false));
@@ -963,13 +974,13 @@ test "a joystick button is taken as it is pressed, and held, holds nothing" {
     fixture.tab.wait(fixture.context(.{}));
     try std.testing.expectEqual(null, devices.bindings.get(.countermeasures).button);
     // Button 8, up and down again, is taken.
-    buttons[8] = 0;
+    buttons.unset(8);
     fixture.tab.wait(fixture.context(.{}));
-    buttons[8] = input.JoystickState.pressed;
+    buttons.set(8);
     fixture.tab.wait(fixture.context(.{}));
     try std.testing.expectEqual(8, devices.bindings.get(.countermeasures).button.?);
     // FIRE LASERS' button 0 asks first. NO, with the button still down, doesn't ask again.
-    buttons[0] = input.JoystickState.pressed;
+    buttons.set(0);
     fixture.tab.wait(fixture.context(.{}));
     try std.testing.expectEqual(.fire_lasers, fixture.tab.conflict.?.holder.original);
     try std.testing.expect(fixture.tab.busy(fixture.context(.{ .at = .{ 340, 275 }, .down = true }), false));
@@ -978,6 +989,31 @@ test "a joystick button is taken as it is pressed, and held, holds nothing" {
     fixture.tab.wait(fixture.context(.{}));
     try std.testing.expectEqual(null, fixture.tab.conflict);
     try std.testing.expectEqual(0, devices.bindings.get(.fire_lasers).button.?);
+}
+
+test "a button of another controller is taken, and written with its name" {
+    var fixture: Fixture = .init();
+    defer fixture.deinit();
+    fixture.enter();
+    const devices = &fixture.devices;
+    var stick = input.testing.stick();
+    stick.capabilities.others = &.{.{ .name = "Throttle", .buttons = 14 }};
+    devices.joystick.open(stick.device(), input.default_dead_zone);
+    const row = for (controls.list, 0..) |entry, at| {
+        if (entry == .countermeasures) break at;
+    } else unreachable;
+    fixture.tab.list.rows.first = @intCast(row);
+    _ = try fixture.tab.choose(.{ .row = 0 }, fixture.context(.{}));
+    devices.joystick.pressed[1].set(9);
+    fixture.tab.wait(fixture.context(.{}));
+    const binding = devices.bindings.get(.countermeasures);
+    try std.testing.expectEqual(input.Button{ .controller = 1, .number = 9 }, input.buttonOf(binding).?);
+    var buffer: [64]u8 = undefined;
+    const strings: language.Language = .{ .strings = &.{} };
+    const names: input.KeyNames = .{};
+    var none = binding;
+    none.key = 0;
+    try std.testing.expectEqualStrings("THROTTLE 9", bindingText(&buffer, none, &strings, &names, devices.shownName(binding.controller)));
 }
 
 test "the check boxes and the controllers" {
@@ -1016,6 +1052,45 @@ test "leaving writes the controls where they are not what the file gives" {
     devices.bindings.getPtr(.eject).key = 0x2D;
     try fixture.tab.save(devices, &fixture.file);
     try std.testing.expectEqualStrings("45", fixture.file.profile.value("KeyConfig", "EJECT").?);
+}
+
+test "leaving names in Controllers a controller that only a mod's binding uses" {
+    var fixture: Fixture = .init();
+    defer fixture.deinit();
+    var registry: input.actions.Registry = .{};
+    var owner: u8 = 0;
+    const index = try registry.add(&owner, "a:pulse", "Pulse", .{ .name = "", .string = 0, .key = 0, .modifier = .none, .button = null });
+    const devices = &fixture.devices;
+    devices.mod_actions = &registry;
+    devices.joystick.others[0] = .{ .name = .of("BOX"), .device = .of("Button Box"), .spec = .of("Button Box, serial B1"), .buttons = 32 };
+    devices.joystick.other_count = 1;
+    fixture.enter();
+    input.setButton(&registry.entries[index].binding, .{ .controller = 1, .number = 4 });
+    try fixture.tab.save(devices, &fixture.file);
+    const saved = fixture.file.profile;
+    try std.testing.expectEqualStrings("BOX BUTTON 4", saved.value(interface.mod_joy_section, "a:pulse").?);
+    try std.testing.expectEqualStrings("Button Box, serial B1", saved.value(interface.controllers_section, "BOX").?);
+    // The game's bindings, unchanged, aren't written.
+    try std.testing.expectEqual(null, saved.value("JoyConfig", "FIRE LASERS"));
+}
+
+test "a controller plugged in while the tab is open leaves CANCEL CHANGES the right controllers" {
+    var fixture: Fixture = .init();
+    defer fixture.deinit();
+    const devices = &fixture.devices;
+    fixture.file = .{ .arena = fixture.arena.allocator(), .profile = .{ .text = "[JoyConfig]\nEJECT=PEDALS BUTTON 1\n" } };
+    fixture.tab.enter(fixture.context(.{}));
+    try std.testing.expectEqual(input.Button{ .controller = 1, .number = 1 }, input.buttonOf(devices.bindings.get(.eject)).?);
+    // A throttle is plugged in, which takes controller 1: the bindings load again, PEDALS second.
+    devices.joystick.others[0] = .{ .name = .of("THROTTLE"), .device = .of("TWCS Throttle"), .buttons = 14 };
+    devices.joystick.other_count = 1;
+    interface.loadKeyConfig(devices, fixture.file.profile);
+    try std.testing.expect(!fixture.tab.busy(fixture.context(.{}), false));
+    devices.bindings.getPtr(.eject).key = 0x2D;
+    fixture.tab.cancel(devices);
+    const eject = devices.bindings.get(.eject);
+    try std.testing.expectEqual(controls.binding(.eject).key, eject.key);
+    try std.testing.expectEqualStrings("PEDALS", devices.controllerName(input.buttonOf(eject).?.controller).?);
 }
 
 test "the arrows scroll a row each 5 ticks while held" {
@@ -1066,27 +1141,25 @@ test "Up, Down and the wheel scroll the list while no row waits" {
     try std.testing.expectEqual(4, fixture.tab.list.rows.first);
 }
 
-test joystickLabel {
+test controllerLabel {
     const gpa = std.testing.allocator;
     const fnt = @import("../../../../formats/fnt.zig");
     var font: hud.Opened = .open(try fnt.Font.parse(comptime fnt.testing.font(true)), null);
     defer font.deinit(gpa);
     font.widths = @splat(6);
-    const string_list = @as([0x235 - 1][]const u8, @splat("")) ++ [_][]const u8{"JOYSTICK"};
+    const string_list = @as([0x235 - 1][]const u8, @splat("")) ++ [_][]const u8{"MANCHE"};
     const strings: language.Language = .{ .strings = &string_list };
     var buffer: [96]u8 = undefined;
     var joystick: input.Joystick = .{};
-    // Without a joystick, JOYSTICK alone.
-    try std.testing.expectEqualStrings("JOYSTICK", joystickLabel(&buffer, &joystick, &strings, &font));
+    // Without a controller, the game's word alone, in its language; with one, where its settings
+    // are.
+    try std.testing.expectEqualStrings("MANCHE", controllerLabel(&buffer, &joystick, &strings, &font));
     var stick = input.testing.stick();
     joystick.open(stick.device(), input.default_dead_zone);
-    joystick.name = "Logitech Extreme 3D Pro";
-    try std.testing.expectEqualStrings("JOYSTICK (LOGITECH EXTREME 3D PRO)", joystickLabel(&buffer, &joystick, &strings, &font));
-    // A name too long for the room is cut short.
-    joystick.name = "Thrustmaster T.16000M FCS Hands On Throttle And Stick";
-    const shown = joystickLabel(&buffer, &joystick, &strings, &font);
-    try std.testing.expect(std.mem.endsWith(u8, shown, "...)"));
-    try std.testing.expect(font.textWidth(shown) <= Controller.room);
+    try std.testing.expectEqualStrings("MANCHE (SEE THE CONTROLLER TAB)", controllerLabel(&buffer, &joystick, &strings, &font));
+    // Where that doesn't fit, the game's word alone.
+    font.widths = @splat(12);
+    try std.testing.expectEqualStrings("MANCHE", controllerLabel(&buffer, &joystick, &strings, &font));
 }
 
 test bindingText {
@@ -1095,11 +1168,11 @@ test bindingText {
     var buffer: [64]u8 = undefined;
     const fire = controls.binding(.fire_lasers);
     // Without the game's strings, the key's name, then the button.
-    try std.testing.expectEqualStrings("SPACE 0", bindingText(&buffer, fire, &strings, &names));
-    try std.testing.expectEqualStrings(" + E", bindingText(&buffer, controls.binding(.previous_enemy_target), &strings, &names));
-    try std.testing.expectEqualStrings("", bindingText(&buffer, .{ .name = "", .string = 0, .key = 0, .modifier = .none, .button = null }, &strings, &names));
-    try std.testing.expectEqualStrings("Unknown", bindingText(&buffer, .{ .name = "", .string = 0, .key = 250, .modifier = .none, .button = null }, &strings, &names));
+    try std.testing.expectEqualStrings("SPACE 0", bindingText(&buffer, fire, &strings, &names, null));
+    try std.testing.expectEqualStrings(" + E", bindingText(&buffer, controls.binding(.previous_enemy_target), &strings, &names, null));
+    try std.testing.expectEqualStrings("", bindingText(&buffer, .{ .name = "", .string = 0, .key = 0, .modifier = .none, .button = null }, &strings, &names, null));
+    try std.testing.expectEqualStrings("Unknown", bindingText(&buffer, .{ .name = "", .string = 0, .key = 250, .modifier = .none, .button = null }, &strings, &names, null));
     // A key by the name the keyboard's layout gives it.
     names.set(0x39, "Leertaste");
-    try std.testing.expectEqualStrings("Leertaste 0", bindingText(&buffer, fire, &strings, &names));
+    try std.testing.expectEqualStrings("Leertaste 0", bindingText(&buffer, fire, &strings, &names, null));
 }
