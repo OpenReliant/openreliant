@@ -15,7 +15,7 @@ You can connect a controller before you start the game or while the game runs. T
 
 OpenReliant flies with one controller: the stick or the gamepad. If more than one controller is connected, it uses a joystick before a gamepad. While a stick is connected, it never selects a standalone throttle as the stick. To select a controller yourself, see [Choosing a controller](#choosing-a-controller).
 
-A stick can work together with other controllers, such as a throttle and rudder pedals on their own cables. You give each of them a name in the `Controllers` section of `starlancer.ini`. The throttle and the twist can then come from any of them. A throttle that SDL knows as one, such as the Thrustmaster TWCS, is used without any setup. The buttons of the other controllers cannot be bound yet: the game reads the buttons of the stick only. See [Using several controllers](#using-several-controllers).
+A stick can work together with other controllers, such as a throttle and rudder pedals on their own cables. The game reads the buttons of every connected joystick, and you bind them on the controls screen like the stick's. A throttle, such as the Thrustmaster TWCS, gives the throttle without any setup. Pedals need a line in `starlancer.ini`. See [Using several controllers](#using-several-controllers).
 
 ## Gamepad controls
 
@@ -106,7 +106,7 @@ Axis  3:    0% (throttle)
 
 The view updates when you move the controls. The first line shows the values as the game reads them. The second line shows the numbers of the buttons that you hold down. On a gamepad, it also shows the name of each button. For a joystick, each axis then has a line. The line gives its number, its position from -100% to 100% of its travel, and its function in the game.
 
-Move a control or push a button, and look at the number that changes. Give this number to `ThrottleAxis`, `TwistAxis` or `JOY BUTTON`. Axis and button numbers start at 0. To stop, push Ctrl+C.
+Move a control or push a button, and look at the number that changes. Give this number to `ThrottleAxis`, `TwistAxis` or `JOY BUTTON`. Axis and button numbers start at 0. A button of another controller shows with that controller's name, such as `THROTTLE 5`. To stop, push Ctrl+C.
 
 ## The controls screen
 
@@ -116,7 +116,7 @@ CONTROL DEVICES opens the controls screen. You find CONTROL DEVICES in GAME OPTI
 - Turn force feedback, pitch inversion, the hat and the roll of the twist on and off.
 - Bind the actions.
 
-To bind an action, click its row. Then push a key, alone or with Shift or Ctrl, or push a button on your controller. When you are done, click in a different location. To keep the old binding, push Escape. If a different action has the key or button already, the screen asks you first if it can take it.
+To bind an action, click its row. Then push a key, alone or with Shift or Ctrl, or push a button on any of your controllers. A button of the stick shows as `JOY 5`, and a button of another controller with that controller's name, such as `THROTTLE 5`. When you are done, click in a different location. To keep the old binding, push Escape. If a different action has the key or button already, the screen asks you first if it can take it.
 
 The keys show the names that your keyboard layout gives them. For example, on a French keyboard, the key that the US layout calls Q shows as A. To scroll the list, use the mouse wheel, or Up and Down. CANCEL CHANGES removes your changes since the screen opened. RESET DEFAULTS sets the defaults again. The screen saves your changes to `starlancer.ini` ([Settings](#settings)). It does not change the other lines of the file.
 
@@ -165,6 +165,7 @@ If you do not give a setting, it keeps its default.
 The controls screen binds buttons ([The controls screen](#the-controls-screen)). You can also bind a button in the file:
 
 - For a joystick, add `ACTION NAME=JOY BUTTON number` to the `JoyConfig` section. Use the button numbers that `openreliant joysticks --watch` shows.
+- For a button of another controller, write its name in place of `JOY`: `EJECT=THROTTLE BUTTON 3` ([Using several controllers](#using-several-controllers)).
 - For a gamepad, add the same line to the `GamepadConfig` section. Gamepads have a section of their own because their button numbers are different.
 - To unbind an action, write `ACTION NAME=` with nothing after it.
 
@@ -201,7 +202,9 @@ If more than one controller is connected, `Joystick` selects the first controlle
 
 ### Using several controllers
 
-The `Controllers` section gives a name to each controller that the game reads together with the stick. Each line is a name of your choice, then part of the controller's name:
+The game reads every connected joystick together with the stick, up to 16 of them. You can bind their buttons on the controls screen, with nothing to set up. Each controller has a name, which the controls screen shows with its buttons, such as `THROTTLE 5`. The game picks the name from the controller's name: `THROTTLE` for a throttle, otherwise a word of its name, such as `BOX` for a Button Box. When you bind a button of a controller, the game writes its name to the `Controllers` section of `starlancer.ini`, so that it finds the controller again the next time it starts.
+
+You can also write the `Controllers` section yourself, to choose the names. Each line is a name of your choice, then part of the controller's name:
 
 ```ini
 [Controllers]
@@ -220,14 +223,15 @@ TwistEnable=1
 ```
 
 - Letter case is not important, in the names and in the controllers' names.
-- `JOY` is the name of the stick. You cannot give it to another controller.
+- `JOY` is the name of the stick. You cannot give it to another controller. To show the stick's buttons with a name of your choice, give it a line too, such as `VKB=Gladiator`. The controls screen then shows `VKB 5`, and the file keeps `JOY BUTTON 5`.
+- If you rename a controller, change the name in its bindings too. A binding whose controller is not connected is kept as it is.
 - Two identical controllers, such as two Cougar MFDs, are told apart by their serial number: add `, serial` and the number after the name. `openreliant joysticks` shows the serial number and gives the line to copy.
 - A controller without a serial number can be given as `Cougar MFD #2`: the second controller with this name. This order can change when you connect the controllers to different USB ports.
-- The game reads up to 16 named controllers. A named controller is never selected as the stick while another controller is connected.
+- A named controller is never selected as the stick while another controller is connected.
 
 `ThrottleAxis` and `TwistAxis` take the name of a controller and an axis number on that controller. Without the axis number, a throttle uses its first axis, and pedals use their third axis, which is the rudder on most pedals (the first two are the toe brakes). A number alone is an axis of the stick, as before. `ThrottleInvert` reverses the throttle, on whichever controller it is. When another controller gives the throttle or the twist, the stick's own axis does nothing.
 
-If `ThrottleAxis` is not set, a throttle that SDL knows as one gives the throttle, with its first axis. If `Controllers` does not name it, it gets the name `THROTTLE`.
+If `ThrottleAxis` is not set, a throttle gives the throttle, with its first axis. A throttle is a controller that SDL knows as one, or that has "throttle" in its name. If `Controllers` does not name it, it gets the name `THROTTLE`. If the lever is not its first axis, as on the TWCS (axis 2), set `ThrottleAxis=THROTTLE 2`.
 
 The game uses the twist to roll the ship, and only with `TwistEnable=1`. Thus, the pedals also roll the ship, and only with this setting.
 
@@ -253,15 +257,15 @@ If one of these controllers is disconnected, the game continues with the others.
    To name it in [Controllers]: PEDALS=T-Rudder
 ```
 
-With `--watch`, the axes of each controller that gives an axis show under its name.
+With `--watch`, the axes of each controller that gives an axis show under its name, and the buttons down show with their controller's name: `Buttons down: 0, 11, THROTTLE 5`.
 
 ## Common controllers
 
 - **Xbox, PlayStation, Nintendo Switch and most other gamepads**: work with no setup, with the gamepad controls above.
 - **Sticks with a twist and a throttle**, such as the Logitech Extreme 3D Pro: work with no setup. To roll with the twist, set `TwistEnable=1`.
 - **HOTAS sets with one USB cable**, such as the Saitek/Logitech X52: work with no setup. With `openreliant joysticks --watch`, make sure that the correct axis is the throttle. If it is not, set `ThrottleAxis`.
-- **Stick and throttle with separate USB cables**, such as the Thrustmaster T.16000M and TWCS: the throttle works with no setup if SDL knows it as a throttle. If it does not, name it in `Controllers` and set `ThrottleAxis` ([Using several controllers](#using-several-controllers)). The buttons of the throttle cannot be bound yet.
-- **Rudder pedals**: name them in `Controllers`, and set `TwistAxis` and `TwistEnable=1` ([Using several controllers](#using-several-controllers)).
+- **Stick and throttle with separate USB cables**, such as the Thrustmaster T.16000M and TWCS: the throttle and its buttons work with no setup. If the throttle moves the wrong axis, set `ThrottleAxis`, such as `ThrottleAxis=THROTTLE 2` for the TWCS ([Using several controllers](#using-several-controllers)).
+- **Rudder pedals**: set `TwistAxis` to their name and axis, and `TwistEnable=1`. To choose the name, give them a line in `Controllers` ([Using several controllers](#using-several-controllers)).
 - **Old gameport sticks on a USB adapter**: steering and buttons work. Use the keyboard for the throttle.
 - **Gamepads listed as a joystick**: SDL, the library that OpenReliant uses for controllers, does not know the gamepad. Thus, OpenReliant uses its right stick as a throttle. Set `ThrottleAxis=-1` and `TwistAxis=2`. You can also add a mapping for the gamepad to a `gamecontrollerdb.txt` file in the game folder. You then get the full gamepad controls. The [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) project has mappings for thousands of gamepads.
 
