@@ -4,7 +4,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
-const fnt = @import("../../../formats/fnt.zig");
 const spr = @import("../../../formats/spr.zig");
 const bigfile = @import("../bigfile.zig");
 const device = @import("../../surrender/srd3d/device.zig");
@@ -114,8 +113,14 @@ pub const Canvas = struct {
     /// Draws the square shape `outer` at `at`, and on it the square shape `inner` where one is
     /// given, `inset` inside it on every side. Both are placed on the window's pixels together,
     /// so that the inner one leaves the same rim all round at any size, where two shapes rounded
-    /// apart leave a wider rim on one side than on the other.
+    /// apart leave a wider rim on one side than on the other. `--original` draws them apart, as the
+    /// game does.
     pub fn insetShapes(canvas: Canvas, art: *hud.Art, outer: usize, inner: ?usize, at: [2]i32, inset: i32) Error!void {
+        if (canvas.original_look) {
+            try canvas.shape(art, outer, at);
+            if (inner) |index| try canvas.shape(art, index, .{ at[0] + inset, at[1] + inset });
+            return;
+        }
         const sprite = art.shape(outer) orelse return;
         const factor = canvas.scale();
         const pixel = canvas.point(.{ at[0] + sprite.header.x1, at[1] + sprite.header.y1 });
@@ -213,6 +218,28 @@ pub const Canvas = struct {
         const s = canvas.scale();
         const from = canvas.corner();
         return .{ from[0] + @as(f32, @floatFromInt(at[0])) * s, from[1] + @as(f32, @floatFromInt(at[1])) * s };
+    }
+
+    /// The canvas that draws `share` as large about the screen's middle, as a share panel of a
+    /// menu's template draws what it holds (`ui.layout.Drawn`).
+    pub fn drawnAt(canvas: Canvas, share: f32) Canvas {
+        var drawn = canvas;
+        drawn.share = canvas.share * share;
+        return drawn;
+    }
+
+    /// The box round `area` of the menus' layout (`box`).
+    pub fn frame(canvas: Canvas, area: ui.layout.Area) void {
+        canvas.box(.{ area.x, area.y }, .{ area.width, area.height });
+    }
+
+    /// What a label's text reads: the game's string, or the words themselves; nothing for a
+    /// string the game doesn't have.
+    pub fn wordsOf(canvas: Canvas, label_text: Label.Text) []const u8 {
+        return switch (label_text) {
+            .string => |id| canvas.strings.string(id) orelse "",
+            .words => |given| given,
+        };
     }
 
     /// Draws `picture` with its top left corner at `at`.
@@ -516,47 +543,12 @@ pub const Button = struct {
 };
 
 /// A list's arrows, which scroll it a row up or down.
-pub const Arrow = enum { up, down };
+pub const Arrow = ui.list.Arrow;
 
-/// A list that shows `shown` of its `count` rows, from `first` on, which its arrows scroll; counted
-/// in `Int`, as the screen keeps it.
-pub fn Scrolled(comptime Int: type) type {
-    return struct {
-        first: Int = 0,
-        count: Int = 0,
-        shown: Int,
-
-        const List = @This();
-
-        /// The list a row on, or back, where it holds more than it shows and the last, or the
-        /// first, is not shown.
-        pub fn scroll(list: *List, way: Arrow) void {
-            if (list.count <= list.shown) return;
-            switch (way) {
-                .down => if (list.first + list.shown < list.count) {
-                    list.first += 1;
-                },
-                .up => list.first -|= 1,
-            }
-        }
-
-        /// Where the rows shown end: at the list's end, or past the last shown.
-        pub fn end(list: List) Int {
-            return @min(list.count, list.first + list.shown);
-        }
-
-        /// The list scrolled by the wheel's `notches`, `notch_rows` rows each, up for a notch up,
-        /// as far as it scrolls.
-        pub fn wheel(list: *List, notches: i32) void {
-            const way: Arrow = if (notches > 0) .up else .down;
-            for (0..@abs(notches) * notch_rows) |_| list.scroll(way);
-        }
-    };
-}
-
-/// The rows a notch of the mouse's wheel scrolls a list (`Scrolled.wheel`), as the system scrolls
-/// text by default.
-pub const notch_rows = 3;
+/// A list that shows a few of its rows at a time and scrolls (`ui.list.Scrolled`), and the rows a
+/// notch of the mouse's wheel scrolls it.
+pub const Scrolled = ui.list.Scrolled;
+pub const notch_rows = ui.list.notch_rows;
 
 /// A rectangle of the front end's screen, as its tables keep one: its corner and its size.
 pub const Rect = extern struct {
@@ -566,6 +558,16 @@ pub const Rect = extern struct {
     y: i16,
     width: i16,
     height: i16,
+
+    /// The rectangle of `given`, an area of the menus' layout.
+    pub fn of(given: ui.layout.Area) Rect {
+        return .{ .x = @intCast(given.x), .y = @intCast(given.y), .width = @intCast(given.width), .height = @intCast(given.height) };
+    }
+
+    /// It as an area of the menus' layout.
+    pub fn area(rect: Rect) ui.layout.Area {
+        return .{ .x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height };
+    }
 
     /// Its middle, which lies inside it where it is more than a pixel across.
     pub fn centre(rect: Rect) [2]i32 {

@@ -27,6 +27,7 @@ pub const menus = @import("interface/menus.zig");
 pub const mod_catalogue = @import("interface/mod_catalogue.zig");
 pub const mod_manager = @import("interface/mod_manager.zig");
 pub const mod_options = @import("interface/mod_options.zig");
+pub const skin = @import("interface/skin.zig");
 pub const game_modes = @import("interface/game_modes.zig");
 pub const pilot_roster = @import("interface/pilot_roster.zig");
 pub const restart = @import("interface/restart.zig");

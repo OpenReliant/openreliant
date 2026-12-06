@@ -320,7 +320,7 @@ const pane: Pane = .settingsList(presets_line.y - 1 + Line.arrows_height + gap, 
 pub const shown_rows = 3;
 
 /// Where the pane's frame ends, which the rows below stand a gap from.
-pub const pane_bottom = pane.frame.at[1] + pane.frame.extent[1];
+pub const pane_bottom = pane.frame.y + pane.frame.height;
 
 comptime {
     // The last row's arrows' box stands inside the frame.
@@ -351,7 +351,7 @@ fn steppedPreset(preset: ?Preset, step: Step) Preset {
 /// the pane does.
 const restart_note: Label = .{
     .text = .{ .words = "RESTART TO APPLY" },
-    .at = .{ pane.frame.at[0] + pane.frame.extent[0], presets_line.y },
+    .at = .{ pane.frame.x + pane.frame.width, presets_line.y },
     .alignment = .right,
 };
 
@@ -383,7 +383,7 @@ pub const Graphics = struct {
     /// The options as the driver has them.
     graphics: Own.Graphics = .{},
     /// The rows the pane shows.
-    list: widgets.List = .of(rows.len, shown_rows, 0),
+    list: widgets.List = widgets.list(rows.len, shown_rows, 0),
     /// The pane's item under the pointer, whose arrow is lit, and GRAPHICS' arrow.
     lit: ?Pane.Item = null,
     lit_preset: ?Step = null,
@@ -391,7 +391,7 @@ pub const Graphics = struct {
     /// The options as the driver has them, kept for CANCEL CHANGES, and the list at its top.
     pub fn enter(tab: *Graphics, context: Context) void {
         const graphics: Own.Graphics = if (context.own) |own| own.graphics() else .{};
-        tab.* = .{ .kept = graphics.chosen, .graphics = graphics, .list = .of(rows.len, shown_rows, context.ticks) };
+        tab.* = .{ .kept = graphics.chosen, .graphics = graphics, .list = widgets.list(rows.len, shown_rows, context.ticks) };
     }
 
     /// The item the pointer is over.
@@ -406,8 +406,7 @@ pub const Graphics = struct {
         switch (item) {
             .pane => |on_pane| switch (on_pane) {
                 .scroll, .step => tab.lit = on_pane,
-                // The graphics list has no sliders or texts.
-                .check, .slide, .text => {},
+                .check => {},
             },
             .preset => |step| tab.lit_preset = step,
         }
@@ -415,7 +414,7 @@ pub const Graphics = struct {
 
     /// The wheel and the keys that scroll the pane (`widgets.List.scrollBy`).
     pub fn scroll(tab: *Graphics, context: Context) void {
-        tab.list.scrollBy(context.pointer.wheel, &context.devices.keyboard, context.ticks);
+        tab.list.scrollBy(context.pointer.wheel, widgets.heldArrow(&context.devices.keyboard), context.ticks);
     }
 
     /// A click on `item`: an arrow of GRAPHICS sets every option to the other preset, or from CUSTOM
@@ -432,7 +431,6 @@ pub const Graphics = struct {
                     tab.list.scrollHeld(way, context.ticks);
                     return true;
                 },
-                .slide, .text => return false,
                 .check => |row| {
                     if (!rows[row].usable(tab.graphics)) return false;
                     switch (rows[row].kind()) {
@@ -490,7 +488,7 @@ fn lineOf(tab: *Graphics, row: Row) Line {
 test "the rows stand in the pane, three shown" {
     // The pane's frame from y 155, a gap below GRAPHICS' arrows, to 252; its rows from 162, 30
     // apart.
-    try std.testing.expectEqual(155, pane.frame.at[1]);
+    try std.testing.expectEqual(155, pane.frame.y);
     try std.testing.expectEqual(252, pane_bottom);
     try std.testing.expectEqual(162, pane.line(0).y);
     try std.testing.expectEqual(222, pane.line(shown_rows - 1).y);

@@ -238,7 +238,7 @@ pub const ModCatalogue = struct {
     groups: [capacity][]const u8 = undefined,
     group_count: u8 = 0,
     folded: std.StaticBitSet(capacity) = .empty,
-    list: widgets.List = .of(0, shown_rows, 0),
+    list: widgets.List = widgets.list(0, shown_rows, 0),
     /// The item under the pointer, highlighted while the button is up.
     lit: ?Item = null,
     /// Whether the button press that selected an item is still held. Nothing else is selected until
@@ -276,7 +276,7 @@ pub const ModCatalogue = struct {
         screen.held = false;
         screen.installed_any = false;
         screen.makeRows();
-        screen.list = .of(screen.row_count, Layout.forWindow(context.window).shown_rows, context.ticks);
+        screen.list = widgets.list(screen.row_count, Layout.forWindow(context.window).shown_rows, context.ticks);
         if (screen.chosen == null) screen.chosen = screen.firstMod();
         screen.scan(context);
         if (screen.loaded == null and screen.reading == null) screen.startReading(context);
@@ -434,7 +434,7 @@ pub const ModCatalogue = struct {
         screen.loaded = gathered;
         screen.folded = .empty;
         screen.makeRows();
-        screen.list = .of(screen.row_count, Layout.forWindow(context.window).shown_rows, context.ticks);
+        screen.list = widgets.list(screen.row_count, Layout.forWindow(context.window).shown_rows, context.ticks);
         screen.chosen = screen.firstMod();
         const listed = gathered.entries().len;
         log.info("the catalogue lists {d} mods", .{listed});
@@ -563,7 +563,7 @@ pub const ModCatalogue = struct {
         screen.lit = null;
         const layout: Layout = .forWindow(context.window);
         layout.fit(&screen.list);
-        screen.list.scrollBy(pointer.wheel, context.keyboard, context.ticks);
+        screen.list.scrollBy(pointer.wheel, widgets.heldArrow(context.keyboard), context.ticks);
         const under = screen.itemIn(layout, pointer.at) orelse return null;
         if (!pointer.down) {
             screen.lit = under;
@@ -795,8 +795,8 @@ pub const ModCatalogue = struct {
         const layout: Layout = .forWindow(canvas.window);
         const inner = layout.inner(canvas);
         try title.write(canvas, canvas.fonts.large, canvas_module.white);
-        layout.list_frame.draw(inner);
-        layout.details_frame.draw(inner);
+        inner.frame(layout.list_frame);
+        inner.frame(layout.details_frame);
         try screen.drawList(inner, layout, art);
         try screen.drawDetails(inner, layout);
         const doing = screen.action();
@@ -868,8 +868,8 @@ pub const ModCatalogue = struct {
         const chosen = screen.chosen orelse return canvas.text(canvas.fonts.small, layout.detailsMiddle(), choose_note, canvas_module.blue, .centre);
         const entry = screen.entries()[chosen];
         const font = canvas.fonts.small;
-        const x = layout.details_frame.at[0] + details_inside;
-        var y = layout.details_frame.at[1] + details_inside;
+        const x = layout.details_frame.x + details_inside;
+        var y = layout.details_frame.y + details_inside;
         if (screen.thumbnails.kept(entry.id)) |kept| if (kept.image) |picture| {
             const size = layout.thumbnailSize(picture);
             canvas.imageOver(picture, .{ x + @divTrunc(layout.details_lines.width - size[0], 2), y }, size);
@@ -904,7 +904,7 @@ pub const ModCatalogue = struct {
         // The description takes the lines left above the bottom, or above the progress bar during
         // a download.
         const downloading = screen.installing == chosen;
-        const bottom = if (downloading) barAt(layout)[1] - thumbnail_gap else layout.details_frame.at[1] + layout.details_frame.extent[1] - details_inside;
+        const bottom = if (downloading) barAt(layout)[1] - thumbnail_gap else layout.details_frame.y + layout.details_frame.height - details_inside;
         if (entry.description) |text| {
             var described: [mod_manager.description_buffer]u8 = undefined;
             const description = language.encodeOrKeep(&described, text);
@@ -1033,7 +1033,7 @@ fn nameAt(layout: Layout, place: usize) [2]i32 {
 
 /// How wide a row's text can be: up to the list's frame, less a margin before the arrows.
 fn nameWidth(layout: Layout) i32 {
-    return Layout.right(layout.list_frame) - layout.boxX() - name_margin;
+    return layout.list_frame.right() - layout.boxX() - name_margin;
 }
 
 /// The area of the name of the `place`th visible row, for the pointer: the row's height, and the
@@ -1046,7 +1046,7 @@ fn nameRect(layout: Layout, place: usize) Rect {
 /// Where the progress bar stands, at the bottom of the panel.
 fn barAt(layout: Layout) [2]i32 {
     const details = layout.details_frame;
-    return .{ details.at[0] + details_inside, details.at[1] + details.extent[1] - details_inside - bar_height };
+    return .{ details.x + details_inside, details.y + details.height - details_inside - bar_height };
 }
 
 /// How far past a name's text the pointer still finds it, on each side.
@@ -1068,7 +1068,7 @@ const Fixture = struct {
     keyboard: input.Keyboard = .{},
     screen: ModCatalogue = .{},
     /// No mod offers options.
-    options: mod_options.Recorder = .{ .mod = "", .page = .{ .title = "", .options = &.{} } },
+    options: mod_options.Recorder = .{ .mod = "", .kept = .{ .page = .{ .title = "", .rows = &.{} } } },
 
     /// A digest for the mods whose archives are nowhere.
     const some_digest = "abababababababababababababababababababababababababababababababab";

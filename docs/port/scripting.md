@@ -630,13 +630,13 @@ reaches both Luau states through `runtime.Shared`.
 
 - `register_page` reads a table of lists and values: `values.read` takes a `values.List` as a
   table of values in order, at most its capacity, and a union of a boolean, a number and a string as
-  whichever the value is (`mod_options.Value`). The page is checked (`mod_options.Option.problem`
-  and the keys' being unique) and copied into the registry's arena, as the mod's page
-  (`mod_options.Page`). Load and menu scripts can register, until the driver closes the registry
+  whichever the value is (`ui.page.Value`). The page is checked (`ui.page.Row.problem` and the
+  keys' being unique) and copied into the registry's arena, as the mod's page (`ui.page.Page`,
+  [The menus' toolkit](../engine/ui.md#a-page-of-options)). Load and menu scripts can register, until the driver closes the registry
   once the menu scripts have started (`Registry.close`).
 - The values are the mod's global storage section `options` (`options.section_name`), written by
   `Storage.put`. A value that is the option's default takes the field out. Reading goes through
-  `Option.fit`, which gives the default for a value that doesn't suit the option, and a choice's
+  `Row.fit`, which gives the default for a value that doesn't suit the option, and a choice's
   own copy of its value, so that what the screen holds lasts as long as the page.
 - The mods screen reaches the pages and values through `mod_options.Pages`, whose three functions
   `Registry.pages` fills in, as the settings screen reaches OpenReliant's options through
