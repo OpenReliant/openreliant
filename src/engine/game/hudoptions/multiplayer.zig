@@ -139,7 +139,7 @@ pub const State = struct {
                 var scroll = hud.standings.scrollWindow(state.first_score, count, shown);
                 if (count > shown) {
                     const score_height = std.math.clamp(chat_y - scores_y, 0, std.math.maxInt(i16) - scores_y);
-                    const score_area: canvas_module.Rect = .{ .x = 87, .y = scores_y, .width = 522, .height = @intCast(score_height) };
+                    const score_area: ui.layout.Area = .{ .x = 87, .y = scores_y, .width = 522, .height = score_height };
                     if (score_area.holds(pointer.at)) hud.standings.scrollWheel(&scroll, pointer.wheel);
                     if (!state.editor.focused) {
                         if (keys.pressed(input.scan.up, .none, true)) scroll.scroll(.up);

@@ -197,17 +197,6 @@ const default_modifiers = [_]struct { prefix: []const u8, skip: usize, modifier:
     .{ .prefix = "ALT\x00", .skip = "ALT ".len, .modifier = .alt },
 };
 
-/// `control_binding_find` (`0x0042C5F0`): the first action but `except` bound to `key` with
-/// `modifier`, among all 74, KEY CONFIG's included; null for none.
-pub fn bindingFind(bindings: *const input.Bindings, except: ?controls.Action, key: u16, modifier: Modifier) ?controls.Action {
-    for (std.enums.values(controls.Action)) |action| {
-        if (action == except) continue;
-        const binding = bindings.get(action);
-        if (binding.key == key and binding.modifier == modifier) return action;
-    }
-    return null;
-}
-
 /// The buffer `load_key_config` reads each binding into: 128 bytes, including the terminator.
 const Buffer = [0x80]u8;
 
@@ -308,7 +297,9 @@ pub const BindingControl = union(enum) {
     }
 };
 
-/// Shared conflict lookup for default assignment and explicit controls-screen rebinding.
+/// The action other than `except` that `control` is bound to, among the game's 74, KEY CONFIG's
+/// included, and the mods' actions; null for none. The game's `control_binding_find`
+/// (`0x0042C5F0`) looks a key up among its own actions.
 pub fn bindingConflict(devices: *const input.Devices, except: BindingAction, control: BindingControl) ?BindingAction {
     for (std.enums.values(controls.Action)) |original| {
         const candidate: BindingAction = .{ .original = original };
@@ -714,20 +705,6 @@ test "the defaults come from default.txt" {
     try std.testing.expectEqual(0x1B, bindings.get(.full_throttle).key);
     try std.testing.expectEqual(input.defaultBindings(.gamepad).get(.countermeasures).button, bindings.get(.countermeasures).button);
     try std.testing.expectEqual(null, bindings.get(.help_me).button);
-}
-
-test bindingFind {
-    const bindings = input.defaultBindings(.joystick);
-    const e = controls.binding(.next_enemy_target).key;
-    // E alone, with Shift and with Ctrl are three actions.
-    try std.testing.expectEqual(.next_enemy_target, bindingFind(&bindings, null, e, .none).?);
-    try std.testing.expectEqual(.previous_enemy_target, bindingFind(&bindings, null, e, .shift).?);
-    try std.testing.expectEqual(.smart_target, bindingFind(&bindings, null, e, .control).?);
-    // The action left out isn't found, nor a key no action holds.
-    try std.testing.expectEqual(null, bindingFind(&bindings, .next_enemy_target, e, .none));
-    try std.testing.expectEqual(null, bindingFind(&bindings, null, e, .alt));
-    // KEY CONFIG's F1 is among them.
-    try std.testing.expectEqual(.key_config, bindingFind(&bindings, null, controls.binding(.key_config).key, .none).?);
 }
 
 test deadZone {

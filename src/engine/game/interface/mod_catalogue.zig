@@ -42,7 +42,6 @@ const canvas_module = @import("canvas.zig");
 const language = @import("../language.zig");
 const Canvas = canvas_module.Canvas;
 const Pointer = canvas_module.Pointer;
-const Rect = canvas_module.Rect;
 const Arrow = canvas_module.Arrow;
 const settings = @import("settings.zig");
 const skin = @import("skin.zig");
@@ -1073,9 +1072,9 @@ fn nameWidth(layout: Layout) i32 {
 
 /// The area of the name of the `place`th visible row, for the pointer: the row's height, and the
 /// text's width plus a little on each side, as on the mods screen.
-fn nameRect(layout: Layout, place: usize) Rect {
+fn nameRect(layout: Layout, place: usize) ui.layout.Area {
     const at = nameAt(layout, place);
-    return .{ .x = @intCast(at[0] - name_reach), .y = @intCast(at[1]), .width = @intCast(nameWidth(layout) + 2 * name_reach), .height = skin.settings.check.size };
+    return .{ .x = at[0] - name_reach, .y = at[1], .width = nameWidth(layout) + 2 * name_reach, .height = skin.settings.check.size };
 }
 
 /// Where the progress bar stands, at the bottom of the panel.
@@ -1088,7 +1087,7 @@ fn barAt(layout: Layout) [2]i32 {
 const name_reach = 2;
 
 fn nameCentre(place: usize) [2]i32 {
-    return nameRect(.backdrop, place).centre();
+    return nameRect(.backdrop, place).middle();
 }
 
 /// The test setup: a catalogue of three mods, two under `ships` and one without a category, a `mods`

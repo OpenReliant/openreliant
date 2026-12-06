@@ -61,7 +61,6 @@ const canvas_module = @import("canvas.zig");
 const language = @import("../language.zig");
 const Canvas = canvas_module.Canvas;
 const Pointer = canvas_module.Pointer;
-const Rect = canvas_module.Rect;
 const Arrow = canvas_module.Arrow;
 const settings = @import("settings.zig");
 const skin = @import("skin.zig");
@@ -296,9 +295,9 @@ pub const Layout = struct {
     }
 
     /// Where the pointer finds the name of the row shown `place`th from the top.
-    fn nameRect(layout: Layout, place: usize) Rect {
+    fn nameRect(layout: Layout, place: usize) templates.Area {
         const box = layout.checkBox(place);
-        return .{ .x = @intCast(box.at[0] + name_gap - 2), .y = @intCast(box.at[1]), .width = @intCast(layout.nameWidth() + 4), .height = skin.settings.check.size };
+        return .{ .x = box.at[0] + name_gap - 2, .y = box.at[1], .width = layout.nameWidth() + 4, .height = skin.settings.check.size };
     }
 
     /// The middle of each frame, where the notes about an empty list or no choice are centred.
@@ -327,11 +326,11 @@ pub const Layout = struct {
         return buttonAt(layout.catalogueAt(), named.get_mods);
     }
 
-    fn optionsRect(layout: Layout) Rect {
+    fn optionsRect(layout: Layout) templates.Area {
         return buttonRect(layout.optionsAt());
     }
 
-    fn catalogueRect(layout: Layout) Rect {
+    fn catalogueRect(layout: Layout) templates.Area {
         return buttonRect(layout.catalogueAt());
     }
 
@@ -351,11 +350,11 @@ pub const Layout = struct {
     }
 
     fn buttonAt(at: [2]i32, words: ui.text.Ref) ui.sheet.Item {
-        return .button(settings.button_shapes, buttonRect(at).area(), at, .{ .ref = words, .at = .{ at[0] + options_label_from, at[1] - 1 }, .lit = .bright });
+        return .button(settings.button_shapes, buttonRect(at), at, .{ .ref = words, .at = .{ at[0] + options_label_from, at[1] - 1 }, .lit = .bright });
     }
 
-    fn buttonRect(at: [2]i32) Rect {
-        return .{ .x = @intCast(at[0]), .y = @intCast(at[1]), .width = 100, .height = 15 };
+    fn buttonRect(at: [2]i32) templates.Area {
+        return .{ .x = at[0], .y = at[1], .width = 100, .height = 15 };
     }
 };
 
@@ -1091,7 +1090,7 @@ fn boxCentre(place: usize) [2]i32 {
 }
 
 fn nameCentre(place: usize) [2]i32 {
-    return Layout.backdrop.nameRect(place).centre();
+    return Layout.backdrop.nameRect(place).middle();
 }
 
 const options_rect = Layout.backdrop.optionsRect();
@@ -1383,13 +1382,13 @@ test "OPTIONS opens the page of the mod that has one" {
     try fixture.init("");
     defer fixture.deinit();
     // Alpha is chosen and offers nothing: the panel has no button.
-    try std.testing.expectEqual(null, fixture.screen.itemAt(options_rect.centre()));
-    try std.testing.expectEqual(null, fixture.click(options_rect.centre()));
+    try std.testing.expectEqual(null, fixture.screen.itemAt(options_rect.middle()));
+    try std.testing.expectEqual(null, fixture.click(options_rect.middle()));
     // Beta offers a page.
     _ = fixture.click(nameCentre(1));
     _ = fixture.screen.frame(fixture.context(.{}));
-    try std.testing.expectEqual(Item.options, fixture.screen.itemAt(options_rect.centre()).?);
-    const left = fixture.click(options_rect.centre()).?;
+    try std.testing.expectEqual(Item.options, fixture.screen.itemAt(options_rect.middle()).?);
+    const left = fixture.click(options_rect.middle()).?;
     try std.testing.expectEqualStrings("beta", left.options);
 }
 
@@ -1415,14 +1414,14 @@ test "GET MODS opens the catalogue screen when the settings file names a reposit
     // With an empty section of repositories, there is no button.
     try fixture.init("[OpenReliantModRepositories]\n");
     defer fixture.deinit();
-    try std.testing.expectEqual(null, fixture.screen.itemAt(catalogue_rect.centre()));
-    try std.testing.expectEqual(null, fixture.click(catalogue_rect.centre()));
+    try std.testing.expectEqual(null, fixture.screen.itemAt(catalogue_rect.middle()));
+    try std.testing.expectEqual(null, fixture.click(catalogue_rect.middle()));
     // Without the section, the default repository stands, and the button with it.
     fixture.file.profile = .{ .text = "" };
     fixture.screen.enter(fixture.context(.{}));
-    try std.testing.expectEqual(Item.catalogue, fixture.screen.itemAt(catalogue_rect.centre()).?);
+    try std.testing.expectEqual(Item.catalogue, fixture.screen.itemAt(catalogue_rect.middle()).?);
     // It opens on the chosen mod.
-    try std.testing.expectEqualStrings("alpha", fixture.click(catalogue_rect.centre()).?.catalogue.?);
+    try std.testing.expectEqualStrings("alpha", fixture.click(catalogue_rect.middle()).?.catalogue.?);
     // Entered with CHECK FOR UPDATES off, the screen reads nothing from the web.
     try std.testing.expectEqual(null, fixture.catalogue.reading);
     try std.testing.expectEqual(null, fixture.catalogue.loaded);
@@ -1472,8 +1471,8 @@ test "the mods screen says which mods the catalogue offers an update for" {
     try std.testing.expectEqual(null, fixture.catalogue.reading);
     try std.testing.expectEqualStrings("2.0", screen.updateFor(screen.rows[2]).?);
     // GET MODS opens on the chosen mod.
-    try std.testing.expectEqual(null, fixture.click(Layout.backdrop.nameRect(2).centre()));
-    try std.testing.expectEqualStrings("delta", fixture.click(catalogue_rect.centre()).?.catalogue.?);
+    try std.testing.expectEqual(null, fixture.click(Layout.backdrop.nameRect(2).middle()));
+    try std.testing.expectEqualStrings("delta", fixture.click(catalogue_rect.middle()).?.catalogue.?);
 }
 
 test "a mod the settings file can't keep stays on and in place" {
@@ -1577,7 +1576,7 @@ test "on a large window, the pointer finds the rows where they are drawn" {
     fixture.screen.enter(context);
     try std.testing.expectEqual(layout.shown_rows, fixture.screen.list.rows.shown);
     // The point of the full size screen that lands where the third row's name is drawn.
-    const name = layout.nameRect(2).centre();
+    const name = layout.nameRect(2).middle();
     const placed = canvas_module.placed(window, layout.share).inWindow(.{ @floatFromInt(name[0]), @floatFromInt(name[1]) });
     const at = canvas_module.placed(window, canvas_module.fitted).onScreen(placed);
     const pointed: [2]i32 = .{ @intFromFloat(@round(at[0])), @intFromFloat(@round(at[1])) };
