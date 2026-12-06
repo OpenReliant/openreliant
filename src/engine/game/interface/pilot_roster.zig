@@ -18,8 +18,12 @@ const winmain = @import("../winmain.zig");
 const canvas_module = @import("canvas.zig");
 const Canvas = canvas_module.Canvas;
 const Pointer = canvas_module.Pointer;
-const Rect = canvas_module.Rect;
 const dialog = @import("dialog.zig");
+const skin = @import("skin.zig");
+const ui = @import("../../ui.zig");
+const Area = ui.layout.Area;
+const Sheet = ui.sheet.Sheet;
+const Label = ui.sheet.Label;
 const main_menu = @import("main_menu.zig");
 
 const log = std.log.scoped(.interface);
@@ -35,17 +39,44 @@ pub const shapes_name = "interface\\frntend2.spr";
 /// the list of call signs.
 pub const Item = enum(u3) { male, female, load_game, start_game, main_menu, call_sign, quit, list };
 
-/// Where the pointer finds each item (`interface_hit`).
-pub const rects = std.EnumArray(Item, Rect).init(.{
-    .male = .{ .x = 62, .y = 145, .width = 111, .height = 228 },
-    .female = .{ .x = 239, .y = 151, .width = 102, .height = 275 },
-    .load_game = .{ .x = 397, .y = 295, .width = 133, .height = 20 },
-    .start_game = .{ .x = 397, .y = 249, .width = 145, .height = 20 },
-    .main_menu = .{ .x = 292, .y = 441, .width = 25, .height = 16 },
-    .call_sign = .{ .x = 397, .y = 177, .width = 138, .height = 45 },
-    .quit = .{ .x = 324, .y = 441, .width = 60, .height = 16 },
-    .list = .{ .x = 543, .y = 200, .width = 27, .height = 15 },
+/// A button's shapes: the roster's large buttons and its small ones, which SET GAME DIFFICULTY's
+/// are too.
+const large_button: ui.skin.Lit = .{ .off = 22, .lit = 23 };
+const small_button: ui.skin.Lit = .{ .off = 26, .lit = 27 };
+
+/// A button: found in `area`, its shape at `at`, lit under the pointer, when its label turns white.
+fn button(shapes: ui.skin.Lit, area: Area, at: [2]i32, label: Label) ui.sheet.Item {
+    return .button(shapes, area, at, label.lighting(.bright));
+}
+
+/// The roster's items (`pilot_roster_draw`, `0x00430D07` on): where the pointer finds each
+/// (`interface_hit`), the buttons with their shapes and labels, and the list's arrow, lit under
+/// the pointer.
+pub const sheet: Sheet(Item) = .init(.{
+    .male = .{ .area = .{ .x = 62, .y = 145, .width = 111, .height = 228 } },
+    .female = .{ .area = .{ .x = 239, .y = 151, .width = 102, .height = 275 } },
+    .load_game = button(large_button, .{ .x = 397, .y = 295, .width = 133, .height = 20 }, .{ 398, 300 }, string(.load_game, .{ 433, 298 }, .left).in(.large)),
+    .start_game = button(large_button, .{ .x = 397, .y = 249, .width = 145, .height = 20 }, .{ 398, 249 }, string(.start_game, .{ 433, 247 }, .left).in(.large)),
+    .main_menu = button(small_button, .{ .x = 292, .y = 441, .width = 25, .height = 16 }, .{ 292, 441 }, string(.main_menu, .{ 288, 440 }, .right)),
+    .call_sign = .{ .area = .{ .x = 397, .y = 177, .width = 138, .height = 45 } },
+    .quit = button(small_button, .{ .x = 324, .y = 441, .width = 60, .height = 16 }, .{ 324, 441 }, string(.quit, .{ 353, 440 }, .left)),
+    .list = .{ .area = .{ .x = 543, .y = 200, .width = 27, .height = 15 }, .shape = .{ .index = 24, .at = .{ 543, 200 } }, .lit = .{ .instead = .{ .index = 25, .at = .{ 543, 200 } } } },
 });
+
+/// The roster's titles, SELECT PILOT and CALL SIGN, in the large font.
+const titles = [_]Label{
+    string(.select_pilot, .{ 217, 105 }, .centre).in(.large),
+    string(.call_sign, .{ 396, 168 }, .left).in(.large),
+};
+
+/// The pilot chosen, lit: the man's shape or the woman's.
+const male: ui.sheet.Shape = .{ .index = 19, .at = .{ 34, 114 } };
+const female: ui.sheet.Shape = .{ .index = 20, .at = .{ 200, 114 } };
+
+/// The game's string `id` as a label at `at`.
+fn string(id: String, at: [2]i32, alignment: ui.draw.Align) Label {
+    return .string(@backingInt(id), at, alignment);
+}
 
 /// How many call signs the list keeps and shows, a row each (`callsign_list`).
 pub const list_rows = 10;
@@ -53,7 +84,7 @@ pub const list_rows = 10;
 /// Where the list's rows stand, `row_spacing` apart down from the first (`0x0043056B` on), and
 /// where each is drawn: its frame (`interface_box`), the black it is wiped to, and its call sign,
 /// each across from the screen's left edge and down from the row's top.
-const first_row: Rect = .{ .x = 400, .y = 223, .width = 136, .height = 20 };
+const first_row: Area = .{ .x = 400, .y = 223, .width = 136, .height = 20 };
 const row_spacing = 25;
 const row_box_at: [2]i32 = .{ 398, -2 };
 const row_box_size: [2]i32 = .{ 140, 24 };
@@ -61,11 +92,17 @@ const row_wipe_to: [2]i32 = .{ 536, 20 };
 const row_text_at: [2]i32 = .{ 404, 2 };
 const row_fill_height = row_wipe_to[1] + 1;
 
-/// The rectangle of the list's row `row`.
-fn rowRect(row: usize) Rect {
-    var rect = first_row;
-    rect.y += @intCast(row * row_spacing);
-    return rect;
+/// Where the pointer finds the list's row `row`.
+fn rowArea(row: usize) Area {
+    var area = first_row;
+    area.y += @intCast(row * row_spacing);
+    return area;
+}
+
+/// The list's row at `at`.
+fn rowAt(at: [2]i32) ?usize {
+    for (0..list_rows) |row| if (rowArea(row).holds(at)) return row;
+    return null;
 }
 
 /// The game's strings the roster writes.
@@ -87,62 +124,15 @@ pub const String = enum(u32) {
     start = 0x14A,
 };
 
-/// A line of the roster's text: its string, where it stands, in which font and how aligned.
-const Label = struct { string: String, at: [2]i32, font: Font, alignment: hud.Align };
-const Font = enum { large, small };
-
-/// The labels `pilot_roster_draw` writes in blue (`0x00430D07` on), and again in white for the
-/// button under the pointer.
-const labels = std.EnumArray(String, ?Label).initDefault(@as(?Label, null), .{
-    .select_pilot = .{ .string = .select_pilot, .at = .{ 217, 105 }, .font = .large, .alignment = .centre },
-    .call_sign = .{ .string = .call_sign, .at = .{ 396, 168 }, .font = .large, .alignment = .left },
-    .start_game = .{ .string = .start_game, .at = .{ 433, 247 }, .font = .large, .alignment = .left },
-    .load_game = .{ .string = .load_game, .at = .{ 433, 298 }, .font = .large, .alignment = .left },
-    .main_menu = .{ .string = .main_menu, .at = .{ 288, 440 }, .font = .small, .alignment = .right },
-    .quit = .{ .string = .quit, .at = .{ 353, 440 }, .font = .small, .alignment = .left },
-});
-
-/// The shapes of the roster's set it draws, and where: the pilot chosen, lit, and the list's
-/// arrow, lit under the pointer.
-const male_shape = 19;
-const female_shape = 20;
-const male_at: [2]i32 = .{ 34, 114 };
-const female_at: [2]i32 = .{ 200, 114 };
-const arrow_shape = 24;
-const lit_arrow_shape = 25;
-const arrow_at: [2]i32 = .{ 543, 200 };
-
-/// A button's shape, and the one it is lit with under the pointer, both drawn at its corner.
-const ButtonShapes = struct { shape: usize, lit: usize };
-
-/// The roster's large buttons and its small ones, which SET GAME DIFFICULTY's are too.
-const large_button: ButtonShapes = .{ .shape = 22, .lit = 23 };
-const small_button: ButtonShapes = .{ .shape = 26, .lit = 27 };
-
-/// The items that are buttons: each button, its corner, and its label, which turns white while the
-/// button is lit.
-const Placed = struct { shapes: ButtonShapes, at: [2]i32, label: String };
-const buttons = std.EnumArray(Item, ?Placed).initDefault(@as(?Placed, null), .{
-    .start_game = .{ .shapes = large_button, .at = .{ 398, 249 }, .label = .start_game },
-    .load_game = .{ .shapes = large_button, .at = .{ 398, 300 }, .label = .load_game },
-    .main_menu = .{ .shapes = small_button, .at = .{ 292, 441 }, .label = .main_menu },
-    .quit = .{ .shapes = small_button, .at = .{ 324, 441 }, .label = .quit },
-});
-
 /// The call sign's line: its frame (`interface_box`), where the call sign is written and how wide
 /// it may grow (`text_entry_step`, `0x00430EF4`), and the cursor after it, which turns on and off
 /// every `blink_ticks` while the call sign is typed (`0x00520164`).
-const call_sign_box_at: [2]i32 = .{ 398, 192 };
-const call_sign_box_size: [2]i32 = .{ 140, 28 };
+const call_sign_box: Area = .{ .x = 398, .y = 192, .width = 140, .height = 28 };
 const call_sign_at: [2]i32 = .{ 402, 197 };
 const call_sign_width: u32 = 125;
 const cursor = "_";
 const cursor_at: [2]i32 = .{ 402, 200 };
 const blink_ticks = 25;
-
-/// The colour the roster ramps its text through besides blue (`canvas.blue`): white, for the call
-/// sign while it is typed, the list's call signs, and the label under the pointer.
-const white = canvas_module.white;
 
 /// **Fix:** cap roster entries at the size of their buffers when copying names.
 pub const Text = @import("../language.zig").Text;
@@ -200,13 +190,21 @@ pub const DifficultyDialog = struct {
     /// Its buttons: START, BACK, and the two arrows.
     pub const Button = enum { start, back, easier, harder };
 
-    /// Their rectangles, which it lays out on the stack (`0x00430303` on).
-    pub const button_rects = std.EnumArray(Button, Rect).init(.{
-        .start = .{ .x = 276, .y = 269, .width = 25, .height = 16 },
-        .back = .{ .x = 338, .y = 269, .width = 25, .height = 16 },
-        .easier = .{ .x = 253, .y = 222, .width = 16, .height = 26 },
-        .harder = .{ .x = 270, .y = 222, .width = 16, .height = 26 },
+    /// Its buttons, whose rectangles it lays out on the stack (`0x00430303` on): START and BACK
+    /// with their labels in the large font, and the two halves of the arrows' shape, each lit
+    /// under the pointer.
+    pub const buttons: Sheet(Button) = .init(.{
+        .start = .button(small_button, .{ .x = 276, .y = 269, .width = 25, .height = 16 }, .{ 276, 269 }, string(.start, .{ 268, 264 }, .right).in(.large)),
+        .back = .button(small_button, .{ .x = 338, .y = 269, .width = 25, .height = 16 }, .{ 338, 269 }, string(.back, .{ 370, 264 }, .left).in(.large)),
+        .easier = .{ .area = .{ .x = 253, .y = 222, .width = 16, .height = 26 }, .lit = .{ .over = .{ .index = 31, .at = .{ 253, 222 } } } },
+        .harder = .{ .area = .{ .x = 270, .y = 222, .width = 16, .height = 26 }, .lit = .{ .over = .{ .index = 32, .at = .{ 270, 222 } } } },
     });
+
+    /// What it shows besides: its box with its title, and the arrows' shape with the difficulty
+    /// right of it.
+    const box: ui.sheet.Item = .{ .shape = .{ .index = 34, .at = .{ 114, 177 } }, .label = string(.set_game_difficulty, .{ 320, 185 }, .centre).in(.large) };
+    const arrows: ui.sheet.Shape = .{ .index = 30, .at = .{ 253, 222 } };
+    const difficulty_at: [2]i32 = .{ 289, 222 };
 
     /// How it closes: to start the campaign, or back to the roster.
     pub const Answer = enum { start, back };
@@ -218,16 +216,16 @@ pub const DifficultyDialog = struct {
     }
 
     /// A pass of its loop, `escaped` whether Escape went down since the last: Escape goes back.
-    pub fn frame(box: *DifficultyDialog, pointer: Pointer, escaped: bool, difficulty: *collision.Difficulty) ?Answer {
+    pub fn frame(shown: *DifficultyDialog, pointer: Pointer, escaped: bool, difficulty: *collision.Difficulty) ?Answer {
         if (escaped) return .back;
-        box.under = canvas_module.itemAt(Button, &button_rects, pointer.at);
-        const under = box.under orelse return null;
+        shown.under = buttons.itemAt(.full, pointer.at);
+        const under = shown.under orelse return null;
         if (!pointer.down) {
-            box.acted = false;
+            shown.acted = false;
             return null;
         }
-        if (box.acted) return null;
-        box.acted = true;
+        if (shown.acted) return null;
+        shown.acted = true;
         switch (under) {
             .start => return .start,
             .back => return .back,
@@ -239,38 +237,17 @@ pub const DifficultyDialog = struct {
 
     /// Its part of `pilot_roster_draw` (`0x004312E5` on): the box, the arrows and the buttons, lit
     /// under the pointer, then the title, the difficulty, BACK and START in blue.
-    fn draw(box: DifficultyDialog, canvas: Canvas, art: *hud.Art, difficulty: collision.Difficulty) canvas_module.Error!void {
-        const large = canvas.fonts.large;
-        try canvas.shape(art, dialog_shape, dialog_at);
-        try canvas.shape(art, arrows_shape, arrows_at);
-        try canvas.shape(art, small_button.shape, dialog_start_at);
-        try canvas.shape(art, small_button.shape, dialog_back_at);
-        if (box.under) |under| switch (under) {
-            .start => try canvas.shape(art, small_button.lit, dialog_start_at),
-            .back => try canvas.shape(art, small_button.lit, dialog_back_at),
-            .easier => try canvas.shape(art, lit_easier_shape, arrows_at),
-            .harder => try canvas.shape(art, lit_harder_shape, harder_at),
-        };
-        try canvas.string(large, dialog_title_at, @backingInt(String.set_game_difficulty), canvas_module.blue, .centre);
-        try canvas.string(large, difficulty_at, @backingInt(difficultyName(difficulty)), canvas_module.blue, .left);
-        try canvas.string(large, back_at, @backingInt(String.back), canvas_module.blue, .left);
-        try canvas.string(large, start_at, @backingInt(String.start), canvas_module.blue, .right);
+    fn draw(shown: DifficultyDialog, canvas: Canvas, art: *hud.Art, difficulty: collision.Difficulty) canvas_module.Error!void {
+        const painter: skin.Painter = .{ .canvas = canvas, .art = art };
+        const surface = painter.surface();
+        const source = canvas.strings.source();
+        try surface.shape(box.shape.?.index, box.shape.?.at);
+        try surface.shape(arrows.index, arrows.at);
+        try buttons.paintShapes(surface, .full, shown.under);
+        try box.label.?.paint(surface, source, false);
+        try string(difficultyName(difficulty), difficulty_at, .left).in(.large).paint(surface, source, false);
+        try buttons.paintLabels(surface, source, .full, shown.under);
     }
-
-    /// The dialog's shapes and places: its box, the arrows, each lit, its buttons, and its text.
-    const dialog_shape = 34;
-    const dialog_at: [2]i32 = .{ 114, 177 };
-    const arrows_shape = 30;
-    const lit_easier_shape = 31;
-    const lit_harder_shape = 32;
-    const arrows_at: [2]i32 = .{ 253, 222 };
-    const harder_at: [2]i32 = .{ 270, 222 };
-    const dialog_start_at: [2]i32 = .{ 276, 269 };
-    const dialog_back_at: [2]i32 = .{ 338, 269 };
-    const dialog_title_at: [2]i32 = .{ 320, 185 };
-    const difficulty_at: [2]i32 = .{ 289, 222 };
-    const back_at: [2]i32 = .{ 370, 264 };
-    const start_at: [2]i32 = .{ 268, 264 };
 };
 
 /// The difficulty's name, from the dialog's table (`0x00430C6E`).
@@ -370,8 +347,8 @@ pub const Roster = struct {
             roster.confirm = null;
             return if (answer) .quit else null;
         }
-        if (roster.difficulty) |*box| {
-            const answer = box.frame(pointer, escaped, &pilot.difficulty) orelse return null;
+        if (roster.difficulty) |*shown| {
+            const answer = shown.frame(pointer, escaped, &pilot.difficulty) orelse return null;
             roster.difficulty = null;
             return switch (answer) {
                 .start => .start_game,
@@ -388,11 +365,11 @@ pub const Roster = struct {
         const keypad_enter = @backingInt(input.Key.keypad_enter);
         if (keyboard.pressed(enter_key, .none, true) or keyboard.pressed(keypad_enter, .none, true)) roster.finishTyping(context);
 
-        roster.under = canvas_module.itemAt(Item, &rects, pointer.at);
+        roster.under = sheet.itemAt(.full, pointer.at);
         if (roster.under != .call_sign and pointer.down) roster.finishTyping(context);
         if (roster.list_open) {
             if (roster.under == .load_game or roster.under == .start_game) roster.under = null;
-            if (canvas_module.hit(&rowRects(), pointer.at)) |row| if (pointer.down) {
+            if (rowAt(pointer.at)) |row| if (pointer.down) {
                 pilot.call_sign.set(roster.list.names[row].slice());
                 if (context.pilot_profile) |pilot_profile| pilot_profile.saveWith(pilot.call_sign.slice());
                 roster.list_open = false;
@@ -451,62 +428,32 @@ pub const Roster = struct {
     /// behind it all (`background_set`), and the pointer over it all, after what scripts draw
     /// (`canvas.Canvas.drawPointer`).
     pub fn draw(roster: Roster, canvas: Canvas, art: *hud.Art, dialog_art: *hud.Art, pilot: Pilot) canvas_module.Error!void {
-        const small = canvas.fonts.small;
-        if (pilot.female) try canvas.shape(art, female_shape, female_at) else try canvas.shape(art, male_shape, male_at);
-        for (labels.values) |held| if (held) |label| try writeLabel(canvas, label, canvas_module.blue);
-        canvas.box(call_sign_box_at, call_sign_box_size);
-        try canvas.text(small, call_sign_at, pilot.call_sign.slice(), if (roster.typing) white else canvas_module.blue, .left);
+        const painter: skin.Painter = .{ .canvas = canvas, .art = art };
+        const surface = painter.surface();
+        const source = canvas.strings.source();
+        const chosen = if (pilot.female) female else male;
+        try surface.shape(chosen.index, chosen.at);
+        for (titles) |title| try title.paint(surface, source, false);
+        surface.box(call_sign_box);
+        try surface.text(.small, call_sign_at, pilot.call_sign.slice(), if (roster.typing) .bright else .plain, .left);
         if (roster.typing and roster.cursor_shown) {
-            const width: i32 = @intCast(small.textWidth(pilot.call_sign.slice()));
-            try canvas.text(small, .{ cursor_at[0] + width, cursor_at[1] }, cursor, canvas_module.blue, .left);
+            try surface.text(.small, .{ cursor_at[0] + surface.textWidth(.small, pilot.call_sign.slice()), cursor_at[1] }, cursor, .plain, .left);
         }
-        try canvas.shape(art, if (roster.under == .list) lit_arrow_shape else arrow_shape, arrow_at);
-        for (buttons.values) |held| if (held) |placed| try canvas.shape(art, placed.shapes.shape, placed.at);
-        if (roster.under) |under| if (buttons.get(under)) |placed| {
-            try writeLabel(canvas, labels.get(placed.label).?, white);
-            try canvas.shape(art, placed.shapes.lit, placed.at);
-        };
+        try sheet.paint(surface, source, .full, roster.under);
         if (roster.list_open) {
-            const text_offset = if (canvas.original_look) row_text_at[1] else try canvas.rowTextOffset(small, row_fill_height);
+            const text_offset = if (canvas.original_look) row_text_at[1] else try canvas.rowTextOffset(canvas.fonts.small, row_fill_height);
             for (&roster.list.names, 0..) |*name, row| {
-                const rect = rowRect(row);
-                canvas.box(.{ row_box_at[0], rect.y + row_box_at[1] }, row_box_size);
-                canvas.wipe(.{ rect.x, rect.y }, .{ row_wipe_to[0], rect.y + row_wipe_to[1] }, black);
-                try canvas.text(small, .{ row_text_at[0], rect.y + text_offset }, name.slice(), white, .left);
+                const area = rowArea(row);
+                surface.box(.{ .x = row_box_at[0], .y = area.y + row_box_at[1], .width = row_box_size[0], .height = row_box_size[1] });
+                surface.fill(.{ .x = area.x, .y = area.y, .width = row_wipe_to[0] - area.x + 1, .height = row_fill_height }, .ground);
+                try surface.text(.small, .{ row_text_at[0], area.y + text_offset }, name.slice(), .bright, .left);
             }
         }
-        if (roster.difficulty) |box| try box.draw(canvas, art, pilot.difficulty);
+        if (roster.difficulty) |shown| try shown.draw(canvas, art, pilot.difficulty);
         if (roster.confirm) |confirm| try confirm.draw(canvas, dialog_art);
         try canvas.drawVersion();
     }
 };
-
-/// The list's rows' rectangles.
-fn rowRects() [list_rows]Rect {
-    var all: [list_rows]Rect = undefined;
-    for (&all, 0..) |*rect, row| rect.* = rowRect(row);
-    return all;
-}
-
-/// The black the list's rows are wiped to.
-const black = canvas_module.black;
-
-/// Writes `label` in `colour`.
-fn writeLabel(canvas: Canvas, label: Label, colour: [3]f32) canvas_module.Error!void {
-    const font = switch (label.font) {
-        .large => canvas.fonts.large,
-        .small => canvas.fonts.small,
-    };
-    try canvas.string(font, label.at, @backingInt(label.string), colour, label.alignment);
-}
-
-comptime {
-    for (std.enums.values(String)) |string| {
-        if (labels.get(string)) |label| assert(label.string == string);
-    }
-    // Every button has its label.
-    for (buttons.values) |held| if (held) |placed| assert(labels.get(placed.label) != null);
-}
 
 test CallSigns {
     var list: CallSigns = .{};

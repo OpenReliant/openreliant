@@ -18,9 +18,16 @@ const pilots = @import("../pilots.zig");
 const canvas_module = @import("canvas.zig");
 const Canvas = canvas_module.Canvas;
 const Pointer = canvas_module.Pointer;
-const Label = canvas_module.Label;
 const Rect = canvas_module.Rect;
 const dialog = @import("dialog.zig");
+const skin = @import("skin.zig");
+const tables = @import("tables.zig");
+const ui = @import("../../ui.zig");
+
+/// The screen's own text, by the names a translation replaces it by.
+pub const named = struct {
+    pub const game_modes: ui.text.Ref = .of("menu.game_modes", "GAME MODES");
+};
 
 /// What the menu shows behind itself (`background_set`), its shapes (`interface_shapes`), and the
 /// music it starts when none is playing, at 127.
@@ -33,9 +40,10 @@ pub const music_level = 0x7F;
 /// while the mods' scripts have registered game modes (`Context.game_modes`).
 pub const Item = enum(u3) { single_player, multi_player, game_options, quit, instant_action, game_modes };
 
-/// A hotspot of the menu (`main_menu_hotspots`, `0x004E5B90`): where the pointer finds its item,
-/// what choosing it returns, and the shape a panel shows under the pointer. The buttons' shape goes
-/// unused: the drawing lights them with `lit_button_shape`.
+/// A hotspot of the menu (`main_menu_hotspots`, `0x004E5B90`, read from the executable into
+/// `tables.zig`): where the pointer finds its item, what choosing it returns, and the shape a panel
+/// shows under the pointer. The buttons' shape goes unused: the drawing lights them with
+/// `lit_button_shape`.
 pub const Hotspot = extern struct {
     rect: Rect,
     result: Result,
@@ -50,41 +58,55 @@ pub const Hotspot = extern struct {
 };
 
 comptime {
-    assert(@sizeOf(Hotspot) == 12);
+    assert(@sizeOf(Hotspot) == @sizeOf(tables.Hotspot));
 }
 
-pub const hotspots = std.EnumArray(Item, Hotspot).init(.{
-    .single_player = .{ .rect = .{ .x = 27, .y = 123, .width = 184, .height = 290 }, .result = .go, .shape = 18 },
-    .multi_player = .{ .rect = .{ .x = 203, .y = 125, .width = 184, .height = 290 }, .result = .go, .shape = 19 },
-    .game_options = .{ .rect = .{ .x = 421, .y = 165, .width = 184, .height = 290 }, .result = .go, .shape = 20 },
-    .quit = .{ .rect = .{ .x = 332, .y = 441, .width = 20, .height = 15 }, .result = .quit, .shape = 24 },
-    .instant_action = .{ .rect = .{ .x = 300, .y = 441, .width = 20, .height = 15 }, .result = .go, .shape = 24 },
-    .game_modes = .{ .rect = .{ .x = game_modes_button[0], .y = game_modes_button[1], .width = 20, .height = 15 }, .result = .go, .shape = 24 },
-});
+/// The game's hotspots in the order of its table, then that of OpenReliant's GAME MODES, a button
+/// as QUIT and INSTANT ACTION are.
+pub const hotspots: std.EnumArray(Item, Hotspot) = blk: {
+    var all: std.EnumArray(Item, Hotspot) = undefined;
+    for (tables.main_menu_hotspots, 0..) |hotspot, index| all.values[index] = .{ .rect = hotspot.rect, .result = @fromBackingInt(@intCast(hotspot.result)), .shape = hotspot.shape };
+    const button_size = tables.main_menu_hotspots[@backingInt(Item.quit)].rect;
+    all.set(.game_modes, .{
+        .rect = .{ .x = game_modes_button[0], .y = game_modes_button[1], .width = button_size.width, .height = button_size.height },
+        .result = .go,
+        .shape = all.get(.quit).shape,
+    });
+    break :blk all;
+};
 
-/// A panel's two lines, in the large font, centred under it; QUIT and INSTANT ACTION have none.
-fn panelLabels(item: Item) ?[2]Label {
-    return switch (item) {
-        .single_player => .{ .of(0xBD, .{ 0x74, 0x154 }, .centre), .of(0xBF, .{ 0x74, 0x164 }, .centre) },
-        .multi_player => .{ .of(0x5B4, .{ 0x140, 0x154 }, .centre), .of(0x5B5, .{ 0x140, 0x164 }, .centre) },
-        .game_options => .{ .of(0xC0, .{ 0x20C, 0x154 }, .centre), .of(0xC1, .{ 0x20C, 0x164 }, .centre) },
-        .quit, .instant_action, .game_modes => null,
-    };
+/// A panel: found by its hotspot, lit with the hotspot's shape over the background, with its two
+/// lines in the large font, centred under it, which turn gold under the pointer.
+fn panel(comptime item: Item, comptime strings: [2]u32, comptime centre: i32) ui.sheet.Item {
+    const hotspot = hotspots.get(item);
+    const first: ui.sheet.Label = .{ .ref = .{ .string = strings[0] }, .at = .{ centre, 0x154 }, .alignment = .centre, .font = .large, .lit = .notice, .lit_over = true };
+    var second = first;
+    second.ref = .{ .string = strings[1] };
+    second.at[1] = 0x164;
+    return .{ .area = hotspot.rect.area(), .lit = .{ .over = .{ .index = @intCast(hotspot.shape), .at = .{ hotspot.rect.x, hotspot.rect.y } } }, .label = first, .second = second };
 }
 
-/// QUIT and INSTANT ACTION (`main_menu_draw`): their buttons' shapes, lit under the pointer, and
-/// their labels in the small font, to the button's right and left.
-const button_shape = 0x1B;
-const lit_button_shape = 0x1C;
-const quit_button: [2]i32 = .{ 0x14C, 0x1B9 };
-const instant_action_button: [2]i32 = .{ 0x12C, 0x1B9 };
-const quit_label: Label = .of(0xBC, .{ 0x168, 0x1B7 }, .left);
-const instant_action_label: Label = .of(0x288, .{ 0x128, 0x1B7 }, .right);
+/// A button (`main_menu_draw`): found by its hotspot and drawn at its corner, lit under the
+/// pointer, with its label in the small font.
+fn button(comptime item: Item, label: ui.sheet.Label) ui.sheet.Item {
+    const rect = hotspots.get(item).rect;
+    return .button(.{ .off = 0x1B, .lit = 0x1C }, rect.area(), .{ rect.x, rect.y }, label);
+}
 
-/// OpenReliant's GAME MODES (`game_modes`): a button as QUIT's and INSTANT ACTION's are, in the
-/// same row at the screen's left, its label to its right.
+/// Where OpenReliant's GAME MODES stands: a button as QUIT's and INSTANT ACTION's are, in the same
+/// row at the screen's left, its label to its right.
 const game_modes_button: [2]i32 = .{ 40, 0x1B9 };
-const game_modes_label: Label = .{ .text = .{ .words = "GAME MODES" }, .at = .{ game_modes_button[0] + 0x1C, 0x1B7 }, .alignment = .left };
+
+/// The menu's items: the three panels, QUIT and INSTANT ACTION with their labels to the button's
+/// right and left, and GAME MODES.
+pub const sheet: ui.sheet.Sheet(Item) = .init(.{
+    .single_player = panel(.single_player, .{ 0xBD, 0xBF }, 0x74),
+    .multi_player = panel(.multi_player, .{ 0x5B4, 0x5B5 }, 0x140),
+    .game_options = panel(.game_options, .{ 0xC0, 0xC1 }, 0x20C),
+    .quit = button(.quit, .string(0xBC, .{ 0x168, 0x1B7 }, .left)),
+    .instant_action = button(.instant_action, .string(0x288, .{ 0x128, 0x1B7 }, .right)),
+    .game_modes = button(.game_modes, .{ .ref = named.game_modes, .at = .{ game_modes_button[0] + 0x1C, 0x1B7 } }),
+});
 
 /// The question QUIT asks (`0x00428EFF`): Do you really want to Quit?
 pub const quit_question = 0x374;
@@ -290,10 +312,7 @@ pub const MainMenu = struct {
         if (menu.developer) if (menu.developerKeys(keyboard)) |choice| return choice;
 
         menu.has_modes = context.game_modes;
-        menu.under = for (std.enums.values(Item)) |item| {
-            if (!menu.shows(item)) continue;
-            if (hotspots.get(item).rect.holds(context.pointer.at)) break item;
-        } else null;
+        menu.under = sheet.itemAt(menu.shown(), context.pointer.at);
         const chosen = menu.under orelse return null;
         if (!context.pointer.down) return null;
         if (context.sound) |sound| if (context.bank) |bank| {
@@ -313,9 +332,11 @@ pub const MainMenu = struct {
         };
     }
 
-    /// Whether the menu shows `item`: GAME MODES only while there are game modes.
-    fn shows(menu: MainMenu, item: Item) bool {
-        return item != .game_modes or menu.has_modes;
+    /// The items the menu shows: GAME MODES only while there are game modes.
+    fn shown(menu: MainMenu) ui.sheet.Sheet(Item).Shown {
+        var items: ui.sheet.Sheet(Item).Shown = .full;
+        items.setPresent(.game_modes, menu.has_modes);
+        return items;
     }
 
     /// The developers' keys (`0x00428C9B` on): Enter with Shift starts the mission without its
@@ -349,31 +370,8 @@ pub const MainMenu = struct {
     /// the pointer last, over what scripts draw too
     /// ([#1171](https://github.com/OpenReliant/openreliant/issues/1171)).
     pub fn draw(menu: MainMenu, canvas: Canvas, art: *hud.Art, dialog_art: *hud.Art, developer_font: ?*hud.Opened) canvas_module.Error!void {
-        const large = canvas.fonts.large;
-        const small = canvas.fonts.small;
-        for (std.enums.values(Item)) |item| {
-            for (panelLabels(item) orelse continue) |label| try label.write(canvas, large, canvas_module.blue);
-        }
-        try quit_label.write(canvas, small, canvas_module.blue);
-        try instant_action_label.write(canvas, small, canvas_module.blue);
-        try canvas.shape(art, button_shape, quit_button);
-        try canvas.shape(art, button_shape, instant_action_button);
-        if (menu.has_modes) {
-            try game_modes_label.write(canvas, small, canvas_module.blue);
-            try canvas.shape(art, button_shape, game_modes_button);
-        }
-        if (menu.under) |under| {
-            switch (under) {
-                .single_player, .multi_player, .game_options => {
-                    const hotspot = hotspots.get(under);
-                    try canvas.shape(art, @intCast(hotspot.shape), .{ hotspot.rect.x, hotspot.rect.y });
-                    for (panelLabels(under).?) |label| try label.write(canvas, large, canvas_module.gold);
-                },
-                .quit => try canvas.shape(art, lit_button_shape, quit_button),
-                .instant_action => try canvas.shape(art, lit_button_shape, instant_action_button),
-                .game_modes => try canvas.shape(art, lit_button_shape, game_modes_button),
-            }
-        }
+        const painter: skin.Painter = .{ .canvas = canvas, .art = art };
+        try sheet.paint(painter.surface(), canvas.strings.source(), menu.shown(), menu.under);
         if (menu.confirm) |confirm| {
             var asked = confirm;
             var buffer: [release_question_size]u8 = undefined;
@@ -384,7 +382,10 @@ pub const MainMenu = struct {
         if (menu.developer) if (developer_font) |font| {
             var buffer: [16]u8 = undefined;
             const number = std.mem.print(&buffer, "M{d}", .{menu.mission}) catch return;
-            try canvas.text(font, developer_text_at, number, canvas_module.red, .left);
+            var written = canvas;
+            written.fonts.small = font;
+            const developer: skin.Painter = .{ .canvas = written, .art = null };
+            try developer.surface().text(.small, developer_text_at, number, .failure, .left);
         };
     }
 };

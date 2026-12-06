@@ -1,7 +1,7 @@
 //! How a menu screen is laid out in a window: a template of panels, each taking a share of the
 //! panel it lies in, solved for the window so that every panel keeps its proportion at any size.
 //!
-//! A template is laid out in design units, such as the 640 by 480 of StarLancer's front end, and is
+//! A template is laid out in design units, such as those of StarLancer's front end, and is
 //! drawn as large as fits the window (`screen.fit`). A panel is drawn in one of two ways:
 //!
 //! - **Full:** at the template's own size, as titles, tabs and buttons are.
@@ -204,11 +204,48 @@ pub const Area = struct {
         return .{ area.x + @divTrunc(area.width, 2), area.y + @divTrunc(area.height, 2) };
     }
 
-    /// Whether the point `at` is in it.
+    /// The part the two areas share; an area of no width or height where they share none.
+    pub fn intersect(first: Area, second: Area) Area {
+        const x = @max(first.x, second.x);
+        const y = @max(first.y, second.y);
+        return .{ .x = x, .y = y, .width = @max(0, @min(first.right(), second.right()) - x), .height = @max(0, @min(first.bottom(), second.bottom()) - y) };
+    }
+
+    /// The ground of a row `height` tall from `y`, inside the frame the area is, whose line is
+    /// `line` thick: as wide as the frame's inside, and cut where it would cover the line.
+    pub fn rowWithin(frame: Area, line: i32, y: i32, height: i32) Area {
+        const edges = 2 * line - 1;
+        const inner: Area = .{ .x = frame.x + line, .y = frame.y + line, .width = frame.width - edges, .height = frame.height - edges };
+        return inner.intersect(.{ .x = inner.x, .y = y, .width = inner.width, .height = height });
+    }
+
+    /// Whether the point `at` lies inside it, its edges left out: the pointer on the line round a
+    /// button is not on the button.
     pub fn holds(area: Area, at: [2]i32) bool {
-        return at[0] >= area.x and at[0] < area.right() and at[1] >= area.y and at[1] < area.bottom();
+        return at[0] > area.x and at[0] < area.right() and at[1] > area.y and at[1] < area.bottom();
     }
 };
+
+/// The first of `areas` that holds the point `at` (`Area.holds`), where the areas overlap.
+pub fn areaAt(areas: []const Area, at: [2]i32) ?usize {
+    for (areas, 0..) |area, index| if (area.holds(at)) return index;
+    return null;
+}
+
+/// The key of the first of `areas` that holds the point `at`.
+pub fn keyAt(comptime Key: type, areas: *const std.EnumArray(Key, Area), at: [2]i32) ?Key {
+    const index = areaAt(&areas.values, at) orelse return null;
+    return std.EnumArray(Key, Area).Indexer.keyForIndex(index);
+}
+
+test keyAt {
+    const Side = enum { left, right };
+    const areas = std.EnumArray(Side, Area).init(.{ .left = .{ .width = 10, .height = 10 }, .right = .{ .x = 10, .width = 10, .height = 10 } });
+    try std.testing.expectEqual(.left, keyAt(Side, &areas, .{ 5, 5 }));
+    try std.testing.expectEqual(.right, keyAt(Side, &areas, .{ 15, 5 }));
+    // The edge between the two belongs to neither.
+    try std.testing.expectEqual(null, keyAt(Side, &areas, .{ 10, 5 }));
+}
 
 /// A template solved for a window.
 pub const Solved = struct {
@@ -484,4 +521,11 @@ test "Template.problem" {
     try std.testing.expectEqualStrings("a panel lies in a panel that doesn't stand before it", template.problem().?);
     template.panels = &.{ .{ .name = "leaf", .size = .fit }, .{ .name = "child", .parent = "leaf", .size = .fit } };
     try std.testing.expectEqualStrings("a panel lies in a panel that isn't split", template.problem().?);
+}
+
+test "Area.rowWithin" {
+    // A row's ground meets both inner sides, and stops at the frame's line above and below.
+    const frame: Area = .{ .x = 45, .y = 126, .width = 530, .height = 36 };
+    try std.testing.expectEqual(Area{ .x = 47, .y = 128, .width = 527, .height = 16 }, frame.rowWithin(2, 126, 18));
+    try std.testing.expectEqual(Area{ .x = 47, .y = 144, .width = 527, .height = 17 }, frame.rowWithin(2, 144, 18));
 }

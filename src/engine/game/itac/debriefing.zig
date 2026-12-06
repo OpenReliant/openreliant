@@ -307,12 +307,12 @@ pub const Debriefing = struct {
     /// The panes as they have wiped in: the header, the body as far as it is scrolled, and the list.
     fn drawPanes(debriefing: *Debriefing, itac: *Itac, canvas: Canvas, small: *hud.Opened) canvas_module.Error!void {
         if (itac.panes[header].showing()) |shown| if (debriefing.chosen() != null) {
-            const in_pane = canvas.within(shown);
+            const in_pane = canvas.within(shown.area());
             try drawLetterHeader(in_pane, small, itac.context.strings.*, .{ header_pane.x + header_labels_x, header_pane.y + 1 }, itac.pilot.call_sign);
         };
         if (itac.panes[body].showing()) |shown| try debriefing.box.drawText(canvas, small, body_pane, shown, debriefing.bodyText());
         if (itac.panes[list].showing()) |shown| {
-            const in_pane = canvas.within(shown);
+            const in_pane = canvas.within(shown.area());
             for (debriefing.listed[0..debriefing.listed_count]) |entry| {
                 var buffer: [64]u8 = undefined;
                 const colour = if (debriefing.selected == entry.place) header_colour else itac_module.text_colour;

@@ -262,13 +262,16 @@ pub const PauseMenu = struct {
         };
     }
 
-    /// What the settings screen draws on.
+    /// What the settings screen draws on: the front end's screen fitted to the window, as the
+    /// front end draws it. UI SCALE sizes the display and the pause menu's own screen, not the
+    /// settings: their template's density keeps their text readable in every window
+    /// (`menus.density`).
     fn settingsCanvas(frame: Frame, fonts: *Fonts) canvas.Canvas {
         return .{
             .gpa = fonts.gpa,
             .target = frame.target,
             .window = frame.screen,
-            .share = frame.ui_scale.share(),
+            .share = canvas.fitted,
             .fonts = .{ .large = &fonts.large.font, .small = &fonts.small.font },
             .strings = frame.strings,
             .version = frame.version,
@@ -297,14 +300,14 @@ pub const PauseMenu = struct {
         const shown = if (pause_menu.settings) |*kept| kept else return .{ .screen = .main };
         const elapsed = frame.timer -| shown.timer;
         shown.timer = frame.timer;
-        shown.pointer.update(&frame.devices.mouse, frame.screen, frame.ui_scale.share(), std.math.lossyCast(i32, elapsed));
+        shown.pointer.update(&frame.devices.mouse, frame.screen, canvas.fitted, std.math.lossyCast(i32, elapsed));
         var pointer = shown.pointer;
         pointer.down = shown.press.pressed(pointer.down);
         const end = shown.screen.frame(settingsContext(frame, pointer));
         hud.drawFilled(frame.target, .{ .left = 0, .top = 0, .right = @floatFromInt(frame.screen[0]), .bottom = @floatFromInt(frame.screen[1]) }, shade);
         const shapes = if (shown.shapes) |*read| &read.art else return .{ .screen = .main };
         const dialog_art = if (shown.dialog) |*read| &read.art else return .{ .screen = .main };
-        try shown.screen.draw(settingsCanvas(frame, fonts), shapes, dialog_art, .{ .devices = frame.devices, .sound = frame.settings.sound, .video = frame.settings.video });
+        try shown.screen.draw(settingsCanvas(frame, fonts), shapes, dialog_art, .{ .devices = frame.devices });
         pause_menu.pointer_shown = .settings;
         return switch (end orelse return null) {
             .back, .main_menu => .{ .screen = .main },
@@ -322,6 +325,7 @@ pub const PauseMenu = struct {
             .sound = frame.settings.sound,
             .own = frame.settings.own,
             .video = frame.settings.video,
+            .text = frame.strings.source(),
         };
     }
 };

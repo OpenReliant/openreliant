@@ -11,8 +11,10 @@ const vm = @import("../../vm.zig");
 const gameobj = @import("../gameobj.zig");
 const hud = @import("../hud.zig");
 const canvas_module = @import("../interface/canvas.zig");
+const skin = @import("../interface/skin.zig");
+const ui = @import("../../ui.zig");
 const Canvas = canvas_module.Canvas;
-const Label = canvas_module.Label;
+const Label = ui.sheet.Label;
 const disc = @import("../interface/disc.zig");
 const landing = @import("landing.zig");
 
@@ -73,15 +75,15 @@ const Colour = enum {
     orange,
     white,
 
-    fn rgb(colour: Colour) [3]f32 {
+    fn drawn(colour: Colour) ui.draw.Colour {
         return switch (colour) {
-            .orange => orange,
-            .white => canvas_module.white,
+            .orange => .plain,
+            .white => .bright,
         };
     }
 };
 
-const orange = hud.rgb(0xFF7E00);
+const palette = skin.paletteWith(.{ .plain = hud.rgb(0xFF7E00) });
 
 /// A line of the credits: a string of the game's, where it stands, and its colour. A line at x 0
 /// is centred across the screen (`0x004ACB2A`).
@@ -95,8 +97,8 @@ const Line = struct {
     }
 
     fn label(line: Line) Label {
-        if (line.at[0] == 0) return .of(line.string, .{ centre_x, line.at[1] }, .centre);
-        return .of(line.string, .{ line.at[0], line.at[1] }, .left);
+        const placed: Label = if (line.at[0] == 0) .string(line.string, .{ centre_x, line.at[1] }, .centre) else .string(line.string, .{ line.at[0], line.at[1] }, .left);
+        return placed.coloured(line.colour.drawn());
     }
 };
 
@@ -343,7 +345,8 @@ pub const Credits = struct {
         var faded = canvas;
         faded.brightness = credits.brightness;
         try faded.shape(&shapes.art, pictures[shown], .{ 0, 0 });
-        for (pages[shown]) |line| try line.label().write(faded, faded.fonts.small, line.colour.rgb());
+        const painter: skin.Painter = .{ .canvas = faded, .art = &shapes.art, .palette = &palette };
+        for (pages[shown]) |line| try line.label().paint(painter.surface(), canvas.strings.source(), false);
     }
 };
 

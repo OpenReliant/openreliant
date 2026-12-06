@@ -32,6 +32,7 @@ pub const game_modes = @import("interface/game_modes.zig");
 pub const pilot_roster = @import("interface/pilot_roster.zig");
 pub const restart = @import("interface/restart.zig");
 pub const rooms = @import("interface/rooms.zig");
+pub const tables = @import("interface/tables.zig");
 pub const saved_games = @import("interface/saved_games.zig");
 pub const settings = @import("interface/settings.zig");
 

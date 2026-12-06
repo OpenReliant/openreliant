@@ -3,7 +3,18 @@
 //! options look without code.
 
 /// A pair of shapes: the one drawn, and the one drawn over it under the pointer.
-pub const Lit = struct { off: usize, lit: usize };
+pub const Lit = struct { off: u32, lit: u32 };
+
+/// A button with its label beside it: its shapes, how far from the edge of its area its label
+/// starts, how far below the area's top its shape is drawn, and how large.
+pub const Button = struct {
+    shapes: Lit,
+    label_from: i32,
+    shape_drop: i32 = 0,
+    shape_size: f32 = 1,
+};
+
+const list_module = @import("list.zig");
 
 pub const Skin = struct {
     row: Row,
@@ -13,6 +24,12 @@ pub const Skin = struct {
     text_box: TextBox,
     list: List,
     note: Note,
+    bindings: Bindings,
+
+    /// A list of `count` rows that shows `shown` at once, scrolling as the skin's lists do.
+    pub fn listOf(skin: Skin, count: usize, shown: usize, ticks: u32) list_module.Held {
+        return .of(@intCast(count), @intCast(shown), ticks, skin.list.scroll_ticks);
+    }
 
     /// How far apart the tops of two rows of a list stand.
     pub fn pitch(skin: Skin) i32 {
@@ -40,6 +57,17 @@ pub const Skin = struct {
         return top + skin.list.line + skin.list.inside + 1;
     }
 
+    /// How tall a section of `rows` rows that doesn't scroll is.
+    pub fn sectionHeight(skin: Skin, rows: i32) i32 {
+        return if (rows == 0) 0 else (rows - 1) * skin.pitch() + skin.row.height;
+    }
+
+    /// Where the label of the first row of a section that doesn't scroll stands, whose top is
+    /// `top`: where the arrows' box of a row starts there.
+    pub fn firstLine(skin: Skin, top: i32) i32 {
+        return top + skin.arrows.raise;
+    }
+
     /// How much room the note under a list takes.
     pub fn noteRoom(skin: Skin) i32 {
         return skin.note.gap + @as(i32, @intCast(skin.note.lines)) * skin.note.line_height;
@@ -59,26 +87,32 @@ pub const Skin = struct {
         value_from: i32,
         /// How far right of the row's left a heading starts.
         heading_inset: i32,
+        /// The room between two sections of a page.
+        section_gap: i32,
     };
 
     /// A check box: its box, and the tick `inset` inside it on every side. It stands `from` right
     /// of the row's edge and `drop` below the label's top, and the pointer finds it `size` across.
+    /// One that stands beside the rows has its label `label_gap` right of its box.
     pub const Check = struct {
-        box: usize,
-        tick: usize,
+        box: u32,
+        tick: u32,
         inset: i32,
         size: i32,
         from: i32,
         drop: i32,
+        label_gap: i32,
     };
 
-    /// A box of two arrows that step a choice back and on: one shape for the box, and one for each
-    /// half lit. It stands `from` right of the row's edge and `raise` above the label's top; the
-    /// pointer finds the halves `size` each, the second `on_from` right of the edge.
+    /// Two arrows that step a choice back and on: one shape for the box of both, or `box` for the
+    /// first and `on` for the second, and one for each lit. They stand `from` right of the row's
+    /// edge and `raise` above the label's top; the pointer finds each `size`, the second `on_from`
+    /// right of the edge.
     pub const Arrows = struct {
-        box: usize,
-        lit_back: usize,
-        lit_on: usize,
+        box: u32,
+        on: ?u32 = null,
+        lit_back: u32,
+        lit_on: u32,
         from: i32,
         on_from: i32,
         raise: i32,
@@ -86,11 +120,14 @@ pub const Skin = struct {
     };
 
     /// A slider: a knob that slides `travel` to the right, over a track of marks `track_step`
-    /// apart, `track_drop` below the knob's top. The pointer holds the knob `grip` right of its
-    /// left edge, and the value is written `value_gap` past the knob's last place.
+    /// apart, `track_drop` below the knob's top. It starts `from` right of the row's edge, its
+    /// knob's top `raise` above the label's. The pointer holds the knob `grip` right of its left
+    /// edge, and the value is written `value_gap` past the knob's last place.
     pub const Slider = struct {
-        knob: usize,
-        track: usize,
+        from: i32,
+        raise: i32,
+        knob: u32,
+        track: u32,
         knob_size: [2]i32,
         track_drop: i32,
         track_step: i32,
@@ -100,12 +137,12 @@ pub const Skin = struct {
     };
 
     /// The box a line of text is typed in: it stands where the arrows' box would, `drop` below
-    /// the label's top, the text `inset` inside it, ending in `cursor` while it is typed.
+    /// the label's top, the text `inset` inside it, ending in the character `cursor` while it is typed.
     pub const TextBox = struct {
         size: [2]i32,
         drop: i32,
         inset: i32,
-        cursor: []const u8,
+        cursor: [1]u8,
         /// The ticks the cursor shows for, and then hides for.
         blink_ticks: u32,
     };
@@ -133,6 +170,21 @@ pub const Skin = struct {
     pub const Note = struct {
         gap: i32,
         line_height: i32,
-        lines: usize,
+        lines: u32,
+    };
+
+    /// A list of bindings (`bindings.zig`): its rows stand `pitch` apart, their text `inset`
+    /// inside each panel, and the pointer finds a row `hit_height` tall, as far as `reach` past
+    /// the second panel. A divider is `divider_lines` lines, one under the other from
+    /// `divider_drop` below where a row's text starts, across each panel but its last
+    /// `divider_short` units.
+    pub const Bindings = struct {
+        pitch: i32,
+        inset: [2]i32,
+        hit_height: i32,
+        reach: i32,
+        divider_drop: i32,
+        divider_lines: u32,
+        divider_short: i32,
     };
 };

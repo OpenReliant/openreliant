@@ -451,6 +451,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     game.itac.killboard.install(records.killboard);
     game.interface.cd_player.install(records.cd_player);
     game.interface.rooms.install(&records.room_views);
+    game.interface.menus.install(records.menus);
     engine.interface.loadout.tables.installLoadouts(records.missile_loadouts);
     // The mods' player and menu scripts: menu scripts from here until OpenReliant quits, player
     // scripts while a game runs (`GameScripts`).
@@ -461,7 +462,9 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     // The records a game mode's script changes for its missions alone, which go back as each ends.
     var own_records: scripting.game_modes.ModeRecords = .init(gpa, io, mods.list, &records, version.string, shared);
     defer own_records.deinit();
-    const strings = records.language(.text);
+    var strings = records.language(.text);
+    // OpenReliant's own text, where a translation gives it.
+    strings.named = try texts.named(arena, language_strings.page, game.interface.menus.named_text);
     const itac_strings = records.language(.itac_text);
 
     const window_mode: platform.window.Window.Mode = if (options.screenshot != null)
@@ -562,6 +565,8 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     var field_of_view = options.field_of_view;
     // OpenReliant's own options as the settings screen shows and changes them.
     var own: settings_module.Own = .{
+        .pages = option_pages.pages(),
+        .typed = &typed,
         .settings_file = settings_file,
         .output = output,
         .sound = options.sound,
@@ -1347,7 +1352,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                         service.failed = true;
                     };
                 } else if (!service.failed) return;
-                if (service.failed) network_pilot.returnToBrowser(&front.connection, presentation, .{ .english = "Connection lost during movie" });
+                if (service.failed) network_pilot.returnToBrowser(&front.connection, presentation, .{ .words = "Connection lost during movie" });
                 continue;
             };
             if (network_enabled) if (network_pilot.takeCampaignResult()) |result| {
@@ -1399,7 +1404,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                     }
                 }
                 if (service.failed) {
-                    network_pilot.returnToBrowser(&front.connection, presentation, .{ .english = "Connection lost during debrief" });
+                    network_pilot.returnToBrowser(&front.connection, presentation, .{ .words = "Connection lost during debrief" });
                 } else if (!shared_debrief) {
                     _ = try rooms.?.modeItac(&summary) orelse return;
                 }
@@ -1428,7 +1433,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                     break :briefed choice;
                 };
                 if (service.failed) {
-                    network_pilot.returnToBrowser(&front.connection, presentation, .{ .english = "Connection lost during briefing" });
+                    network_pilot.returnToBrowser(&front.connection, presentation, .{ .words = "Connection lost during briefing" });
                     continue;
                 }
                 const result = briefed orelse return;
@@ -1436,7 +1441,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                     .fly => |flown| {
                         if (flown.result) |fit| coop_saving.keepLoadout(fit);
                         network_pilot.finishBriefing(flown.result) catch
-                            network_pilot.returnToBrowser(&front.connection, presentation, .{ .english = "Could not submit the co-op loadout" });
+                            network_pilot.returnToBrowser(&front.connection, presentation, .{ .words = "Could not submit the co-op loadout" });
                     },
                     .main_menu, .simulator => network_pilot.leave(&front.connection, presentation),
                 }
@@ -1545,7 +1550,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                             coop_saving = .init(front.pilot);
                             pilot_profile.saveWith(front.pilot.call_sign.slice());
                             network_pilot.start(io, target, &front.connection, &front.pilot.call_sign);
-                        } else front.connection.message = .{ .english = "Multiplayer is unavailable in this build" };
+                        } else front.connection.message = .{ .words = "Multiplayer is unavailable in this build" };
                         continue;
                     },
                     .quit => return,
@@ -1830,7 +1835,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 .models = types.models,
             }) catch |err| frame: {
                 std.log.warn("could not display the multiplayer arena: {s}", .{@errorName(err)});
-                network_pilot.returnToBrowser(&front.connection, presentation, .{ .english = "Could not load the multiplayer arena" });
+                network_pilot.returnToBrowser(&front.connection, presentation, .{ .words = "Could not load the multiplayer arena" });
                 break :frame null;
             };
         };
@@ -1961,7 +1966,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             flight.seenFrom();
             try stage.draw(size, flight.shot(size, field_of_view));
         } else {
-            var shown: FrontEndDisplay = .{ .front = &front, .resources = &front_resources.?, .target = gpu.interface(), .window = size, .strings = &strings, .settings = .{ .devices = &devices, .sound = sound, .video = video_settings }, .presentation = presentation, .console = if (console) |*up| up else null };
+            var shown: FrontEndDisplay = .{ .front = &front, .resources = &front_resources.?, .target = gpu.interface(), .window = size, .strings = &strings, .settings = .{ .devices = &devices }, .presentation = presentation, .console = if (console) |*up| up else null };
             scene.clear();
             try srcore.render(frame_arena.allocator(), &context, &scene, driver.interface(), shown.overlay());
         }

@@ -297,7 +297,7 @@ pub const Resources = struct {
         }
         if (resources.multiplayer_help_font) |*font| {
             if (resources.multiplayer_help_shapes) |*shapes| {
-                try state.draw(drawn, &font.font, shapes, drawn.strings.stringOr(tip.string, tip.fallback));
+                try state.draw(drawn, &font.font, shapes, drawn.strings.source().words(tip.ref()));
             }
         }
     }
@@ -526,7 +526,7 @@ pub const Interface = struct {
                     }
                 }
                 const result = front.connection.frame(pointer, &context.devices.keyboard, context.typed, context.window);
-                front.connection.updateHelp(pointer.at, context.window, front.ticks);
+                front.connection.updateHelp(context.strings.source(), pointer.at, context.window, front.ticks);
                 const action = result orelse return null;
                 switch (action) {
                     .join => |target| return .{ .join_server = target },
@@ -638,7 +638,7 @@ pub const Interface = struct {
                     front.screen = .game_options;
                     return null;
                 };
-                const end = front.settings.frame(settingsContext(front, context, settings_file, pointer)) orelse return null;
+                const end = front.settings.frame(settingsContext(front, &context, settings_file, pointer)) orelse return null;
                 front.leaveToMenus(end);
                 return null;
             },
@@ -815,15 +815,15 @@ pub const Interface = struct {
             },
             .connection => {
                 context.typed.clear();
-                front.connection.message = .{};
+                front.connection.message = .none;
                 front.connection.editing = true;
                 front.connection.host_choice = null;
                 front.connection.ship_picker = null;
             },
             .game_options => front.game_options = .{},
-            .audio => if (context.settings) |settings_file| front.settings.enter(.game_options, .audio, settingsContext(front, context, settings_file, front.pointer)),
-            .controls => if (context.settings) |settings_file| front.settings.enter(.game_options, .controls, settingsContext(front, context, settings_file, front.pointer)),
-            .video => if (context.settings) |settings_file| front.settings.enter(.game_options, .video, settingsContext(front, context, settings_file, front.pointer)),
+            .audio => if (context.settings) |settings_file| front.settings.enter(.game_options, .audio, settingsContext(front, &context, settings_file, front.pointer)),
+            .controls => if (context.settings) |settings_file| front.settings.enter(.game_options, .controls, settingsContext(front, &context, settings_file, front.pointer)),
+            .video => if (context.settings) |settings_file| front.settings.enter(.game_options, .video, settingsContext(front, &context, settings_file, front.pointer)),
             .mods => if (context.settings) |settings_file| if (context.mods) |mods| {
                 const mods_context = modsContext(front, context, settings_file, mods, front.pointer);
                 front.mod_manager.enter(mods_context);
@@ -1017,8 +1017,8 @@ pub const Interface = struct {
 };
 
 /// What a pass of the settings screen reads, with the pointer at `pointer`.
-fn settingsContext(front: *const Interface, context: Context, settings_file: *profile.File, pointer: canvas.Pointer) settings.Context {
-    return .{ .pointer = pointer, .devices = context.devices, .settings_file = settings_file, .ticks = front.ticks, .sound = context.sound, .own = context.own, .video = context.video };
+fn settingsContext(front: *const Interface, context: *const Context, settings_file: *profile.File, pointer: canvas.Pointer) settings.Context {
+    return .{ .pointer = pointer, .devices = context.devices, .settings_file = settings_file, .ticks = front.ticks, .sound = context.sound, .own = context.own, .video = context.video, .window = context.window, .text = context.strings.source() };
 }
 
 /// What a pass of the mods screen reads, with the pointer at `pointer`.
@@ -1279,7 +1279,7 @@ test "back from GET MODS, the mods screen rereads the mods folder when a mod was
     defer arena.deinit();
     // The settings file names no repository, so the GET MODS screen reads nothing from the web.
     var settings_file: profile.File = .{ .arena = arena.allocator(), .profile = .{ .text = "[OpenReliantModRepositories]\n" } };
-    var recorder: mod_options.Recorder = .{ .mod = "", .kept = .{ .page = .{ .title = "", .rows = &.{} } } };
+    var recorder: mod_options.Recorder = .{ .mod = "", .kept = .{ .page = .{ .title = .{ .words = "" }, .rows = &.{} } } };
     var devices: input.Devices = .{};
     var typed: winmain.Typed = .{};
     var front: Interface = .{ .screen = .mod_catalog };

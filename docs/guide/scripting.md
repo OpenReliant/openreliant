@@ -1172,7 +1172,9 @@ The package also holds the campaign's order of missions, `campaign`
 `maneuvers` ([Combat maneuvers](#combat-maneuvers)), the planets, `planets` ([Planets](#planets)),
 the CD player's tracks, `cd_player` ([The CD player's tracks](#the-cd-players-tracks)), the
 rooms' views, `room_views` ([The rooms' views](#the-rooms-views)), and what the campaign does with
-the game's variables, `game_variables` ([The game's variables](#the-games-variables)).
+the game's variables, `game_variables` ([The game's variables](#the-games-variables)), and the
+menus' layouts, skins and pages of options, `ui_templates`, `ui_skins`, `ui_pages`, `ui_rows` and
+`ui_presets` ([The menus](#the-menus)).
 
 Records are looked up by number or by name, with the field names of the [stat
 tables](../formats/stats.md). The definitions file for editors ([Editors](#editors)) lists every
@@ -1629,6 +1631,57 @@ records.room_views[2].label = "Report for Duty"
 
 - The table always has its 125 views: a script changes views but can't add or remove them.
 - `rooms.view` and `on_room_changed` give a view by the same numbers ([The rooms](#the-rooms)).
+
+### The menus
+
+The menus are laid out and drawn from data ([The menus' toolkit](../engine/ui.md)), and five tables
+of `openreliant.records` hold it. A load script changes them, and every screen that uses a
+template, a skin or a page follows. The [reference](reference.md#openreliantrecords) lists the
+fields of each:
+
+| Table | An entry | Named by |
+|---|---|---|
+| `ui_templates` | A screen's layout: its panels (`UiTemplate`) | `lists`, `controls`, `browser`, `page`, `settings` |
+| `ui_skins` | The measures and shapes the rows, lists and buttons are drawn with (`UiSkin`) | `settings`, `audio` |
+| `ui_pages` | A page of options: its title (`UiPage`) | `audio`, `controls`, `video` |
+| `ui_rows` | A row of a page (`UiRow`) | Its page and its key, such as `video.bloom` |
+| `ui_presets` | A preset of a page (`UiPreset`) | Its page and its name, such as `video.modern` |
+
+```lua
+local records = require("openreliant.records")
+
+-- The list of the mods screen and GET MODS takes more of the width, and the page's rows are taller.
+records.ui_templates.lists.panels = { { name = "list", size = 400 } }
+records.ui_skins.settings.row = { height = 30 }
+
+-- The VIDEO tab and one of its rows in the mod's words, and a row that starts turned off.
+records.ui_pages.video.title = "DISPLAY"
+records.ui_rows["video.bloom"].label = "GLOW"
+records.ui_rows["video.bloom"].default = false
+
+-- A preset of the mod's own, after ORIGINAL and MODERN.
+records.ui_presets[#records.ui_presets + 1] = {
+    name = "plain", label = "PLAIN", values = { { key = "bloom", value = false } },
+}
+```
+
+- A template's `panels` reads as the list of its panels. Assigning a list changes the panels it
+  names, and only the fields it gives: `size`, `sized`, `least`, the margins `left`, `top`, `right`
+  and `bottom`, and `gap`. A panel's name and the panel it stands in stay as they are, and a
+  template can't gain or lose panels.
+- A skin's fields are its groups of measures, such as `row`, `slider`, `list` and `bindings`.
+  Assigning a table to a group changes the measures it names and leaves the group's others.
+- A row's `label`, `description`, `default`, `shown`, `section` and `at` can change. Its page, key
+  and kind are fixed, so the settings the rows stand for stay the game's. To add rows, declare a
+  page of options with `parent = "video"` or `parent = "settings"` ([Options](#options)).
+- A preset's `name`, `label` and `values` can change. New presets go on the VIDEO page, 16 at
+  most, and each of their values names a row of the page.
+- A label a script sets is shown as it is given, so a translation's text for the game's label no
+  longer applies to it.
+- A change that leaves a table in a state the menus can't use, such as a default that doesn't suit
+  its row, is an error in the script, and the table stays as it was.
+- The screens the original lays out by fixed coordinates, such as the main menu's buttons, keep
+  those coordinates. A [screen of the mod's own](#replacing-a-screen) replaces one of them.
 
 ### The game's variables
 
@@ -2582,6 +2635,13 @@ local rejoin_after = options.get("rejoin_after")
 - A `"heading"` has only a `label`, which the list writes in white over the options after it, to
   split a long page.
 - An option's `description` shows under the list while the pointer is on it.
+- `parent = "settings"` makes the page a tab of the settings screen, after AUDIO, CONTROL DEVICES
+  and VIDEO, in the front end and in the pause menu. With a mod's tab the strip spaces its tabs
+  evenly, and a long title is drawn narrower to fit. The strip shows up to five mods' tabs. Without
+  `parent` the page opens from the mods screen's OPTIONS button. The
+  [settings-tab example](../../examples/mods/settings-tab) adds a tab.
+- `parent = "video"` puts the page's options at the end of the VIDEO tab's list, under a heading of
+  the page's title, where a mod's graphics options belong. A text option can't go there.
 - A page has up to 64 options, a choice up to 32 choices, and a mod one page. A mistake in the page
   is an error in the script that declares it.
 - Only load and menu scripts declare a page, and only as OpenReliant starts: the pages are fixed

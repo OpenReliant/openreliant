@@ -4,9 +4,10 @@ const hud = @import("../hud.zig");
 const players = @import("../players.zig");
 const deathmatch = @import("../deathmatch.zig");
 const Objects = @import("../create.zig").Objects;
-const ui = @import("../interface/canvas.zig");
+const canvas_module = @import("../interface/canvas.zig");
+const ui = @import("../../ui.zig");
 pub const max_pilots = @import("../gameobj.zig").max_objects;
-pub const Scroll = ui.Scrolled(usize);
+pub const Scroll = canvas_module.Scrolled(usize);
 
 // Bitmap blocks and pixel positions used by mp_draw_scoreboard (0x004AF650).
 pub const palette_block = 0x13;
@@ -145,7 +146,7 @@ pub fn scrollWheel(scroll: *Scroll, notches: i32) void {
     scroll.wheel(std.math.clamp(notches, -max_pilots, max_pilots));
 }
 
-pub fn scrollPage(scroll: *Scroll, way: ui.Arrow) void {
+pub fn scrollPage(scroll: *Scroll, way: canvas_module.Arrow) void {
     switch (way) {
         .up => scroll.first -|= scroll.shown,
         .down => scroll.first = @min(scroll.first + scroll.shown, scroll.count -| scroll.shown),

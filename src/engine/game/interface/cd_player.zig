@@ -34,7 +34,9 @@ const matmanager = @import("../matmanager.zig");
 const canvas_module = @import("canvas.zig");
 const rooms = @import("rooms.zig");
 const Canvas = canvas_module.Canvas;
-const Rect = canvas_module.Rect;
+const ui = @import("../../ui.zig");
+const skin = @import("skin.zig");
+const Area = ui.layout.Area;
 
 /// The pictures behind it (`0x00438363`): the Reliant's bunk's player up to mission 18
 /// (`0x004E8B34`), and the Yamato's after it (`0x004E8B50`).
@@ -182,7 +184,7 @@ pub const Button = enum {
 /// on); the shape of `cdplay.spr` that lights it and where it is drawn (`0x004388B9` on); and the
 /// string that names it, PLAY SELECTED TRACK to CD VOLUME DOWN (`0x00438987` on).
 pub const Item = struct {
-    rect: Rect,
+    rect: Area,
     lit: u8,
     lit_at: [2]i32,
     name: u16,
@@ -203,8 +205,8 @@ pub const buttons = std.EnumArray(Button, Item).init(.{
 
 /// The list's rows, where the pointer finds a piece after the buttons (`0x004380E5` on): 400 by 14
 /// from (117, 176), each 16 below the last.
-const row_corner: [2]i16 = .{ 0x75, 0xB0 };
-const row_size: [2]i16 = .{ 0x190, 0xE };
+const row_corner: [2]i32 = .{ 0x75, 0xB0 };
+const row_size: [2]i32 = .{ 0x190, 0xE };
 const row_spacing = 0x10;
 
 /// What lies under the pointer (`0x0051D564`): a button, or a row of the list.
@@ -215,11 +217,11 @@ pub const Hotspot = union(enum) {
 
 /// The rectangles `interface_hit` reads, the buttons' and then the rows'.
 const hotspots = blk: {
-    var all: [buttons.values.len + track_count]Rect = undefined;
+    var all: [buttons.values.len + track_count]Area = undefined;
     for (all[0..buttons.values.len], buttons.values) |*rect, item| rect.* = item.rect;
     for (all[buttons.values.len..], 0..) |*rect, row| rect.* = .{
         .x = row_corner[0],
-        .y = row_corner[1] + @as(i16, row) * row_spacing,
+        .y = row_corner[1] + @as(i32, row) * row_spacing,
         .width = row_size[0],
         .height = row_size[1],
     };
@@ -228,7 +230,7 @@ const hotspots = blk: {
 
 /// What lies under the point `at`, the first of `hotspots` that holds it (`interface_hit`).
 pub fn hotspotAt(at: [2]i32) ?Hotspot {
-    const index = canvas_module.hit(&hotspots, at) orelse return null;
+    const index = ui.layout.areaAt(&hotspots, at) orelse return null;
     if (index < buttons.values.len) return .{ .button = std.enums.values(Button)[index] };
     return .{ .row = index - buttons.values.len };
 }
@@ -238,6 +240,8 @@ pub fn hotspotAt(at: [2]i32) ?Hotspot {
 const title = 0x3B4;
 const title_at: [2]i32 = .{ 0x75, 0x81 };
 const list_colour = hud.rgb(0x0079FE);
+/// The player's colours: the list in its blue, and the piece chosen in white.
+const palette = skin.paletteWith(.{ .plain = list_colour });
 const number_x = 0x75;
 const name_x = 0x89;
 const first_line = 0xAB;
@@ -464,17 +468,26 @@ pub const CdPlayer = struct {
         if (player.picture.image) |*image| canvas.fill(image);
         const button = player.buttonUnder();
         if (player.shapes) |*shapes| {
-            if (button) |over| if (over.lightsUnderPointer()) try light(canvas, shapes, over);
-            if (player.repeat) try light(canvas, shapes, .repeat);
-            if (player.shuffle) try light(canvas, shapes, .shuffle);
+            const lights: skin.Painter = .{ .canvas = canvas, .art = &shapes.art, .palette = &palette };
+            if (button) |over| if (over.lightsUnderPointer()) try light(lights.surface(), over);
+            if (player.repeat) try light(lights.surface(), .repeat);
+            if (player.shuffle) try light(lights.surface(), .shuffle);
         }
-        if (player.title_font) |*file| try canvas.string(&file.font, title_at, title, list_colour, .left);
+        const source = canvas.strings.source();
+        if (player.title_font) |*file| {
+            var titled = canvas;
+            titled.fonts.large = &file.font;
+            const heading: skin.Painter = .{ .canvas = titled, .art = null, .palette = &palette };
+            try heading.surface().text(.large, title_at, source.words(.{ .string = title }), .plain, .left);
+        }
+        const painter: skin.Painter = .{ .canvas = canvas, .art = null, .palette = &palette };
+        const surface = painter.surface();
         var y: i32 = first_line;
         for (player.list(), 0..) |piece, row| {
             defer y += row_spacing;
-            const colour = if (player.selected == player.placeOf(row)) canvas_module.white else list_colour;
-            try canvas.text(canvas.fonts.small, .{ number_x, y }, player.number(row), colour, .left);
-            try canvas.text(canvas.fonts.small, .{ name_x, y }, piece.name.in(canvas.strings.*), colour, .left);
+            const colour: ui.draw.Colour = if (player.selected == player.placeOf(row)) .bright else .plain;
+            try surface.text(.small, .{ number_x, y }, player.number(row), colour, .left);
+            try surface.text(.small, .{ name_x, y }, piece.name.in(canvas.strings.*), colour, .left);
         }
         if (button) |over| try canvas.label(buttons.get(over).name);
     }
@@ -505,9 +518,9 @@ pub const CdPlayer = struct {
 };
 
 /// Draws the shape that lights `button`.
-fn light(canvas: Canvas, shapes: *canvas_module.Shapes, button: Button) canvas_module.Error!void {
+fn light(surface: ui.draw.Surface, button: Button) canvas_module.Error!void {
     const item = buttons.get(button);
-    try canvas.shape(&shapes.art, item.lit, item.lit_at);
+    try surface.shape(item.lit, item.lit_at);
 }
 
 /// A piece of a page of `count` other than `row`, at random; `row` again where it's the page's

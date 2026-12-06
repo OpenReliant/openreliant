@@ -11,17 +11,24 @@
 
 const std = @import("std");
 
+const ui = @import("../../ui.zig");
+const Sheet = ui.sheet.Sheet;
+const Label = ui.sheet.Label;
 const input = @import("../../input.zig");
 const hud = @import("../hud.zig");
 const canvas_module = @import("canvas.zig");
 const Canvas = canvas_module.Canvas;
 const Pointer = canvas_module.Pointer;
-const Rect = canvas_module.Rect;
-const Label = canvas_module.Label;
 const dialog = @import("dialog.zig");
 const in_game_options = @import("in_game_options.zig");
 const About = in_game_options.About;
 const settings = @import("settings.zig");
+const skin = @import("skin.zig");
+
+/// The screen's own text, by the names a translation replaces it by.
+pub const named = struct {
+    pub const mods: ui.text.Ref = .of("menu.mods", "MODS");
+};
 
 /// The menu's shapes and what it shows behind itself (`0x0042A6D7`, `0x0042A6E1`): the options'
 /// picture, with the icons.
@@ -31,45 +38,44 @@ pub const background_name = "interface\\main2opt.tga";
 /// The menu's items, in the order of its table.
 pub const Item = enum { audio, control_devices, video, main_menu, quit, about, mods };
 
-/// Where the pointer finds each item (`0x0042A623` on).
-pub const rects = std.EnumArray(Item, Rect).init(.{
-    .audio = .{ .x = 30, .y = 165, .width = 152, .height = 127 },
-    .control_devices = .{ .x = 219, .y = 165, .width = 152, .height = 127 },
-    .video = .{ .x = 408, .y = 165, .width = 152, .height = 127 },
-    .main_menu = .{ .x = 292, .y = 441, .width = 25, .height = 16 },
-    .quit = .{ .x = 324, .y = 441, .width = 25, .height = 16 },
-    .about = .{ .x = 292, .y = 421, .width = 25, .height = 16 },
-    // Right of ABOUT, as QUIT stands right of MAIN MENU.
-    .mods = .{ .x = 324, .y = 421, .width = 25, .height = 16 },
-});
-
-/// An icon's label and its shape under the pointer (`0x0042B091` on).
-fn icon(item: Item) ?in_game_options.Panel {
-    return switch (item) {
-        .audio => .{ .label = .of(0x109, .{ 133, 319 }, .centre), .lit_shape = 0x13, .lit_at = .{ 35, 155 } },
-        .control_devices => .{ .label = .of(0x10A, .{ 320, 319 }, .centre), .lit_shape = 0x14, .lit_at = .{ 202, 160 } },
-        .video => .{ .label = .of(0x10B, .{ 511, 319 }, .centre), .lit_shape = 0x15, .lit_at = .{ 392, 161 } },
-        .main_menu, .quit, .about, .mods => null,
-    };
-}
-
-/// A button's label, in the small font beside it (`0x0042B3AF` on).
-fn buttonLabel(item: Item) ?Label {
-    return switch (item) {
-        .main_menu => .of(0xBB, .{ 288, 440 }, .right),
-        .quit => .of(0xBC, .{ 353, 440 }, .left),
-        .about => .{ .text = .{ .words = About.title }, .at = .{ 288, 420 }, .alignment = .right },
-        .mods => .{ .text = .{ .words = "MODS" }, .at = .{ 353, 420 }, .alignment = .left },
-        .audio, .control_devices, .video => null,
-    };
-}
-
 /// The buttons' shapes, as they stand and lit (`0x0042B00B`, `0x0042B2D5`).
 const button_shape = 0x1B;
 const lit_button_shape = 0x1C;
 
+/// An icon: where the pointer finds it (`0x0042A623` on), its label, in the large font under it,
+/// and its shape under the pointer (`0x0042B091` on).
+fn icon(area: ui.layout.Area, string: u32, label_at: [2]i32, lit_shape: usize, lit_at: [2]i32) ui.sheet.Item {
+    return .{ .area = area, .lit = .{ .over = .{ .index = lit_shape, .at = lit_at } }, .label = Label.string(string, label_at, .centre).in(.large) };
+}
+
+/// A button, 25 by 16 at `at`, with its label in the small font beside it (`0x0042B3AF` on). The
+/// lit shape is drawn over the button's own.
+fn button(at: [2]i32, label: Label) ui.sheet.Item {
+    return .{
+        .area = .{ .x = at[0], .y = at[1], .width = 25, .height = 16 },
+        .shape = .{ .index = button_shape, .at = at },
+        .lit = .{ .over = .{ .index = lit_button_shape, .at = at } },
+        .label = label,
+    };
+}
+
+/// OpenReliant's own words on the menu, which a translation replaces by name.
+pub const mods_label: ui.text.Ref = named.mods;
+
+/// The menu as the toolkit lays it out: the icons, then the buttons. MODS stands right of ABOUT,
+/// as QUIT stands right of MAIN MENU.
+pub const sheet: Sheet(Item) = .init(.{
+    .audio = icon(.{ .x = 30, .y = 165, .width = 152, .height = 127 }, 0x109, .{ 133, 319 }, 0x13, .{ 35, 155 }),
+    .control_devices = icon(.{ .x = 219, .y = 165, .width = 152, .height = 127 }, 0x10A, .{ 320, 319 }, 0x14, .{ 202, 160 }),
+    .video = icon(.{ .x = 408, .y = 165, .width = 152, .height = 127 }, 0x10B, .{ 511, 319 }, 0x15, .{ 392, 161 }),
+    .main_menu = button(.{ 292, 441 }, .string(0xBB, .{ 288, 440 }, .right)),
+    .quit = button(.{ 324, 441 }, .string(0xBC, .{ 353, 440 }, .left)),
+    .about = button(.{ 292, 421 }, .{ .ref = About.title, .at = .{ 288, 420 }, .alignment = .right }),
+    .mods = button(.{ 324, 421 }, .{ .ref = mods_label, .at = .{ 353, 420 } }),
+});
+
 /// The title, SELECT AN OPTION (`0x0042B2F3`).
-const title: Label = .of(0x108, .{ 320, 95 }, .centre);
+const title: Label = Label.string(0x108, .{ 320, 95 }, .centre).in(.large);
 
 /// The question QUIT asks (`0x0042A766`): Do you really want to Quit?
 const quit_question = 0x374;
@@ -114,7 +120,7 @@ pub const GameOptions = struct {
             return if (answer) .quit else null;
         }
         if (escaped) return .main_menu;
-        menu.under = canvas_module.itemAt(Item, &rects, pointer.at);
+        menu.under = sheet.itemAt(.full, pointer.at);
         const chosen = menu.under orelse return null;
         if (!pointer.down) return null;
         switch (chosen) {
@@ -135,24 +141,12 @@ pub const GameOptions = struct {
     /// draw (`canvas.Canvas.drawPointer`). The game writes the label under the pointer white
     /// before the labels, which write over it in blue, so it stays blue.
     pub fn draw(menu: GameOptions, canvas: Canvas, art: *hud.Art, dialog_art: *hud.Art, about_art: *hud.Art) canvas_module.Error!void {
-        for ([_]Item{ .about, .mods, .main_menu, .quit }) |item| {
-            const rect = rects.get(item);
-            try canvas.shape(art, button_shape, .{ rect.x, rect.y });
-        }
-        if (menu.under) |under| {
-            if (icon(under)) |lit| {
-                try canvas.shape(art, lit.lit_shape, lit.lit_at);
-            } else {
-                const rect = rects.get(under);
-                try canvas.shape(art, lit_button_shape, .{ rect.x, rect.y });
-            }
-        }
-        const blue = canvas_module.blue;
-        try title.write(canvas, canvas.fonts.large, blue);
-        for (std.enums.values(Item)) |item| {
-            if (icon(item)) |shown| try shown.label.write(canvas, canvas.fonts.large, blue);
-            if (buttonLabel(item)) |label| try label.write(canvas, canvas.fonts.small, blue);
-        }
+        const painter: skin.Painter = .{ .canvas = canvas, .art = art };
+        const surface = painter.surface();
+        const text = canvas.strings.source();
+        try sheet.paintShapes(surface, .full, menu.under);
+        try title.paint(surface, text, false);
+        try sheet.paintLabels(surface, text, .full, menu.under);
         if (menu.about) |about| try about.draw(canvas, about_art);
         if (menu.confirm) |confirm| try confirm.draw(canvas, dialog_art);
         try canvas.drawVersion();

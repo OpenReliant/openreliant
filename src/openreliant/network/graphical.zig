@@ -34,12 +34,12 @@ const FlightNotice = union(enum) {
 };
 
 // net_handle_system_message (0x004B6A80) posts 0x3B7 on session loss in flight.
-const host_left: Connection.Label = .{ .english = "The host has left the game", .installed = 0x3B7 };
+const host_left: Connection.Label = .stringOr(0x3B7, "The host has left the game");
 // pause_session_lost (0x0048E370) uses 0x5F1 for a failed connection.
-const connection_lost: Connection.Label = .{ .english = "The connection to the host was lost", .installed = 0x5F1 };
-const dropped: Connection.Label = .{ .english = "The host dropped your connection" };
-const could_not_connect: Connection.Label = .{ .english = "Could not open the connection", .installed = 0x569 };
-const round_finished: Connection.Label = .{ .english = "Round finished" };
+const connection_lost: Connection.Label = .stringOr(0x5F1, "The connection to the host was lost");
+const dropped: Connection.Label = .{ .words = "The host dropped your connection" };
+const could_not_connect: Connection.Label = .stringOr(0x569, "Could not open the connection");
+const round_finished: Connection.Label = .{ .words = "Round finished" };
 
 client: ?session.Client = null,
 resolving: engine.web.Download(Resolve) = .{},
@@ -96,7 +96,7 @@ pub fn start(pilot: *Graphical, io: std.Io, target: []const u8, screen: *Connect
         (session.directAddress(target) catch null) == null)
     {
         const job = Resolve.parse(target, session.default_port) catch {
-            screen.message = .{ .english = "Enter a valid server address or invite" };
+            screen.message = .{ .words = "Enter a valid server address or invite" };
             return;
         };
         pilot.resolving.start(job, .{ .whole = .fromSeconds(5) }) catch {
@@ -105,7 +105,7 @@ pub fn start(pilot: *Graphical, io: std.Io, target: []const u8, screen: *Connect
         };
         pilot.pending_call_sign = call_sign;
         screen.busy = true;
-        screen.message = .{ .english = "Looking up the server..." };
+        screen.message = .{ .words = "Looking up the server..." };
         return;
     }
     pilot.connectTarget(io, target, screen, call_sign);
@@ -118,14 +118,14 @@ fn connectTarget(pilot: *Graphical, io: std.Io, target: []const u8, screen: *Con
         screen.busy = false;
         screen.message = switch (err) {
             error.ConnectFailed, error.InvalidTransportIdentity => could_not_connect,
-            else => .{ .english = "Enter a valid server address or invite" },
+            else => .{ .words = "Enter a valid server address or invite" },
         };
         return;
     };
     pilot.client.?.call_sign = name;
     pilot.client.?.fighter = screen.fighter;
     screen.busy = true;
-    screen.message = .{ .english = "Connecting..." };
+    screen.message = .{ .words = "Connecting..." };
 }
 
 /// The host's invite, once there is one, for the clipboard.
@@ -176,8 +176,8 @@ pub fn hostLan(pilot: *Graphical, io: std.Io, gpa: std.mem.Allocator, directory:
         std.log.warn("could not host a LAN game: {s}", .{@errorName(err)});
         pilot.client = null;
         screen.message = switch (err) {
-            error.ListenFailed => .{ .english = "Could not open the LAN game port" },
-            else => .{ .english = "Could not start the LAN game" },
+            error.ListenFailed => .{ .words = "Could not open the LAN game port" },
+            else => .{ .words = "Could not start the LAN game" },
         };
         return;
     };
@@ -206,7 +206,7 @@ pub fn launch(pilot: *Graphical, screen: *Connection) void {
     if (lobby.mission == null) hosted.host.selectScenario(lobby.scenario);
     hosted.launch() catch |err| {
         std.log.warn("could not load the multiplayer mission: {s}", .{@errorName(err)});
-        pilot.returnToBrowser(screen, null, .{ .english = "Could not load the multiplayer mission" });
+        pilot.returnToBrowser(screen, null, .{ .words = "Could not load the multiplayer mission" });
     };
 }
 
@@ -289,7 +289,7 @@ pub fn finishCampaign(pilot: *Graphical, io: std.Io, screen: *Connection) !void 
 }
 
 pub fn leave(pilot: *Graphical, screen: *Connection, presentation: ?*Presentation) void {
-    pilot.returnToBrowser(screen, presentation, .{ .english = if (pilot.hosted != null) "LAN game stopped" else "Left the server" });
+    pilot.returnToBrowser(screen, presentation, .{ .words = if (pilot.hosted != null) "LAN game stopped" else "Left the server" });
 }
 
 fn stopConnection(pilot: *Graphical) void {
@@ -421,7 +421,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
         if (pilot.resolving.take()) |answer| {
             const address = answer catch {
                 front.connection.busy = false;
-                front.connection.message = .{ .english = "Could not look up the server address" };
+                front.connection.message = .{ .words = "Could not look up the server address" };
                 return;
             };
             var buffer: [identity.Invite.max_address]u8 = undefined;
@@ -436,7 +436,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
     if (pilot.client == null and pilot.hosted == null and pilot.session_lost == null) return;
     const coop_saves = front.screen == .saved_games and front.save_source.cooperative();
     if (front.screen != .connection and !coop_saves) {
-        pilot.returnToBrowser(&front.connection, presentation, .{});
+        pilot.returnToBrowser(&front.connection, presentation, .none);
         return;
     }
     if (pilot.session_lost != null) {
@@ -456,7 +456,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
         if (front.connection.lobby) |lobby| if (lobby.mission == null) hosted.host.selectScenario(lobby.scenario);
         const result = hosted.host.pumpDue() catch |err| {
             std.log.warn("LAN game ended: {s}", .{@errorName(err)});
-            pilot.showSessionLoss(&front.connection, presentation, .{ .english = "The LAN game stopped" });
+            pilot.showSessionLoss(&front.connection, presentation, .{ .words = "The LAN game stopped" });
             return;
         };
         if (result == .finished) {
@@ -624,8 +624,8 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
     while (events < messages_per_frame and quiet < quiet_messages_per_frame) {
         const event = client.poll(io) catch |err| {
             const message: Connection.Label = switch (err) {
-                error.IncompatibleProtocol => .{ .english = "Incompatible multiplayer protocol" },
-                error.UnverifiedServer => .{ .english = "Server identity does not match the invite" },
+                error.IncompatibleProtocol => .{ .words = "Incompatible multiplayer protocol" },
+                error.UnverifiedServer => .{ .words = "Server identity does not match the invite" },
                 error.DroppedForLag => dropped,
                 error.Disconnected => if (client.joined != null) host_left else could_not_connect,
                 error.TransportLost, error.SessionTimedOut => if (client.joined != null) connection_lost else could_not_connect,
@@ -651,7 +651,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
             .campaign_next => {
                 if (client.second_part) pilot.stopFlight(presentation);
                 front.connection.debrief = null;
-                front.connection.message = if (client.second_part) .{} else .{ .english = "Waiting for the briefing" };
+                front.connection.message = if (client.second_part) .none else .{ .words = "Waiting for the briefing" };
             },
             .campaign_end => {
                 if (pilot.hosted != null) return;
@@ -686,7 +686,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
                     pilot.lobby_notices = .{};
                     front.connection.lobby = null;
                     front.connection.ship_picker = null;
-                    front.connection.message = .{};
+                    front.connection.message = .none;
                     controls.typed.clear();
                 }
                 if (client.result_tick == null and !client.roster.briefing) {
@@ -757,7 +757,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
                 pilot.combat_count += count;
             },
             .admitted => if (pilot.hosted == null) {
-                front.connection.message = .{ .english = "Waiting for another pilot" };
+                front.connection.message = .{ .words = "Waiting for another pilot" };
             },
             .finished => {
                 front.connection.message = finalMessage(client.latest);
@@ -797,7 +797,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
 
 fn retirePilot(pilot: *Graphical, screen: *Connection, client: *session.Client, presentation: ?*Presentation) void {
     if (pilot.hosted == null) {
-        pilot.returnToBrowser(screen, presentation, .{ .english = "The campaign continued without this pilot" });
+        pilot.returnToBrowser(screen, presentation, .{ .words = "The campaign continued without this pilot" });
         return;
     }
     // The headed server still hosts the other pilots after its local pilot leaves the campaign.
@@ -805,7 +805,7 @@ fn retirePilot(pilot: *Graphical, screen: *Connection, client: *session.Client, 
     pilot.client = null;
     pilot.stopFlight(presentation);
     screen.debrief = null;
-    screen.message = .{ .english = "The LAN campaign is continuing" };
+    screen.message = .{ .words = "The LAN campaign is continuing" };
 }
 
 fn showCampaignResult(pilot: *Graphical, front: *engine.genilib.interf.Interface, client: *const session.Client, presentation: ?*Presentation, strings: game.language.Language) void {
@@ -859,13 +859,13 @@ fn showDebriefCrew(pilot: *Graphical, screen: *Connection, client: *const sessio
     };
 }
 
-const campaign_complete: Connection.Label = .{ .english = "Campaign complete" };
+const campaign_complete: Connection.Label = .{ .words = "Campaign complete" };
 
 fn finalMessage(view: ?wire.Snapshot) Connection.Label {
     const mission = (view orelse return round_finished).mission orelse return round_finished;
     return switch (mission.rating) {
-        .partial_success, .success, .success_bonus => .{ .english = "Mission complete" },
-        else => .{ .english = "Mission ended" },
+        .partial_success, .success, .success_bonus => .{ .words = "Mission complete" },
+        else => .{ .words = "Mission ended" },
     };
 }
 

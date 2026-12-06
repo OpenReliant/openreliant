@@ -327,6 +327,7 @@ pub fn build(b: *std.Build) void {
         .{ "committed pool", "src/engine/game/pilots/pool.zig" },
         .{ "committed rooms", "src/engine/game/interface/rooms/views.zig" },
         .{ "committed locker", "src/engine/game/interface/locker/tables.zig" },
+        .{ "committed menus", "src/engine/game/interface/tables.zig" },
         .{ "committed speech", "src/engine/game/voice/tables.zig" },
         .{ "committed sequences", "src/engine/game/explode/sequences.zig" },
         .{ "committed controls", "src/engine/input/controls.zig" },

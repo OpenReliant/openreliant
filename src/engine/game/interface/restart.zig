@@ -12,10 +12,12 @@ const input = @import("../../input.zig");
 const create = @import("../create.zig");
 const hud = @import("../hud.zig");
 const canvas_module = @import("canvas.zig");
+const skin = @import("skin.zig");
+const ui = @import("../../ui.zig");
 const Canvas = canvas_module.Canvas;
-const Label = canvas_module.Label;
+const Label = ui.sheet.Label;
 const Pointer = canvas_module.Pointer;
-const Rect = canvas_module.Rect;
+const Area = ui.layout.Area;
 
 /// The screen's shapes (`0x0051D4D0`): its picture, a lit button, and the pointer's frames.
 pub const shapes_name = "interface\\restart.spr";
@@ -53,7 +55,7 @@ pub const Shown = struct {
 };
 
 /// Where the pointer finds each choice's button (`0x0043EB8B` on).
-pub const rects = std.EnumArray(Choice, Rect).init(.{
+pub const rects = std.EnumArray(Choice, Area).init(.{
     .replay_from_briefing = .{ .x = 162, .y = 371, .width = 30, .height = 21 },
     .replay_from_launch = .{ .x = 162, .y = 398, .width = 30, .height = 21 },
     .main_menu = .{ .x = 162, .y = 425, .width = 30, .height = 21 },
@@ -67,9 +69,9 @@ const lit_at = std.EnumArray(Choice, [2]i32).init(.{
     .main_menu = .{ 164, 427 },
 });
 const labels = std.EnumArray(Choice, Label).init(.{
-    .replay_from_briefing = .of(0x32D, .{ 199, 374 }, .left),
-    .replay_from_launch = .of(0x32E, .{ 199, 402 }, .left),
-    .main_menu = .of(0x32F, .{ 199, 428 }, .left),
+    .replay_from_briefing = .string(0x32D, .{ 199, 374 }, .left),
+    .replay_from_launch = .string(0x32E, .{ 199, 402 }, .left),
+    .main_menu = .string(0x32F, .{ 199, 428 }, .left),
 });
 
 /// The picture and the lit button (`0x0043EE37`, `0x0043EE71`), and where the picture stands
@@ -79,7 +81,7 @@ const lit_shape = 0x13;
 const picture_at: [2]i32 = .{ 1, 1 };
 
 /// The labels' colour (`interface_palette_ramp`, `0x0043EEB2`): orange.
-const label_colour = hud.rgb(0xFE851A);
+const palette = skin.paletteWith(.{ .plain = hud.rgb(0xFE851A) });
 
 /// How much brighter the screen grows each game tick as it fades in, and darker as it fades out
 /// (`0x004DC64C`): from dark to full in 30.
@@ -113,7 +115,7 @@ pub const Restart = struct {
             screen.chosen = .main_menu;
             return null;
         }
-        screen.under = canvas_module.itemAt(Choice, &rects, pointer.at);
+        screen.under = ui.layout.keyAt(Choice, &rects, pointer.at);
         if (pointer.down) screen.chosen = screen.under;
         return null;
     }
@@ -125,7 +127,8 @@ pub const Restart = struct {
         const dimmed = screen.faded(canvas);
         try dimmed.shape(art, picture_shape, picture_at);
         if (screen.under) |under| try dimmed.shape(art, lit_shape, lit_at.get(under));
-        for (labels.values) |label| try label.write(dimmed, canvas.fonts.small, label_colour);
+        const painter: skin.Painter = .{ .canvas = dimmed, .art = art, .palette = &palette };
+        for (labels.values) |label| try label.paint(painter.surface(), canvas.strings.source(), false);
     }
 
     /// The end of `restart_screen_draw`: the pointer, at the screen's brightness, until a choice is

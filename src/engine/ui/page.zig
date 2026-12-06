@@ -1,11 +1,15 @@
 //! Pages of options, as data: a page is a title and rows, and a row is a toggle, a choice among
 //! values, a number in a range set by arrows or by a slider, a line of text, or a heading over the
-//! rows after it. A `Store` reads and writes the rows' values by their keys. The page screen
-//! (`page_screen.zig`) shows a page and sets its values.
+//! rows after it. A page can lay its rows out in sections, name the rows a row needs, and offer
+//! presets, which set many rows at once. A `Store` reads and writes the rows' values by their
+//! keys. The page screen (`page_screen.zig`) shows a page and sets its values.
 //!
 //! **Improvement:** the original's options are laid out in its code, a screen each.
 
 const std = @import("std");
+
+const text = @import("text.zig");
+const Ref = text.Ref;
 
 /// An arrow, which steps a choice back or on.
 pub const Step = enum { back, on };
@@ -19,9 +23,11 @@ pub fn steppedIndex(at: ?usize, count: usize, step: Step) usize {
     };
 }
 
-/// The most options a page has, and the most choices an option has.
+/// The most options a page has, the most choices an option has, and the most sections a page
+/// lays its rows out in.
 pub const max_options = 64;
 pub const max_choices = 32;
+pub const max_sections = 4;
 
 /// The value of an option: a toggle's boolean, a number, or the text of a choice. Scripts give and
 /// read it as a boolean, a number or a string.
@@ -61,33 +67,91 @@ pub const Kind = enum {
 /// A value of a choice, and the words that stand for it.
 pub const Choice = struct {
     value: Value,
-    label: []const u8,
+    label: Ref,
 };
+
+/// Something a row needs of another row, without which it can't be changed and is dimmed: the row
+/// of `key` holds `value`, or with `differs`, anything but `value`. A row that can't be changed
+/// itself meets nothing.
+pub const Condition = struct {
+    key: []const u8,
+    value: Value,
+    differs: bool = false,
+
+    /// The toggle `key` is on.
+    pub fn on(key: []const u8) Condition {
+        return .{ .key = key, .value = .{ .boolean = true } };
+    }
+
+    /// The row `key` holds anything but `value`.
+    pub fn not(key: []const u8, value: Value) Condition {
+        return .{ .key = key, .value = value, .differs = true };
+    }
+};
+
+/// Whether a row can be changed, as its store says: a row the machine can't do is dimmed, and
+/// one that means nothing on it is left out.
+pub const State = enum { usable, dimmed, hidden };
 
 /// One row of a page: an option, or a heading.
 pub const Row = struct {
     /// What scripts read it by.
     key: []const u8,
     /// The words beside it on the screen.
-    label: []const u8,
-    /// A line about it, written under the list while the pointer is on it; empty for none.
-    description: []const u8,
+    label: Ref,
+    /// A line about it, written under the list while the pointer is on it; none for none.
+    description: Ref = .none,
     default: Value,
     control: Control,
+    /// What it needs of other rows, else it is dimmed.
+    requires: []const Condition = &.{},
+    /// The section of the page it lies in, by its place among them.
+    section: u8 = 0,
+    /// A toggle that stands left of its section's rows, one beside each from the top, its label
+    /// right of its box.
+    beside: bool = false,
+    /// Whether it is laid out. A row that isn't still holds its value, which presets set.
+    shown: bool = true,
+    /// A place of its own, for a page whose layout is fixed: where its label ends and its top, or
+    /// for a toggle beside the rows, its box's corner, in the units its panel is drawn in. Null
+    /// lays it out with its section's rows.
+    at: ?[2]i32 = null,
+    /// For a toggle beside the rows whose box isn't its skin's.
+    box: ?Box = null,
 
-    pub const Control = union(Kind) {
+    /// A check box of a row's own: how far right of it its label starts, and how far left of it
+    /// the pointer finds it.
+    pub const Box = struct { label_gap: i32, reach: i32 = 0 };
+
+    /// How a row is set: the kinds scripts declare (`Kind`), and two more that a game's own pages
+    /// use.
+    pub const Control = union(enum) {
         toggle,
         choice: []const Choice,
         number: Range,
         slider: Range,
         text,
         heading,
+        /// A value its store steps and writes out, for choices that depend on the machine, such
+        /// as the sizes a window offers (`Store.step`, `Store.words`).
+        stepped,
+        /// The page's presets: its arrows set the rows of the next preset, and it shows the
+        /// preset the rows match, if any. It has no key and no value.
+        preset,
 
         /// The range of a number or a slider.
         pub fn rangeOf(control: Control) ?Range {
             return switch (control) {
                 .number, .slider => |numbers| numbers,
-                .toggle, .choice, .text, .heading => null,
+                .toggle, .choice, .text, .heading, .stepped, .preset => null,
+            };
+        }
+
+        /// Whether it holds a value under its row's key.
+        pub fn hasValue(control: Control) bool {
+            return switch (control) {
+                .heading, .preset => false,
+                .toggle, .choice, .number, .slider, .text, .stepped => true,
             };
         }
     };
@@ -96,11 +160,13 @@ pub const Row = struct {
 
     /// What is wrong with the option as declared, if anything.
     pub fn problem(option: Row) ?[]const u8 {
-        if (option.label.len == 0) return "an option needs a label";
-        if (option.control == .heading) return null;
+        if (option.label.isNone()) return "an option needs a label";
+        if (!option.control.hasValue()) return null;
         if (option.key.len == 0) return "an option needs a key";
+        if (option.beside and option.control != .toggle) return "only a toggle stands beside the rows";
+        if (option.box != null and !option.beside) return "only a toggle beside the rows has a box of its own";
         switch (option.control) {
-            .heading => {},
+            .heading, .preset, .stepped => {},
             .toggle => if (option.default != .boolean) return "a toggle's default must be a boolean",
             .text => {
                 if (option.default != .text) return "a text's default must be a string";
@@ -111,7 +177,7 @@ pub const Row = struct {
                 if (choices.len > max_choices) return "a choice has too many choices";
                 for (choices, 0..) |choice, at| {
                     if (choice.value == .boolean) return "a choice's values are numbers or strings";
-                    if (choice.label.len == 0) return "a choice needs a label";
+                    if (choice.label.isNone()) return "a choice needs a label";
                     if (std.meta.activeTag(choices[0].value) != std.meta.activeTag(choice.value)) return "a choice's values must all be numbers, or all strings";
                     for (choices[0..at]) |before| if (before.value.eql(choice.value)) return "a choice's values must differ";
                 }
@@ -132,7 +198,7 @@ pub const Row = struct {
     fn indexOf(option: Row, value: Value) ?usize {
         const choices = switch (option.control) {
             .choice => |listed| listed,
-            .toggle, .number, .slider, .text, .heading => return null,
+            .toggle, .number, .slider, .text, .heading, .stepped, .preset => return null,
         };
         for (choices, 0..) |choice, at| if (choice.value.eql(value)) return at;
         return null;
@@ -143,7 +209,8 @@ pub const Row = struct {
     pub fn fit(option: Row, value: Value) Value {
         switch (option.control) {
             .toggle => return if (value == .boolean) value else option.default,
-            .heading => return option.default,
+            .heading, .preset => return option.default,
+            .stepped => return if (std.meta.activeTag(value) == std.meta.activeTag(option.default)) value else option.default,
             .text => return if (value == .text and value.text.len <= text_room) value else option.default,
             .choice => |choices| return if (option.indexOf(value)) |at| choices[at].value else option.default,
             .number, .slider => |range| return if (value == .number and std.math.isFinite(value.number)) .{ .number = std.math.clamp(value.number, range.min, range.max) } else option.default,
@@ -155,7 +222,7 @@ pub const Row = struct {
     pub fn stepped(option: Row, current: Value, step: Step) Value {
         switch (option.control) {
             .toggle => return .{ .boolean = !(current == .boolean and current.boolean) },
-            .text, .heading => return current,
+            .text, .heading, .stepped, .preset => return current,
             .choice => |choices| return choices[steppedIndex(option.indexOf(current), choices.len, step)].value,
             .number, .slider => |range| {
                 const now = if (current == .number) current.number else range.min;
@@ -168,24 +235,24 @@ pub const Row = struct {
         }
     }
 
-    /// The words that show `value`: a choice's label, or a number written out. Empty for a toggle,
-    /// whose check box shows it.
-    pub fn words(option: Row, value: Value, buffer: *[number_words]u8) []const u8 {
+    /// The words that show `value`: a choice's label, or a number written out. None for a toggle,
+    /// whose check box shows it, and for the kinds whose words come from elsewhere.
+    pub fn words(option: Row, value: Value, buffer: *[number_words]u8) Ref {
         switch (option.control) {
-            .toggle, .heading => return "",
-            .text => return if (value == .text) value.text else "",
-            .choice => return if (option.indexOf(value)) |at| option.control.choice[at].label else "",
-            .number, .slider => return if (value == .number) std.mem.print(buffer, "{d}", .{value.number}) catch "" else "",
+            .toggle, .heading, .stepped, .preset => return .none,
+            .text => return if (value == .text) .{ .words = value.text } else .none,
+            .choice => return if (option.indexOf(value)) |at| option.control.choice[at].label else .none,
+            .number, .slider => return if (value == .number) .{ .words = std.mem.print(buffer, "{d}", .{value.number}) catch "" } else .none,
         }
     }
 
-    /// How far along a slider's `travel` its knob stands for `value`; 0 for another kind of
-    /// option.
+    /// How far along a slider's `travel` its knob stands for `value`, cut to a whole pixel; 0 for
+    /// another kind of option.
     pub fn along(option: Row, value: Value, travel: i32) i32 {
         const range = option.control.rangeOf() orelse return 0;
         const number = if (value == .number) value.number else range.min;
         const share = (std.math.clamp(number, range.min, range.max) - range.min) / (range.max - range.min);
-        return @intFromFloat(@round(share * @as(f64, @floatFromInt(travel))));
+        return @intFromFloat(@floor(share * @as(f64, @floatFromInt(travel))));
     }
 
     /// The value of a slider's knob `at` along its `travel`: its share of the range, on a step
@@ -210,10 +277,86 @@ fn tidy(number: f64) f64 {
     return @round(number * places) / places;
 }
 
-/// A page of rows under a title. A heading row starts a section of the rows after it.
+/// A part of a page, which holds the rows that name it. A section that scrolls is a framed list,
+/// which shows as many of its rows as it has room for, in up to `most_columns` columns. One that
+/// doesn't scroll shows all its rows, one under the other, and takes its room first.
+pub const Section = struct {
+    scrolls: bool = true,
+    most_columns: u8 = 2,
+};
+
+/// A value for a row, by its key.
+pub const KeyValue = struct {
+    key: []const u8,
+    value: Value,
+};
+
+/// Values for many rows at once, which a `preset` row sets. A row no preset names is left as it
+/// is.
+pub const Preset = struct {
+    name: []const u8,
+    label: Ref,
+    values: []const KeyValue,
+};
+
+/// A page of rows under a title. A heading row stands over the rows after it.
 pub const Page = struct {
-    title: []const u8,
+    title: Ref,
     rows: []const Row,
+    /// The screen the page is a tab of, by its name; none for a page shown by itself.
+    parent: []const u8 = "",
+    /// The sections its rows lie in, from the top: one list that scrolls, unless it says
+    /// otherwise. At most one of them scrolls.
+    sections: []const Section = &.{.{}},
+    presets: []const Preset = &.{},
+
+    /// The row of `key`, by its place.
+    pub fn find(page: Page, key: []const u8) ?usize {
+        for (page.rows, 0..) |row, at| if (row.control.hasValue() and std.mem.eql(u8, row.key, key)) return at;
+        return null;
+    }
+
+    /// Every text the page shows: its title, its rows' labels, notes and choices, and its presets'
+    /// labels. `text.namedOf` finds the named ones among them.
+    pub fn refs(comptime page: Page) []const Ref {
+        comptime {
+            var all: []const Ref = &.{page.title};
+            for (page.rows) |row| {
+                all = all ++ [_]Ref{ row.label, row.description };
+                switch (row.control) {
+                    .choice => |choices| for (choices) |choice| {
+                        all = all ++ [_]Ref{choice.label};
+                    },
+                    else => {},
+                }
+            }
+            for (page.presets) |preset| all = all ++ [_]Ref{preset.label};
+            return all;
+        }
+    }
+
+    /// What is wrong with the page as declared, beyond its rows' own problems (`Row.problem`), if
+    /// anything.
+    pub fn problem(page: Page) ?[]const u8 {
+        if (page.rows.len > max_options) return "a page has too many rows";
+        if (page.sections.len == 0 or page.sections.len > max_sections) return "a page has one to four sections";
+        var scrolling: usize = 0;
+        for (page.sections) |section| scrolling += @intFromBool(section.scrolls);
+        if (scrolling > 1) return "only one section of a page scrolls";
+        for (page.rows, 0..) |row, at| {
+            if (row.section >= page.sections.len) return "a row names a section the page lacks";
+            if (row.control == .preset and page.presets.len == 0) return "a preset row needs presets";
+            if (row.control.hasValue()) for (page.rows[0..at]) |before| {
+                if (before.control.hasValue() and std.mem.eql(u8, before.key, row.key)) return "two rows have the same key";
+            };
+            for (row.requires) |needed| if (page.find(needed.key) == null) return "a row needs a row the page lacks";
+        }
+        for (page.presets) |preset| for (preset.values) |each| {
+            const at = page.find(each.key) orelse return "a preset names a row the page lacks";
+            if (page.rows[at].control == .text) return "a preset can't set a text";
+        };
+        return null;
+    }
 };
 
 /// Where a page's values are kept: the game's settings, a mod's options, or anything else that
@@ -228,6 +371,16 @@ pub const Store = struct {
         get: *const fn (context: *anyopaque, key: []const u8) ?Value,
         /// Keeps `value` for `key`, and tells whoever goes by it.
         set: *const fn (context: *anyopaque, key: []const u8, value: Value) void,
+        /// Whether the row of `key` can be changed on this machine. Without it every row can.
+        state: ?*const fn (context: *anyopaque, key: []const u8) State = null,
+        /// Whether the value of `key` differs from what the game runs with until it starts again.
+        /// Without it none does.
+        waits: ?*const fn (context: *anyopaque, key: []const u8) bool = null,
+        /// The value a step from `current`, for a `stepped` row.
+        step: ?*const fn (context: *anyopaque, key: []const u8, current: Value, by: Step) Value = null,
+        /// The words that show `value` of `key`, written in `buffer` where they are made up; null
+        /// leaves them to the row. A `stepped` row's words come from here.
+        words: ?*const fn (context: *anyopaque, key: []const u8, value: Value, buffer: *[text_room]u8) ?Ref = null,
     };
 
     pub fn get(store: Store, key: []const u8) ?Value {
@@ -237,6 +390,22 @@ pub const Store = struct {
     pub fn set(store: Store, key: []const u8, value: Value) void {
         store.vtable.set(store.context, key, value);
     }
+
+    pub fn state(store: Store, key: []const u8) State {
+        return if (store.vtable.state) |ask| ask(store.context, key) else .usable;
+    }
+
+    pub fn waits(store: Store, key: []const u8) bool {
+        return if (store.vtable.waits) |ask| ask(store.context, key) else false;
+    }
+
+    pub fn step(store: Store, key: []const u8, current: Value, by: Step) Value {
+        return if (store.vtable.step) |ask| ask(store.context, key, current, by) else current;
+    }
+
+    pub fn words(store: Store, key: []const u8, value: Value, buffer: *[text_room]u8) ?Ref {
+        return if (store.vtable.words) |ask| ask(store.context, key, value, buffer) else null;
+    }
 };
 
 /// A text row's line, as a screen holds it while it is shown and typed.
@@ -244,14 +413,14 @@ pub const Text = struct {
     bytes: [text_room]u8 = undefined,
     len: usize = 0,
 
-    pub fn slice(text: *const Text) []const u8 {
-        return text.bytes[0..text.len];
+    pub fn slice(line: *const Text) []const u8 {
+        return line.bytes[0..line.len];
     }
 
-    /// Holds `words`, as much of them as it has room for.
-    pub fn set(text: *Text, words: []const u8) void {
-        text.len = @min(words.len, text_room);
-        @memcpy(text.bytes[0..text.len], words[0..text.len]);
+    /// Holds `words`, as much of them as it has room for. They may be the line's own.
+    pub fn set(line: *Text, words: []const u8) void {
+        line.len = @min(words.len, text_room);
+        @memmove(line.bytes[0..line.len], words[0..line.len]);
     }
 };
 
@@ -287,15 +456,15 @@ pub const Recorder = struct {
 };
 
 pub const test_choices = [_]Choice{
-    .{ .value = .{ .number = 0.2 }, .label = "20%" },
-    .{ .value = .{ .number = 0.35 }, .label = "35%" },
-    .{ .value = .{ .number = 0.5 }, .label = "50%" },
+    .{ .value = .{ .number = 0.2 }, .label = .{ .words = "20%" } },
+    .{ .value = .{ .number = 0.35 }, .label = .{ .words = "35%" } },
+    .{ .value = .{ .number = 0.5 }, .label = .{ .words = "50%" } },
 };
 
 pub const test_rows = [_]Row{
-    .{ .key = "show", .label = "SHOW PANEL", .description = "Shows the panel.", .default = .{ .boolean = true }, .control = .toggle },
-    .{ .key = "flee", .label = "FLEE AT", .description = "", .default = .{ .number = 0.35 }, .control = .{ .choice = &test_choices } },
-    .{ .key = "regroup", .label = "REGROUP AFTER", .description = "", .default = .{ .number = 20 }, .control = .{ .number = .{ .min = 5, .max = 60, .step = 5 } } },
+    .{ .key = "show", .label = .{ .words = "SHOW PANEL" }, .description = .{ .words = "Shows the panel." }, .default = .{ .boolean = true }, .control = .toggle },
+    .{ .key = "flee", .label = .{ .words = "FLEE AT" }, .default = .{ .number = 0.35 }, .control = .{ .choice = &test_choices } },
+    .{ .key = "regroup", .label = .{ .words = "REGROUP AFTER" }, .default = .{ .number = 20 }, .control = .{ .number = .{ .min = 5, .max = 60, .step = 5 } } },
 };
 
 test Row {
@@ -331,26 +500,26 @@ test Row {
     try std.testing.expectEqual(Value{ .number = 5 }, regroup.stepped(.{ .number = 5 }, .back));
     try std.testing.expectEqual(Value{ .boolean = false }, test_rows[0].stepped(.{ .boolean = true }, .on));
     // Steps of a tenth stay tidy.
-    const tenths: Row = .{ .key = "t", .label = "T", .description = "", .default = .{ .number = 0 }, .control = .{ .number = .{ .min = 0, .max = 1, .step = 0.1 } } };
+    const tenths: Row = .{ .key = "t", .label = .{ .words = "T" }, .default = .{ .number = 0 }, .control = .{ .number = .{ .min = 0, .max = 1, .step = 0.1 } } };
     var value: Value = .{ .number = 0 };
     for (0..3) |_| value = tenths.stepped(value, .on);
     try std.testing.expectEqual(Value{ .number = 0.3 }, value);
     var buffer: [number_words]u8 = undefined;
-    try std.testing.expectEqualStrings("0.3", tenths.words(value, &buffer));
-    try std.testing.expectEqualStrings("35%", flee.words(.{ .number = 0.35 }, &buffer));
-    try std.testing.expectEqualStrings("", test_rows[0].words(.{ .boolean = true }, &buffer));
+    try std.testing.expectEqualStrings("0.3", tenths.words(value, &buffer).words);
+    try std.testing.expectEqualStrings("35%", flee.words(.{ .number = 0.35 }, &buffer).words);
+    try std.testing.expectEqual(Ref.none, test_rows[0].words(.{ .boolean = true }, &buffer));
 }
 
 test "a heading needs a label, but no key" {
-    const heading: Row = .{ .key = "", .label = "COMBAT", .description = "", .default = .{ .boolean = false }, .control = .heading };
+    const heading: Row = .{ .key = "", .label = .{ .words = "COMBAT" }, .default = .{ .boolean = false }, .control = .heading };
     try std.testing.expectEqual(null, heading.problem());
     var unnamed = heading;
-    unnamed.label = "";
+    unnamed.label = .none;
     try std.testing.expectEqualStrings("an option needs a label", unnamed.problem().?);
 }
 
 test "a slider's knob stands for a number on its steps" {
-    const range: Row = .{ .key = "range", .label = "RANGE", .description = "", .default = .{ .number = 1000 }, .control = .{ .slider = .{ .min = 0, .max = 5000, .step = 100 } } };
+    const range: Row = .{ .key = "range", .label = .{ .words = "RANGE" }, .default = .{ .number = 1000 }, .control = .{ .slider = .{ .min = 0, .max = 5000, .step = 100 } } };
     const travel = 135;
     try std.testing.expectEqual(null, range.problem());
     try std.testing.expectEqual(27, range.along(.{ .number = 1000 }, travel));
@@ -362,7 +531,7 @@ test "a slider's knob stands for a number on its steps" {
 }
 
 test "a text's default fits its line" {
-    const callsign: Row = .{ .key = "callsign", .label = "CALL SIGN", .description = "", .default = .{ .text = "Viper" }, .control = .text };
+    const callsign: Row = .{ .key = "callsign", .label = .{ .words = "CALL SIGN" }, .default = .{ .text = "Viper" }, .control = .text };
     try std.testing.expectEqual(null, callsign.problem());
     var long = callsign;
     long.default = .{ .text = &@as([text_room + 1]u8, @splat('a')) };
@@ -371,14 +540,41 @@ test "a text's default fits its line" {
 
 test "choices of different kinds, and repeated ones, are refused" {
     var row = test_rows[1];
-    const mixed = [_]Choice{ .{ .value = .{ .number = 1 }, .label = "ONE" }, .{ .value = .{ .text = "two" }, .label = "TWO" } };
+    const mixed = [_]Choice{ .{ .value = .{ .number = 1 }, .label = .{ .words = "ONE" } }, .{ .value = .{ .text = "two" }, .label = .{ .words = "TWO" } } };
     row.control = .{ .choice = &mixed };
     row.default = .{ .number = 1 };
     try std.testing.expectEqualStrings("a choice's values must all be numbers, or all strings", row.problem().?);
-    const repeated = [_]Choice{ .{ .value = .{ .text = "a" }, .label = "A" }, .{ .value = .{ .text = "a" }, .label = "B" } };
+    const repeated = [_]Choice{ .{ .value = .{ .text = "a" }, .label = .{ .words = "A" } }, .{ .value = .{ .text = "a" }, .label = .{ .words = "B" } } };
     row.control = .{ .choice = &repeated };
     row.default = .{ .text = "a" };
     try std.testing.expectEqualStrings("a choice's values must differ", row.problem().?);
     row.control = .{ .choice = &.{} };
     try std.testing.expectEqualStrings("a choice needs choices", row.problem().?);
+}
+
+test Page {
+    const shadows: Row = .{ .key = "shadows", .label = .{ .words = "SHADOWS" }, .default = .{ .boolean = true }, .control = .toggle, .requires = &.{.on("lighting")} };
+    const lighting: Row = .{ .key = "lighting", .label = .{ .words = "LIGHTING" }, .default = .{ .boolean = true }, .control = .toggle };
+    const look: Row = .{ .key = "", .label = .{ .words = "LOOK" }, .default = .{ .boolean = false }, .control = .preset, .section = 1 };
+    const plain: Preset = .{ .name = "plain", .label = .{ .words = "PLAIN" }, .values = &.{ .{ .key = "lighting", .value = .{ .boolean = false } }, .{ .key = "shadows", .value = .{ .boolean = false } } } };
+    const page: Page = .{ .title = .{ .words = "VIDEO" }, .rows = &.{ lighting, shadows, look }, .sections = &.{ .{}, .{ .scrolls = false } }, .presets = &.{plain} };
+    try std.testing.expectEqual(null, page.problem());
+    try std.testing.expectEqual(1, page.find("shadows").?);
+    // A preset row has no key to find.
+    try std.testing.expectEqual(null, page.find(""));
+    var bad = page;
+    bad.presets = &.{};
+    try std.testing.expectEqualStrings("a preset row needs presets", bad.problem().?);
+    bad = page;
+    bad.sections = &.{ .{}, .{} };
+    try std.testing.expectEqualStrings("only one section of a page scrolls", bad.problem().?);
+    bad = page;
+    bad.rows = &.{ shadows, look };
+    try std.testing.expectEqualStrings("a row needs a row the page lacks", bad.problem().?);
+    bad = page;
+    bad.rows = &.{ lighting, lighting, shadows, look };
+    try std.testing.expectEqualStrings("two rows have the same key", bad.problem().?);
+    bad = page;
+    bad.presets = &.{.{ .name = "odd", .label = .{ .words = "ODD" }, .values = &.{.{ .key = "bloom", .value = .{ .boolean = true } }} }};
+    try std.testing.expectEqualStrings("a preset names a row the page lacks", bad.problem().?);
 }

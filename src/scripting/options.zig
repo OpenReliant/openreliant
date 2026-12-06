@@ -18,6 +18,7 @@ const Allocator = std.mem.Allocator;
 
 const openreliant = @import("openreliant");
 const mod_options = openreliant.engine.game.interface.mod_options;
+const ui = openreliant.engine.ui;
 const api = @import("api.zig");
 const Call = api.Call;
 const values = @import("values.zig");
@@ -53,11 +54,16 @@ pub const Option = struct {
 pub const Page = struct {
     title: []const u8,
     options: values.List(Option, mod_options.max_options),
+    /// The screen the page is a tab of, `"settings"`, or the page of the game's whose list its
+    /// options go in, `"video"`; none for a page behind the mods screen's OPTIONS button.
+    parent: []const u8 = "",
 };
+
+const parents = mod_options.parents;
 
 /// What `openreliant.options` holds.
 pub const package = struct {
-    pub const register_page = api.Function("Declares the page of options the mod offers on the mods screen: a title and up to 64 options. Each option has a `key` that scripts read it by, a `label`, a `kind` and a `default`. A `\"toggle\"` has a boolean default. A `\"choice\"` has `choices`, each a `value` and a `label`, and a default among their values. A `\"number\"` has `min`, `max` and `step`, and a default in the range, and arrows step it. A `\"slider\"` is a number with a knob to drag, for a wide range. A `\"text\"` is a line the player types, of up to 24 characters, with a string default. A `\"heading\"` has only a `label`, and splits a long page. An option may have a `description`, which the screen writes under the list while the pointer is on it. Only load and menu scripts can use it, as OpenReliant starts, and a mod has one page.", &.{"page"}, registerPage);
+    pub const register_page = api.Function("Declares the page of options the mod offers: a title and up to 64 options. The page opens from the mods screen's OPTIONS button. With `parent = \"settings\"` it is a tab of the settings screen, and with `parent = \"video\"` its options go in the VIDEO tab's list, under the page's title, which takes any option but a text. Each option has a `key` that scripts read it by, a `label`, a `kind` and a `default`. A `\"toggle\"` has a boolean default. A `\"choice\"` has `choices`, each a `value` and a `label`, and a default among their values. A `\"number\"` has `min`, `max` and `step`, and a default in the range, and arrows step it. A `\"slider\"` is a number with a knob to drag, for a wide range. A `\"text\"` is a line the player types, of up to 24 characters, with a string default. A `\"heading\"` has only a `label`, and splits a long page. An option may have a `description`, which the screen writes under the list while the pointer is on it. Only load and menu scripts can use it, as OpenReliant starts, and a mod has one page.", &.{"page"}, registerPage);
     pub const get = api.Function("The value of the option `key` of the calling mod's page: what the player set, or the default. A toggle is a boolean, a number is a number, and a choice is the value of the choice set.", &.{"key"}, getOption);
     pub const set = api.Function("Sets the option `key` of the calling mod's page to `value`, as the player does on the mods screen: a toggle to a boolean, a number to a number, which is held to its range, a choice to one of its values, and a text to a string of up to 24 characters. The value is kept, and menu scripts hear of the change (`on_option_changed`).", &.{ "key", "value" }, setOption);
 };
@@ -73,6 +79,12 @@ fn registerPage(call: Call, given: Page) void {
     if (registry.find(mod) != null) call.raise("the mod {s} has registered its page already", .{mod});
     if (given.title.len == 0) call.raise("a page needs a title", .{});
     if (given.options.len == 0) call.raise("a page needs options", .{});
+    if (given.parent.len != 0) {
+        for (parents) |known| {
+            if (std.mem.eql(u8, known, given.parent)) break;
+        } else call.raise("a page can't have the parent '{s}'; it can be \"settings\" or \"video\"", .{given.parent});
+    }
+    const joins = std.mem.eql(u8, given.parent, mod_options.video_parent);
     for (given.options.slice(), 0..) |each, at| {
         var buffer: [mod_options.max_choices]mod_options.Choice = undefined;
         const option = view(&each, &buffer) catch |wrong| call.raise("the option '{s}': {s}", .{ each.key, switch (wrong) {
@@ -84,6 +96,7 @@ fn registerPage(call: Call, given: Page) void {
         } });
         if (option.problem()) |message| call.raise("the option '{s}': {s}", .{ each.key, message });
         if (each.kind == .heading) continue;
+        if (joins and each.kind == .text) call.raise("the option '{s}': a page that joins the video's can't have a text", .{each.key});
         for (given.options.slice()[0..at]) |before| {
             if (before.kind != .heading and std.mem.eql(u8, before.key, each.key)) call.raise("two options are called '{s}'", .{each.key});
         }
@@ -129,13 +142,13 @@ fn view(given: *const Option, buffer: *[mod_options.max_choices]mod_options.Choi
     if (given.kind == .heading and given.default != null) return error.StrayDefault;
     return .{
         .key = given.key,
-        .label = given.label,
-        .description = given.description,
+        .label = .{ .words = given.label },
+        .description = .{ .words = given.description },
         .default = if (given.kind == .heading) heading_value else given.default orelse return error.NeedsDefault,
         .control = switch (given.kind) {
             .toggle => .toggle,
             .choice => choice: {
-                for (given.choices.slice(), buffer[0..given.choices.len]) |each, *held| held.* = .{ .value = each.value, .label = each.label };
+                for (given.choices.slice(), buffer[0..given.choices.len]) |each, *held| held.* = .{ .value = each.value, .label = .{ .words = each.label } };
                 break :choice .{ .choice = buffer[0..given.choices.len] };
             },
             .number => .{ .number = try rangeOf(given) },
@@ -181,6 +194,8 @@ pub const Registry = struct {
     told_texts: std.heap.ArenaAllocator,
     /// Whether registering is over.
     closed: bool = false,
+    /// The rows last made for a page of the game's that mods' pages join (`joinedOf`).
+    joined: ?struct { parent: []const u8, own: []const mod_options.Option, pages: usize, rows: []const mod_options.Option } = null,
 
     pub fn init(gpa: Allocator, storage: *Storage) Registry {
         return .{ .gpa = gpa, .arena = .init(gpa), .storage = storage, .told_texts = .init(gpa) };
@@ -213,18 +228,20 @@ pub const Registry = struct {
             const shown = view(&each, &buffer) catch unreachable;
             held.* = .{
                 .key = try memory.dupe(u8, shown.key),
-                .label = try memory.dupe(u8, shown.label),
-                .description = try memory.dupe(u8, shown.description),
+                .label = try ownWords(memory, shown.label),
+                .description = try ownWords(memory, shown.description),
                 .default = try ownValue(memory, shown.default),
                 .control = switch (shown.control) {
                     .toggle => .toggle,
                     .text => .text,
                     .heading => .heading,
+                    // `view` makes neither of a mod's option.
+                    .stepped, .preset => unreachable,
                     .number => |range| .{ .number = range },
                     .slider => |range| .{ .slider = range },
                     .choice => |choices| choice: {
                         const kept = try memory.alloc(mod_options.Choice, choices.len);
-                        for (choices, kept) |choice, *copy| copy.* = .{ .value = try ownValue(memory, choice.value), .label = try memory.dupe(u8, choice.label) };
+                        for (choices, kept) |choice, *copy| copy.* = .{ .value = try ownValue(memory, choice.value), .label = try ownWords(memory, choice.label) };
                         break :choice .{ .choice = kept };
                     },
                 },
@@ -232,8 +249,13 @@ pub const Registry = struct {
         }
         registry.registered.appendAssumeCapacity(.{
             .mod = try memory.dupe(u8, mod),
-            .page = .{ .title = try memory.dupe(u8, given.title), .rows = options },
+            .page = .{ .title = .{ .words = try memory.dupe(u8, given.title) }, .rows = options, .parent = try memory.dupe(u8, given.parent) },
         });
+    }
+
+    /// A copy of the words `given` stands for, which a mod gives as they are.
+    fn ownWords(memory: Allocator, given: ui.text.Ref) Allocator.Error!ui.text.Ref {
+        return .{ .words = try memory.dupe(u8, ui.text.Source.english.words(given)) };
     }
 
     /// The page of `mod`; null where it has none.
@@ -293,7 +315,7 @@ pub const Registry = struct {
 
     /// The pages and values as the mods screen reaches them.
     pub fn pages(registry: *Registry) mod_options.Pages {
-        return .{ .context = registry, .vtable = &.{ .page = pageOf, .get = getOf, .set = setOf } };
+        return .{ .context = registry, .vtable = &.{ .page = pageOf, .get = getOf, .set = setOf, .tabs = tabsOf, .joined = joinedOf } };
     }
 
     fn from(context: *anyopaque) *Registry {
@@ -302,6 +324,60 @@ pub const Registry = struct {
 
     fn pageOf(context: *anyopaque, mod: []const u8) ?mod_options.Page {
         return from(context).page(mod);
+    }
+
+    /// `own` with the options of the pages that join `parent` after them (`Pages.joined`), as
+    /// many as a page holds. The rows are made once for each list of pages and kept until the
+    /// registry goes, so a screen that shows them can keep them.
+    fn joinedOf(context: *anyopaque, parent: []const u8, own: []const mod_options.Option, section: u8) []const mod_options.Option {
+        const registry = from(context);
+        if (registry.joined) |made| {
+            if (made.own.ptr == own.ptr and made.own.len == own.len and made.pages == registry.registered.items.len and std.mem.eql(u8, made.parent, parent)) return made.rows;
+        }
+        const rows = registry.join(parent, own, section) catch |err| {
+            std.log.warn("the mods' options are left off the {s} page: {s}", .{ parent, @errorName(err) });
+            return own;
+        };
+        registry.joined = .{ .parent = parent, .own = own, .pages = registry.registered.items.len, .rows = rows };
+        return rows;
+    }
+
+    fn join(registry: *Registry, parent: []const u8, own: []const mod_options.Option, section: u8) Allocator.Error![]const mod_options.Option {
+        var extra: usize = 0;
+        for (registry.registered.items) |held| {
+            if (std.mem.eql(u8, held.page.parent, parent)) extra += 1 + held.page.rows.len;
+        }
+        if (extra == 0 or own.len >= mod_options.max_options) return own;
+        const memory = registry.arena.allocator();
+        const rows = try memory.alloc(mod_options.Option, @min(own.len + extra, mod_options.max_options));
+        @memcpy(rows[0..own.len], own);
+        var at = own.len;
+        for (registry.registered.items) |held| {
+            if (!std.mem.eql(u8, held.page.parent, parent)) continue;
+            if (at == rows.len) break;
+            rows[at] = .{ .key = "", .label = held.page.title, .default = .{ .boolean = false }, .control = .heading, .section = section };
+            at += 1;
+            for (held.page.rows) |declared| {
+                if (at == rows.len) break;
+                var row = declared;
+                row.section = section;
+                if (declared.control.hasValue()) row.key = try std.fmt.allocPrint(memory, "{s}:{s}", .{ held.mod, declared.key });
+                rows[at] = row;
+                at += 1;
+            }
+        }
+        return rows[0..at];
+    }
+
+    fn tabsOf(context: *anyopaque, parent: []const u8, buffer: [][]const u8) [][]const u8 {
+        var count: usize = 0;
+        for (from(context).registered.items) |held| {
+            if (count == buffer.len) break;
+            if (parent.len == 0 or !std.mem.eql(u8, held.page.parent, parent)) continue;
+            buffer[count] = held.mod;
+            count += 1;
+        }
+        return buffer[0..count];
     }
 
     fn getOf(context: *anyopaque, mod: []const u8, key: []const u8) ?mod_options.Value {
@@ -357,6 +433,58 @@ const wingmen_page =
     \\assert(not pcall(function() require("openreliant.storage").global_section("options") end))
 ;
 
+test "a page with a parent is a tab of the settings" {
+    var storage: Storage = .{ .gpa = std.testing.allocator };
+    defer storage.deinit();
+    var registry: Registry = .init(std.testing.allocator, &storage);
+    defer registry.deinit();
+    try runMod(
+        \\local options = require("openreliant.options")
+        \\options.register_page({ title = "PILOT", parent = "settings", options = { { key = "k", label = "L", kind = "toggle", default = true } } })
+    , &registry);
+    try std.testing.expectEqualStrings("settings", registry.page("a").?.parent);
+    var buffer: [4][]const u8 = undefined;
+    const tabs = registry.pages().tabs(mod_options.settings_parent, &buffer);
+    try std.testing.expectEqual(1, tabs.len);
+    try std.testing.expectEqualStrings("a", tabs[0]);
+    // A page without a parent is no screen's tab.
+    try std.testing.expectEqual(0, registry.pages().tabs("", &buffer).len);
+}
+
+test "a page whose parent is the video's joins its list" {
+    var storage: Storage = .{ .gpa = std.testing.allocator };
+    defer storage.deinit();
+    var registry: Registry = .init(std.testing.allocator, &storage);
+    defer registry.deinit();
+    try runMod(
+        \\local options = require("openreliant.options")
+        \\local refused = pcall(options.register_page, { title = "T", parent = "video", options = { { key = "k", label = "L", kind = "text", default = "x" } } })
+        \\assert(not refused)
+        \\options.register_page({ title = "GLOW", parent = "video", options = { { key = "halo", label = "HALO", kind = "toggle", default = true } } })
+    , &registry);
+    const own = [_]mod_options.Option{.{ .key = "bloom", .label = .{ .words = "BLOOM" }, .default = .{ .boolean = true }, .control = .toggle }};
+    const pages = registry.pages();
+    // The page is no tab, and its option stands after the game's rows, under the page's title,
+    // with the mod's name before its key.
+    var buffer: [4][]const u8 = undefined;
+    try std.testing.expectEqual(0, pages.tabs(mod_options.settings_parent, &buffer).len);
+    const rows = pages.joined(mod_options.video_parent, &own, 1);
+    try std.testing.expectEqual(3, rows.len);
+    try std.testing.expectEqualStrings("bloom", rows[0].key);
+    try std.testing.expect(rows[1].control == .heading and rows[1].section == 1);
+    try std.testing.expectEqualStrings("GLOW", rows[1].label.words);
+    try std.testing.expectEqualStrings("a:halo", rows[2].key);
+    try std.testing.expectEqual(1, rows[2].section);
+    // The rows are made once, and the key names the mod's option.
+    try std.testing.expectEqual(rows.ptr, pages.joined(mod_options.video_parent, &own, 1).ptr);
+    const named = mod_options.split(rows[2].key).?;
+    try std.testing.expectEqual(mod_options.Value{ .boolean = true }, pages.get(named.mod, named.key).?);
+    pages.set(named.mod, named.key, .{ .boolean = false });
+    try std.testing.expectEqual(mod_options.Value{ .boolean = false }, registry.value("a", "halo").?);
+    // A page no mod joins keeps its own rows.
+    try std.testing.expectEqual(@as([*]const mod_options.Option, &own), pages.joined(mod_options.settings_parent, &own, 0).ptr);
+}
+
 test "a load script declares a page, and every script reads the values" {
     var storage: Storage = .{ .gpa = std.testing.allocator };
     defer storage.deinit();
@@ -364,9 +492,9 @@ test "a load script declares a page, and every script reads the values" {
     defer registry.deinit();
     try runMod(wingmen_page, &registry);
     const page = registry.page("a").?;
-    try std.testing.expectEqualStrings("Wingmen", page.title);
+    try std.testing.expectEqualStrings("Wingmen", page.title.words);
     try std.testing.expectEqual(5, page.rows.len);
-    try std.testing.expectEqualStrings("Shows the panel.", page.rows[0].description);
+    try std.testing.expectEqualStrings("Shows the panel.", page.rows[0].description.words);
     try std.testing.expectEqual(mod_options.Option.Range{ .min = 1000, .max = 50000, .step = 500 }, page.rows[3].control.slider);
     try std.testing.expectEqual(null, registry.page("b"));
     // A value set on the screen is kept in the storage, and read back; one that is the default isn't
@@ -453,6 +581,7 @@ test "a page that is wrong is refused, and a mod has one page" {
         \\refused(option({ kind = "wide", default = true }), "'toggle', 'choice', 'number', 'slider', 'text' or 'heading'")
         \\refused({ title = "T", options = { { key = "k", label = "L", kind = "toggle" } } }, "it needs a default")
         \\refused(option({ kind = "heading", default = true }), "a heading has no default")
+        \\refused({ title = "T", parent = "hud", options = { { key = "k", label = "L", kind = "toggle", default = true } } }, "can't have the parent 'hud'")
         \\refused({ title = "T", options = { { key = "k", label = "L", kind = "toggle", default = true }, { key = "k", label = "M", kind = "toggle", default = false } } }, "two options are called 'k'")
         \\options.register_page(option({ kind = "toggle", default = true }))
         \\refused(option({ kind = "toggle", default = true }), "already")
@@ -477,7 +606,7 @@ test "a heading splits a page, and scripts can't read it" {
     , &registry);
     const page = registry.page("a").?;
     try std.testing.expectEqual(mod_options.Option.Control.heading, page.rows[0].control);
-    try std.testing.expectEqualStrings("TRAVEL", page.rows[2].label);
+    try std.testing.expectEqualStrings("TRAVEL", page.rows[2].label.words);
     try std.testing.expectEqual(null, registry.value("a", ""));
 }
 

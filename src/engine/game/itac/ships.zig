@@ -208,7 +208,7 @@ pub const Ships = struct {
     fn drawPanes(ships: *Ships, itac: *Itac, canvas: Canvas, ship: tables.Ship) canvas_module.Error!void {
         const font = &(itac.small orelse return).font;
         if (itac.panes[figures].showing()) |shown| {
-            const in_pane = canvas.within(shown);
+            const in_pane = canvas.within(shown.area());
             try itac.writeCapitals(in_pane, font, name_room, .{ figures_pane.x + name_at[0], figures_pane.y + name_at[1] }, .{ .string = ship.name });
             const rows: itac_module.Rows = .{ .canvas = in_pane, .font = font, .pane = figures_pane, .value_x = value_x };
             var crew: [8]u8 = undefined;

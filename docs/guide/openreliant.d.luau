@@ -46,6 +46,8 @@ export type RoomPlace = "news" | "itac" | "simulator" | "locker" | "cd_player"
 export type Medal = "silver" | "black_eagle" | "valour" | "legion" | "navy_cross" | "medal_of_honour"
 export type YamatoVisit = "never" | "always" | "when_reliant_lost"
 export type RoomAction = "none" | "briefing" | "itac" | "fish_tank" | "animated" | "simulator" | "locker" | "news" | "unused" | "cd_player" | number
+export type UiPanelSize = "units" | "drawn" | "weight" | "fit"
+export type UiRowKind = "toggle" | "choice" | "number" | "slider" | "text" | "heading" | "stepped" | "preset"
 export type Ending = "playing" | "destroyed" | "rescued" | "captured" | "left" | "total_failure" | "friendly_fire" | "ejecting" | number
 export type Rating = "total_failure" | "failure" | "partial_failure" | "partial_success" | "success" | "success_bonus" | number
 export type DamageKind = "bullet" | "missile" | "collision" | "crash" | "screamer" | number
@@ -344,6 +346,7 @@ export type LightingFunction = {
 export type Page = {
     title: string,
     options: { Option },
+    parent: string?,
 }
 export type Option = {
     key: string?,
@@ -398,6 +401,98 @@ export type ScreenRect = {
     y: number,
     width: number,
     height: number,
+}
+export type Panel = {
+    name: string,
+    size: number?,
+    sized: UiPanelSize?,
+    least: number?,
+    left: number?,
+    top: number?,
+    right: number?,
+    bottom: number?,
+    gap: number?,
+}
+export type Row = {
+    width: number,
+    edge: number,
+    height: number,
+    gap: number,
+    value_from: number,
+    heading_inset: number,
+    section_gap: number,
+}
+export type Check = {
+    box: number,
+    tick: number,
+    inset: number,
+    size: number,
+    from: number,
+    drop: number,
+    label_gap: number,
+}
+export type Arrows = {
+    box: number,
+    on: number?,
+    lit_back: number,
+    lit_on: number,
+    from: number,
+    on_from: number,
+    raise: number,
+    size: { number },
+}
+export type Slider = {
+    from: number,
+    raise: number,
+    knob: number,
+    track: number,
+    knob_size: { number },
+    track_drop: number,
+    track_step: number,
+    grip: number,
+    travel: number,
+    value_gap: number,
+}
+export type TextBox = {
+    size: { number },
+    drop: number,
+    inset: number,
+    cursor: string,
+    blink_ticks: number,
+}
+export type List = {
+    line: number,
+    inside: number,
+    up: Lit,
+    down: Lit,
+    arrows_apart: number,
+    arrows_size: { number },
+    arrows_reach: number,
+    arrows_gap: number,
+    arrows_room: number,
+    scroll_ticks: number,
+}
+export type Lit = {
+    off: number,
+    lit: number,
+}
+export type Note = {
+    gap: number,
+    line_height: number,
+    lines: number,
+}
+export type Bindings = {
+    pitch: number,
+    inset: { number },
+    hit_height: number,
+    reach: number,
+    divider_drop: number,
+    divider_lines: number,
+    divider_short: number,
+}
+export type KeyValue = {
+    key: string,
+    value: boolean | number | string,
 }
 export type Outcome = {
     ending: Ending,
@@ -724,6 +819,42 @@ declare extern type GameVariableRecord with
     attempt: number?
     saved: boolean
 end
+declare extern type UiTemplate with
+    name: string
+    panels: { Panel }
+end
+declare extern type UiSkin with
+    row: Row
+    check: Check
+    arrows: Arrows
+    slider: Slider
+    text_box: TextBox
+    list: List
+    note: Note
+    bindings: Bindings
+end
+declare extern type UiPage with
+    name: string
+    title: string
+    parent: string
+end
+declare extern type UiRow with
+    page: string
+    key: string
+    kind: UiRowKind
+    label: string
+    description: string
+    default: boolean | number | string
+    shown: boolean
+    section: number
+    at: { number }?
+end
+declare extern type UiPreset with
+    page: string
+    name: string
+    label: string
+    values: { KeyValue }
+end
 export type Records = {
     ships: { [number | string]: Ship },
     ship_types: { [number | string]: ShipTypeRecord },
@@ -751,6 +882,16 @@ export type Records = {
     room_views: { [number]: RoomView },
     --- What the campaign does with each of the game's variables, by its number from 0 or by its name. Load scripts change their fields.
     game_variables: { [number | string]: GameVariableRecord },
+    --- The templates the menus' screens are laid out by, by number or by name: `lists` (the mods, GET MODS and the game modes), `controls` (the list of key bindings), `browser` (the multiplayer games), `page` (a mod's options) and `settings` (the settings' page). Load scripts change the sizes of their panels.
+    ui_templates: { [number | string]: UiTemplate },
+    --- The skins the menus' rows and lists are drawn with, by number or by name: `settings` (the settings, the mods' options and the lists) and `audio` (the AUDIO tab). Load scripts change their shapes and their measures, which are in the screen's units.
+    ui_skins: { [number | string]: UiSkin },
+    --- The settings' pages, by number or by name: `audio`, `controls` and `video`. A mod adds a page of its own with `options.register_page`.
+    ui_pages: { [number | string]: UiPage },
+    --- The rows of the settings' pages, by number, the audio's first, then the controls' and the video's, or by the page's name and the row's key, such as `records.ui_rows["video.bloom"]`. Load scripts change how a row is shown. A mod's option goes on a page of the game's with its `page` field (`options.register_page`).
+    ui_rows: { [number | string]: UiRow },
+    --- The presets a page's preset row steps through, by number, or by the page's name and the preset's, such as `records.ui_presets["video.modern"]`: the video's ORIGINAL and MODERN. Load scripts change them, and add presets after the last, up to 16 in all, which go on the video's page.
+    ui_presets: { [number | string]: UiPreset },
 }
 
 -- The packages made from declarations. `openreliant.self` is the script's own Object.
@@ -1081,7 +1222,7 @@ export type Vfs = {
 
 --- The options a mod offers the player on the mods screen: declaring the page, and reading the values.
 export type Options = {
-    --- Declares the page of options the mod offers on the mods screen: a title and up to 64 options. Each option has a `key` that scripts read it by, a `label`, a `kind` and a `default`. A `"toggle"` has a boolean default. A `"choice"` has `choices`, each a `value` and a `label`, and a default among their values. A `"number"` has `min`, `max` and `step`, and a default in the range, and arrows step it. A `"slider"` is a number with a knob to drag, for a wide range. A `"text"` is a line the player types, of up to 24 characters, with a string default. A `"heading"` has only a `label`, and splits a long page. An option may have a `description`, which the screen writes under the list while the pointer is on it. Only load and menu scripts can use it, as OpenReliant starts, and a mod has one page.
+    --- Declares the page of options the mod offers: a title and up to 64 options. The page opens from the mods screen's OPTIONS button. With `parent = "settings"` it is a tab of the settings screen, and with `parent = "video"` its options go in the VIDEO tab's list, under the page's title, which takes any option but a text. Each option has a `key` that scripts read it by, a `label`, a `kind` and a `default`. A `"toggle"` has a boolean default. A `"choice"` has `choices`, each a `value` and a `label`, and a default among their values. A `"number"` has `min`, `max` and `step`, and a default in the range, and arrows step it. A `"slider"` is a number with a knob to drag, for a wide range. A `"text"` is a line the player types, of up to 24 characters, with a string default. A `"heading"` has only a `label`, and splits a long page. An option may have a `description`, which the screen writes under the list while the pointer is on it. Only load and menu scripts can use it, as OpenReliant starts, and a mod has one page.
     register_page: (page: Page) -> (),
     --- The value of the option `key` of the calling mod's page: what the player set, or the default. A toggle is a boolean, a number is a number, and a choice is the value of the choice set.
     get: (key: string) -> boolean | number | string,

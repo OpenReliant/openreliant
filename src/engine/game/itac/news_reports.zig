@@ -197,7 +197,7 @@ pub const NewsReports = struct {
     fn drawPanes(news: *NewsReports, itac: *Itac, canvas: Canvas) canvas_module.Error!void {
         const small = &(itac.small orelse return).font;
         const item = news.chosen() orelse return;
-        if (itac.panes[title].showing()) |shown| try itac.writeCapitals(canvas.within(shown), small, title_room, .{ title_pane.x + title_at[0], title_pane.y + title_at[1] }, item.title);
+        if (itac.panes[title].showing()) |shown| try itac.writeCapitals(canvas.within(shown.area()), small, title_room, .{ title_pane.x + title_at[0], title_pane.y + title_at[1] }, item.title);
         if (itac.panes[body].showing()) |shown| try news.box.drawText(canvas, small, body_pane, shown, news.bodyText());
         if (itac.panes[list].showing()) |shown| try title_list.write(itac, canvas, shown, news.titles[0..news.item_count], news.listed[0..news.listed_count], news.selected);
     }

@@ -282,7 +282,7 @@ pub const Killboard = struct {
     /// wiped in.
     pub fn draw(kill_board: *Killboard, itac: *Itac, canvas: Canvas) canvas_module.Error!void {
         if (!kill_board.pictures.open or !itac.panesShow()) return;
-        const in_pane = canvas.within(itac.panes[board].showing() orelse return);
+        const in_pane = canvas.within((itac.panes[board].showing() orelse return).area());
         const font = &(itac.small orelse return).font;
         for (columns) |column| try in_pane.text(font, at(column.x, 0), itac.string(column.heading), itac_module.header_colour, .left);
         const last = @min(kill_board.first + shown, kill_board.count);

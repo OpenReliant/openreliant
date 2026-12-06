@@ -1,35 +1,29 @@
 //! The option lists in the multiplayer setup dialogs.
 const std = @import("std");
-const ui = @import("../canvas.zig");
-const hud = @import("../../hud.zig");
-const widgets = @import("widgets.zig");
-const Layout = @import("layout.zig");
+const skin = @import("../skin.zig");
+const ui = @import("../../../ui.zig");
+const Area = ui.layout.Area;
 
 pub const height = 18;
 
-pub fn options(comptime T: type, labels: []const []const u8) [std.enums.values(T).len]widgets.Label {
-    var out: [std.enums.values(T).len]widgets.Label = undefined;
-    for (std.enums.values(T), labels, &out) |tag, label, *option| option.* = .{
-        .english = label,
-        .installed = tag.nameString(),
-    };
+pub fn options(comptime T: type, labels: []const []const u8) [std.enums.values(T).len]ui.text.Ref {
+    var out: [std.enums.values(T).len]ui.text.Ref = undefined;
+    for (std.enums.values(T), labels, &out) |tag, label, *option| option.* = .stringOr(tag.nameString(), label);
     return out;
 }
 
-pub fn hit(box: ui.Rect, at: [2]i32) ?usize {
+pub fn hit(box: Area, at: [2]i32) ?usize {
     if (!box.holds(at)) return null;
     return @intCast(@divTrunc(at[1] - box.y, height));
 }
 
-pub fn drawList(canvas: ui.Canvas, box: ui.Rect, items: []const widgets.Label, selected: usize, hover: ?usize) !void {
-    canvas.wipe(.{ box.x, box.y }, .{ box.x + box.width, box.y + box.height }, hud.rgb(0x09171D));
-    canvas.box(.{ box.x, box.y }, .{ box.width, box.height });
+pub fn drawList(surface: ui.draw.Surface, source: ui.text.Source, box: Area, items: []const ui.text.Ref, selected: usize, hover: ?usize) !void {
+    surface.raised(box);
     for (items, 0..) |option, i| {
-        const at = box.y + height * @as(i16, @intCast(i));
         const chosen = i == selected;
-        const row = box.framedRow(at, height);
-        if (chosen) canvas.highlightRow(row);
-        const cell: ui.Rect = .{ .x = box.x + Layout.inset, .y = row.y, .width = box.width - 2 * Layout.inset, .height = row.height };
-        try widgets.fittedRowLabel(canvas, cell, option.text(canvas.strings.*), if (chosen or i == hover) ui.white else ui.blue);
+        const row = box.rowWithin(2, box.y + height * @as(i32, @intCast(i)), height);
+        if (chosen) surface.fill(row, .chosen);
+        const cell: Area = .{ .x = box.x + skin.panel_inset, .y = row.y, .width = box.width - 2 * skin.panel_inset, .height = row.height };
+        try surface.fittedIn(.small, cell, source.words(option), if (chosen or i == hover) .bright else .plain);
     }
 }

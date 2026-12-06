@@ -66,7 +66,7 @@ OpenReliant's version, events for the global scripts, and game modes. For load, 
 
 ### `openreliant.records`
 
-The game's records: ships, guns, missiles, pilots, the pilots' faces, the text of the game and the ITAC, the campaign's missions in the order it flies them (`campaign`), what the campaign makes of each of them (`missions`), the KILLBOARD's pilots (`killboard`), the combat maneuvers (`maneuvers`), the planets (`planets`), the colour of the planets' light (`planet_light`), the CD player's tracks (`cd_player`) and the rooms' views (`room_views`). Only load scripts can change them. For load, global, object, player and menu scripts.
+The game's records: ships, guns, missiles, pilots, the pilots' faces, the text of the game and the ITAC, the campaign's missions in the order it flies them (`campaign`), what the campaign makes of each of them (`missions`), the KILLBOARD's pilots (`killboard`), the combat maneuvers (`maneuvers`), the planets (`planets`), the colour of the planets' light (`planet_light`), the CD player's tracks (`cd_player`), the rooms' views (`room_views`) and the menus' templates, skins, pages, rows and presets (`ui_templates`, `ui_skins`, `ui_pages`, `ui_rows`, `ui_presets`). Only load scripts can change them. For load, global, object, player and menu scripts.
 
 Each of the campaign's missions, `missions[n]`, is a `CampaignMission` with these fields:
 
@@ -175,6 +175,57 @@ Each of the game's variables, `game_variables[n]`, is a `GameVariableRecord` wit
 | `start` | number, or nil | The value a new campaign gives it; nil leaves it as it was. The game's own clear the first 32 variables and set the campaign's flags, such as `ghost_alive`, to 1. |
 | `attempt` | number, or nil | The value each attempt at a mission starts it at; nil where the campaign keeps it from one mission to the next, as it keeps the campaign's flags. |
 | `saved` | boolean | Whether a saved game keeps it. |
+
+Each of the menus' templates, `ui_templates[n]`, is a `UiTemplate` with these fields:
+
+| Field | Type | What it is |
+|---|---|---|
+| `name` | string | The template's name. It can't be changed. |
+| `panels` | list of [Panel](#panel) | Its panels, from the top. `size` is counted as `sized` says: in `units` of the screen, in `drawn` units of its contents, as a `weight` of the room the fixed panels leave, or to `fit` what it holds. `least` is the smallest a weighted panel gets, `left`, `top`, `right` and `bottom` its margins, and `gap` the room between the panels inside it. Assign a list of panels with their names and the fields to change. Panels can't be added, removed or renamed. |
+
+Each of the menus' skins, `ui_skins[n]`, is a `UiSkin` with these fields:
+
+| Field | Type | What it is |
+|---|---|---|
+| `row` | [Row](#row) | A row of a page: how wide it is, where its label ends (`edge`), its height and the gap to the next, where its value is written, where a heading starts, and the gap between two sections. |
+| `check` | [Check](#check) | A check box: the shapes of its box and its tick, how far inside the box the tick stands, how large the pointer finds it, where it stands by its row's edge, and how far right of it a label beside it starts. |
+| `arrows` | [Arrows](#arrows) | The two arrows that step a choice: their shapes, plain and lit, where they stand by the row's edge, and how large the pointer finds each. |
+| `slider` | [Slider](#slider) | A slider: the shapes of its knob and of the marks of its track, how far the knob travels, and where it stands by the row's edge. |
+| `text_box` | [TextBox](#textbox) | The box a line of text is typed in: its size, the room inside it, the cursor's character and how long it shows and hides. |
+| `list` | [List](#list) | A framed list: how thick its frame is, the room inside it, the shapes of its arrows, where they stand, and how many ticks a held arrow waits before the next row. |
+| `note` | [Note](#note) | The note under a list about the row under the pointer: how far below the list it starts, and its lines. |
+| `bindings` | [Bindings](#bindings) | The list of key bindings: how far apart its rows are, where their text starts inside each panel, how tall the pointer finds a row, and the lines of a divider. |
+
+Each of the game's pages of options, `ui_pages[n]`, is a `UiPage` with these fields:
+
+| Field | Type | What it is |
+|---|---|---|
+| `name` | string | The page's name. It can't be changed. |
+| `title` | string | Its title, which its tab of the settings shows. |
+| `parent` | string | The screen it is a tab of: `settings`. It can't be changed. |
+
+Each row of the game's pages of options, `ui_rows[n]`, is a `UiRow` with these fields:
+
+| Field | Type | What it is |
+|---|---|---|
+| `page` | string | The name of the page it is on. It can't be changed. |
+| `key` | string | Its key, which names its setting. It can't be changed. |
+| `kind` | [UiRowKind](#uirowkind) | How it is set. It can't be changed. |
+| `label` | string | The words beside it. |
+| `description` | string | The line about it under the list while the pointer is on it; empty for none. |
+| `default` | boolean \| number \| string | The value RESET DEFAULTS gives it, which must suit its kind. |
+| `shown` | boolean | Whether it is laid out. A row that isn't keeps its value, and presets still set it. |
+| `section` | number | The section of its page it lies in, from 0. |
+| `at` | { number }, or nil | A place of its own on the screen, x and y in the screen's units: where its label ends and its top, or for a check box beside the rows, its box's corner. `nil` lays it out with its section's rows. |
+
+Each preset of the game's pages of options, `ui_presets[n]`, is a `UiPreset` with these fields:
+
+| Field | Type | What it is |
+|---|---|---|
+| `page` | string | The name of the page it is on. It can't be changed. |
+| `name` | string | Its name, which scripts find it by. |
+| `label` | string | The words its row shows while the page's rows match it. |
+| `values` | list of [KeyValue](#keyvalue) | The values it sets, each a row's `key` and its `value`. A row it doesn't name stays as it is. Assign a list of the values to change or add. |
 
 ### `openreliant.hooks`
 
@@ -424,7 +475,7 @@ The options a mod offers the player on the mods screen: declaring the page, and 
 
 | Name | Type | What it is |
 |---|---|---|
-| `register_page(page: Page)` | nothing | Declares the page of options the mod offers on the mods screen: a title and up to 64 options. Each option has a `key` that scripts read it by, a `label`, a `kind` and a `default`. A `"toggle"` has a boolean default. A `"choice"` has `choices`, each a `value` and a `label`, and a default among their values. A `"number"` has `min`, `max` and `step`, and a default in the range, and arrows step it. A `"slider"` is a number with a knob to drag, for a wide range. A `"text"` is a line the player types, of up to 24 characters, with a string default. A `"heading"` has only a `label`, and splits a long page. An option may have a `description`, which the screen writes under the list while the pointer is on it. Only load and menu scripts can use it, as OpenReliant starts, and a mod has one page. |
+| `register_page(page: Page)` | nothing | Declares the page of options the mod offers: a title and up to 64 options. The page opens from the mods screen's OPTIONS button. With `parent = "settings"` it is a tab of the settings screen, and with `parent = "video"` its options go in the VIDEO tab's list, under the page's title, which takes any option but a text. Each option has a `key` that scripts read it by, a `label`, a `kind` and a `default`. A `"toggle"` has a boolean default. A `"choice"` has `choices`, each a `value` and a `label`, and a default among their values. A `"number"` has `min`, `max` and `step`, and a default in the range, and arrows step it. A `"slider"` is a number with a knob to drag, for a wide range. A `"text"` is a line the player types, of up to 24 characters, with a string default. A `"heading"` has only a `label`, and splits a long page. An option may have a `description`, which the screen writes under the list while the pointer is on it. Only load and menu scripts can use it, as OpenReliant starts, and a mod has one page. |
 | `get(key: string)` | boolean \| number \| string | The value of the option `key` of the calling mod's page: what the player set, or the default. A toggle is a boolean, a number is a number, and a choice is the value of the choice set. |
 | `set(key: string, value: boolean \| number \| string)` | nothing | Sets the option `key` of the calling mod's page to `value`, as the player does on the mods screen: a toggle to a boolean, a number to a number, which is held to its range, a choice to one of its values, and a text to a string of up to 24 characters. The value is kept, and menu scripts hear of the change (`on_option_changed`). |
 
@@ -1805,10 +1856,13 @@ A table a script gives, which may leave out a field with a default.
 
 ### Page
 
-| Field | Type |
-|---|---|
-| `title` | string |
-| `options` | list of [Option](#option) |
+A table a script gives, which may leave out a field with a default.
+
+| Field | Type | Default |
+|---|---|---|
+| `title` | string | needed |
+| `options` | list of [Option](#option) | needed |
+| `parent` | string | `""` |
 
 ### Option
 
@@ -1904,6 +1958,135 @@ A table a script gives, which may leave out any field.
 | `y` | number |
 | `width` | number |
 | `height` | number |
+
+### Panel
+
+A table a script gives, which may leave out a field with a default.
+
+| Field | Type | Default |
+|---|---|---|
+| `name` | string | needed |
+| `size` | number, or nil | nil |
+| `sized` | [UiPanelSize](#uipanelsize), or nil | nil |
+| `least` | number, or nil | nil |
+| `left` | number, or nil | nil |
+| `top` | number, or nil | nil |
+| `right` | number, or nil | nil |
+| `bottom` | number, or nil | nil |
+| `gap` | number, or nil | nil |
+
+### Row
+
+| Field | Type |
+|---|---|
+| `width` | number |
+| `edge` | number |
+| `height` | number |
+| `gap` | number |
+| `value_from` | number |
+| `heading_inset` | number |
+| `section_gap` | number |
+
+### Check
+
+| Field | Type |
+|---|---|
+| `box` | number |
+| `tick` | number |
+| `inset` | number |
+| `size` | number |
+| `from` | number |
+| `drop` | number |
+| `label_gap` | number |
+
+### Arrows
+
+A table a script gives, which may leave out a field with a default.
+
+| Field | Type | Default |
+|---|---|---|
+| `box` | number | needed |
+| `on` | number, or nil | nil |
+| `lit_back` | number | needed |
+| `lit_on` | number | needed |
+| `from` | number | needed |
+| `on_from` | number | needed |
+| `raise` | number | needed |
+| `size` | { number } | needed |
+
+### Slider
+
+| Field | Type |
+|---|---|
+| `from` | number |
+| `raise` | number |
+| `knob` | number |
+| `track` | number |
+| `knob_size` | { number } |
+| `track_drop` | number |
+| `track_step` | number |
+| `grip` | number |
+| `travel` | number |
+| `value_gap` | number |
+
+### TextBox
+
+| Field | Type |
+|---|---|
+| `size` | { number } |
+| `drop` | number |
+| `inset` | number |
+| `cursor` | string |
+| `blink_ticks` | number |
+
+### List
+
+| Field | Type |
+|---|---|
+| `line` | number |
+| `inside` | number |
+| `up` | [Lit](#lit) |
+| `down` | [Lit](#lit) |
+| `arrows_apart` | number |
+| `arrows_size` | { number } |
+| `arrows_reach` | number |
+| `arrows_gap` | number |
+| `arrows_room` | number |
+| `scroll_ticks` | number |
+
+### Lit
+
+| Field | Type |
+|---|---|
+| `off` | number |
+| `lit` | number |
+
+### Note
+
+| Field | Type |
+|---|---|
+| `gap` | number |
+| `line_height` | number |
+| `lines` | number |
+
+### Bindings
+
+| Field | Type |
+|---|---|
+| `pitch` | number |
+| `inset` | { number } |
+| `hit_height` | number |
+| `reach` | number |
+| `divider_drop` | number |
+| `divider_lines` | number |
+| `divider_short` | number |
+
+### KeyValue
+
+| Field | Type |
+|---|---|
+| `key` | string |
+| `value` | boolean \| number \| string |
 
 ### Outcome
 
@@ -2093,6 +2276,14 @@ number. A script can set a field to either.
 ### RoomAction
 
 `none`, `briefing`, `itac`, `fish_tank`, `animated`, `simulator`, `locker`, `news`, `unused`, `cd_player`, or a number.
+
+### UiPanelSize
+
+`units`, `drawn`, `weight`, `fit`.
+
+### UiRowKind
+
+`toggle`, `choice`, `number`, `slider`, `text`, `heading`, `stepped`, `preset`.
 
 ### Ending
 

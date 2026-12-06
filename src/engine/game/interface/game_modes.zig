@@ -19,12 +19,31 @@ const canvas_module = @import("canvas.zig");
 const Canvas = canvas_module.Canvas;
 const Pointer = canvas_module.Pointer;
 const Rect = canvas_module.Rect;
-const Label = canvas_module.Label;
 const Arrow = canvas_module.Arrow;
 const settings = @import("settings.zig");
-const widgets = settings.widgets;
+const skin = @import("skin.zig");
+const ui = @import("../../ui.zig");
 const mod_manager = @import("mod_manager.zig");
 const language = @import("../language.zig");
+
+/// The screen's own text, by the names a translation replaces it by.
+pub const named = struct {
+    pub const choose: ui.text.Ref = .of("modes.choose", "CHOOSE A GAME MODE");
+    pub const empty: ui.text.Ref = .of("modes.empty", "NO GAME MODES");
+    pub const title: ui.text.Ref = .of("modes.title", "GAME MODES");
+    pub const play: ui.text.Ref = .of("modes.play", "PLAY");
+    /// The mod a mode comes from: `{1}` is the mod's name.
+    pub const from: ui.text.Ref = .of("modes.from", "FROM {1}");
+    /// How many missions a mode flies, `{1}`: one, or more.
+    pub const mission: ui.text.Ref = .of("modes.mission", "{1} MISSION");
+    pub const missions: ui.text.Ref = .of("modes.missions", "{1} MISSIONS");
+    /// The same for a mode that flies them again and again.
+    pub const mission_loop: ui.text.Ref = .of("modes.mission_loop", "{1} MISSION, AGAIN AND AGAIN");
+    pub const missions_loop: ui.text.Ref = .of("modes.missions_loop", "{1} MISSIONS, AGAIN AND AGAIN");
+    /// A campaign: the mission it carries on from, `{1}`, of its `{2}`.
+    pub const campaign: ui.text.Ref = .of("modes.campaign", "CAMPAIGN, MISSION {1} OF {2}");
+};
+
 const Layout = mod_manager.Layout;
 
 /// The movie that leads into the screen from the main menu and the background it shows: the
@@ -55,24 +74,23 @@ pub const Mode = struct {
         campaign,
     };
 
-    /// What the panel says of its missions, written into `buffer`.
-    fn missionsText(mode: Mode, buffer: []u8) []const u8 {
-        const plural = if (mode.missions == 1) "" else "S";
+    /// What the panel says of its missions, in `source`'s words, written into `buffer`.
+    fn missionsText(mode: Mode, source: ui.text.Source, buffer: []u8) []const u8 {
+        var numbers: [2][20]u8 = undefined;
+        const count = std.mem.print(&numbers[0], "{d}", .{mode.missions}) catch unreachable;
+        const one = mode.missions == 1;
         return switch (mode.kind) {
-            .once => std.mem.print(buffer, "{d} MISSION{s}", .{ mode.missions, plural }),
-            .loop => std.mem.print(buffer, "{d} MISSION{s}, AGAIN AND AGAIN", .{ mode.missions, plural }),
-            .campaign => std.mem.print(buffer, "CAMPAIGN, MISSION {d} OF {d}", .{ mode.reached + 1, mode.missions }),
-        } catch "";
+            .once => source.filled(buffer, if (one) named.mission else named.missions, &.{count}),
+            .loop => source.filled(buffer, if (one) named.mission_loop else named.missions_loop, &.{count}),
+            .campaign => source.filled(buffer, named.campaign, &.{ std.mem.print(&numbers[1], "{d}", .{mode.reached + 1}) catch unreachable, count }),
+        };
     }
 };
 
 /// The title, in the place of the settings screen's tabs.
-const title: Label = .{ .text = .{ .words = "GAME MODES" }, .at = .{ 320, settings.title_y }, .alignment = .centre };
+const title: ui.sheet.Label = .{ .ref = named.title, .at = .{ 320, settings.title_y }, .alignment = .centre, .font = .large, .colour = .bright };
 
 /// What the panel says when no mode is chosen, and what the list says when there are none.
-const choose_note = "CHOOSE A GAME MODE";
-const empty_note = "NO GAME MODES";
-
 /// The buttons, which are the settings screen's, PLAY standing where its OK does.
 pub const Button = enum {
     play,
@@ -85,13 +103,13 @@ pub const Button = enum {
         };
     }
 
-    fn rect(button: Button) Rect {
+    fn rect(button: Button) ui.layout.Area {
         return button.settingsButton().rect();
     }
 
-    fn shown(button: Button) canvas_module.Button {
+    fn shown(button: Button) ui.sheet.Item {
         return switch (button) {
-            .play => button.settingsButton().labelled(.{ .words = "PLAY" }),
+            .play => button.settingsButton().labelled(named.play),
             .leave => button.settingsButton().shown(.game_options),
         };
     }
@@ -131,7 +149,7 @@ pub const GameModes = struct {
     count: u8 = 0,
     /// The row chosen, which the panel shows and PLAY plays.
     chosen: ?u8 = null,
-    list: widgets.List = widgets.list(0, mod_manager.shown_rows, 0),
+    list: ui.list.Held = skin.list(0, mod_manager.shown_rows, 0),
     /// The item under the pointer, lit while its button is up.
     lit: ?Item = null,
     /// Whether the press that chose an item is still down, which chooses nothing more until it
@@ -141,7 +159,7 @@ pub const GameModes = struct {
     /// Opens the screen, the first mode chosen.
     pub fn enter(screen: *GameModes, context: Context) void {
         screen.* = .{ .modes = context.modes, .count = @intCast(@min(context.modes.len, capacity)) };
-        screen.list = widgets.list(screen.count, Layout.forWindow(context.window).shown_rows, context.ticks);
+        screen.list = skin.list(screen.count, Layout.forWindow(context.window).shown_rows, context.ticks);
         if (screen.count > 0) screen.chosen = 0;
     }
 
@@ -155,7 +173,7 @@ pub const GameModes = struct {
         screen.lit = null;
         const layout: Layout = .forWindow(context.window);
         layout.fit(&screen.list);
-        screen.list.scrollBy(pointer.wheel, widgets.heldArrow(context.keyboard), context.ticks);
+        screen.list.scrollBy(pointer.wheel, canvas_module.heldArrow(context.keyboard), context.ticks);
         const under = screen.itemIn(layout, pointer.at) orelse return null;
         if (!pointer.down) {
             screen.lit = under;
@@ -201,7 +219,7 @@ pub const GameModes = struct {
         const modes = screen.modes;
         const layout: Layout = .forWindow(canvas.window);
         const inner = layout.inner(canvas);
-        try title.write(canvas, canvas.fonts.large, canvas_module.white);
+        try skin.with(canvas, art, ui.sheet.Label.paint, title, .{ canvas.strings.source(), false });
         inner.frame(layout.list_frame);
         inner.frame(layout.details_frame);
         try screen.drawList(inner, layout, art, modes);
@@ -209,7 +227,7 @@ pub const GameModes = struct {
         for (std.enums.values(Button)) |button| {
             const shown = button.shown();
             const playable = button != .play or screen.chosen != null;
-            try shown.draw(canvas.dimmedUnless(playable), art, settings.button_shapes, std.meta.eql(screen.lit, Item{ .button = button }));
+            try skin.paintItem(canvas.dimmedUnless(playable), art, shown, std.meta.eql(screen.lit, Item{ .button = button }));
         }
         try canvas.drawVersion();
     }
@@ -217,40 +235,43 @@ pub const GameModes = struct {
     /// The rows shown, each a mode's label, the chosen one white, and the arrows, the one under the
     /// pointer lit.
     fn drawList(screen: GameModes, canvas: Canvas, layout: Layout, art: *hud.Art, modes: []const Mode) canvas_module.Error!void {
-        if (screen.count == 0) try canvas.text(canvas.fonts.small, layout.listMiddle(), empty_note, canvas_module.blue, .centre);
+        const painter: skin.Painter = .{ .canvas = canvas, .art = art };
+        const surface = painter.surface();
+        if (screen.count == 0) try surface.text(.small, layout.listMiddle(), canvas.strings.source().words(named.empty), .plain, .centre);
         for (screen.list.rows.first..screen.list.rows.end(), 0..) |at, place| {
             const is_chosen = if (screen.chosen) |chosen| chosen == at else false;
-            const colour = if (is_chosen) canvas_module.white else canvas_module.blue;
+            const colour: ui.draw.Colour = if (is_chosen) .bright else .plain;
             const rect = nameRect(layout, place);
-            try canvas.wrapped(canvas.fonts.small, .{ rect.x + name_inside, rect.y }, modes[at].label, colour, .left, .{ .width = nameWidth(layout), .height = mod_manager.row_spacing, .most = 1 });
+            try surface.wrapped(.small, .{ rect.x + name_inside, rect.y }, modes[at].label, colour, .left, .{ .width = nameWidth(layout), .height = mod_manager.row_spacing, .most = 1 });
         }
         const lit_arrow: ?Arrow = if (screen.lit) |lit| switch (lit) {
             .scroll => |arrow| arrow,
             .button, .choose => null,
         } else null;
-        try layout.arrows.draw(canvas, art, lit_arrow);
+        try skin.with(canvas, art, ui.widgets.ListArrows.paint, layout.arrows, .{lit_arrow});
     }
 
     /// The chosen mode: its label, the mod it comes from, how many missions it runs, and what it
     /// says of itself.
     fn drawDetails(screen: GameModes, canvas: Canvas, layout: Layout, modes: []const Mode) canvas_module.Error!void {
-        const chosen = screen.chosen orelse return canvas.text(canvas.fonts.small, layout.detailsMiddle(), choose_note, canvas_module.blue, .centre);
+        const painter: skin.Painter = .{ .canvas = canvas, .art = null };
+        const surface = painter.surface();
+        const chosen = screen.chosen orelse return surface.text(.small, layout.detailsMiddle(), canvas.strings.source().words(named.choose), .plain, .centre);
         const mode = modes[chosen];
-        const font = canvas.fonts.small;
         const lines = layout.details_lines;
         const x = layout.details_frame.x + mod_manager.details_inside;
         var y = layout.details_frame.y + mod_manager.details_inside;
         var buffer: [mod_manager.name_buffer]u8 = undefined;
-        try canvas.wrapped(font, .{ x, y }, mode.label, canvas_module.white, .left, lines);
+        try surface.wrapped(.small, .{ x, y }, mode.label, .bright, .left, lines);
         y += lines.height;
         // The mod's name comes from its manifest, in UTF-8.
         var encoded: [mod_manager.name_buffer]u8 = undefined;
-        const from = std.mem.print(&buffer, "FROM {s}", .{mode.mod}) catch mode.mod;
-        try canvas.wrapped(font, .{ x, y }, language.encodeOrKeep(&encoded, from), canvas_module.blue, .left, lines);
+        const from = canvas.strings.source().filled(&buffer, named.from, &.{mode.mod});
+        try surface.wrapped(.small, .{ x, y }, language.encodeOrKeep(&encoded, from), .plain, .left, lines);
         y += lines.height;
-        try canvas.wrapped(font, .{ x, y }, mode.missionsText(&buffer), canvas_module.blue, .left, lines);
+        try surface.wrapped(.small, .{ x, y }, mode.missionsText(canvas.strings.source(), &buffer), .plain, .left, lines);
         y += lines.height;
-        if (mode.description.len > 0) try canvas.wrapped(font, .{ x, y }, mode.description, canvas_module.blue, .left, layout.description_lines);
+        if (mode.description.len > 0) try surface.wrapped(.small, .{ x, y }, mode.description, .plain, .left, layout.description_lines);
     }
 };
 
@@ -270,7 +291,7 @@ fn nameRect(layout: Layout, place: usize) Rect {
         .x = @intCast(layout.boxX() - name_inside),
         .y = @intCast(layout.rowTop(place)),
         .width = @intCast(nameWidth(layout) + 2 * name_inside),
-        .height = widgets.Box.size,
+        .height = skin.settings.check.size,
     };
 }
 
@@ -301,9 +322,9 @@ test "a mode is chosen, played, and the screen left" {
 
 test "the panel says how a mode flies its missions" {
     var buffer: [mod_manager.name_buffer]u8 = undefined;
-    try std.testing.expectEqualStrings("1 MISSION", (Mode{ .label = "A", .mod = "a", .missions = 1 }).missionsText(&buffer));
-    try std.testing.expectEqualStrings("3 MISSIONS, AGAIN AND AGAIN", (Mode{ .label = "A", .mod = "a", .missions = 3, .kind = .loop }).missionsText(&buffer));
-    try std.testing.expectEqualStrings("CAMPAIGN, MISSION 2 OF 3", (Mode{ .label = "A", .mod = "a", .missions = 3, .kind = .campaign, .reached = 1 }).missionsText(&buffer));
+    try std.testing.expectEqualStrings("1 MISSION", (Mode{ .label = "A", .mod = "a", .missions = 1 }).missionsText(.english, &buffer));
+    try std.testing.expectEqualStrings("3 MISSIONS, AGAIN AND AGAIN", (Mode{ .label = "A", .mod = "a", .missions = 3, .kind = .loop }).missionsText(.english, &buffer));
+    try std.testing.expectEqualStrings("CAMPAIGN, MISSION 2 OF 3", (Mode{ .label = "A", .mod = "a", .missions = 3, .kind = .campaign, .reached = 1 }).missionsText(.english, &buffer));
 }
 
 test "with no modes, PLAY plays nothing" {

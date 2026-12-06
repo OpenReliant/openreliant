@@ -417,7 +417,7 @@ pub const ScrollBox = struct {
     /// lines from its scroll, into its pane at `pane`, as far as `shown` of the pane has wiped in.
     pub fn drawText(box: ScrollBox, canvas: Canvas, font: *hud.Opened, pane: Rect, shown: Rect, text: []const u8) Allocator.Error!void {
         const scroll: i32 = @intFromFloat(box.scroll);
-        try canvas.within(shown).wrapped(font, .{ pane.x, pane.y + scroll - 1 }, text, text_colour, .left, box.lines());
+        try canvas.within(shown.area()).wrapped(font, .{ pane.x, pane.y + scroll - 1 }, text, text_colour, .left, box.lines());
     }
 
     /// The scroll kept between the top of its text and `least`.
@@ -521,7 +521,7 @@ pub const TitleList = struct {
     /// at `chosen` in the headers' colour, the rest in the text's.
     pub fn write(list: TitleList, itac: *Itac, canvas: Canvas, shown: Rect, titles: []const language.Words, entries: []const ListEntry, chosen: ?u8) Allocator.Error!void {
         const font = &(itac.small orelse return).font;
-        const in_pane = canvas.within(shown);
+        const in_pane = canvas.within(shown.area());
         for (entries) |entry| {
             const colour = if (chosen == entry.place) header_colour else text_colour;
             try in_pane.wrapped(font, .{ list.pane.x + across, list.pane.y + entry.top }, itac.words(titles[entry.place]), colour, .left, list.lines());
@@ -1265,7 +1265,7 @@ pub const Itac = struct {
     /// PROFILE at `at` in `pane`, in the labels' colour, as far as `shown` of the pane has wiped in,
     /// as the squadrons, the personnel and the capital ships head their text with it.
     pub fn writeProfile(itac: *Itac, canvas: Canvas, font: *hud.Opened, pane: Rect, shown: Rect, at: [2]i32) Allocator.Error!void {
-        try canvas.within(shown).text(font, .{ pane.x + at[0], pane.y + at[1] }, itac.string(profile_string), label_colour, .left);
+        try canvas.within(shown.area()).text(font, .{ pane.x + at[0], pane.y + at[1] }, itac.string(profile_string), label_colour, .left);
     }
 
     /// A press on one of a sided section's two buttons, `side_buttons`, that shows the other side:

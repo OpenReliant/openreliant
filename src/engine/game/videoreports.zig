@@ -247,7 +247,7 @@ pub const VideoReports = struct {
             for (strips) |strip| {
                 const rect = strip.rect();
                 canvas.wipe(.{ rect.x, rect.y }, .{ rect.x + rect.width - 1, rect.y + rect.height - 1 }, .{ 0, 0, 0 });
-                try itac_module.drawFaded(canvas.within(rect), pictures, palette, item.still, .{ strip_x, strip.to - strip.from }, fade);
+                try itac_module.drawFaded(canvas.within(rect.area()), pictures, palette, item.still, .{ strip_x, strip.to - strip.from }, fade);
             }
         }
         if (!itac.panesShow()) return;
@@ -259,7 +259,7 @@ pub const VideoReports = struct {
     fn drawPanes(video: *VideoReports, itac: *Itac, canvas: Canvas) canvas_module.Error!void {
         const small = &(itac.small orelse return).font;
         const item = video.chosen() orelse return;
-        if (itac.panes[title].showing()) |shown| try itac.writeCapitals(canvas.within(shown), small, title_room, .{ title_pane.x + title_at[0], title_pane.y + title_at[1] }, item.title);
+        if (itac.panes[title].showing()) |shown| try itac.writeCapitals(canvas.within(shown.area()), small, title_room, .{ title_pane.x + title_at[0], title_pane.y + title_at[1] }, item.title);
         if (itac.panes[body].showing()) |shown| try video.box.drawText(canvas, small, body_pane, shown, video.bodyText());
         if (itac.panes[list].showing()) |shown| try title_list.write(itac, canvas, shown, video.titles[0..video.item_count], video.listed[0..video.listed_count], video.selected);
     }

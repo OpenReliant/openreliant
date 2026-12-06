@@ -1,12 +1,17 @@
 //! The settings screen's controls (`Controls`): the original's control configuration, screen 16 of
 //! the front end (`controls_screen`, `0x0042B690`), with its drawing (`controls_screen_draw`,
-//! `0x0042CD30`), laid out where the original lays it out on the front end's screen. It changes the
+//! `0x0042CD30`). The controllers and the check boxes are a page of options (`ui.page`) whose rows
+//! stand where the original lays them out, and the list of actions is a list of bindings
+//! (`ui.bindings`) in the two panes of the screen's template (`menus.controls`). It changes the
 //! input settings and the bindings in `input.Devices`: a setting is written to `starlancer.ini` the
 //! moment it changes, as the game writes it, and the bindings as the screen is left (`save`).
 //!
-//! The list holds `controls_list`'s 80 rows (`controls.list`), 12 at a time: an action's name and
-//! its binding, or a divider. A click on an action's row clears its binding and waits for a key or a
-//! joystick button (`Waiting`); a key or a button another action holds asks first (`Conflict`).
+//! The list holds `controls_list`'s 80 rows (`controls.list`): an action's name and its binding,
+//! or a divider. A click on an action's row clears its binding and waits for a key or a joystick
+//! button (`Waiting`); a key or a button another action holds asks first (`Conflict`).
+//!
+//! **Improvement:** the list shows 12 rows in the smallest window, as the game does, and more in a
+//! larger one, where the panes' contents are drawn smaller (`ui.layout.Density`).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -23,48 +28,58 @@ const language = @import("../../language.zig");
 const interface = @import("../../interface.zig");
 const canvas_module = @import("../canvas.zig");
 const Canvas = canvas_module.Canvas;
-const Rect = canvas_module.Rect;
-const Label = canvas_module.Label;
-const Arrow = canvas_module.Arrow;
+const Area = ui.layout.Area;
+const Label = ui.sheet.Label;
+const Arrow = ui.list.Arrow;
 const dialog = @import("../dialog.zig");
+const menus = @import("../menus.zig");
 const settings = @import("../settings.zig");
 const Context = settings.Context;
-const widgets = @import("widgets.zig");
-const Toggle = widgets.Toggle;
+const skin = @import("../skin.zig");
 
-/// The rows the list shows at once (`0x0042B665`, `0x0042D177`).
+/// The rows the list shows at full size (`0x0042B665`, `0x0042D177`).
 pub const rows = 12;
 
-/// The two panes, the actions' and their bindings', framed (`interface_box`, `0x0042CD72`,
-/// `0x0042CD90`).
-const panes = [_]ui.layout.Area{
-    .{ .x = 45, .y = 136, .width = 324, .height = 184 },
-    .{ .x = 401, .y = 136, .width = 195, .height = 184 },
-};
+/// How far above its pane a heading stands, and how far right of the pane's left FUNCTION and
+/// CONTROL start (`0x0042CFC0`, `0x0042CFEC`).
+const heading_rise = 19;
+const heading_insets = [2]i32{ 5, 4 };
+const heading_strings = [2]u32{ 0x17B, 0x17C };
 
-/// The panes' headings, FUNCTION and CONTROL, in the large font (`0x0042CFC0`, `0x0042CFEC`), and
 /// PRIMARY CONTROLLER, over the controllers (`0x0042CDD6`).
-const headings = [_]Label{
-    .of(0x17B, .{ 50, 117 }, .left),
-    .of(0x17C, .{ 405, 117 }, .left),
+const primary_controller: Label = .string(0x234, .{ 45, 327 }, .left);
+
+/// The list as it lies in a window: the template's two panes (`menus.controls`), the actions' and
+/// their bindings', whose contents are drawn at the template's share, so that a large window shows
+/// more rows.
+const Placed = struct {
+    solved: ui.layout.Solved,
+    list: ui.bindings.Layout,
+
+    fn in(window: [2]u32) Placed {
+        const solved = menus.templateOf(.controls).solve(window, &.{});
+        return .{ .solved = solved, .list = .{
+            .skin = skin.of(.settings),
+            .names = solved.areas[menus.panel(menus.controls, "names")],
+            .bound = solved.areas[menus.panel(menus.controls, "bound")],
+        } };
+    }
+
+    /// The panes' headings, FUNCTION and CONTROL, in the large font.
+    fn headings(placed: Placed) [2]Label {
+        var made: [2]Label = undefined;
+        for (&made, [_]Area{ placed.list.names, placed.list.bound }, heading_insets, heading_strings) |*heading, pane, inset, string| {
+            heading.* = Label.string(string, .{ pane.x + inset, pane.y - heading_rise }, .left).in(.large);
+        }
+        return made;
+    }
 };
-const primary_controller: Label = .of(0x234, .{ 45, 327 }, .left);
 
-/// Where the list's rows stand: a row's name and its binding, the first row's height, and the
-/// height from row to row (`0x0042D19D`, `0x0042D202`, `0x0042D35A`); and where a click finds a row
-/// (`0x0042B78B` on).
-const name_x = 50;
-const binding_x = 406;
-const first_row_y = 139;
-const row_height = 15;
-const row_width = 550;
-const row_hit_height = 10;
-
-/// A divider's two lines, one above the other, across each pane (`0x0042D421` on).
-const divider_spans = [_][2]i32{ .{ 45, 367 }, .{ 401, 594 } };
-
-/// The colour of "! NOT ASSIGNED !" (`0x0042D381`).
-const yellow = hud.rgb(0xFFFF00);
+/// Where the page's rows lie: on the settings screen's panel at full size in any window, since
+/// each has the place the game's screen gives it.
+fn placing(text: ui.text.Source) ui.page_screen.Placing {
+    return .{ .skin = skin.of(.settings), .solved = menus.templateOf(.settings).solveAt(canvas_module.size, 1, &.{}), .panel = menus.panel(menus.settings, "page"), .text = text };
+}
 
 /// The strings the list and the conflict's question are written with: SHIFT and CONTROL before a
 /// key, AND before a button, which `input.ButtonName` names, and the empty binding's
@@ -79,10 +94,6 @@ const question_control_string = 0x17C;
 const assigned_string = 0x5AF;
 const anyway_string = 0x5B0;
 
-/// The list's arrows (`0x0042D8CA` on): one at the top right of the actions' pane, the other
-/// below it.
-const arrows: widgets.ListArrows = .{ .at = .{ 374, 136 } };
-
 /// The check boxes, top to bottom: their box at x 349, their label at x 367.
 pub const Check = enum {
     force_feedback,
@@ -94,9 +105,17 @@ pub const Check = enum {
     /// How far left of a box the pointer finds it (`0x0042B70D` on).
     const reach = 4;
 
-    /// Its box and its label.
-    fn box(check: Check) Toggle {
-        return .{ .at = .{ box_x, check.y() }, .gap = Toggle.check_gap, .reach = reach };
+    /// Its row of the page: its box, with its label right of it.
+    fn row(comptime check: Check) ui.page.Row {
+        return .{
+            .key = @tagName(check),
+            .label = .{ .string = check.string() },
+            .default = .{ .boolean = false },
+            .control = .toggle,
+            .beside = true,
+            .at = .{ box_x, check.y() },
+            .box = .{ .label_gap = skin.check_gap, .reach = reach },
+        };
     }
 
     /// Its row (`0x0042B70D` on).
@@ -175,11 +194,11 @@ pub const Controller = enum {
     keyboard,
 
     const box_x = 45;
-    const label_x = box_x + Toggle.controller_gap;
+    const label_x = box_x + skin.controller_gap;
 
-    /// Its box and its label.
-    fn box(controller: Controller) Toggle {
-        return .{ .at = .{ box_x, controller.y() } };
+    /// Its row of the page: its box, with its label right of it.
+    fn row(comptime controller: Controller) ui.page.Row {
+        return .{ .key = @tagName(controller), .label = .{ .string = controller.string() }, .default = .{ .boolean = false }, .control = .toggle, .beside = true, .at = .{ box_x, controller.y() } };
     }
 
     fn y(controller: Controller) i32 {
@@ -216,46 +235,78 @@ pub const Controller = enum {
     }
 };
 
-/// What the pointer finds on the tab: a check box, an arrow, a row of the list, from the top, or a
-/// controller.
-pub const Item = union(enum) {
-    check: Check,
-    arrow: Arrow,
-    row: u8,
-    controller: Controller,
-};
-
-/// The items, in the order of the table `interface_hit` reads (`0x0042B69A` on), which settles
-/// where two overlap: the arrows over the first two rows. The game's table also holds the screen's
-/// buttons (`settings.Button`), and three empty places, one of them MOUSE's.
-const items = items: {
-    var placed: [3 + 2 + rows + 1 + 3]struct { rect: Rect, item: Item } = undefined;
+/// The controllers and the check boxes as a page, each row where the game's screen has it. A
+/// controller's box is ticked while it steers, and a click on it chooses it.
+const page_rows = made: {
+    var made: [std.enums.values(Controller).len + std.enums.values(Check).len]ui.page.Row = undefined;
     var at: usize = 0;
-    for ([_]Check{ .force_feedback, .invert_pitch, .hat_enable }) |check| {
-        placed[at] = .{ .rect = check.box().rect(), .item = .{ .check = check } };
-        at += 1;
-    }
-    for (std.enums.values(Arrow)) |arrow| {
-        placed[at] = .{ .rect = arrows.rect(arrow), .item = .{ .arrow = arrow } };
-        at += 1;
-    }
-    for (0..rows) |row| {
-        placed[at] = .{ .rect = rowRect(row), .item = .{ .row = row } };
-        at += 1;
-    }
-    placed[at] = .{ .rect = Check.joystick_roll.box().rect(), .item = .{ .check = .joystick_roll } };
-    at += 1;
     for (std.enums.values(Controller)) |controller| {
-        placed[at] = .{ .rect = controller.box().rect(), .item = .{ .controller = controller } };
+        made[at] = controller.row();
         at += 1;
     }
-    if (at != placed.len) @compileError("every item placed once");
-    break :items placed;
+    for (std.enums.values(Check)) |check| {
+        made[at] = check.row();
+        at += 1;
+    }
+    break :made made;
 };
 
-fn rowRect(row: usize) Rect {
-    return .{ .x = name_x, .y = @intCast(first_row_y + @as(i32, @intCast(row)) * row_height), .width = row_width, .height = row_hit_height };
+pub const page: ui.page.Page = .{ .title = .{ .string = 0x10A }, .rows = &page_rows, .sections = &.{.{ .scrolls = false }} };
+
+comptime {
+    if (page.problem()) |problem| @compileError(problem);
 }
+
+/// The page's store for one pass of the screen: the input settings, each written to the file as it
+/// changes (`flush`).
+const Kept = struct {
+    devices: *input.Devices,
+    changed: ?interface.Setting = null,
+
+    fn store(kept: *Kept) ui.page.Store {
+        return .{ .context = kept, .vtable = &.{ .get = get, .set = set, .state = state } };
+    }
+
+    fn flush(kept: *Kept, settings_file: *profile.File) Allocator.Error!void {
+        if (kept.changed) |setting| try interface.saveSetting(kept.devices.settings, settings_file, setting);
+        kept.changed = null;
+    }
+
+    fn from(context: *anyopaque) *Kept {
+        return @ptrCast(@alignCast(context));
+    }
+
+    fn get(context: *anyopaque, key: []const u8) ?ui.page.Value {
+        const devices = from(context).devices;
+        if (std.meta.stringToEnum(Controller, key)) |controller| return .{ .boolean = devices.controlMode() == controller.mode() };
+        const check = std.meta.stringToEnum(Check, key) orelse return null;
+        return .{ .boolean = check.ticked(devices) };
+    }
+
+    /// A check box that can be changed changes (`0x0042BBAD` on), and a controller that can be
+    /// chosen steers.
+    fn set(context: *anyopaque, key: []const u8, _: ui.page.Value) void {
+        const kept = from(context);
+        if (std.meta.stringToEnum(Controller, key)) |controller| {
+            kept.devices.settings.control_mode = controller.mode();
+            kept.changed = .controller;
+        } else if (std.meta.stringToEnum(Check, key)) |check| {
+            check.flip(&kept.devices.settings);
+            kept.changed = check.setting();
+        }
+    }
+
+    fn state(context: *anyopaque, key: []const u8) ui.page.State {
+        const devices = from(context).devices;
+        const usable = if (std.meta.stringToEnum(Controller, key)) |controller|
+            controller.usable(devices)
+        else if (std.meta.stringToEnum(Check, key)) |check|
+            check.usable(devices)
+        else
+            true;
+        return if (usable) .usable else .dimmed;
+    }
+};
 
 /// The modifiers a key is taken with as a row waits, in the order they are tried: none, Shift and
 /// Ctrl (`0x0042C072` on). Alt is never taken.
@@ -345,8 +396,13 @@ pub const Controls = struct {
     /// The input settings and the bindings as the screen opened (`0x0042BA7F` on), which CANCEL
     /// CHANGES puts back.
     kept: struct { settings: input.Settings, bindings: input.Bindings } = .{ .settings = .{}, .bindings = input.defaultBindings(.joystick) },
-    /// The list: the 80 rows of `controls_list`, 12 shown from the first (`0x00520234`).
-    list: widgets.List = widgets.list(controls.list.len, rows, 0),
+    /// The controllers and the check boxes, as the page shows them.
+    shown: ui.page_screen.PageScreen = .{},
+    /// The list: the 80 rows of `controls_list`, 12 shown from the first (`0x00520234`) at full
+    /// size.
+    list: ui.list.Held = skin.list(controls.list.len, rows, 0),
+    /// Whether the press that chose a row is still down.
+    held: bool = false,
     /// The row waiting for a key or a button (`0x0051D528`).
     waiting: ?Waiting = null,
     /// Whether a binding has changed since the screen opened or its changes were cancelled, which
@@ -369,7 +425,7 @@ pub const Controls = struct {
         interface.loadKeyConfig(devices, context.settings_file.profile);
         tab.* = .{
             .kept = .{ .settings = devices.settings, .bindings = devices.bindings },
-            .list = widgets.list(controls.list.len, rows, context.ticks),
+            .list = skin.list(controls.list.len, rows, context.ticks),
         };
         if (devices.mod_actions) |registry| {
             tab.list.rows.count = registry.rowCount();
@@ -378,6 +434,8 @@ pub const Controls = struct {
                 tab.kept_generations[index] = entry.generation;
             }
         }
+        var kept: Kept = .{ .devices = devices };
+        tab.shown.open(menus.pageOf(.controls), kept.store(), context.ticks);
     }
 
     /// Whether the conflict's question holds the frame: the question answered, YES gives the
@@ -437,62 +495,61 @@ pub const Controls = struct {
         return fresh;
     }
 
-    /// The item the pointer is over.
-    pub fn itemAt(at: [2]i32) ?Item {
-        for (items) |placed| if (placed.rect.holds(at)) return placed.item;
-        return null;
+    /// Whether a press that began on the tab is still down.
+    pub fn holdsPress(tab: *const Controls) bool {
+        return tab.shown.held or tab.held;
     }
 
-    /// The pointer over `item` with its button up: an arrow lights (`0x0042BFB8`).
-    pub fn hover(tab: *Controls, item: Item) void {
-        switch (item) {
-            .arrow => |arrow| tab.arrow = arrow,
-            .check, .row, .controller => {},
-        }
-    }
-
-    /// A click on `item` (`0x0042BBAD`): a check box that can be changed changes, and its setting
-    /// is written; an arrow scrolls the list a row, and again each `scroll_ticks` while it is held,
-    /// which it returns true for; a row puts the waiting row's old binding back where it took
-    /// nothing, and an action's row clears its binding and waits in its place, where a divider
-    /// leaves the waiting row waiting; a controller that can be chosen steers, and is written.
-    pub fn choose(tab: *Controls, item: Item, context: Context) Allocator.Error!bool {
+    /// A pass of the tab (`0x0042BBAD` on, `0x0042BFB8`), with `down` whether the pointer's press
+    /// is the tab's to take. The keys and the wheel scroll the list. A check box that can be
+    /// changed changes, and a controller that can be chosen steers, each written at once. An
+    /// arrow under the pointer lights, and pressed, scrolls the list a row, and again each
+    /// `scroll_ticks` while it is held. A press on a row begins its wait (`begin`), and one on
+    /// nothing ends the wait. Then the waiting row takes what is pressed (`wait`).
+    pub fn pass(tab: *Controls, context: Context, down: bool) Allocator.Error!void {
         const devices = context.devices;
         tab.refresh(devices);
-        const settings_file = context.settings_file;
-        switch (item) {
-            .check => |check| if (check.usable(devices)) {
-                check.flip(&devices.settings);
-                try interface.saveSetting(devices.settings, settings_file, check.setting());
+        const placed: Placed = .in(context.window);
+        tab.list = tab.list.showing(placed.list.shown());
+        tab.scrollKeys(context);
+        var kept: Kept = .{ .devices = devices };
+        _ = tab.shown.pass(.{ .pointer = context.pointer.at, .down = down, .ticks = context.ticks, .typed = .none }, kept.store(), placing(context.text), &.{});
+        try kept.flush(context.settings_file);
+        tab.arrow = null;
+        var pressed = down;
+        if (pressed and tab.held) pressed = false else tab.held = false;
+        if (placed.list.itemAt(tab.list.rows.end() - tab.list.rows.first, placed.solved.point(context.pointer.at))) |item| switch (item) {
+            .arrow => |arrow| if (pressed) tab.list.scrollHeld(arrow, context.ticks) else {
+                tab.arrow = arrow;
             },
-            .arrow => |arrow| {
-                tab.list.scrollHeld(arrow, context.ticks);
-                return true;
+            .row => |row| if (pressed) {
+                tab.held = true;
+                tab.begin(row, devices);
             },
-            .row => |row| {
-                tab.restore(devices);
-                const action = actionAt(devices, tab.list.rows.first + row) orelse return false;
-                const binding = action.mutable(devices);
-                tab.waiting = .{ .action = action, .old = binding.*, .generation = action.generation(devices) };
-                tab.stale = .empty;
-                for (0..devices.joystick.buttons) |number| tab.stale.setValue(number, devices.joystick.down(@intCast(number)));
-                binding.key = 0;
-                binding.button = null;
-                binding.modifier = .none;
-            },
-            .controller => |controller| if (controller.usable(devices)) {
-                devices.settings.control_mode = controller.mode();
-                try interface.saveSetting(devices.settings, settings_file, .controller);
-            },
-        }
-        return false;
+        } else if (pressed and !tab.shown.held) tab.endWait(devices);
+        tab.wait(context);
+    }
+
+    /// A press on the row shown `row`th (`0x0042BD3C` on): the waiting row's old binding goes back
+    /// where it took nothing, and an action's row clears its binding and waits in its place, where
+    /// a divider leaves the waiting row waiting.
+    fn begin(tab: *Controls, row: u8, devices: *input.Devices) void {
+        tab.restore(devices);
+        const action = actionAt(devices, tab.list.rows.first + row) orelse return;
+        const binding = action.mutable(devices);
+        tab.waiting = .{ .action = action, .old = binding.*, .generation = action.generation(devices) };
+        tab.stale = .empty;
+        for (0..devices.joystick.buttons) |number| tab.stale.setValue(number, devices.joystick.down(@intCast(number)));
+        binding.key = 0;
+        binding.button = null;
+        binding.modifier = .none;
     }
 
     /// The mouse's wheel scrolls the list as it turns, and Up and Down, held, as its arrows do
-    /// (`widgets.List.scrollBy`), while no row waits, which then binds them.
-    pub fn scrollKeys(tab: *Controls, context: Context) void {
+    /// (`ui.list.Held.scrollBy`), while no row waits, which then binds them.
+    fn scrollKeys(tab: *Controls, context: Context) void {
         if (tab.waiting == null) {
-            tab.list.scrollBy(context.pointer.wheel, widgets.heldArrow(&context.devices.keyboard), context.ticks);
+            tab.list.scrollBy(context.pointer.wheel, canvas_module.heldArrow(&context.devices.keyboard), context.ticks);
         } else tab.list.rows.wheel(context.pointer.wheel);
     }
 
@@ -614,29 +671,27 @@ pub const Controls = struct {
         try interface.saveKeyConfig(devices, settings_file);
     }
 
-    /// `controls_screen_draw`'s part (`0x0042CD30`): the panes, the headings, the controllers' and
-    /// the check boxes' labels, each dimmed where it can't be used, the list's rows, the boxes,
-    /// the arrows, the one under the pointer lit, the ticks, and the conflict's question where it
-    /// is up.
+    /// `controls_screen_draw`'s part (`0x0042CD30`): the panes with their headings, the list's
+    /// rows and its arrows, the one under the pointer lit, drawn at the template's share; the
+    /// controllers and the check boxes with their labels, each dimmed where it can't be used; and
+    /// the conflict's question where it is up.
     pub fn draw(given: Controls, canvas: Canvas, art: *hud.Art, dialog_art: *hud.Art, devices: *const input.Devices) canvas_module.Error!void {
         var tab = given;
         tab.refresh(devices);
-        const small = canvas.fonts.small;
-        const blue = canvas_module.blue;
-        for (panes) |pane| canvas.frame(pane);
-        for (headings) |heading| try widgets.heading(canvas, heading);
-        try primary_controller.write(canvas, small, blue);
-        for (std.enums.values(Controller)) |controller| {
-            var buffer: [96]u8 = undefined;
-            const text: Label.Text = if (controller == .joystick)
-                .{ .words = joystickLabel(&buffer, &devices.joystick, canvas.strings, small) }
-            else
-                .{ .string = controller.string() };
-            try controller.box().draw(canvas, art, text, devices.controlMode() == controller.mode(), controller.usable(devices));
-        }
-        for (std.enums.values(Check)) |check| try check.box().draw(canvas, art, .{ .string = check.string() }, check.ticked(devices), check.usable(devices));
-        try tab.drawList(canvas, devices);
-        try arrows.draw(canvas, art, tab.arrow);
+        const placed: Placed = .in(canvas.window);
+        tab.list = tab.list.showing(placed.list.shown());
+        const source = canvas.strings.source();
+        const inside = (skin.Painter{ .canvas = canvas.drawnAt(placed.solved.share), .art = art }).surface();
+        for (placed.headings()) |heading| try heading.paint(inside, source, false);
+        const listed: Listed = .{ .tab = &tab, .devices = devices, .strings = canvas.strings };
+        try placed.list.paint(inside, tab.list, .{ .context = &listed, .row = Listed.row }, tab.arrow);
+        const surface = (skin.Painter{ .canvas = canvas, .art = art }).surface();
+        try primary_controller.paint(surface, source, false);
+        try tab.shown.paint(surface, placing(source));
+        var name_buffer: [96]u8 = undefined;
+        const label = source.words(.{ .string = Controller.joystick.string() });
+        const named = joystickLabel(&name_buffer, &devices.joystick, canvas.strings, canvas.fonts.small);
+        if (named.len > label.len) try surface.text(.small, .{ Controller.label_x + surface.textWidth(.small, label), Controller.joystick.y() }, named[label.len..], .plain, .left);
         if (tab.conflict) |conflict| {
             var buffer: [256]u8 = undefined;
             var asked = conflict.question;
@@ -645,47 +700,35 @@ pub const Controls = struct {
         }
     }
 
-    /// The rows shown (`0x0042D171` on): a divider's two lines, or an action's name and its
-    /// binding, white while the row waits, and ! NOT ASSIGNED ! in yellow for an action bound to
-    /// nothing, but the waiting one's.
+    /// The list's rows as the toolkit draws them (`0x0042D171` on): a divider, or an action's name
+    /// and its binding, white while the row waits, and ! NOT ASSIGNED ! in yellow for an action
+    /// bound to nothing, but the waiting one's.
     ///
     /// **Improvement:** a row waiting with nothing taken shows PRESS, where the game leaves it
     /// blank.
-    fn drawList(tab: Controls, canvas: Canvas, devices: *const input.Devices) Allocator.Error!void {
-        const small = canvas.fonts.small;
-        for (tab.list.rows.first..tab.list.rows.end(), 0..) |entry, row| {
-            const y = first_row_y + @as(i32, @intCast(row)) * row_height;
-            const action = actionAt(devices, entry) orelse {
-                // Its two lines stand 6 and 7 below where a row's text starts.
-                const line_y = y + 7;
-                for (divider_spans) |span| {
-                    canvas.line(.{ span[0], line_y - 1 }, .{ span[1], line_y - 1 }, canvas_module.blue);
-                    canvas.line(.{ span[0], line_y }, .{ span[1], line_y }, canvas_module.blue);
-                }
-                continue;
-            };
-            const waiting = if (tab.waiting) |waits| std.meta.eql(waits.action, action) else false;
-            const colour = if (waiting) canvas_module.white else canvas_module.blue;
+    const Listed = struct {
+        tab: *const Controls,
+        devices: *const input.Devices,
+        strings: *const language.Language,
+
+        fn row(context: *const anyopaque, at: usize, name: *[ui.bindings.name_room]u8, bound: *[ui.bindings.bound_room]u8) ui.bindings.Row {
+            const listed: *const Listed = @ptrCast(@alignCast(context));
+            const devices = listed.devices;
+            const source = listed.strings.source();
+            const action = actionAt(devices, at) orelse return .divider;
+            const waiting = if (listed.tab.waiting) |waits| std.meta.eql(waits.action, action) else false;
             const binding = action.binding(devices).*;
-            switch (action) {
-                .original => try canvas.string(small, .{ name_x, y }, binding.string, colour, .left),
-                .custom => {
-                    var label_buffer: [input.actions.label_size]u8 = undefined;
-                    const label = language.encode(&label_buffer, action.label(devices, canvas.strings));
-                    try canvas.text(small, .{ name_x, y }, label, colour, .left);
+            const written = bindingText(bound, binding, listed.strings, &devices.key_names);
+            return .{ .entry = .{
+                .name = switch (action) {
+                    .original => source.words(.{ .string = binding.string }),
+                    .custom => language.encode(name, action.label(devices, listed.strings)),
                 },
-            }
-            var buffer: [96]u8 = undefined;
-            const shown = bindingText(&buffer, binding, canvas.strings, &devices.key_names);
-            if (shown.len != 0) {
-                try canvas.text(small, .{ binding_x, y }, shown, colour, .left);
-            } else if (waiting) {
-                try canvas.string(small, .{ binding_x, y }, input.press_string, colour, .left);
-            } else {
-                try canvas.string(small, .{ binding_x, y }, not_assigned, yellow, .left);
-            }
+                .bound = if (written.len != 0) written else source.words(.{ .string = if (waiting) input.press_string else not_assigned }),
+                .state = if (waiting) .waiting else if (written.len != 0) .bound else .unbound,
+            } };
         }
-    }
+    };
 };
 
 /// JOYSTICK's label, followed by the joystick's name where there is one, in capitals, cut short
@@ -789,6 +832,17 @@ const Fixture = struct {
         fixture.tab.enter(fixture.context(.{}));
     }
 
+    /// A press at `at`, held for a pass.
+    fn hold(fixture: *Fixture, at: [2]i32) !void {
+        try fixture.tab.pass(fixture.context(.{ .at = at, .down = true }), true);
+    }
+
+    /// A press at `at` and its letting go.
+    fn click(fixture: *Fixture, at: [2]i32) !void {
+        try fixture.hold(at);
+        try fixture.tab.pass(fixture.context(.{ .at = at }), false);
+    }
+
     /// Presses `code` with `modifier`'s key held, and runs the wait.
     fn press(fixture: *Fixture, code: u8, modifier: Modifier) void {
         const keyboard = &fixture.devices.keyboard;
@@ -810,8 +864,7 @@ test "a row waits for a key, and a click on nothing ends the wait" {
     fixture.enter();
     const devices = &fixture.devices;
     // The first row is COCKPIT CAMERA's: a click clears its binding and waits.
-    try std.testing.expectEqual(Item{ .row = 0 }, Controls.itemAt(.{ 100, 143 }).?);
-    _ = try fixture.tab.choose(.{ .row = 0 }, fixture.context(.{}));
+    try fixture.click(.{ 100, 143 });
     try std.testing.expectEqual(.cockpit_camera, fixture.tab.waiting.?.action.original);
     try std.testing.expectEqual(0, devices.bindings.get(.cockpit_camera).key);
     // A click on nothing with nothing taken puts the old binding back.
@@ -819,7 +872,7 @@ test "a row waits for a key, and a click on nothing ends the wait" {
     try std.testing.expectEqual(null, fixture.tab.waiting);
     try std.testing.expectEqual(controls.binding(.cockpit_camera).key, devices.bindings.get(.cockpit_camera).key);
     // A key no other action holds is taken, Shift with it, and the row waits on.
-    _ = try fixture.tab.choose(.{ .row = 0 }, fixture.context(.{}));
+    fixture.tab.begin(0, &fixture.devices);
     const k = @backingInt(input.Key.k);
     const cloak = controls.binding(.cloak_ship);
     try std.testing.expectEqual(k, cloak.key);
@@ -845,7 +898,7 @@ test "a mod row rebinds through original conflicts and cancel restores its bindi
     fixture.devices.mod_actions = &registry;
     fixture.enter();
     fixture.tab.list.rows.first = fixture.tab.list.rows.count - rows;
-    _ = try fixture.tab.choose(.{ .row = rows - 1 }, fixture.context(.{}));
+    fixture.tab.begin(rows - 1, &fixture.devices);
     try std.testing.expectEqual(index, fixture.tab.waiting.?.action.custom);
     fixture.press(@backingInt(input.Key.k), .none);
     try std.testing.expectEqual(.cloak_ship, fixture.tab.conflict.?.holder.original);
@@ -897,7 +950,7 @@ test "a key another action holds asks, and YES takes it from that action" {
     defer fixture.deinit();
     fixture.enter();
     const devices = &fixture.devices;
-    _ = try fixture.tab.choose(.{ .row = 0 }, fixture.context(.{}));
+    fixture.tab.begin(0, &fixture.devices);
     const k = @backingInt(input.Key.k);
     fixture.press(k, .none);
     const conflict = fixture.tab.conflict.?;
@@ -941,7 +994,7 @@ test "a joystick button is taken as it is pressed, and held, holds nothing" {
     // Button 8 is down before the click on COUNTERMEASURES' row, as a switch that stays on is: the
     // row doesn't take it, and takes a key.
     buttons[8] = input.JoystickState.pressed;
-    _ = try fixture.tab.choose(.{ .row = 0 }, fixture.context(.{}));
+    fixture.tab.begin(0, &fixture.devices);
     fixture.tab.wait(fixture.context(.{}));
     try std.testing.expectEqual(null, devices.bindings.get(.countermeasures).button);
     try std.testing.expect(!fixture.tab.busy(fixture.context(.{}), false));
@@ -988,18 +1041,21 @@ test "the check boxes and the controllers" {
     // Without a joystick the keyboard steers: HAT ENABLE can't change, INVERT PITCH can, and is
     // written at once.
     try std.testing.expectEqual(input.ControlMode.keyboard, devices.controlMode());
-    try std.testing.expectEqual(Item{ .check = .hat_enable }, Controls.itemAt(.{ 350, 380 }).?);
-    _ = try fixture.tab.choose(.{ .check = .hat_enable }, fixture.context(.{}));
+    const placed = placing(.english);
+    try std.testing.expectEqual(Area{ .x = 345, .y = 373, .width = 16, .height = 16 }, fixture.tab.shown.lineOf(placed, page.find("hat_enable").?).?.besideAs(page_rows[page.find("hat_enable").?].box).area());
+    try fixture.click(.{ 350, 380 });
     try std.testing.expect(devices.settings.hat_enabled);
-    _ = try fixture.tab.choose(.{ .check = .invert_pitch }, fixture.context(.{}));
+    try fixture.click(.{ 350, 356 });
     try std.testing.expect(!devices.settings.joystick_invert);
     try std.testing.expectEqualStrings("0", fixture.file.profile.value("KeyConfig", "JoystickInvert").?);
     // JOYSTICK can't be chosen without one, and stays the choice; MOUSE can.
-    _ = try fixture.tab.choose(.{ .controller = .joystick }, fixture.context(.{}));
+    try fixture.click(.{ 50, 356 });
     try std.testing.expectEqual(input.ControlMode.joystick, devices.settings.control_mode);
     try std.testing.expectEqual(input.ControlMode.keyboard, devices.controlMode());
-    try std.testing.expectEqual(Item{ .controller = .mouse }, Controls.itemAt(.{ 50, 380 }).?);
-    _ = try fixture.tab.choose(.{ .controller = .mouse }, fixture.context(.{}));
+    try std.testing.expectEqual(Area{ .x = 45, .y = 373, .width = 16, .height = 16 }, fixture.tab.shown.lineOf(placed, page.find("mouse").?).?.beside().area());
+    try fixture.click(.{ 50, 380 });
+    try std.testing.expectEqual(input.ControlMode.mouse, devices.controlMode());
+    try std.testing.expect(fixture.tab.shown.valueOf(page.find("mouse").?).boolean and !fixture.tab.shown.valueOf(page.find("keyboard").?).boolean);
     try std.testing.expectEqualStrings("2", fixture.file.profile.value("KeyConfig", "Controller").?);
 }
 
@@ -1023,28 +1079,54 @@ test "the arrows scroll a row each 5 ticks while held" {
     defer fixture.deinit();
     fixture.enter();
     // The arrows lie over the first two rows, and win.
-    try std.testing.expectEqual(Item{ .arrow = .up }, Controls.itemAt(.{ 380, 143 }).?);
+    const list = Placed.in(menus.smallest_window).list;
+    try std.testing.expectEqual(ui.bindings.Item{ .arrow = .up }, list.itemAt(rows, .{ 380, 143 }).?);
+    const down = list.arrows().area(.down).middle();
     fixture.ticks += 1;
-    try std.testing.expect(try fixture.tab.choose(.{ .arrow = .down }, fixture.context(.{})));
+    try fixture.hold(down);
     try std.testing.expectEqual(1, fixture.tab.list.rows.first);
-    fixture.ticks += widgets.scroll_ticks;
-    _ = try fixture.tab.choose(.{ .arrow = .down }, fixture.context(.{}));
+    fixture.ticks += skin.settings.list.scroll_ticks;
+    try fixture.hold(down);
     try std.testing.expectEqual(1, fixture.tab.list.rows.first);
     fixture.ticks += 1;
-    _ = try fixture.tab.choose(.{ .arrow = .down }, fixture.context(.{}));
+    try fixture.hold(down);
     try std.testing.expectEqual(2, fixture.tab.list.rows.first);
     // No further than the last row.
     fixture.tab.list.rows.first = controls.list.len - rows;
     fixture.ticks += 10;
-    _ = try fixture.tab.choose(.{ .arrow = .down }, fixture.context(.{}));
+    try fixture.hold(down);
     try std.testing.expectEqual(controls.list.len - rows, fixture.tab.list.rows.first);
     // A divider's row waits for nothing.
     const divider = for (controls.list, 0..) |entry, at| {
         if (entry == null) break at;
     } else unreachable;
     fixture.tab.list.rows.first = @intCast(divider);
-    _ = try fixture.tab.choose(.{ .row = 0 }, fixture.context(.{}));
+    fixture.tab.begin(0, &fixture.devices);
     try std.testing.expectEqual(null, fixture.tab.waiting);
+}
+
+test "the list stands as the game has it, and a large window shows more rows" {
+    const list = Placed.in(menus.smallest_window).list;
+    try std.testing.expectEqual(rows, list.shown());
+    // A row's name at (50, 139) and 15 apart, found 550 wide and 10 tall; the arrows at (374, 136).
+    try std.testing.expectEqual(Area{ .x = 50, .y = 139 + 15, .width = 550, .height = 10 }, list.rowArea(1));
+    try std.testing.expectEqual([2]i32{ 374, 136 }, list.arrows().corner(.up));
+    const headings = Placed.in(menus.smallest_window).headings();
+    try std.testing.expectEqual([2]i32{ 50, 117 }, headings[0].at);
+    try std.testing.expectEqual([2]i32{ 405, 117 }, headings[1].at);
+    var fixture: Fixture = .init();
+    defer fixture.deinit();
+    fixture.enter();
+    var context = fixture.context(.{});
+    context.window = .{ 1920, 1080 };
+    try fixture.tab.pass(context, false);
+    try std.testing.expect(fixture.tab.list.rows.shown > rows);
+    // A press on the last row shown there begins its wait.
+    const large: Placed = .in(context.window);
+    const last = large.solved.onDesign(large.list.rowArea(fixture.tab.list.rows.shown - 1)).middle();
+    context.pointer = .{ .at = last, .down = true };
+    try fixture.tab.pass(context, true);
+    try std.testing.expectEqual(actionAt(&fixture.devices, fixture.tab.list.rows.shown - 1).?, fixture.tab.waiting.?.action);
 }
 
 test "Up, Down and the wheel scroll the list while no row waits" {
@@ -1060,7 +1142,7 @@ test "Up, Down and the wheel scroll the list while no row waits" {
     fixture.tab.scrollKeys(fixture.context(.{ .wheel = -1 }));
     try std.testing.expectEqual(4, fixture.tab.list.rows.first);
     // While a row waits, Down binds rather than scrolls.
-    _ = try fixture.tab.choose(.{ .row = 0 }, fixture.context(.{}));
+    fixture.tab.begin(0, &fixture.devices);
     fixture.ticks += 10;
     fixture.tab.scrollKeys(fixture.context(.{}));
     try std.testing.expectEqual(4, fixture.tab.list.rows.first);

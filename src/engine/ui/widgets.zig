@@ -10,7 +10,8 @@ const Surface = draw.Surface;
 const Area = @import("layout.zig").Area;
 const list_module = @import("list.zig");
 const Arrow = list_module.Arrow;
-const Step = @import("page.zig").Step;
+const page = @import("page.zig");
+const Step = page.Step;
 const skin_module = @import("skin.zig");
 const Skin = skin_module.Skin;
 const Lit = skin_module.Lit;
@@ -84,6 +85,122 @@ pub fn ArrowPair(comptime Key: type) type {
     };
 }
 
+/// Two halves of one box, named by the two tags of `Key`: one shape for the box, and one for each
+/// half lit, drawn over it.
+pub fn BoxedPair(comptime Key: type) type {
+    return struct {
+        pair: Pair,
+        box: usize,
+        lit: std.EnumArray(Key, usize),
+        /// How far from the first half's the second half's lit shape is drawn, where that is not
+        /// how far apart the pointer finds them.
+        lit_apart: ?[2]i32 = null,
+
+        const Halves = @This();
+
+        comptime {
+            std.debug.assert(std.enums.values(Key).len == 2);
+        }
+
+        fn which(key: Key) u1 {
+            return @intCast(std.mem.findScalar(Key, std.enums.values(Key), key).?);
+        }
+
+        /// Where the pointer finds the half `key`.
+        pub fn area(halves: Halves, key: Key) Area {
+            return halves.pair.area(which(key));
+        }
+
+        /// The half at `at`.
+        pub fn itemAt(halves: Halves, at: [2]i32) ?Key {
+            return std.enums.values(Key)[halves.pair.itemAt(at) orelse return null];
+        }
+
+        /// The box, and the half `lit` lit.
+        pub fn paint(halves: Halves, surface: Surface, lit: ?Key) draw.Error!void {
+            try surface.shape(halves.box, halves.pair.at);
+            const key = lit orelse return;
+            const apart = halves.lit_apart orelse halves.pair.apart;
+            const second: i32 = which(key);
+            try surface.shape(halves.lit.get(key), .{ halves.pair.at[0] + second * apart[0], halves.pair.at[1] + second * apart[1] });
+        }
+    };
+}
+
+/// A button: its shape at one end of its area and its label beside it, drawn no wider than the
+/// room the area leaves it.
+pub const Button = struct {
+    area: Area,
+    look: *const skin_module.Button,
+    /// The end of the area the button keeps to: its shape first from the left, or its label
+    /// ending at the right.
+    edge: Edge = .left,
+
+    pub const Edge = enum { left, right };
+
+    /// The button with its label ending at its area's right edge.
+    pub fn toRight(button: Button) Button {
+        var changed = button;
+        changed.edge = .right;
+        return changed;
+    }
+
+    /// Dimmed unless `usable`, and lit while `lit`.
+    pub fn paint(button: Button, given: Surface, words: []const u8, usable: bool, lit: bool) draw.Error!void {
+        const surface = given.dimmedUnless(usable);
+        const look = button.look;
+        const width = button.area.width - look.label_from;
+        const label_x, const shape_x = switch (button.edge) {
+            .left => .{ button.area.x + look.label_from, button.area.x },
+            .right => .{ button.area.right(), button.area.right() - @min(surface.textWidth(.small, words), width) - look.label_from },
+        };
+        try surface.shapeSized(if (lit) look.shapes.lit else look.shapes.off, .{ shape_x, button.area.y + look.shape_drop }, look.shape_size);
+        try surface.fitted(.small, .{ label_x, button.area.y }, width, words, if (lit) .bright else .plain, if (button.edge == .right) .right else .left);
+    }
+};
+
+/// Writes a line being typed in `area`: the end of `words` that fits beside `cursor`, and the
+/// cursor after it while `shown`.
+pub fn paintTyped(surface: Surface, area: Area, font: draw.Font, words: []const u8, cursor: []const u8, shown: bool, colour: draw.Colour) draw.Error!void {
+    var line = words;
+    const room = area.width - surface.textWidth(font, cursor);
+    while (line.len != 0 and surface.textWidth(font, line) > room) line = line[1..];
+    const inside = surface.within(area);
+    try inside.text(font, .{ area.x, area.y }, line, colour, .left);
+    if (shown) try inside.text(font, .{ area.x + surface.textWidth(font, line), area.y }, cursor, colour, .left);
+}
+
+/// A check box at `at` with its label `label_gap` right of it, which the pointer finds from
+/// `reach` left of the box.
+pub const Check = struct {
+    skin: *const Skin,
+    at: [2]i32,
+    label_gap: i32,
+    reach: i32 = 0,
+
+    /// Where the pointer finds it.
+    pub fn area(check: Check) Area {
+        return .{ .x = check.at[0] - check.reach, .y = check.at[1], .width = check.skin.check.size, .height = check.skin.check.size };
+    }
+
+    /// Where its label starts.
+    pub fn labelAt(check: Check) [2]i32 {
+        return .{ check.at[0] + check.label_gap, check.at[1] };
+    }
+
+    /// The box alone, ticked or not.
+    pub fn paintBox(check: Check, surface: Surface, ticked: bool) draw.Error!void {
+        try paintCheck(surface, check.skin, .{ .x = check.at[0], .y = check.at[1], .width = check.skin.check.size, .height = check.skin.check.size }, ticked);
+    }
+
+    /// The box and `label`, both dimmed unless `usable`.
+    pub fn paint(check: Check, given: Surface, label: []const u8, ticked: bool, usable: bool) draw.Error!void {
+        const surface = given.dimmedUnless(usable);
+        try surface.text(.small, check.labelAt(), label, .plain, .left);
+        try check.paintBox(surface, ticked);
+    }
+};
+
 /// The arrows that scroll a list, the up arrow at `at` and the down arrow below it.
 pub const ListArrows = ArrowPair(Arrow);
 
@@ -93,6 +210,32 @@ pub fn listArrows(skin: *const Skin, at: [2]i32) ListArrows {
         .pair = .{ .at = at, .apart = .{ 0, list.arrows_apart }, .size = list.arrows_size, .reach = list.arrows_reach },
         .shapes = .init(.{ .up = list.up, .down = list.down }),
     };
+}
+
+/// A progress bar: an outline round `area`, filled from the left `inside` within it.
+pub const Bar = struct {
+    area: Area,
+    inside: i32,
+
+    /// How wide the filled part is when `fraction` of the work is done, from none to all.
+    pub fn filled(bar: Bar, fraction: f32) i32 {
+        const room: f32 = @floatFromInt(bar.area.width - 2 * bar.inside);
+        return @intFromFloat(@round(std.math.clamp(fraction, 0, 1) * room));
+    }
+
+    /// Draws the outline, and the filled part where `fraction` is known.
+    pub fn paint(bar: Bar, surface: Surface, fraction: ?f32) void {
+        surface.box(bar.area);
+        const done = bar.filled(fraction orelse return);
+        surface.fill(.{ .x = bar.area.x + bar.inside, .y = bar.area.y + bar.inside, .width = done, .height = bar.area.height - 2 * bar.inside }, .progress);
+    }
+};
+
+test Bar {
+    const bar: Bar = .{ .area = .{ .x = 10, .y = 10, .width = 104, .height = 8 }, .inside = 2 };
+    try std.testing.expectEqual(0, bar.filled(0));
+    try std.testing.expectEqual(50, bar.filled(0.5));
+    try std.testing.expectEqual(100, bar.filled(2));
 }
 
 /// A slider: a knob that slides `travel` to the right of `from`, over a track of marks from there
@@ -142,10 +285,11 @@ pub const Slider = struct {
     }
 };
 
-/// What a row shows: its label, and its control.
+/// What a row shows: its label, and its control, dimmed where it can't be changed.
 pub const Shown = struct {
     label: []const u8,
     control: Control,
+    usable: bool = true,
 };
 
 pub const Control = union(enum) {
@@ -167,6 +311,11 @@ pub const Line = struct {
     skin: *const Skin,
     left: i32,
     y: i32,
+
+    /// The row whose arrows' box stands at `at`, for arrows that stand alone, such as a pager's.
+    pub fn withArrowsAt(skin: *const Skin, at: [2]i32) Line {
+        return .endingAt(skin, at[0] - skin.arrows.from, at[1] + skin.arrows.raise);
+    }
 
     /// The row whose label ends at `edge`.
     pub fn endingAt(skin: *const Skin, edge_at: i32, y: i32) Line {
@@ -209,10 +358,9 @@ pub const Line = struct {
         return .{ .x = line.edge() + check.from, .y = line.y + check.drop, .width = check.size, .height = check.size };
     }
 
-    /// Its slider, from where its check box would stand, which the arrows' box's top lines up
-    /// with.
+    /// Its slider, right of its edge.
     pub fn slider(line: Line) Slider {
-        return .of(&line.skin.slider, .{ line.edge() + line.skin.check.from, line.y - line.skin.arrows.raise });
+        return .of(&line.skin.slider, .{ line.edge() + line.skin.slider.from, line.y - line.skin.slider.raise });
     }
 
     /// The box a text's row writes its line in, which the pointer finds it by.
@@ -221,15 +369,42 @@ pub const Line = struct {
         return .{ .x = line.edge() + line.skin.arrows.from, .y = line.y + text_box.drop, .width = text_box.size[0], .height = text_box.size[1] };
     }
 
+    /// Where the row ends, across.
+    pub fn right(line: Line) i32 {
+        return line.left + line.skin.row.width;
+    }
+
+    /// The check box beside the row.
+    pub fn beside(line: Line) Check {
+        return .{ .skin = line.skin, .at = .{ line.left, line.y }, .label_gap = line.skin.check.label_gap };
+    }
+
+    /// The check box beside the row, as `box` has it where it isn't the skin's.
+    pub fn besideAs(line: Line, given: ?page.Row.Box) Check {
+        var check = line.beside();
+        if (given) |own| {
+            check.label_gap = own.label_gap;
+            check.reach = own.reach;
+        }
+        return check;
+    }
+
+    /// The arrows' box alone.
+    pub fn paintArrows(line: Line, surface: Surface) draw.Error!void {
+        try surface.shape(line.skin.arrows.box, line.arrows().at);
+        if (line.skin.arrows.on) |second| try surface.shape(second, line.arrows().corner(1));
+    }
+
     /// The row whole: its label, and its check box, its arrows and value, its slider and value,
     /// or its text in its box; or a heading's label alone.
-    pub fn paint(line: Line, surface: Surface, shown: Shown) draw.Error!void {
+    pub fn paint(line: Line, given: Surface, shown: Shown) draw.Error!void {
         const skin = line.skin;
+        const surface = given.dimmedUnless(shown.usable);
         if (shown.control != .heading) try surface.text(.small, line.labelAt(), shown.label, .plain, .right);
         switch (shown.control) {
             .check => |ticked| try paintCheck(surface, skin, line.box(), ticked),
             .choice => |words| {
-                try surface.shape(skin.arrows.box, line.arrows().at);
+                try line.paintArrows(surface);
                 try surface.text(.small, line.valueAt(), words, .plain, .left);
             },
             .slider => |slid| {
@@ -243,7 +418,7 @@ pub const Line = struct {
                 const at: [2]i32 = .{ line.edge() + skin.arrows.from + skin.text_box.inset, line.y };
                 const colour: draw.Colour = if (typed.cursor == null) .plain else .bright;
                 try surface.text(.small, at, typed.words, colour, .left);
-                if (typed.cursor == true) try surface.text(.small, .{ at[0] + surface.textWidth(.small, typed.words), at[1] }, skin.text_box.cursor, .bright, .left);
+                if (typed.cursor == true) try surface.text(.small, .{ at[0] + surface.textWidth(.small, typed.words), at[1] }, &skin.text_box.cursor, .bright, .left);
             },
             .heading => try surface.text(.small, .{ line.left + skin.row.heading_inset, line.y }, shown.label, .bright, .left),
         }
@@ -271,13 +446,14 @@ comptime {
 
 /// A skin for tests, with the measures of no game.
 pub const test_skin: Skin = .{
-    .row = .{ .width = 400, .edge = 200, .height = 20, .gap = 4, .value_from = 60, .heading_inset = 10 },
-    .check = .{ .box = 1, .tick = 2, .inset = 3, .size = 16, .from = 30, .drop = 2 },
+    .row = .{ .width = 400, .edge = 200, .height = 20, .gap = 4, .value_from = 60, .heading_inset = 10, .section_gap = 8 },
+    .check = .{ .box = 1, .tick = 2, .inset = 3, .size = 16, .from = 30, .drop = 2, .label_gap = 20 },
     .arrows = .{ .box = 3, .lit_back = 4, .lit_on = 5, .from = 20, .on_from = 36, .raise = 1, .size = .{ 12, 20 } },
-    .slider = .{ .knob = 6, .track = 7, .knob_size = .{ 14, 20 }, .track_drop = 8, .track_step = 40, .grip = 4, .travel = 100, .value_gap = 8 },
-    .text_box = .{ .size = .{ 150, 18 }, .drop = -1, .inset = 4, .cursor = "_", .blink_ticks = 10 },
+    .slider = .{ .from = 30, .raise = 1, .knob = 6, .track = 7, .knob_size = .{ 14, 20 }, .track_drop = 8, .track_step = 40, .grip = 4, .travel = 100, .value_gap = 8 },
+    .text_box = .{ .size = .{ 150, 18 }, .drop = -1, .inset = 4, .cursor = "_".*, .blink_ticks = 10 },
     .list = .{ .line = 2, .inside = 4, .up = .{ .off = 8, .lit = 10 }, .down = .{ .off = 9, .lit = 11 }, .arrows_apart = 20, .arrows_size = .{ 28, 16 }, .arrows_reach = 4, .arrows_gap = 5, .arrows_room = 32, .scroll_ticks = 5 },
     .note = .{ .gap = 10, .line_height = 15, .lines = 2 },
+    .bindings = .{ .pitch = 15, .inset = .{ 5, 3 }, .hit_height = 10, .reach = 4, .divider_drop = 6, .divider_lines = 2, .divider_short = 2 },
 };
 
 test Line {

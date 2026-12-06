@@ -20,7 +20,7 @@ const interface = engine.game.interface;
 const saved_games = interface.saved_games;
 const hudoptions = engine.game.hudoptions;
 const settings = interface.settings;
-const widgets = settings.widgets;
+const ui = engine.ui;
 const canvas_module = interface.canvas;
 const Canvas = canvas_module.Canvas;
 const Pointer = canvas_module.Pointer;
@@ -37,7 +37,7 @@ const title_at: [2]i32 = .{ 320, settings.title_y };
 /// The output's frame, from x 45 as the settings screen's panes are, its arrows right of its top,
 /// and its rows inside it, in the small font.
 const output_frame: engine.ui.layout.Area = .{ .x = 45, .y = 125, .width = 520, .height = 260 };
-const arrows: widgets.ListArrows = .{ .at = .{ 570, 125 } };
+const arrows = interface.skin.listArrows(.{ 570, 125 });
 const rows_at: [2]i32 = .{ 51, 128 };
 const row_height = 14;
 pub const shown_rows = 18;
@@ -82,17 +82,17 @@ pub const Button = enum {
         };
     }
 
-    fn label(button: Button) []const u8 {
+    fn label(button: Button) ui.text.Ref {
         return switch (button) {
-            .run => "RUN",
-            .close => "CLOSE",
-            .clear => "CLEAR",
-            .reload => "RELOAD",
+            .run => .of("console.run", "RUN"),
+            .close => .of("console.close", "CLOSE"),
+            .clear => .of("console.clear", "CLEAR"),
+            .reload => .of("console.reload", "RELOAD"),
         };
     }
 
-    fn shown(button: Button) canvas_module.Button {
-        return button.place().labelled(.{ .words = button.label() });
+    fn shown(button: Button) ui.sheet.Item {
+        return button.place().labelled(button.label());
     }
 };
 
@@ -113,7 +113,7 @@ pub const View = struct {
     /// Whether the cursor shows, and the tick it next turns on or off at.
     cursor_shown: bool = true,
     blink_at: u32 = 0,
-    /// The tick a held arrow next scrolls the output at (`widgets.scroll_ticks`).
+    /// The tick a held arrow next scrolls the output at (the skin's `list.scroll_ticks`).
     scroll_at: u32 = 0,
     /// The pointer's button, which counts once the press that brought the console up has come
     /// up, and whether it was down last pass.
@@ -169,7 +169,7 @@ pub fn frame(console: *Console, context: Frame) ?Action {
     switch (under) {
         .arrow => |way| if (fresh and context.ticks > view.scroll_at) {
             view.scroll(if (way == .up) 1 else -1);
-            view.scroll_at = context.ticks + widgets.scroll_ticks;
+            view.scroll_at = context.ticks + interface.skin.settings.list.scroll_ticks;
         },
         .button => |button| if (clicked) return switch (button) {
             .run => .run,
@@ -217,10 +217,10 @@ pub fn draw(console: *Console, canvas: Canvas, art: *hud.Art, pointer: Pointer, 
     const view = &console.view;
     try canvas.text(canvas.fonts.large, title_at, title, canvas_module.white, .centre);
     canvas.frame(output_frame);
-    try arrows.draw(canvas, art, if (view.under) |under| switch (under) {
+    try interface.skin.with(canvas, art, ui.widgets.ListArrows.paint, arrows, .{if (view.under) |under| switch (under) {
         .arrow => |way| way,
         .button => null,
-    } else null);
+    } else null});
     try drawOutput(view, canvas);
 
     canvas.frame(typed_frame);
@@ -241,7 +241,7 @@ pub fn draw(console: *Console, canvas: Canvas, art: *hud.Art, pointer: Pointer, 
 
     for (std.enums.values(Button)) |button| {
         const lit = if (view.under) |under| std.meta.eql(under, Item{ .button = button }) else false;
-        try button.shown().draw(canvas, art, settings.button_shapes, lit);
+        try interface.skin.paintItem(canvas, art, button.shown(), lit);
     }
     try canvas.drawVersion();
     try canvas.shape(art, pointer.shape(), pointer.at);

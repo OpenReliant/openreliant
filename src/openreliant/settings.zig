@@ -300,6 +300,10 @@ pub const Own = struct {
     /// at the next start (`updates.zig`), and whether the mods screen reads the catalogue of mods
     /// for updates to the installed mods, which takes effect at once (`mod_manager`).
     update_check: bool = true,
+    /// The mods' pages of options, whose tabs the settings screen shows, and the characters typed
+    /// into the window, which a text option takes; none in the tests.
+    pages: ?engine.game.interface.mod_options.Pages = null,
+    typed: ?*engine.game.winmain.Typed = null,
 
     pub const Display = struct {
         window: *platform.window.Window,
@@ -307,7 +311,7 @@ pub const Own = struct {
     };
 
     pub fn interface(own: *Own) screen.Own {
-        return .{ .context = own, .vtable = &.{
+        return .{ .pages = own.pages, .typed = own.typed, .context = own, .vtable = &.{
             .audio = audio,
             .setAudio = setAudio,
             .display = shownDisplay,

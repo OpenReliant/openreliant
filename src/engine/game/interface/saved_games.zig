@@ -20,7 +20,11 @@ const winmain = @import("../winmain.zig");
 const canvas_module = @import("canvas.zig");
 const Canvas = canvas_module.Canvas;
 const Pointer = canvas_module.Pointer;
-const Rect = canvas_module.Rect;
+const skin = @import("skin.zig");
+const ui = @import("../../ui.zig");
+const Area = ui.layout.Area;
+const Sheet = ui.sheet.Sheet;
+const Label = ui.sheet.Label;
 const dialog = @import("dialog.zig");
 const main_menu = @import("main_menu.zig");
 const pilot_roster = @import("pilot_roster.zig");
@@ -98,7 +102,7 @@ pub fn leavingMovie(mode: Mode, from: From, end: End) ?[]const u8 {
 /// The rows the list shows at once, 17 apart down from the first (`0x0043175B` on), and where each
 /// row's name, pilot and mission stand, and its bar where it is selected.
 const rows = 10;
-const first_row: Rect = .{ .x = 49, .y = 126, .width = 400, .height = 17 };
+const first_row: Area = .{ .x = 49, .y = 126, .width = 400, .height = 17 };
 const row_spacing = 17;
 const pilot_x = 320;
 const mission_x = 570;
@@ -106,64 +110,62 @@ const stock_bar_left = 49;
 const stock_bar_right = 572;
 const bar_top = 2;
 const bar_bottom = 19;
-const stock_bar_colour = hud.rgb(0x0000FF);
 
-fn rowRect(row: usize) Rect {
-    var rect = first_row;
-    rect.y += @intCast(row * row_spacing);
-    return rect;
+/// Where the pointer finds the list's row `row`.
+fn rowArea(row: usize) Area {
+    var area = first_row;
+    area.y += @intCast(row * row_spacing);
+    return area;
+}
+
+/// The list's row under `at`.
+fn rowUnder(at: [2]i32) ?usize {
+    for (0..rows) |row| if (rowArea(row).holds(at)) return row;
+    return null;
 }
 
 /// The buttons along its foot: BACK, LOAD GAME or NEW SAVE GAME, MAIN MENU and QUIT, each drawn
-/// at its corner, and their labels.
+/// at its corner, lit under the pointer, when its label turns white.
 pub const Button = enum { back, act, main_menu, quit };
 
-pub const button_rects = std.EnumArray(Button, Rect).init(.{
-    .back = .{ .x = 292, .y = 421, .width = 25, .height = 16 },
-    .act = .{ .x = 324, .y = 421, .width = 25, .height = 16 },
-    .main_menu = .{ .x = 292, .y = 441, .width = 25, .height = 16 },
-    .quit = .{ .x = 324, .y = 441, .width = 25, .height = 16 },
-});
-const button_shapes: canvas_module.Button.Pair = .{ .off = 26, .lit = 27 };
+const button_shapes: ui.skin.Lit = .{ .off = 26, .lit = 27 };
 
-const Label = canvas_module.Label;
+fn footButton(at: [2]i32, label: Label) ui.sheet.Item {
+    return .button(button_shapes, .{ .x = at[0], .y = at[1], .width = 25, .height = 16 }, at, label.lighting(.bright));
+}
 
-/// A button as it is drawn: its shape at its rectangle's corner, and its label.
-fn shownButton(button: Button, mode: Mode) canvas_module.Button {
-    const rect = button_rects.get(button);
-    return .{ .at = .{ rect.x, rect.y }, .label = switch (button) {
-        .back => .of(0xF7, .{ 288, 420 }, .right),
-        .act => .of(if (mode == .load) 0xBA else 0x177, .{ 353, 420 }, .left),
-        .main_menu => .of(0xBB, .{ 288, 440 }, .right),
-        .quit => .of(0xBC, .{ 353, 440 }, .left),
-    } };
+/// The buttons as `mode` labels them.
+pub fn buttons(mode: Mode) Sheet(Button) {
+    return .init(.{
+        .back = footButton(.{ 292, 421 }, .string(0xF7, .{ 288, 420 }, .right)),
+        .act = footButton(.{ 324, 421 }, .string(if (mode == .load) 0xBA else 0x177, .{ 353, 420 }, .left)),
+        .main_menu = footButton(.{ 292, 441 }, .string(0xBB, .{ 288, 440 }, .right)),
+        .quit = footButton(.{ 324, 441 }, .string(0xBC, .{ 353, 440 }, .left)),
+    });
 }
 
 /// The list's arrows: one shape for both, lit up or down under the pointer.
 pub const Arrow = canvas_module.Arrow;
 
-pub const arrow_rects = std.EnumArray(Arrow, Rect).init(.{
-    .up = .{ .x = 579, .y = 250, .width = 26, .height = 16 },
-    .down = .{ .x = 579, .y = 268, .width = 26, .height = 16 },
+const arrows_box: ui.sheet.Shape = .{ .index = 28, .at = .{ 579, 250 } };
+pub const arrows: Sheet(Arrow) = .init(.{
+    .up = .{ .area = .{ .x = 579, .y = 250, .width = 26, .height = 16 }, .lit = .{ .over = .{ .index = 29, .at = .{ 579, 250 } } } },
+    .down = .{ .area = .{ .x = 579, .y = 268, .width = 26, .height = 16 }, .lit = .{ .over = .{ .index = 25, .at = .{ 579, 268 } } } },
 });
-const arrows_shape = 28;
-const arrows_at: [2]i32 = .{ 579, 250 };
-const lit_up_shape = 29;
-const lit_down_shape = 25;
 
 /// The name's line while it is typed, saving: its frame, the name, the cursor after it, which turns
 /// on and off every `blink_ticks` game ticks, and OK, which saves under it, lit under the pointer,
 /// with its label.
-const name_box_at: [2]i32 = .{ 45, 380 };
-const name_box_size: [2]i32 = .{ 358, 20 };
+const name_box: Area = .{ .x = 45, .y = 380, .width = 358, .height = 20 };
 const name_at: [2]i32 = .{ 49, 378 };
 pub const cursor = "_";
 pub const blink_ticks = 25;
-pub const ok: Rect = .{ .x = 562, .y = 384, .width = 32, .height = 20 };
-const ok_shape = 22;
-const lit_ok_shape = 23;
-const ok_at: [2]i32 = .{ 566, 382 };
-const ok_label: Label = .of(0x54D, .{ 562, 384 }, .right);
+pub const ok: ui.sheet.Item = .{
+    .area = .{ .x = 562, .y = 384, .width = 32, .height = 20 },
+    .shape = .{ .index = 22, .at = .{ 566, 382 } },
+    .lit = .{ .instead = .{ .index = 23, .at = .{ 566, 382 } } },
+    .label = .string(0x54D, .{ 562, 384 }, .right),
+};
 
 /// The title: LOAD GAME FOR or SAVE GAME FOR, then the call sign in capitals (`0x004E8750`).
 const title_at: [2]i32 = .{ 320, 86 };
@@ -171,21 +173,20 @@ const load_title = 0x55F;
 const save_title = 0x560;
 
 /// The frames of the list and of the details.
-const list_frame: Rect = .{ .x = 45, .y = 126, .width = 530, .height = 175 };
-const details_box_at: [2]i32 = .{ 45, 321 };
-const details_box_size: [2]i32 = .{ 550, 38 };
+const list_frame: Area = .{ .x = 45, .y = 126, .width = 530, .height = 175 };
+const details_box: Area = .{ .x = 45, .y = 321, .width = 550, .height = 38 };
 
 /// The labels always written, in the small font: the columns' heads, GAME INFORMATION and the
 /// details'.
 const labels = [_]Label{
-    .of(0xE3, .{ 45, 107 }, .left),
-    .of(0xE4, .{ 320, 107 }, .centre),
-    .of(0xE5, .{ 575, 107 }, .right),
-    .of(0xE6, .{ 49, 302 }, .left),
-    .of(0xE7, .{ 49, 322 }, .left),
-    .of(0xE8, .{ 49, 339 }, .left),
-    .of(0xE9, .{ 290, 322 }, .left),
-    .of(0xEB, .{ 290, 339 }, .left),
+    .string(0xE3, .{ 45, 107 }, .left),
+    .string(0xE4, .{ 320, 107 }, .centre),
+    .string(0xE5, .{ 575, 107 }, .right),
+    .string(0xE6, .{ 49, 302 }, .left),
+    .string(0xE7, .{ 49, 322 }, .left),
+    .string(0xE8, .{ 49, 339 }, .left),
+    .string(0xE9, .{ 290, 322 }, .left),
+    .string(0xEB, .{ 290, 339 }, .left),
 };
 
 /// Where the selected save's details stand: its pilot, rank and level, and the date its file was
@@ -200,9 +201,6 @@ const new_save_name = 0x179;
 
 /// QUIT's question: Do you really want to Quit?
 const quit_question = main_menu.quit_question;
-
-const blue = canvas_module.blue;
-const white = canvas_module.white;
 
 /// A saved game as the list shows it (`saved_games_names`, `saved_games_pilots` and
 /// `saved_games_missions`): its name, its pilot's call sign, and the mission it is at.
@@ -428,7 +426,7 @@ pub const SavedGames = struct {
                 screen.blink_at = context.ticks + blink_ticks;
                 screen.cursor_shown = !screen.cursor_shown;
             }
-            screen.ok_under = ok.holds(screen.last.at);
+            screen.ok_under = ok.area.?.holds(screen.last.at);
             if (keyboard.pressed(@backingInt(input.Key.enter), .none, true) or (screen.ok_under and screen.last.down)) {
                 return screen.saveAs(context.saves);
             }
@@ -442,16 +440,16 @@ pub const SavedGames = struct {
         } else screen.held = true;
         screen.last = .{ .at = pointer.at, .down = down };
 
-        screen.arrow = canvas_module.itemAt(Arrow, &arrow_rects, pointer.at);
+        screen.arrow = arrows.itemAt(.full, pointer.at);
         if (screen.arrow) |arrow| if (down) {
             screen.held = false;
             // `saved_games_scroll_down` (`0x00431580`) and `saved_games_scroll_up` (`0x004315A0`).
             screen.scrolled.scroll(arrow);
         };
-        screen.under = if (canvas_module.hit(&rowRects(), pointer.at)) |row|
+        screen.under = if (rowUnder(pointer.at)) |row|
             .{ .row = @intCast(row) }
-        else if (canvas_module.itemAt(Button, &button_rects, pointer.at)) |button|
-            if (screen.from.shows(button)) .{ .button = button } else null
+        else if (buttons(screen.mode).itemAt(screen.shownButtons(), pointer.at)) |pointed|
+            .{ .button = pointed }
         else
             null;
         const under = screen.under orelse return null;
@@ -577,6 +575,13 @@ pub const SavedGames = struct {
         screen.new_save = null;
     }
 
+    /// The buttons the screen shows, by where it was opened from.
+    fn shownButtons(screen: *const SavedGames) Sheet(Button).Shown {
+        var shown: Sheet(Button).Shown = .empty;
+        for (std.enums.values(Button)) |each| shown.setPresent(each, screen.from.shows(each));
+        return shown;
+    }
+
     /// Whether the name takes what is typed.
     pub fn takesText(screen: *const SavedGames) bool {
         return screen.mode == .save and screen.typing;
@@ -590,79 +595,67 @@ pub const SavedGames = struct {
     /// goes over it all, after what scripts draw (`canvas.Canvas.drawPointer`).
     /// **Improvement:** share the front end's muted row highlight. `--original` uses the retail bar.
     pub fn draw(screen: SavedGames, canvas: Canvas, art: *hud.Art, dialog_art: *hud.Art, call_sign: []const u8) canvas_module.Error!void {
-        const large = canvas.fonts.large;
-        const small = canvas.fonts.small;
-        canvas.box(.{ list_frame.x, list_frame.y }, .{ list_frame.width, list_frame.height });
-        canvas.box(details_box_at, details_box_size);
+        const painter: skin.Painter = .{ .canvas = canvas, .art = art };
+        const surface = painter.surface();
+        const source = canvas.strings.source();
+        surface.box(list_frame);
+        surface.box(details_box);
         var title_buffer: [96]u8 = undefined;
-        const heading = canvas.strings.string(if (screen.mode == .load) load_title else save_title) orelse "";
+        const heading = source.words(.{ .string = if (screen.mode == .load) load_title else save_title });
         var capitals: [32]u8 = undefined;
         const upper = std.ascii.upperString(capitals[0..@min(call_sign.len, capitals.len)], call_sign[0..@min(call_sign.len, capitals.len)]);
         const title = std.mem.print(&title_buffer, "{s} {s}", .{ heading, upper }) catch heading;
-        try canvas.text(large, title_at, title, blue, .centre);
+        try surface.text(.large, title_at, title, .plain, .centre);
         if (screen.mode == .save) {
-            canvas.box(name_box_at, name_box_size);
+            surface.box(name_box);
             if (screen.typing) {
-                try canvas.text(large, name_at, screen.name.slice(), white, .left);
+                try surface.text(.large, name_at, screen.name.slice(), .bright, .left);
                 if (screen.cursor_shown) {
-                    const width: i32 = @intCast(large.textWidth(screen.name.slice()));
-                    try canvas.text(large, .{ name_at[0] + width, name_at[1] }, cursor, white, .left);
+                    try surface.text(.large, .{ name_at[0] + surface.textWidth(.large, screen.name.slice()), name_at[1] }, cursor, .bright, .left);
                 }
-                try canvas.shape(art, if (screen.ok_under) lit_ok_shape else ok_shape, ok_at);
-                try ok_label.write(canvas, small, blue);
+                try ok.paint(surface, source, screen.ok_under);
             }
         }
-        for (labels) |each| try each.write(canvas, small, blue);
-        if (screen.time) |time| try canvas.text(small, time_at, time.slice(), blue, .left);
-        for (std.enums.values(Button)) |button| {
-            if (!screen.from.shows(button)) continue;
-            const lit = if (screen.under) |under| switch (under) {
-                .button => |pointed| pointed == button,
-                .row => false,
-            } else false;
-            try shownButton(button, screen.mode).draw(canvas, art, button_shapes, lit);
-        }
+        for (labels) |each| try each.paint(surface, source, false);
+        if (screen.time) |time| try surface.text(.small, time_at, time.slice(), .plain, .left);
+        try buttons(screen.mode).paint(surface, source, screen.shownButtons(), if (screen.under) |under| switch (under) {
+            .button => |pointed| pointed,
+            .row => null,
+        } else null);
         const bar_height = bar_bottom - bar_top + 1;
-        const text_offset = if (canvas.original_look) 0 else bar_top + try canvas.rowTextOffset(small, bar_height);
+        const text_offset = if (canvas.original_look) 0 else bar_top + try canvas.rowTextOffset(canvas.fonts.small, bar_height);
         for (screen.scrolled.first..screen.scrolled.end()) |slot| {
-            const y = rowRect(slot - screen.scrolled.first).y;
+            const y = rowArea(slot - screen.scrolled.first).y;
             const selected = if (screen.selected) |chosen| chosen == slot else false;
-            const colour = if (selected) white else blue;
+            const colour: ui.draw.Colour = if (selected) .bright else .plain;
             if (selected) {
                 if (canvas.original_look) {
-                    canvas.wipe(.{ stock_bar_left, y + bar_top }, .{ stock_bar_right, y + bar_bottom }, stock_bar_colour);
+                    surface.fill(.{ .x = stock_bar_left, .y = y + bar_top, .width = stock_bar_right - stock_bar_left + 1, .height = bar_height }, .marked);
                 } else {
-                    canvas.highlightRow(list_frame.framedRow(y + bar_top, bar_height));
+                    surface.fill(list_frame.rowWithin(frame_line, y + bar_top, bar_height), .chosen);
                 }
             }
             const listed = &screen.list[slot];
-            try canvas.text(small, .{ first_row.x, y + text_offset }, listed.name.slice(), colour, .left);
-            try canvas.text(small, .{ pilot_x, y + text_offset }, listed.pilot.slice(), colour, .centre);
+            try surface.text(.small, .{ first_row.x, y + text_offset }, listed.name.slice(), colour, .left);
+            try surface.text(.small, .{ pilot_x, y + text_offset }, listed.pilot.slice(), colour, .centre);
             var number: [8]u8 = undefined;
-            try canvas.text(small, .{ mission_x, y + text_offset }, std.mem.print(&number, "{d}", .{gameflow.displayNumber(listed.mission)}) catch "", colour, .right);
+            try surface.text(.small, .{ mission_x, y + text_offset }, std.mem.print(&number, "{d}", .{gameflow.displayNumber(listed.mission)}) catch "", colour, .right);
         }
         if (screen.selected) |slot| {
-            try canvas.string(small, rank_at, gameflow.rank_names[screen.rank], blue, .left);
-            if (slot < screen.scrolled.count) try canvas.text(small, pilot_at, screen.list[slot].pilot.slice(), blue, .left);
-            try canvas.string(small, tier_at, gameflow.tier_names[screen.tier], blue, .left);
+            try surface.text(.small, rank_at, source.words(.{ .string = gameflow.rank_names[screen.rank] }), .plain, .left);
+            if (slot < screen.scrolled.count) try surface.text(.small, pilot_at, screen.list[slot].pilot.slice(), .plain, .left);
+            try surface.text(.small, tier_at, source.words(.{ .string = gameflow.tier_names[screen.tier] }), .plain, .left);
         }
-        try canvas.shape(art, arrows_shape, arrows_at);
-        if (screen.arrow) |arrow| switch (arrow) {
-            .up => try canvas.shape(art, lit_up_shape, arrows_at),
-            .down => try canvas.shape(art, lit_down_shape, .{ arrow_rects.get(.down).x, arrow_rects.get(.down).y }),
-        };
+        try surface.shape(arrows_box.index, arrows_box.at);
+        try arrows.paintShapes(surface, .full, screen.arrow);
         if (screen.confirm) |confirm| try confirm.draw(canvas, dialog_art);
-        if (screen.save_error) |box| try box.draw(canvas, dialog_art);
+        if (screen.save_error) |shown| try shown.draw(canvas, dialog_art);
         try canvas.drawVersion();
     }
 };
 
-/// The rows' rectangles.
-fn rowRects() [rows]Rect {
-    var all: [rows]Rect = undefined;
-    for (&all, 0..) |*rect, row| rect.* = rowRect(row);
-    return all;
-}
+/// How thick the line of the list's frame is, which a chosen row's ground stays inside.
+const frame_line = 2;
 
 test leavingMovie {
     try std.testing.expectEqualStrings("interface\\sinfade2.bik", leavingMovie(.load, .roster, .back).?);
@@ -742,11 +735,11 @@ const Fixture = struct {
 
 /// Where the list's row `row` is clicked, and each button.
 fn rowAt(row: usize) [2]i32 {
-    return .{ 100, rowRect(row).y + 5 };
+    return .{ 100, rowArea(row).y + 5 };
 }
 fn buttonAt(button: Button) [2]i32 {
-    const rect = button_rects.get(button);
-    return .{ rect.x + 5, rect.y + 5 };
+    const area = buttons(.load).get(button).area.?;
+    return .{ area.x + 5, area.y + 5 };
 }
 
 test "loading lists the saves up to the first missing, and a second click loads" {

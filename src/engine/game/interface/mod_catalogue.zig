@@ -43,12 +43,63 @@ const language = @import("../language.zig");
 const Canvas = canvas_module.Canvas;
 const Pointer = canvas_module.Pointer;
 const Rect = canvas_module.Rect;
-const Label = canvas_module.Label;
 const Arrow = canvas_module.Arrow;
 const settings = @import("settings.zig");
-const widgets = settings.widgets;
+const skin = @import("skin.zig");
+const ui = @import("../../ui.zig");
 const mod_manager = @import("mod_manager.zig");
 const mod_options = @import("mod_options.zig");
+
+/// The screen's own text, by the names a translation replaces it by.
+pub const named = struct {
+    pub const choose: ui.text.Ref = .of("mods.choose", "CHOOSE A MOD");
+    pub const reading: ui.text.Ref = .of("mods.get.reading", "READING THE CATALOG");
+    pub const unreadable: ui.text.Ref = .of("mods.get.unreadable", "CAN'T READ THE CATALOG");
+    pub const empty: ui.text.Ref = .of("mods.get.empty", "THE CATALOG OFFERS NO MODS");
+    pub const title: ui.text.Ref = .of("mods.get.title", "GET MODS");
+    pub const install: ui.text.Ref = .of("mods.install", "INSTALL");
+    pub const update: ui.text.Ref = .of("mods.update", "UPDATE");
+    pub const cancel: ui.text.Ref = .of("mods.cancel", "CANCEL");
+    pub const reload: ui.text.Ref = .of("mods.reload", "RELOAD");
+    /// The heading of the mods that have no category.
+    pub const other: ui.text.Ref = .of("mods.get.other", "OTHER MODS");
+    /// The panel's facts about a mod: `{1}` is its category, its repository, the version of
+    /// OpenReliant it needs and its size. Its version and author are the mods screen's.
+    pub const in: ui.text.Ref = .of("mods.get.in", "IN {1}");
+    pub const from: ui.text.Ref = .of("mods.get.from", "FROM {1}");
+    pub const needs: ui.text.Ref = .of("mods.get.needs", "NEEDS OPENRELIANT {1}");
+    pub const size: ui.text.Ref = .of("mods.get.size", "SIZE {1}");
+    /// A download: `{1}` is how much of it is done, as a percentage.
+    pub const canceling: ui.text.Ref = .of("mods.get.canceling", "CANCELING");
+    pub const downloading: ui.text.Ref = .of("mods.get.downloading", "DOWNLOADING");
+    pub const downloading_part: ui.text.Ref = .of("mods.get.downloading_part", "DOWNLOADING {1}%");
+    pub const installed_restart: ui.text.Ref = .of("mods.get.installed_restart", "INSTALLED: RESTART TO APPLY");
+    /// An installed mod: `{1}` is the version installed and `{2}` the catalogue's newer one. BY
+    /// HAND is for an install the settings file doesn't record, and AS A FOLDER for a folder mod,
+    /// which INSTALL leaves alone.
+    pub const installed: ui.text.Ref = .of("mods.get.installed", "INSTALLED");
+    pub const installed_by_hand: ui.text.Ref = .of("mods.get.installed_by_hand", "INSTALLED BY HAND");
+    pub const installed_version: ui.text.Ref = .of("mods.get.installed_version", "INSTALLED {1}");
+    pub const installed_version_by_hand: ui.text.Ref = .of("mods.get.installed_version_by_hand", "INSTALLED {1} BY HAND");
+    pub const installed_update: ui.text.Ref = .of("mods.get.installed_update", "INSTALLED {1}, UPDATE TO {2}");
+    pub const installed_update_by_hand: ui.text.Ref = .of("mods.get.installed_update_by_hand", "INSTALLED {1} BY HAND, UPDATE TO {2}");
+    pub const folder: ui.text.Ref = .of("mods.get.folder", "INSTALLED BY HAND AS A FOLDER: INSTALL WON'T REPLACE IT");
+    pub const folder_version: ui.text.Ref = .of("mods.get.folder_version", "INSTALLED {1} BY HAND AS A FOLDER: INSTALL WON'T REPLACE IT");
+    /// A repository that can't be read: `{1}` is its name and `{2}` why.
+    pub const cant_read: ui.text.Ref = .of("mods.get.cant_read", "CAN'T READ {1}: {2}");
+};
+
+/// Why a download failed, as the screen says it: the text `mods.failure.` and the failure's name,
+/// with the catalogue's own words as its English.
+pub const failure_text: [std.enums.values(catalogue.Failure).len]ui.text.Ref = blk: {
+    var refs: [std.enums.values(catalogue.Failure).len]ui.text.Ref = undefined;
+    for (std.enums.values(catalogue.Failure), &refs) |failure, *ref| ref.* = .of("mods.failure." ++ @tagName(failure), failure.words());
+    break :blk refs;
+};
+
+fn failureRef(failure: catalogue.Failure) ui.text.Ref {
+    return failure_text[std.mem.findScalar(catalogue.Failure, std.enums.values(catalogue.Failure), failure).?];
+}
 
 const Entry = catalogue.Entry;
 const Mod = bigfile.mods.Mod;
@@ -67,9 +118,6 @@ const indent = 14;
 const folded_mark = "+ ";
 const open_mark = "- ";
 
-/// The heading of the mods that have no category.
-const no_category_heading = "OTHER MODS";
-
 /// What separates the folders of a category's path when the screen writes it, as in
 /// `SHIPS / FIGHTERS / ALLIANCE`.
 const path_separator = " / ";
@@ -86,20 +134,12 @@ const details_inside = mod_manager.details_inside;
 const name_buffer = mod_manager.name_buffer;
 
 /// The title, where the settings screen has its tabs.
-const title: Label = .{ .text = .{ .words = "GET MODS" }, .at = .{ 320, settings.title_y }, .alignment = .centre };
+const title: ui.sheet.Label = .{ .ref = named.title, .at = .{ 320, settings.title_y }, .alignment = .centre, .font = .large, .colour = .bright };
 
 /// The notes the list shows in its middle while the catalogue downloads, when it can't be read,
 /// and when it is empty. The reason the catalogue can't be read goes a row below. Words
 /// OpenReliant adds to the screens use American spelling.
-const reading_note = "READING THE CATALOG";
-const unreadable_note = "CAN'T READ THE CATALOG";
-const empty_note = "THE CATALOG OFFERS NO MODS";
-/// The note the panel shows for a folder mod copied in by hand, which INSTALL leaves alone.
-const by_hand_note = "INSTALLED BY HAND AS A FOLDER: INSTALL WON'T REPLACE IT";
-
 /// The note the panel shows in its middle when no mod is chosen.
-const choose_note = "CHOOSE A MOD";
-
 /// The gap under the chosen mod's thumbnail, the same as the mods screen's.
 const thumbnail_gap = mod_manager.thumbnail_gap;
 
@@ -125,18 +165,18 @@ pub const Button = enum {
         };
     }
 
-    fn rect(button: Button) Rect {
+    fn rect(button: Button) ui.layout.Area {
         return button.settingsButton().rect();
     }
 
-    fn shown(button: Button, action: Action) canvas_module.Button {
+    fn shown(button: Button, action: Action) ui.sheet.Item {
         return switch (button) {
-            .install => button.settingsButton().labelled(.{ .words = switch (action) {
-                .install, .none => "INSTALL",
-                .update => "UPDATE",
-                .cancel => "CANCEL",
-            } }),
-            .reload => button.settingsButton().labelled(.{ .words = "RELOAD" }),
+            .install => button.settingsButton().labelled(switch (action) {
+                .install, .none => named.install,
+                .update => named.update,
+                .cancel => named.cancel,
+            }),
+            .reload => button.settingsButton().labelled(named.reload),
             .ok, .leave => button.settingsButton().shown(.game_options),
         };
     }
@@ -238,7 +278,7 @@ pub const ModCatalogue = struct {
     groups: [capacity][]const u8 = undefined,
     group_count: u8 = 0,
     folded: std.StaticBitSet(capacity) = .empty,
-    list: widgets.List = widgets.list(0, shown_rows, 0),
+    list: ui.list.Held = skin.list(0, shown_rows, 0),
     /// The item under the pointer, highlighted while the button is up.
     lit: ?Item = null,
     /// Whether the button press that selected an item is still held. Nothing else is selected until
@@ -276,7 +316,7 @@ pub const ModCatalogue = struct {
         screen.held = false;
         screen.installed_any = false;
         screen.makeRows();
-        screen.list = widgets.list(screen.row_count, Layout.forWindow(context.window).shown_rows, context.ticks);
+        screen.list = skin.list(screen.row_count, Layout.forWindow(context.window).shown_rows, context.ticks);
         if (screen.chosen == null) screen.chosen = screen.firstMod();
         screen.scan(context);
         if (screen.loaded == null and screen.reading == null) screen.startReading(context);
@@ -316,7 +356,7 @@ pub const ModCatalogue = struct {
     /// Makes the rows and the groups from the catalogue's mods: the mods sorted by their category's
     /// path and then by their name, a heading row where the top category changes, and the mods'
     /// rows after it unless the group is folded. Mods without a category come last, under
-    /// `no_category_heading`.
+    /// `named.other`.
     fn makeRows(screen: *ModCatalogue) void {
         const all = screen.entries();
         var order: [most_mods]u8 = undefined;
@@ -380,12 +420,12 @@ pub const ModCatalogue = struct {
     }
 
     /// A group's heading, written into `buffer`: its mark, then its name in capitals, such as
-    /// `- SHIPS`, or `- OTHER MODS` for the mods without a category.
-    fn headingOf(screen: ModCatalogue, buffer: *[name_buffer]u8, group: u8) []const u8 {
+    /// `- SHIPS`, or `- OTHER MODS` in `source`'s words for the mods without a category.
+    fn headingOf(screen: ModCatalogue, source: ui.text.Source, buffer: *[name_buffer]u8, group: u8) []const u8 {
         var writer: Io.Writer = .fixed(buffer);
         writer.writeAll(if (screen.folded.isSet(group)) folded_mark else open_mark) catch {};
         const name = screen.groups[group];
-        writePath(&writer, if (name.len == 0) no_category_heading else name);
+        writePath(&writer, if (name.len == 0) source.words(named.other) else name);
         return writer.buffered();
     }
 
@@ -434,7 +474,7 @@ pub const ModCatalogue = struct {
         screen.loaded = gathered;
         screen.folded = .empty;
         screen.makeRows();
-        screen.list = widgets.list(screen.row_count, Layout.forWindow(context.window).shown_rows, context.ticks);
+        screen.list = skin.list(screen.row_count, Layout.forWindow(context.window).shown_rows, context.ticks);
         screen.chosen = screen.firstMod();
         const listed = gathered.entries().len;
         log.info("the catalogue lists {d} mods", .{listed});
@@ -563,7 +603,7 @@ pub const ModCatalogue = struct {
         screen.lit = null;
         const layout: Layout = .forWindow(context.window);
         layout.fit(&screen.list);
-        screen.list.scrollBy(pointer.wheel, widgets.heldArrow(context.keyboard), context.ticks);
+        screen.list.scrollBy(pointer.wheel, canvas_module.heldArrow(context.keyboard), context.ticks);
         const under = screen.itemIn(layout, pointer.at) orelse return null;
         if (!pointer.down) {
             screen.lit = under;
@@ -794,14 +834,14 @@ pub const ModCatalogue = struct {
     pub fn draw(screen: ModCatalogue, canvas: Canvas, art: *hud.Art) canvas_module.Error!void {
         const layout: Layout = .forWindow(canvas.window);
         const inner = layout.inner(canvas);
-        try title.write(canvas, canvas.fonts.large, canvas_module.white);
+        try skin.with(canvas, art, ui.sheet.Label.paint, title, .{ canvas.strings.source(), false });
         inner.frame(layout.list_frame);
         inner.frame(layout.details_frame);
         try screen.drawList(inner, layout, art);
         try screen.drawDetails(inner, layout);
         const doing = screen.action();
         for (std.enums.values(Button)) |button| {
-            try button.shown(doing).draw(canvas.dimmedUnless(screen.usable(button)), art, settings.button_shapes, std.meta.eql(screen.lit, Item{ .button = button }));
+            try skin.paintItem(canvas.dimmedUnless(screen.usable(button)), art, button.shown(doing), std.meta.eql(screen.lit, Item{ .button = button }));
         }
         try canvas.drawVersion();
     }
@@ -812,43 +852,44 @@ pub const ModCatalogue = struct {
     /// and an installed mod is dimmed. Then draws the arrows, with the one under the pointer
     /// highlighted.
     fn drawList(screen: ModCatalogue, canvas: Canvas, layout: Layout, art: *hud.Art) canvas_module.Error!void {
-        const font = canvas.fonts.small;
+        const painter: skin.Painter = .{ .canvas = canvas, .art = art };
+        const surface = painter.surface();
         const middle = layout.listMiddle();
         const below: [2]i32 = .{ middle[0], middle[1] + row_spacing };
         if (screen.loaded == null) {
             if (screen.reading != null) {
-                try canvas.text(font, middle, reading_note, canvas_module.blue, .centre);
+                try surface.text(.small, middle, canvas.strings.source().words(named.reading), .plain, .centre);
             } else if (screen.failed) |failed| {
-                try canvas.text(font, middle, unreadable_note, canvas_module.red, .centre);
-                try canvas.text(font, below, failed.failure.words(), canvas_module.red, .centre);
+                try surface.text(.small, middle, canvas.strings.source().words(named.unreadable), .failure, .centre);
+                try surface.text(.small, below, canvas.strings.source().words(failureRef(failed.failure)), .failure, .centre);
             }
         } else if (screen.count() == 0) {
             if (screen.failed) |failed| {
-                try canvas.text(font, middle, unreadable_note, canvas_module.red, .centre);
-                try canvas.text(font, below, failed.failure.words(), canvas_module.red, .centre);
+                try surface.text(.small, middle, canvas.strings.source().words(named.unreadable), .failure, .centre);
+                try surface.text(.small, below, canvas.strings.source().words(failureRef(failed.failure)), .failure, .centre);
             } else {
-                try canvas.text(font, middle, empty_note, canvas_module.blue, .centre);
+                try surface.text(.small, middle, canvas.strings.source().words(named.empty), .plain, .centre);
             }
         } else if (screen.failed) |failed| {
             // The other repositories' mods are listed; the one that can't be read is named above.
             var note: [name_buffer]u8 = undefined;
-            try canvas.text(font, layout.noteAt(), repositoryNote(&note, failed), canvas_module.red, .right);
+            try surface.text(.small, layout.noteAt(), repositoryNote(canvas.strings.source(), &note, failed), .failure, .right);
         }
         for (screen.list.rows.first..screen.list.rows.end(), 0..) |row, place| {
-            var named: [name_buffer]u8 = undefined;
+            var name_text: [name_buffer]u8 = undefined;
             var encoded: [name_buffer]u8 = undefined;
-            const lines: Canvas.Lines = .{ .width = nameWidth(layout), .height = row_spacing, .most = 1 };
+            const lines: ui.draw.Lines = .{ .width = nameWidth(layout), .height = row_spacing, .most = 1 };
             switch (screen.rows[row]) {
-                .heading => |group| try canvas.wrapped(canvas.fonts.large, nameAt(layout, place), language.encodeOrKeep(&encoded, screen.headingOf(&named, group)), canvas_module.blue, .left, lines),
+                .heading => |group| try surface.wrapped(.large, nameAt(layout, place), language.encodeOrKeep(&encoded, screen.headingOf(canvas.strings.source(), &name_text, group)), .plain, .left, lines),
                 .mod => |index| {
                     const entry = screen.entries()[index];
                     const is_chosen = screen.chosen == index;
                     const too_new = entry.needsLater(screen.running) != null;
                     const updatable = screen.actionFor(index) == .update;
-                    const colour = if (too_new) canvas_module.red else if (is_chosen) canvas_module.white else if (updatable) canvas_module.gold else canvas_module.blue;
+                    const colour: ui.draw.Colour = if (too_new) .failure else if (is_chosen) .bright else if (updatable) .notice else .plain;
                     const bright = is_chosen or too_new or updatable or screen.statusOf(entry) == .absent;
                     const at = nameAt(layout, place);
-                    try canvas.dimmedUnless(bright).wrapped(font, .{ at[0] + indent, at[1] }, language.encodeOrKeep(&encoded, nameOf(&named, entry)), colour, .left, lines);
+                    try surface.dimmedUnless(bright).wrapped(.small, .{ at[0] + indent, at[1] }, language.encodeOrKeep(&encoded, nameOf(&name_text, entry)), colour, .left, lines);
                 },
             }
         }
@@ -856,7 +897,7 @@ pub const ModCatalogue = struct {
             .scroll => |arrow| arrow,
             .button, .choose, .fold => null,
         } else null;
-        try layout.arrows.draw(canvas, art, lit_arrow);
+        try skin.with(canvas, art, ui.widgets.ListArrows.paint, layout.arrows, .{lit_arrow});
     }
 
     /// Draws the panel: the selected mod's thumbnail if it has downloaded, its name, then its status
@@ -865,9 +906,10 @@ pub const ModCatalogue = struct {
     /// category, the OpenReliant it needs, size, description), and the progress bar at the bottom
     /// during a download.
     fn drawDetails(screen: ModCatalogue, canvas: Canvas, layout: Layout) canvas_module.Error!void {
-        const chosen = screen.chosen orelse return canvas.text(canvas.fonts.small, layout.detailsMiddle(), choose_note, canvas_module.blue, .centre);
+        const painter: skin.Painter = .{ .canvas = canvas, .art = null };
+        const surface = painter.surface();
+        const chosen = screen.chosen orelse return surface.text(.small, layout.detailsMiddle(), canvas.strings.source().words(named.choose), .plain, .centre);
         const entry = screen.entries()[chosen];
-        const font = canvas.fonts.small;
         const x = layout.details_frame.x + details_inside;
         var y = layout.details_frame.y + details_inside;
         if (screen.thumbnails.kept(entry.id)) |kept| if (kept.image) |picture| {
@@ -876,29 +918,30 @@ pub const ModCatalogue = struct {
             y += size[1] + thumbnail_gap;
         };
         var title_buffer: [name_buffer]u8 = undefined;
-        try canvas.wrapped(font, .{ x, y }, language.encodeOrKeep(&title_buffer, entry.title()), canvas_module.white, .left, layout.details_lines);
+        try surface.wrapped(.small, .{ x, y }, language.encodeOrKeep(&title_buffer, entry.title()), .bright, .left, layout.details_lines);
         y += layout.details_lines.height;
         var status_buffer: [name_buffer]u8 = undefined;
-        if (screen.statusLine(&status_buffer, chosen)) |line| {
-            try canvas.wrapped(font, .{ x, y }, line.text, line.colour, .left, layout.note_lines);
-            y += layout.note_lines.height * @as(i32, @intCast(layout.note_lines.count(font, line.text)));
+        if (screen.statusLine(canvas.strings.source(), &status_buffer, chosen)) |line| {
+            try surface.wrapped(.small, .{ x, y }, line.text, line.colour, .left, layout.note_lines);
+            y += layout.note_lines.height * @as(i32, @intCast(surface.lineCount(.small, line.text, layout.note_lines)));
         }
         var size_buffer: [name_buffer]u8 = undefined;
         var category_buffer: [name_buffer]u8 = undefined;
         const too_new = entry.needsLater(screen.running) != null;
+        const source = canvas.strings.source();
         const facts = [_]Fact{
-            .{ .prefix = "VERSION ", .value = entry.version, .colour = canvas_module.blue },
-            .{ .prefix = "BY ", .value = entry.author, .colour = canvas_module.blue },
-            .{ .prefix = "IN ", .value = if (entry.category) |path| pathText(&category_buffer, path) else null, .colour = canvas_module.blue },
-            .{ .prefix = "FROM ", .value = entry.repository, .colour = canvas_module.blue },
-            .{ .prefix = "NEEDS OPENRELIANT ", .value = entry.openreliant, .colour = if (too_new) canvas_module.red else canvas_module.blue },
-            .{ .prefix = "SIZE ", .value = sizeText(&size_buffer, entry.size), .colour = canvas_module.blue },
+            .{ .text = mod_manager.named.version, .value = entry.version, .colour = .plain },
+            .{ .text = mod_manager.named.by, .value = entry.author, .colour = .plain },
+            .{ .text = named.in, .value = if (entry.category) |path| pathText(&category_buffer, path) else null, .colour = .plain },
+            .{ .text = named.from, .value = entry.repository, .colour = .plain },
+            .{ .text = named.needs, .value = entry.openreliant, .colour = if (too_new) .failure else .plain },
+            .{ .text = named.size, .value = sizeText(&size_buffer, entry.size), .colour = .plain },
         };
         for (facts) |fact| if (fact.value) |value| {
             var line_buffer: [name_buffer]u8 = undefined;
             var encoded: [name_buffer]u8 = undefined;
-            const line = std.mem.print(&line_buffer, "{s}{s}", .{ fact.prefix, value }) catch value;
-            try canvas.wrapped(font, .{ x, y }, language.encodeOrKeep(&encoded, line), fact.colour, .left, layout.details_lines);
+            const line = source.filled(&line_buffer, fact.text, &.{value});
+            try surface.wrapped(.small, .{ x, y }, language.encodeOrKeep(&encoded, line), fact.colour, .left, layout.details_lines);
             y += layout.details_lines.height;
         };
         // The description takes the lines left above the bottom, or above the progress bar during
@@ -911,9 +954,9 @@ pub const ModCatalogue = struct {
             const room = @divTrunc(bottom - y, layout.details_lines.height);
             var shown = layout.description_lines;
             shown.most = @min(layout.description_lines.most, @as(usize, @intCast(@max(room, 1))));
-            try canvas.wrapped(font, .{ x, y }, description, canvas_module.blue, .left, shown);
+            try surface.wrapped(.small, .{ x, y }, description, .plain, .left, shown);
         }
-        if (downloading) screen.drawBar(canvas, layout);
+        if (downloading) bar(layout).paint(surface, screen.install.fraction());
     }
 
     /// The status line of the mod at `index` in the catalogue, written into `buffer`: the download's
@@ -922,70 +965,62 @@ pub const ModCatalogue = struct {
     /// BY HAND where the settings file doesn't record the install, and, if the catalogue's is
     /// newer, the update. Null when there is nothing to say. The versions are shown as the manifest
     /// and the catalogue write them.
-    fn statusLine(screen: ModCatalogue, buffer: *[name_buffer]u8, index: u8) ?Note {
+    fn statusLine(screen: ModCatalogue, source: ui.text.Source, buffer: *[name_buffer]u8, index: u8) ?Note {
         const entry = screen.entries()[index];
         if (screen.installing == index) {
-            if (screen.install.cancelling()) return .{ .text = "CANCELING", .colour = canvas_module.gold };
-            const text = if (screen.install.fraction()) |fraction|
-                std.mem.print(buffer, "DOWNLOADING {d}%", .{@as(u32, @intFromFloat(fraction * 100))}) catch "DOWNLOADING"
-            else
-                "DOWNLOADING";
-            return .{ .text = text, .colour = canvas_module.gold };
+            if (screen.install.cancelling()) return .{ .text = source.words(named.canceling), .colour = .notice };
+            const fraction = screen.install.fraction() orelse return .{ .text = source.words(named.downloading), .colour = .notice };
+            var number: [8]u8 = undefined;
+            const part = std.mem.print(&number, "{d}", .{@as(u32, @intFromFloat(fraction * 100))}) catch unreachable;
+            return .{ .text = source.filled(buffer, named.downloading_part, &.{part}), .colour = .notice };
         }
         if (screen.outcome) |outcome| if (std.mem.eql(u8, outcome.id, entry.id)) {
-            if (outcome.failure) |failure| return .{ .text = failure.words(), .colour = canvas_module.red };
-            return .{ .text = "INSTALLED: RESTART TO APPLY", .colour = canvas_module.gold };
+            if (outcome.failure) |failure| return .{ .text = source.words(failureRef(failure)), .colour = .failure };
+            return .{ .text = source.words(named.installed_restart), .colour = .notice };
         };
         if (entry.needsLater(screen.running) != null) {
-            return .{ .text = std.mem.print(buffer, "NEEDS OPENRELIANT {s}", .{entry.openreliant.?}) catch "NEEDS A NEWER OPENRELIANT", .colour = canvas_module.red };
+            return .{ .text = source.filled(buffer, named.needs, &.{entry.openreliant.?}), .colour = .failure };
         }
         // Installed, in gold as the mods screen's RESTART TO APPLY note is, so that it stands out.
         return switch (screen.statusOf(entry)) {
             .absent => null,
             .installed => |installed| {
                 if (installed.folder) {
-                    const have = installed.version orelse return .{ .text = by_hand_note, .colour = canvas_module.gold };
-                    return .{ .text = std.mem.print(buffer, "INSTALLED {s} BY HAND AS A FOLDER: INSTALL WON'T REPLACE IT", .{have}) catch by_hand_note, .colour = canvas_module.gold };
+                    const have = installed.version orelse return .{ .text = source.words(named.folder), .colour = .notice };
+                    return .{ .text = source.filled(buffer, named.folder_version, &.{have}), .colour = .notice };
                 }
                 // An archive the settings file doesn't record was copied in by hand.
-                const how: []const u8 = if (installed.repository == null) " BY HAND" else "";
-                const have = installed.version orelse return .{ .text = if (installed.repository == null) "INSTALLED BY HAND" else "INSTALLED", .colour = canvas_module.gold };
+                const by_hand = installed.repository == null;
+                const have = installed.version orelse return .{ .text = source.words(if (by_hand) named.installed_by_hand else named.installed), .colour = .notice };
                 if (screen.actionFor(index) == .update) {
-                    return .{ .text = std.mem.print(buffer, "INSTALLED {s}{s}, UPDATE TO {s}", .{ have, how, entry.version.? }) catch "UPDATE AVAILABLE", .colour = canvas_module.gold };
+                    return .{ .text = source.filled(buffer, if (by_hand) named.installed_update_by_hand else named.installed_update, &.{ have, entry.version.? }), .colour = .notice };
                 }
-                return .{ .text = std.mem.print(buffer, "INSTALLED {s}{s}", .{ have, how }) catch "INSTALLED", .colour = canvas_module.gold };
+                return .{ .text = source.filled(buffer, if (by_hand) named.installed_version_by_hand else named.installed_version, &.{have}), .colour = .notice };
             },
         };
     }
 
-    /// Draws the progress bar at the bottom of the panel, filled to the download's progress.
-    fn drawBar(screen: ModCatalogue, canvas: Canvas, layout: Layout) void {
-        const bar_at = barAt(layout);
-        const bar_width = layout.details_lines.width;
-        canvas.box(bar_at, .{ bar_width, bar_height });
-        const fraction = screen.install.fraction() orelse return;
-        const filled: i32 = @intFromFloat(@round(fraction * @as(f32, @floatFromInt(bar_width - 2 * bar_inside))));
-        if (filled <= 0) return;
-        canvas.wipe(.{ bar_at[0] + bar_inside, bar_at[1] + bar_inside }, .{ bar_at[0] + bar_inside + filled - 1, bar_at[1] + bar_height - bar_inside - 1 }, canvas_module.gold);
+    /// The progress bar at the bottom of the panel.
+    fn bar(layout: Layout) ui.widgets.Bar {
+        const at = barAt(layout);
+        return .{ .area = .{ .x = at[0], .y = at[1], .width = layout.details_lines.width, .height = bar_height }, .inside = bar_inside };
     }
 };
 
 /// A line of the panel's status, with its colour.
-const Note = struct { text: []const u8, colour: [3]f32 };
+const Note = struct { text: []const u8, colour: ui.draw.Colour };
 
-/// The note about the repository `failed`, which couldn't be read, written into `buffer`: its
-/// name and why, such as `CAN'T READ MINE: NOT FOUND ON THE SERVER`.
-fn repositoryNote(buffer: *[name_buffer]u8, failed: Failed) []const u8 {
-    var writer: Io.Writer = .fixed(buffer);
-    writer.writeAll("CAN'T READ ") catch {};
-    for (failed.name) |byte| writer.writeByte(std.ascii.toUpper(byte)) catch break;
-    writer.print(": {s}", .{failed.failure.words()}) catch {};
-    return writer.buffered();
+/// The note about the repository `failed`, which couldn't be read, in `source`'s words, written
+/// into `buffer`: its name and why, such as `CAN'T READ MINE: NOT FOUND ON THE SERVER`.
+fn repositoryNote(source: ui.text.Source, buffer: *[name_buffer]u8, failed: Failed) []const u8 {
+    var name: [name_buffer]u8 = undefined;
+    const shown = std.ascii.upperString(&name, failed.name[0..@min(failed.name.len, name.len)]);
+    return source.filled(buffer, named.cant_read, &.{ shown, source.words(failureRef(failed.failure)) });
 }
 
-/// A line of the panel's facts about a mod: its prefix, such as `VERSION `, its value where the
-/// catalogue gives one, and its colour.
-const Fact = struct { prefix: []const u8, value: ?[]const u8, colour: [3]f32 };
+/// A line of the panel's facts about a mod: its text, such as `VERSION {1}`, the value that goes
+/// in its place where the catalogue gives one, and its colour.
+const Fact = struct { text: ui.text.Ref, value: ?[]const u8, colour: ui.draw.Colour };
 
 /// Writes a category's `path` in capitals, with its folders separated by `path_separator`:
 /// `SHIPS / FIGHTERS / ALLIANCE` for `ships/fighters/alliance`. Stops where `writer` is full.
@@ -1040,7 +1075,7 @@ fn nameWidth(layout: Layout) i32 {
 /// text's width plus a little on each side, as on the mods screen.
 fn nameRect(layout: Layout, place: usize) Rect {
     const at = nameAt(layout, place);
-    return .{ .x = @intCast(at[0] - name_reach), .y = @intCast(at[1]), .width = @intCast(nameWidth(layout) + 2 * name_reach), .height = widgets.Box.size };
+    return .{ .x = @intCast(at[0] - name_reach), .y = @intCast(at[1]), .width = @intCast(nameWidth(layout) + 2 * name_reach), .height = skin.settings.check.size };
 }
 
 /// Where the progress bar stands, at the bottom of the panel.
@@ -1068,7 +1103,7 @@ const Fixture = struct {
     keyboard: input.Keyboard = .{},
     screen: ModCatalogue = .{},
     /// No mod offers options.
-    options: mod_options.Recorder = .{ .mod = "", .kept = .{ .page = .{ .title = "", .rows = &.{} } } },
+    options: mod_options.Recorder = .{ .mod = "", .kept = .{ .page = .{ .title = .{ .words = "" }, .rows = &.{} } } },
 
     /// A digest for the mods whose archives are nowhere.
     const some_digest = "abababababababababababababababababababababababababababababababab";
@@ -1168,8 +1203,8 @@ test "the rows are the catalogue's mods under their categories, and the panel sa
     try std.testing.expectEqual(5, screen.row_count);
     try std.testing.expectEqualDeep(&[_]Row{ .{ .heading = 0 }, .{ .mod = 0 }, .{ .mod = 1 }, .{ .heading = 1 }, .{ .mod = 2 } }, screen.rows[0..5]);
     var heading: [name_buffer]u8 = undefined;
-    try std.testing.expectEqualStrings("- SHIPS", screen.headingOf(&heading, 0));
-    try std.testing.expectEqualStrings("- OTHER MODS", screen.headingOf(&heading, 1));
+    try std.testing.expectEqualStrings("- SHIPS", screen.headingOf(.english, &heading, 0));
+    try std.testing.expectEqualStrings("- OTHER MODS", screen.headingOf(.english, &heading, 1));
     try std.testing.expectEqualStrings("SHIPS / FIGHTERS / ALLIANCE", pathText(&heading, "ships/fighters/alliance"));
     try std.testing.expectEqual(0, screen.chosen.?);
     // Alpha is installed in 1.2 as an archive copied in by hand, and the catalogue offers 1.3: an
@@ -1186,11 +1221,11 @@ test "the rows are the catalogue's mods under their categories, and the panel sa
     try std.testing.expect(screen.statusOf(screen.entries()[2]).installed.folder);
     var buffer: [name_buffer]u8 = undefined;
     // The versions are shown as the manifest and the catalogue write them.
-    try std.testing.expectEqualStrings("INSTALLED 1.2 BY HAND, UPDATE TO 1.3", screen.statusLine(&buffer, 0).?.text);
-    try std.testing.expectEqualStrings("NEEDS OPENRELIANT 99.0", screen.statusLine(&buffer, 1).?.text);
-    try std.testing.expectEqualStrings("INSTALLED 1.0 BY HAND AS A FOLDER: INSTALL WON'T REPLACE IT", screen.statusLine(&buffer, 2).?.text);
+    try std.testing.expectEqualStrings("INSTALLED 1.2 BY HAND, UPDATE TO 1.3", screen.statusLine(.english, &buffer, 0).?.text);
+    try std.testing.expectEqualStrings("NEEDS OPENRELIANT 99.0", screen.statusLine(.english, &buffer, 1).?.text);
+    try std.testing.expectEqualStrings("INSTALLED 1.0 BY HAND AS A FOLDER: INSTALL WON'T REPLACE IT", screen.statusLine(.english, &buffer, 2).?.text);
     // The repository that can't be read is named above the list, in capitals.
-    try std.testing.expectEqualStrings("CAN'T READ MINE: NOT FOUND ON THE SERVER", repositoryNote(&buffer, .{ .gpa = std.testing.allocator, .name = @constCast("mine"), .failure = .not_found }));
+    try std.testing.expectEqualStrings("CAN'T READ MINE: NOT FOUND ON THE SERVER", repositoryNote(.english, &buffer, .{ .gpa = std.testing.allocator, .name = @constCast("mine"), .failure = .not_found }));
     try std.testing.expectEqualStrings("Alpha mod 1.3", nameOf(&buffer, screen.entries()[0]));
     try std.testing.expectEqualStrings("gamma 2.0", nameOf(&buffer, screen.entries()[2]));
 }
@@ -1200,15 +1235,15 @@ test "clicking a name selects the mod, and INSTALL is active only when it does s
     try fixture.initOffline();
     defer fixture.deinit();
     const screen = &fixture.screen;
-    try std.testing.expectEqual(Item{ .button = .install }, screen.itemAt(Button.install.rect().centre()).?);
-    try std.testing.expectEqual(Item{ .button = .reload }, screen.itemAt(Button.reload.rect().centre()).?);
+    try std.testing.expectEqual(Item{ .button = .install }, screen.itemAt(Button.install.rect().middle()).?);
+    try std.testing.expectEqual(Item{ .button = .reload }, screen.itemAt(Button.reload.rect().middle()).?);
     // Beta is in the third row, after Alpha under SHIPS.
     _ = fixture.click(nameCentre(2));
     try std.testing.expectEqual(1, screen.chosen.?);
-    try std.testing.expectEqual(null, screen.itemAt(Button.install.rect().centre()));
-    try std.testing.expectEqual(null, fixture.click(Button.install.rect().centre()));
+    try std.testing.expectEqual(null, screen.itemAt(Button.install.rect().middle()));
+    try std.testing.expectEqual(null, fixture.click(Button.install.rect().middle()));
     try std.testing.expectEqual(null, screen.installing);
-    try std.testing.expectEqual(Item{ .scroll = .down }, screen.itemAt(arrows.rect(.down).centre()).?);
+    try std.testing.expectEqual(Item{ .scroll = .down }, screen.itemAt(arrows.area(.down).middle()).?);
     try std.testing.expectEqual(null, screen.itemAt(.{ 500, 300 }));
 }
 
@@ -1224,7 +1259,7 @@ test "clicking a heading folds its group and unfolds it, keeping the selected mo
     try std.testing.expectEqualDeep(&[_]Row{ .{ .heading = 0 }, .{ .heading = 1 }, .{ .mod = 2 } }, screen.rows[0..3]);
     try std.testing.expectEqual(0, screen.chosen.?);
     var heading: [name_buffer]u8 = undefined;
-    try std.testing.expectEqualStrings("+ SHIPS", screen.headingOf(&heading, 0));
+    try std.testing.expectEqualStrings("+ SHIPS", screen.headingOf(.english, &heading, 0));
     try std.testing.expectEqual(3, screen.list.rows.count);
     // Unfolding it brings them back.
     _ = fixture.click(nameCentre(0));
@@ -1243,15 +1278,15 @@ test "OK, MAIN MENU and Escape end the screen, saying whether a mod was installe
     var fixture: Fixture = undefined;
     try fixture.initOffline();
     defer fixture.deinit();
-    try std.testing.expectEqual(Leave{ .mods = .{ .installed = false } }, fixture.click(Button.ok.rect().centre()).?);
-    try std.testing.expectEqual(Leave.main_menu, fixture.click(Button.leave.rect().centre()).?);
+    try std.testing.expectEqual(Leave{ .mods = .{ .installed = false } }, fixture.click(Button.ok.rect().middle()).?);
+    try std.testing.expectEqual(Leave.main_menu, fixture.click(Button.leave.rect().middle()).?);
     fixture.screen.installed_any = true;
     fixture.keyboard.down[input.scan.escape] = true;
     try std.testing.expectEqual(Leave{ .mods = .{ .installed = true } }, fixture.screen.frame(fixture.context(.{})).?);
     // Opening the screen again resets the flag.
     fixture.keyboard = .{};
     fixture.screen.enter(fixture.context(.{}));
-    try std.testing.expectEqual(Leave{ .mods = .{ .installed = false } }, fixture.click(Button.ok.rect().centre()).?);
+    try std.testing.expectEqual(Leave{ .mods = .{ .installed = false } }, fixture.click(Button.ok.rect().middle()).?);
 }
 
 test "a screen without repositories lists nothing" {
@@ -1290,10 +1325,10 @@ test "UPDATE downloads the mod into the mods folder, and the mods screen is told
     const screen = &fixture.screen;
     // Alpha is selected, with an update to get. UPDATE starts the download; INSTALL and RELOAD then
     // do nothing until it ends.
-    try std.testing.expectEqual(null, fixture.click(Button.install.rect().centre()));
+    try std.testing.expectEqual(null, fixture.click(Button.install.rect().middle()));
     try std.testing.expectEqual(0, screen.installing.?);
     try std.testing.expect(!screen.canReload());
-    try std.testing.expectEqual(null, screen.itemAt(Button.reload.rect().centre()));
+    try std.testing.expectEqual(null, screen.itemAt(Button.reload.rect().middle()));
     _ = try catalogue.testing.wait(&screen.install);
     // The next pass takes the install in: the archive is in the mods folder with its checksum file,
     // the panel says so, and OK tells the mods screen.
@@ -1302,7 +1337,7 @@ test "UPDATE downloads the mod into the mods folder, and the mods screen is told
     try std.testing.expect(screen.installed_any);
     try std.testing.expect(screen.canReload());
     var buffer: [name_buffer]u8 = undefined;
-    try std.testing.expectEqualStrings("INSTALLED: RESTART TO APPLY", screen.statusLine(&buffer, 0).?.text);
+    try std.testing.expectEqualStrings("INSTALLED: RESTART TO APPLY", screen.statusLine(.english, &buffer, 0).?.text);
     const written = try fixture.tmp.dir.readFileAlloc(io, "mods/alpha.hog", gpa, .limited(1024));
     defer gpa.free(written);
     try std.testing.expectEqualSlices(u8, archive, written);
@@ -1314,7 +1349,7 @@ test "UPDATE downloads the mod into the mods folder, and the mods screen is told
     try std.testing.expectEqualStrings("1.3", installed.version.?);
     try std.testing.expectEqualStrings("test", installed.repository.?);
     try std.testing.expectEqual(.none, screen.actionFor(0));
-    try std.testing.expectEqual(Leave{ .mods = .{ .installed = true } }, fixture.click(Button.ok.rect().centre()).?);
+    try std.testing.expectEqual(Leave{ .mods = .{ .installed = true } }, fixture.click(Button.ok.rect().middle()).?);
 }
 
 test "CANCEL stops the download of the chosen mod, and nothing is left of it" {
@@ -1335,7 +1370,7 @@ test "CANCEL stops the download of the chosen mod, and nothing is left of it" {
     const screen = &fixture.screen;
     // UPDATE starts the download. The button then reads CANCEL while Alpha is chosen, and does
     // nothing while another mod is.
-    try std.testing.expectEqual(null, fixture.click(Button.install.rect().centre()));
+    try std.testing.expectEqual(null, fixture.click(Button.install.rect().middle()));
     try std.testing.expectEqual(0, screen.installing.?);
     try std.testing.expectEqual(.cancel, screen.action());
     try std.testing.expect(screen.usable(.install));
@@ -1348,12 +1383,12 @@ test "CANCEL stops the download of the chosen mod, and nothing is left of it" {
     try catalogue.testing.waitForFile(fixture.tmp.dir, "mods/alpha.hog.part");
     // CANCEL asks the download to stop. Until its thread has stopped, the panel says CANCELING and
     // the button does nothing.
-    try std.testing.expectEqual(null, fixture.click(Button.install.rect().centre()));
+    try std.testing.expectEqual(null, fixture.click(Button.install.rect().middle()));
     try std.testing.expect(screen.install.cancelling());
     try std.testing.expectEqual(0, screen.installing.?);
     try std.testing.expectEqual(.none, screen.action());
     var buffer: [name_buffer]u8 = undefined;
-    try std.testing.expectEqualStrings("CANCELING", screen.statusLine(&buffer, 0).?.text);
+    try std.testing.expectEqualStrings("CANCELING", screen.statusLine(.english, &buffer, 0).?.text);
     try std.testing.expectEqual(.cancelled, try catalogue.testing.wait(&screen.install));
     // The next pass forgets the download: nothing was installed, the part file is gone, and the
     // panel shows Alpha as before, with its update to get.
@@ -1363,9 +1398,9 @@ test "CANCEL stops the download of the chosen mod, and nothing is left of it" {
     try std.testing.expect(screen.outcome == null);
     try std.testing.expect(screen.canReload());
     try std.testing.expectEqual(.update, screen.action());
-    try std.testing.expectEqualStrings("INSTALLED 1.2 BY HAND, UPDATE TO 1.3", screen.statusLine(&buffer, 0).?.text);
+    try std.testing.expectEqualStrings("INSTALLED 1.2 BY HAND, UPDATE TO 1.3", screen.statusLine(.english, &buffer, 0).?.text);
     try std.testing.expectError(error.FileNotFound, fixture.tmp.dir.access(io, "mods/alpha.hog.part", .{}));
-    try std.testing.expectEqual(Leave{ .mods = .{ .installed = false } }, fixture.click(Button.ok.rect().centre()).?);
+    try std.testing.expectEqual(Leave{ .mods = .{ .installed = false } }, fixture.click(Button.ok.rect().middle()).?);
 }
 
 test "the mods screen asks which version the catalogue offers for a mod, and GET MODS opens on it" {
@@ -1446,7 +1481,7 @@ test "the repositories are read one after another, and one that can't be read is
     try std.testing.expect(screen.canReload());
     try std.testing.expectEqual(0, screen.chosen.?);
     // RELOAD reads them again, forgetting the failure until it happens again.
-    try std.testing.expectEqual(null, fixture.click(Button.reload.rect().centre()));
+    try std.testing.expectEqual(null, fixture.click(Button.reload.rect().middle()));
     try std.testing.expectEqual(0, screen.reading.?);
     try std.testing.expectEqual(null, screen.failed);
     try std.testing.expect(screen.loaded != null);

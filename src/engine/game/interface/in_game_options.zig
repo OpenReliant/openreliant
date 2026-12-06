@@ -9,15 +9,23 @@
 
 const std = @import("std");
 
+const ui = @import("../../ui.zig");
+const Sheet = ui.sheet.Sheet;
+const Label = ui.sheet.Label;
 const input = @import("../../input.zig");
 const hud = @import("../hud.zig");
 const canvas_module = @import("canvas.zig");
 const Canvas = canvas_module.Canvas;
 const Pointer = canvas_module.Pointer;
-const Rect = canvas_module.Rect;
 const dialog = @import("dialog.zig");
 const saved_games = @import("saved_games.zig");
 const settings = @import("settings.zig");
+const skin = @import("skin.zig");
+
+/// The screen's own text, by the names a translation replaces it by.
+pub const named = struct {
+    pub const about: ui.text.Ref = .of("menu.about", "ABOUT OPENRELIANT");
+};
 
 /// What the menu shows behind itself (`background_set`), its shapes (`0x00520278`), the ABOUT
 /// STARLANCER box's (`0x0051D540`), and the movie MAIN MENU plays before the main menu
@@ -30,49 +38,34 @@ pub const to_main_menu = "interface\\igo2mm.bik";
 /// The menu's items, in the order of its table.
 pub const Item = enum { save, load, audio, control_devices, video, back, main_menu, quit, about };
 
-/// Where the pointer finds each item (`0x004394D3` on).
-pub const rects = std.EnumArray(Item, Rect).init(.{
-    .save = .{ .x = 140, .y = 121, .width = 131, .height = 112 },
-    .load = .{ .x = 338, .y = 121, .width = 130, .height = 109 },
-    .audio = .{ .x = 65, .y = 276, .width = 130, .height = 109 },
-    .control_devices = .{ .x = 250, .y = 272, .width = 130, .height = 111 },
-    .video = .{ .x = 436, .y = 272, .width = 131, .height = 110 },
-    .back = .{ .x = 199, .y = 422, .width = 120, .height = 15 },
-    .main_menu = .{ .x = 199, .y = 443, .width = 120, .height = 15 },
-    .quit = .{ .x = 329, .y = 443, .width = 100, .height = 15 },
-    .about = .{ .x = 329, .y = 422, .width = 100, .height = 15 },
-});
-
-const Label = canvas_module.Label;
-const Button = canvas_module.Button;
-
-/// A panel's label, in the large font, centred under it, and its shape under the pointer, as GAME
-/// OPTIONS' icons have them too.
-pub const Panel = struct { label: Label, lit_shape: u8, lit_at: [2]i32 };
-
 /// The buttons' shapes, as they stand and lit.
-const button_shapes: Button.Pair = .{ .off = 0x1C, .lit = 0x1D };
+const button_shape = 0x1C;
+const lit_button_shape = 0x1D;
 
-fn panel(item: Item) ?Panel {
-    return switch (item) {
-        .save => .{ .label = .of(0x3B5, .{ 0xD0, 0xE9 }, .centre), .lit_shape = 0x12, .lit_at = .{ 0x6B, 0x73 } },
-        .load => .{ .label = .of(0x149, .{ 0x198, 0xE9 }, .centre), .lit_shape = 0x13, .lit_at = .{ 0x134, 0x72 } },
-        .audio => .{ .label = .of(0x109, .{ 0x82, 0x181 }, .centre), .lit_shape = 0x14, .lit_at = .{ 0x23, 0xFA } },
-        .control_devices => .{ .label = .of(0x10A, .{ 0x142, 0x181 }, .centre), .lit_shape = 0x15, .lit_at = .{ 0xE6, 0xFF } },
-        .video => .{ .label = .of(0x10B, .{ 0x1FA, 0x181 }, .centre), .lit_shape = 0x16, .lit_at = .{ 0x196, 0xFC } },
-        .back, .main_menu, .quit, .about => null,
-    };
+/// A panel: where the pointer finds it (`0x004394D3` on), its label, in the large font, centred
+/// under it, and its shape under the pointer.
+fn panel(area: ui.layout.Area, string: u32, label_at: [2]i32, lit_shape: usize, lit_at: [2]i32) ui.sheet.Item {
+    return .{ .area = area, .lit = .{ .over = .{ .index = lit_shape, .at = lit_at } }, .label = Label.string(string, label_at, .centre).in(.large) };
 }
 
-fn button(item: Item) ?Button {
-    return switch (item) {
-        .back => .{ .label = .of(0xF7, .{ 0x124, 0x1A7 }, .right), .at = .{ 0x12B, 0x1A6 } },
-        .main_menu => .{ .label = .of(0xBB, .{ 0x124, 0x1BC }, .right), .at = .{ 0x12B, 0x1BB } },
-        .quit => .{ .label = .of(0xBC, .{ 0x165, 0x1BC }, .left), .at = .{ 0x149, 0x1BB } },
-        .about => .{ .label = .{ .text = .{ .words = About.title }, .at = .{ 0x165, 0x1A7 } }, .at = .{ 0x149, 0x1A6 } },
-        .save, .load, .audio, .control_devices, .video => null,
-    };
+/// A button: where the pointer finds it, its shape at `at`, lit under the pointer, and its label
+/// in the small font, white under the pointer.
+fn button(area: ui.layout.Area, at: [2]i32, label: Label) ui.sheet.Item {
+    return .{ .area = area, .shape = .{ .index = button_shape, .at = at }, .lit = .{ .instead = .{ .index = lit_button_shape, .at = at } }, .label = label.lighting(.bright) };
 }
+
+/// The menu as the toolkit lays it out: the panels, then the buttons.
+pub const sheet: Sheet(Item) = .init(.{
+    .save = panel(.{ .x = 140, .y = 121, .width = 131, .height = 112 }, 0x3B5, .{ 0xD0, 0xE9 }, 0x12, .{ 0x6B, 0x73 }),
+    .load = panel(.{ .x = 338, .y = 121, .width = 130, .height = 109 }, 0x149, .{ 0x198, 0xE9 }, 0x13, .{ 0x134, 0x72 }),
+    .audio = panel(.{ .x = 65, .y = 276, .width = 130, .height = 109 }, 0x109, .{ 0x82, 0x181 }, 0x14, .{ 0x23, 0xFA }),
+    .control_devices = panel(.{ .x = 250, .y = 272, .width = 130, .height = 111 }, 0x10A, .{ 0x142, 0x181 }, 0x15, .{ 0xE6, 0xFF }),
+    .video = panel(.{ .x = 436, .y = 272, .width = 131, .height = 110 }, 0x10B, .{ 0x1FA, 0x181 }, 0x16, .{ 0x196, 0xFC }),
+    .back = button(.{ .x = 199, .y = 422, .width = 120, .height = 15 }, .{ 0x12B, 0x1A6 }, .string(0xF7, .{ 0x124, 0x1A7 }, .right)),
+    .main_menu = button(.{ .x = 199, .y = 443, .width = 120, .height = 15 }, .{ 0x12B, 0x1BB }, .string(0xBB, .{ 0x124, 0x1BC }, .right)),
+    .quit = button(.{ .x = 329, .y = 443, .width = 100, .height = 15 }, .{ 0x149, 0x1BB }, .string(0xBC, .{ 0x165, 0x1BC }, .left)),
+    .about = button(.{ .x = 329, .y = 422, .width = 100, .height = 15 }, .{ 0x149, 0x1A6 }, .{ .ref = About.title, .at = .{ 0x165, 0x1A7 } }),
+});
 
 /// The question QUIT asks (`0x004397C1`): Do you really want to Quit?
 const quit_question = 0x374;
@@ -92,30 +85,41 @@ pub const About = struct {
     /// Set as OK is clicked, until the pointer's button comes up.
     closing: bool = false,
 
-    /// The box's title and the item's.
-    pub const title = "ABOUT OPENRELIANT";
+    /// The box's title and the item's, which a translation replaces by name.
+    pub const title: ui.text.Ref = named.about;
 
     /// What follows OpenReliant's name and version.
     const openreliant = "Copyright 2026 the OpenReliant contributors. Licensed under the Mozilla Public License 2.0.";
 
-    const ok: Rect = .{ .x = 0x13C, .y = 0x14E, .width = 25, .height = 16 };
     const box_shape = 0x23;
     const box_at: [2]i32 = .{ 0x72, 0xB1 };
-    const ok_shape = 0x1A;
-    const lit_ok_shape = 0x1B;
-    const title_label: Label = .{ .text = .{ .words = title }, .at = .{ 0x140, 0xB4 }, .alignment = .centre };
+    const ok_at: [2]i32 = .{ 0x13C, 0x14E };
+    const ok_label_at: [2]i32 = .{ 0x134, 0x149 };
+
+    /// The box, its title, and OK: its button, 25 by 16, lit under the pointer by a shape over its
+    /// own, and its label in the large font.
+    const Part = enum { box, title, ok };
+    const parts: Sheet(Part) = .init(.{
+        .box = .{ .shape = .{ .index = box_shape, .at = box_at } },
+        .title = .{ .label = .{ .ref = title, .at = .{ 0x140, 0xB4 }, .alignment = .centre } },
+        .ok = .{
+            .area = .{ .x = ok_at[0], .y = ok_at[1], .width = 25, .height = 16 },
+            .shape = .{ .index = 0x1A, .at = ok_at },
+            .lit = .{ .over = .{ .index = 0x1B, .at = ok_at } },
+            .label = Label.string(0x316, ok_label_at, .right).in(.large),
+        },
+    });
     const notice = 0x315;
     /// Where the lines start, the product ID's line in the game, and how they are laid out.
     const text_at: [2]i32 = .{ 0x140, 0xC2 };
-    const lines: Canvas.Lines = .{ .width = 400, .height = 14, .most = 10 };
-    const ok_label: Label = .of(0x316, .{ 0x134, 0x149 }, .right);
+    const lines: ui.draw.Lines = .{ .width = 400, .height = 14, .most = 10 };
 
     /// A pass of its loop: Escape closes it at once, a click on OK once the button comes up.
     /// Whether it has closed.
     pub fn frame(about: *About, pointer: Pointer, escaped: bool) bool {
         if (about.closing) return !pointer.down;
         if (escaped) return true;
-        about.under = ok.holds(pointer.at);
+        about.under = parts.itemAt(.full, pointer.at) == .ok;
         if (about.under and pointer.down) about.closing = true;
         return false;
     }
@@ -125,9 +129,10 @@ pub const About = struct {
             const edge = shape.header;
             canvas.wipe(.{ box_at[0] + edge.x1, box_at[1] + edge.y1 }, .{ box_at[0] + edge.x2, box_at[1] + edge.y2 }, canvas_module.black);
         }
-        try canvas.shape(art, box_shape, box_at);
-        try canvas.shape(art, ok_shape, .{ ok.x, ok.y });
-        if (about.under) try canvas.shape(art, lit_ok_shape, .{ ok.x, ok.y });
+        const painter: skin.Painter = .{ .canvas = canvas, .art = art };
+        const surface = painter.surface();
+        const under: ?Part = if (about.under) .ok else null;
+        try parts.paintShapes(surface, .full, under);
         const small = canvas.fonts.small;
         var buffer: [192]u8 = undefined;
         const ours = if (canvas.version) |version|
@@ -135,21 +140,19 @@ pub const About = struct {
         else
             "OpenReliant. " ++ openreliant;
         const theirs = canvas.strings.string(notice) orelse "";
-        const spaced = spacing(small, ours, theirs);
-        try canvas.wrapped(small, text_at, ours, canvas_module.blue, .centre, spaced);
-        const below = text_at[1] + @as(i32, @intCast(spaced.count(small, ours))) * spaced.height;
-        try canvas.wrapped(small, .{ text_at[0], below }, theirs, canvas_module.blue, .centre, spaced);
-        try title_label.write(canvas, small, canvas_module.blue);
-        try ok_label.write(canvas, canvas.fonts.large, canvas_module.blue);
+        const spaced = spacing(surface.lineCount(.small, ours, lines) + surface.lineCount(.small, theirs, lines), @intCast(small.font.header.height));
+        try surface.wrapped(.small, text_at, ours, .plain, .centre, spaced);
+        const below = text_at[1] + @as(i32, @intCast(surface.lineCount(.small, ours, spaced))) * spaced.height;
+        try surface.wrapped(.small, .{ text_at[0], below }, theirs, .plain, .centre, spaced);
+        try parts.paintLabels(surface, canvas.strings.source(), .full, under);
     }
 
-    /// How the lines of `ours` and `theirs` are laid out in `font`: 14 apart, or closer where they
-    /// would reach OK's label.
-    fn spacing(font: *hud.Opened, ours: []const u8, theirs: []const u8) Canvas.Lines {
+    /// How `count` lines are laid out in a font `font_height` high: 14 apart, or closer where
+    /// they would reach OK's label.
+    fn spacing(count: usize, font_height: i32) ui.draw.Lines {
         var spaced = lines;
-        const count = lines.count(font, ours) + lines.count(font, theirs);
         if (count < 2) return spaced;
-        const room = ok_label.at[1] - text_at[1] - @as(i32, @intCast(font.font.header.height));
+        const room = ok_label_at[1] - text_at[1] - font_height;
         spaced.height = @min(lines.height, @divTrunc(room, @as(i32, @intCast(count - 1))));
         return spaced;
     }
@@ -224,7 +227,7 @@ pub const InGameOptions = struct {
             return if (answer) .quit else null;
         }
         if (escaped) return .back;
-        menu.under = canvas_module.itemAt(Item, &rects, pointer.at);
+        menu.under = sheet.itemAt(.full, pointer.at);
         const chosen = menu.under orelse return null;
         if (!pointer.down) return null;
         switch (chosen) {
@@ -246,15 +249,8 @@ pub const InGameOptions = struct {
     /// QUIT's question where either is up, and OpenReliant's version. The pointer goes over it
     /// all, after what scripts draw (`canvas.Canvas.drawPointer`).
     pub fn draw(menu: InGameOptions, canvas: Canvas, art: *hud.Art, dialog_art: *hud.Art, about_art: ?*hud.Art) canvas_module.Error!void {
-        for (std.enums.values(Item)) |item| {
-            const shown = button(item) orelse continue;
-            try shown.draw(canvas, art, button_shapes, menu.under == item);
-        }
-        if (menu.under) |under| if (panel(under)) |lit| try canvas.shape(art, lit.lit_shape, lit.lit_at);
-        for (std.enums.values(Item)) |item| {
-            const shown = panel(item) orelse continue;
-            try shown.label.write(canvas, canvas.fonts.large, canvas_module.blue);
-        }
+        const painter: skin.Painter = .{ .canvas = canvas, .art = art };
+        try sheet.paint(painter.surface(), canvas.strings.source(), .full, menu.under);
         if (menu.about) |about| if (about_art) |shapes| try about.draw(canvas, shapes);
         if (menu.confirm) |confirm| try confirm.draw(canvas, dialog_art);
         try canvas.drawVersion();
@@ -269,27 +265,20 @@ test afterSavedGames {
 }
 
 test "the items under the pointer" {
-    try std.testing.expectEqual(.save, canvas_module.itemAt(Item, &rects, .{ 200, 180 }));
-    try std.testing.expectEqual(.video, canvas_module.itemAt(Item, &rects, .{ 500, 300 }));
-    try std.testing.expectEqual(.back, canvas_module.itemAt(Item, &rects, .{ 250, 430 }));
-    try std.testing.expectEqual(.quit, canvas_module.itemAt(Item, &rects, .{ 350, 450 }));
-    try std.testing.expectEqual(null, canvas_module.itemAt(Item, &rects, .{ 10, 10 }));
+    try std.testing.expectEqual(.save, sheet.itemAt(.full, .{ 200, 180 }));
+    try std.testing.expectEqual(.video, sheet.itemAt(.full, .{ 500, 300 }));
+    try std.testing.expectEqual(.back, sheet.itemAt(.full, .{ 250, 430 }));
+    try std.testing.expectEqual(.quit, sheet.itemAt(.full, .{ 350, 450 }));
+    try std.testing.expectEqual(null, sheet.itemAt(.full, .{ 10, 10 }));
 }
 
 test "ABOUT OPENRELIANT's lines draw closer where they would reach OK" {
-    const gpa = std.testing.allocator;
-    const fnt = @import("../../../formats/fnt.zig");
-    var font: hud.Opened = .open(try fnt.Font.parse(comptime fnt.testing.font(true)), null);
-    defer font.deinit(gpa);
+    const height = 9;
     // A few lines stand 14 apart.
-    try std.testing.expectEqual(14, About.spacing(&font, "a", "\nb\nc").height);
+    try std.testing.expectEqual(14, About.spacing(3, height).height);
     // Twelve would reach OK: they share the room from the product ID's line down to OK's label,
     // less a line's height, over their eleven gaps.
-    const ours = "a\nb";
-    const theirs = "\nc\nd\ne\nf\ng\nh\ni\nj\nk";
-    try std.testing.expectEqual(12, About.lines.count(&font, ours) + About.lines.count(&font, theirs));
-    const height: i32 = @intCast(font.font.header.height);
-    try std.testing.expectEqual(@divTrunc(About.ok_label.at[1] - About.text_at[1] - height, 11), About.spacing(&font, ours, theirs).height);
+    try std.testing.expectEqual(@divTrunc(About.ok_label_at[1] - About.text_at[1] - height, 11), About.spacing(12, height).height);
 }
 
 test InGameOptions {
