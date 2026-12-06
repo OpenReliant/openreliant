@@ -74,6 +74,7 @@ A mod never changes the files of the game on disk. On the mods screen, players t
 | A mod can | Read | Example |
 |---|---|---|
 | Hook the functions of the game, such as damage, shots, missile launches, orders and the commands of the mission script, to change or stop them | [Hooks](scripting.md#hooks) | [`rules`](../../examples/mods/rules) |
+| Inspect an order's target and react when orders are pushed or popped | [Targets](scripting.md#targets) | [`rules`](../../examples/mods/rules) |
 | React to the events of the mission, such as a destroyed or docked ship | [Mission and engine events](scripting.md#mission-and-engine-events) | [`rules`](../../examples/mods/rules), [`tally`](../../examples/mods/tally) |
 | Change what the radio says | [Changing what the radio says](scripting.md#changing-what-the-radio-says) | [`arena`](../../examples/mods/arena), [`teapot`](../../examples/mods/teapot) |
 | Run a script on each ship of a class or a type | [Object scripts](scripting.md#object-scripts) | [`wingmen`](../../examples/mods/wingmen) |
