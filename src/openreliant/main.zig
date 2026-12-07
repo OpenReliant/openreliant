@@ -215,9 +215,10 @@ pub fn main(init: std.process.Init) !u8 {
 /// settings and bindings, which depend on the controller. The original does this once at startup in
 /// `input_init` and `load_key_config`; OpenReliant also does it whenever a controller is connected
 /// or disconnected. `platform.joystick.Lineup` selects the stick and, for a joystick, the other
-/// controllers that `Controllers` names, and a throttle that SDL knows; the rest of the setup
-/// (`platform.joystick.Setup`) configures their axes. The game reads them together as one joystick
-/// (`platform.joystick.Rig`).
+/// controllers: those that `Controllers` names, a throttle, and every other joystick attached,
+/// for its buttons, under a name of its own. The rest of the setup (`platform.joystick.Setup`)
+/// configures their axes. The game reads them together as one joystick (`platform.joystick.Rig`),
+/// and the bindings, loaded again, number the controllers anew.
 fn connectController(arena: Allocator, devices: *engine.input.Devices, rig: *?platform.joystick.Rig, settings_file: engine.profile.Profile) void {
     const joystick = platform.joystick;
     const settings = engine.profile.settings_name;
@@ -227,7 +228,7 @@ fn connectController(arena: Allocator, devices: *engine.input.Devices, rig: *?pl
     // A throttle that gave the speed and is now gone leaves it to the keys.
     if (lineup) |*chosen| chosen.keepKeys(if (rig.*) |*open| open.gives.throttle else false);
     if (found.len > 0 and lineup == null) {
-        std.log.warn("every attached controller is named in [{s}] of {s}, so none is used as the stick", .{ joystick.controllers_section, settings });
+        std.log.warn("every attached controller is named in [{s}] of {s}, and each is a throttle, pedals, or gives ThrottleAxis or TwistAxis, so none is used as the stick", .{ joystick.controllers_section, settings });
     } else if (found.len > 0 and joystick.unmatched(found, setup.preference)) {
         std.log.warn("no attached controller's name contains '{s}' (Joystick in {s}), so the game uses {s}", .{ setup.preference.?, settings, lineup.?.stick.name });
     }
@@ -251,7 +252,7 @@ fn connectController(arena: Allocator, devices: *engine.input.Devices, rig: *?pl
                 const gives = open.lineup.partOf(other.found.id).?.other;
                 std.log.info("{s} is read as {s}{s}{s}", .{
                     other.found.name,
-                    other.alias,
+                    other.alias(),
                     if (gives.throttle) ", for the throttle" else "",
                     if (gives.twist) ", for the twist" else "",
                 });
