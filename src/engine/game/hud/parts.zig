@@ -100,11 +100,24 @@ pub const Part = enum {
     team_standings_badge,
     standings_team_badge,
     target_markers_team_badge,
+    /// The windows' frames: the red grid around the radio's face and around the radio's menu, and
+    /// the frames of the gunnery, missile, damage, power, large target, objectives and wing status
+    /// windows. `comms_frame` is the frame of both windows that show the radio's menu.
+    radio_frame,
+    comms_frame,
+    gunnery_frame,
+    missiles_frame,
+    damage_frame,
+    power_frame,
+    big_target_display_frame,
+    objectives_frame,
+    wing_status_frame,
 
     /// Whether it's a picture rather than text, which takes no alignment or words.
     pub fn picture(part: Part) bool {
         return switch (part) {
             .radio_face, .power_ball, .target_markers_relay, .target_markers_bomb, .shadow_badge_icon, .vampire_badge_icon, .target_markers_vampire, .team_standings_badge, .standings_team_badge, .target_markers_team_badge => true,
+            .radio_frame, .comms_frame, .gunnery_frame, .missiles_frame, .damage_frame, .power_frame, .big_target_display_frame, .objectives_frame, .wing_status_frame => true,
             else => false,
         };
     }
@@ -168,4 +181,5 @@ test Parts {
     try std.testing.expectEqual(hud.Clip{ .left = 0, .top = 10, .right = 20, .bottom = 30 }, parts.drawn.get(.radio_speaker).?);
     try std.testing.expect(Part.radio_face.picture());
     try std.testing.expect(!Part.radio_speaker.picture());
+    try std.testing.expect(Part.radio_frame.picture());
 }
