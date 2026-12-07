@@ -25,6 +25,13 @@ pub const package = struct {
         }
     });
 
+    pub const cockpit_mode = api.Field(?engine_camera.CockpitMode, "What the cockpit view shows: `cockpit` with the cockpit's model, `open` from the eye without it, or `chase` the chase view. The cockpit key cycles it while the cockpit view is up, and the options set it as a mission starts and as a launch ends. It keeps its value in the other views. Nil while no mission is shown.", struct {
+        pub fn get(call: Call) ?engine_camera.CockpitMode {
+            const held = Presentation.hostOf(call).camera orelse return null;
+            return held.viewing.cockpit_mode;
+        }
+    });
+
     pub const set_view = api.Function("Switches to `view`, looking at `object`, or at the player's ship where it's nil. The view is one of the game's (`View`), the calling mod's by its own name, or any mod's by the qualified one. Returns whether it switched: a mission that holds the camera, or shows a cutaway, keeps it, and no more than 16 switches go through in one frame.", &.{ "view", "object" }, setView);
 };
 

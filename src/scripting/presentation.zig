@@ -1255,6 +1255,35 @@ test "camera callbacks that select an original view do not apply their returned 
     try std.testing.expectEqual(null, fixture.shown.runtime.registries.selected_camera);
 }
 
+test "camera.cockpit_mode reads what the cockpit view shows" {
+    var fixture: Fixture = undefined;
+    try fixture.init(&.{.{
+        "a",
+        &.{
+            .{ "mod.ini", "[Scripts]\nPlayer=a.luau\n" },
+            .{
+                "a.luau",
+                \\local camera = require("openreliant.camera")
+                \\return {engine_handlers = {on_frame = function()
+                \\    if camera.cockpit_mode == "chase" then camera.set_view("external") end
+                \\end}}
+            },
+        },
+    }});
+    defer fixture.deinit();
+    try fixture.shown.startGame(null, fixture.mission.objects, false);
+    var view: engine.game.camera.Camera = .{};
+    var viewing: engine.game.camera.Viewing = .{ .cockpit_mode = .cockpit };
+    const host: Host = .{ .seconds = 0.04, .devices = &fixture.devices, .window = .{ 640, 480 }, .camera = .{ .camera = &view, .viewing = &viewing, .now = 1, .player = 0 } };
+    // In the cockpit's model, the script leaves the view alone.
+    fixture.shown.frame(host);
+    try std.testing.expectEqual(engine.game.camera.View.cockpit, viewing.view);
+    // Once the cockpit key has cycled to the chase view, it sees it.
+    viewing.cockpit_mode = .chase;
+    fixture.shown.frame(host);
+    try std.testing.expectEqual(engine.game.camera.View.external, viewing.view);
+}
+
 test "presentation names isolate mods and failed loads remove only new registrations" {
     var fixture: Fixture = undefined;
     try fixture.init(&.{
