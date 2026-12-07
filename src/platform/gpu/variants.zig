@@ -228,6 +228,23 @@ test "a surface function reads the sun and its object's frame, and sets the sunl
     }
 }
 
+test "a surface function shows a panel the flight display drew into" {
+    const gpa = std.testing.allocator;
+    const surface: Part = .{ .name = "screen/comms.glsl", .source =
+        \\void surface(inout Surface s, vec4 parameters, float time) {
+        \\    vec4 p = surfacePanel(1, s.uv);
+        \\    s.color = s.color * (1.0 - p.a) + p.rgb;
+        \\    s.glow = p.rgb;
+        \\}
+        \\
+    };
+    var buffer: [max_parts]Part = undefined;
+    const compiled = try shader_compiler.compileParts(gpa, .openreliant, .fragment, Template.builtin().parts(null, &.{surface}, &buffer), preamble(false, true));
+    defer compiled.deinit(gpa);
+    if (compiled == .diagnostic) std.debug.print("{s}\n", .{compiled.diagnostic});
+    try std.testing.expect(compiled == .compiled);
+}
+
 test "a draw takes its object's function, its texture's, every lit draw's, or the base" {
     var variants: Variants = .{};
     defer variants.shaders.deinit(std.testing.allocator);

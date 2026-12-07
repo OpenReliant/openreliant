@@ -783,6 +783,10 @@ test "a display changes its layout after it registers" {
                 \\assert(not pcall(hud.set_display_layout, "radio", {layout = {clock = {scale = 0}}, parts = {}}))
                 \\assert(not pcall(hud.set_display_layout, "radio", {placement = {}}))
                 \\assert(not hud.set_display_layout("b:radio", {}) and not hud.set_display_layout("nothing", {}))
+                \\-- The comms window goes into panel 2; there are 4 panels.
+                \\assert(hud.set_display_layout("radio", {layout = {clock = {offset = vector.create(5, 0, 0)}, comms = {panel = 2, scale = 3}}}))
+                \\assert(not pcall(hud.set_display_layout, "radio", {layout = {comms = {panel = 5}}}))
+                \\assert(not pcall(hud.set_display_layout, "radio", {layout = {comms = {panel = 0}}}))
             },
         },
     }});
@@ -796,6 +800,7 @@ test "a display changes its layout after it registers" {
     host.views.set(.hud, .{ .font = &fixture.font, .gpa = std.testing.allocator, .screen = .{ 640, 480 }, .scale = 1 });
     fixture.shown.frame(host);
     try std.testing.expectEqual(hud.Placement{ .offset = .{ 5, 0 } }, fixture.shown.instrumentPlacements().get(.clock));
+    try std.testing.expectEqual(hud.Placement{ .scale = 3, .panel = 1 }, fixture.shown.instrumentPlacements().get(.comms));
     try std.testing.expectEqual(hud.Placement{ .scale = 2 }, fixture.shown.partPlacements().get(.radio_face).place);
 }
 

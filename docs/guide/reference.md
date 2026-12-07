@@ -2101,6 +2101,7 @@ A table a script gives, which may leave out a field with a default.
 |---|---|
 | `offset` | vector, or nil |
 | `scale` | number, or nil |
+| `panel` | number, or nil |
 
 ### HudPartLayout
 

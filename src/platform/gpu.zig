@@ -201,8 +201,9 @@ const Shading = packed struct(u32) {
 
 /// The textures the device's fragment shader reads: the texture array, the shadows' maps, the
 /// array's normal maps and material maps, the reflections' cube, the array's emissive maps, and
-/// what lies behind the draws that add their light linearly (`Gpu.drawBehind`).
-const fragment_samplers = 7;
+/// what lies behind the draws that add their light linearly (`Gpu.drawBehind`), and the panels
+/// the flight display's instruments can be drawn into (`Gpu.drawPanels`).
+const fragment_samplers = 8;
 
 /// The uniform buffers the device's fragment shader reads: the frame's settings, its lights, its
 /// shadows, and what the variants with mods' functions read (`variants.Uniforms`).
@@ -568,6 +569,8 @@ const Run = struct {
     /// It is part of the cockpit (`device.Receives.cockpit`), which the depth that is read back
     /// leaves out: the cockpit is no part of the scene outside.
     cockpit: bool = false,
+    /// The panel a run drawn over the finished frame goes into instead (`device.State.panel`).
+    panel: ?device.Panel = null,
     first: u32,
     count: u32,
 };
@@ -685,6 +688,11 @@ pub const Gpu = struct {
     behind: ?*c.SDL_GPUTexture = null,
     /// A texture bound in place of what lies behind where nothing is, which the shader never reads.
     no_behind: *c.SDL_GPUTexture = undefined,
+    /// OpenReliant's: the panels the flight display's instruments are drawn into, a layer each,
+    /// in the finished frame's format (`drawPanels`). Made the first time a frame draws into one.
+    panels: ?*c.SDL_GPUTexture = null,
+    /// The panels that hold something, which are cleared once nothing draws into them.
+    panels_held: std.StaticBitSet(device.panel_count) = .empty,
     /// The face of the reflections the draws go to, while they are drawn.
     face: ?u3 = null,
     /// Whether the reflections were drawn this frame.
@@ -1225,6 +1233,7 @@ pub const Gpu = struct {
         if (gpu.reflections) |cube| c.SDL_ReleaseGPUTexture(gpu.handle, cube);
         c.SDL_ReleaseGPUTexture(gpu.handle, gpu.no_reflections);
         c.SDL_ReleaseGPUTexture(gpu.handle, gpu.no_behind);
+        if (gpu.panels) |panels| c.SDL_ReleaseGPUTexture(gpu.handle, panels);
         c.SDL_ReleaseGPUSampler(gpu.handle, gpu.reflection_sampler);
         gpu.arrays.deinit(gpu.gpa);
         gpu.uploads.deinit(gpu.gpa);
@@ -1499,6 +1508,7 @@ pub const Gpu = struct {
             .held = state.filter == .point,
             .adds_linearly = shading.adds_linearly,
             .cockpit = state.receives == .cockpit,
+            .panel = if (into == .finished) state.panel else null,
             .first = first,
             .count = count,
         };
@@ -1691,7 +1701,7 @@ pub const Gpu = struct {
             colour.layer_or_depth_plane = @intCast(face);
             colour.clear_color = .{ .r = 0, .g = 0, .b = 0, .a = 1 };
             const pass = c.SDL_BeginGPURenderPass(commands, &colour, 1, null) orelse return fail("SDL_BeginGPURenderPass");
-            gpu.drawRuns(commands, pass, .{ reflection_side, reflection_side }, gpu.runs.items, .reflections, @intCast(face));
+            gpu.drawRuns(commands, pass, .{ reflection_side, reflection_side }, gpu.runs.items, .reflections, @intCast(face), null);
             c.SDL_EndGPURenderPass(pass);
         }
         c.SDL_GenerateMipmapsForGPUTexture(commands, cube);
@@ -1844,6 +1854,7 @@ pub const Gpu = struct {
         const screen = if (gpu.post.passes.items.len > 0) try gpu.effectScreen(targets) else null;
         if (screen) |drawn| shown = gpu.post.draw(commands, drawn, .before_hud, shown, finished, gpu.read_depth orelse gpu.no_behind);
         try gpu.drawOverlay(commands, targets, shown);
+        try gpu.drawPanels(commands);
         if (screen) |drawn| shown = gpu.post.draw(commands, drawn, .after_hud, shown, finished, gpu.read_depth orelse gpu.no_behind);
         gpu.shown = shown;
         return shown;
@@ -1985,7 +1996,7 @@ pub const Gpu = struct {
         {
             const pass = c.SDL_BeginGPURenderPass(commands, &colour, 1, &depth) orelse return fail("SDL_BeginGPURenderPass");
             defer c.SDL_EndGPURenderPass(pass);
-            gpu.drawRuns(commands, pass, size, scene, .scene, null);
+            gpu.drawRuns(commands, pass, size, scene, .scene, null, null);
         }
         gpu.read_depth = if (gpu.readsDepth()) try gpu.drawDepth(commands, size, scene) else null;
     }
@@ -2058,7 +2069,7 @@ pub const Gpu = struct {
         const colour = colourTarget(texture, c.SDL_GPU_LOADOP_CLEAR);
         const pass = c.SDL_BeginGPURenderPass(commands, &colour, 1, null) orelse return fail("SDL_BeginGPURenderPass");
         defer c.SDL_EndGPURenderPass(pass);
-        gpu.drawRuns(commands, pass, size, before, .behind, null);
+        gpu.drawRuns(commands, pass, size, before, .behind, null, null);
         return texture;
     }
 
@@ -2084,9 +2095,10 @@ pub const Gpu = struct {
     };
 
     /// Draws those of `runs` that go to `face`, a face of the reflections' cube or the frame for
-    /// null, in `pass`, into a target `size` pixels across and down: each with its pipeline and its
-    /// texture array, the shadows' maps, the array's maps and the reflections beside it.
-    fn drawRuns(gpu: *Gpu, commands: *c.SDL_GPUCommandBuffer, pass: *c.SDL_GPURenderPass, size: [2]u32, runs: []const Run, into: Into, face: ?u3) void {
+    /// null, and to `panel`, a panel or the frame for null, in `pass`, into a target `size` pixels
+    /// across and down: each with its pipeline and its texture array, the shadows' maps, the
+    /// array's maps, the reflections and the panels beside it.
+    fn drawRuns(gpu: *Gpu, commands: *c.SDL_GPUCommandBuffer, pass: *c.SDL_GPURenderPass, size: [2]u32, runs: []const Run, into: Into, face: ?u3, panel: ?device.Panel) void {
         const target_size = [4]f32{ @floatFromInt(size[0]), @floatFromInt(size[1]), 0, 0 };
         c.SDL_PushGPUVertexUniformData(commands, 0, &target_size, @sizeOf(@TypeOf(target_size)));
         // A frame of floats is dithered once it is finished; the reflections, in floats too, never
@@ -2125,8 +2137,10 @@ pub const Gpu = struct {
         const around = if (reflecting) gpu.reflections orelse gpu.no_reflections else gpu.no_reflections;
         // Only the scene's runs read what lies behind them.
         const behind = if (into == .scene) gpu.behind orelse gpu.no_behind else gpu.no_behind;
+        // The scene's surfaces show the panels as the last frame drew them (`drawPanels`).
+        const panels = if (into == .scene) gpu.panels orelse gpu.no_maps else gpu.no_maps;
         for (runs) |run| {
-            if (run.face != face) continue;
+            if (run.face != face or run.panel != panel) continue;
             // What lies behind is drawn with pipelines of its own.
             const key = if (into == .behind) behindKey(run.key) else run.key;
             c.SDL_BindGPUGraphicsPipeline(pass, gpu.pipelines.get(key).?);
@@ -2146,6 +2160,7 @@ pub const Gpu = struct {
                 .{ .texture = around, .sampler = gpu.reflection_sampler },
                 .{ .texture = array.maps.get(.emissive) orelse gpu.no_maps, .sampler = read },
                 .{ .texture = behind, .sampler = gpu.screen_sampler },
+                .{ .texture = panels, .sampler = gpu.screen_sampler },
             };
             c.SDL_BindGPUFragmentSamplers(pass, 0, &bindings, bindings.len);
             c.SDL_DrawGPUIndexedPrimitives(pass, run.count, 1, run.first, 0, 0);
@@ -2162,7 +2177,48 @@ pub const Gpu = struct {
         const colour = colourTarget(into, c.SDL_GPU_LOADOP_LOAD);
         const pass = c.SDL_BeginGPURenderPass(commands, &colour, 1, null) orelse return fail("SDL_BeginGPURenderPass");
         defer c.SDL_EndGPURenderPass(pass);
-        gpu.drawRuns(commands, pass, .{ targets.width, targets.height }, runs, .finished, null);
+        gpu.drawRuns(commands, pass, .{ targets.width, targets.height }, runs, .finished, null, null);
+    }
+
+    /// Draws the runs over the finished frame that go into a panel (`Run.panel`) into their layer
+    /// of `panels`, each cleared first, and clears a panel that held something and has nothing
+    /// drawn into it now. The scene of the next frame shows them, a frame late: the panels are
+    /// drawn with the display, after the scene.
+    ///
+    /// **Improvement:** OpenReliant's, so that a mod can show the game's own windows, such as the
+    /// comms window and the radio's face, on a screen in the cockpit's model.
+    fn drawPanels(gpu: *Gpu, commands: *c.SDL_GPUCommandBuffer) sdl.Error!void {
+        const first = gpu.overlay_from orelse return;
+        const runs = gpu.runs.items[@min(first, gpu.runs.items.len)..];
+        var drawn: std.StaticBitSet(device.panel_count) = .empty;
+        for (runs) |run| {
+            if (run.panel) |panel| drawn.set(panel);
+        }
+        const touched = drawn.unionWith(gpu.panels_held);
+        if (touched.count() == 0) return;
+        const panels = gpu.panels orelse made: {
+            var info = std.mem.zeroes(c.SDL_GPUTextureCreateInfo);
+            info.type = c.SDL_GPU_TEXTURETYPE_2D_ARRAY;
+            info.format = gpu.finish_format;
+            info.usage = c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER;
+            info.width = device.panel_size;
+            info.height = device.panel_size;
+            info.layer_count_or_depth = device.panel_count;
+            info.num_levels = 1;
+            gpu.panels = c.SDL_CreateGPUTexture(gpu.handle, &info) orelse return fail("SDL_CreateGPUTexture");
+            break :made gpu.panels.?;
+        };
+        var each = touched.iterator(.{});
+        while (each.next()) |at| {
+            const panel: device.Panel = @intCast(at);
+            var colour = colourTarget(panels, c.SDL_GPU_LOADOP_CLEAR);
+            colour.clear_color = .{ .r = 0, .g = 0, .b = 0, .a = 0 };
+            colour.layer_or_depth_plane = panel;
+            const pass = c.SDL_BeginGPURenderPass(commands, &colour, 1, null) orelse return fail("SDL_BeginGPURenderPass");
+            defer c.SDL_EndGPURenderPass(pass);
+            gpu.drawRuns(commands, pass, .{ device.panel_size, device.panel_size }, runs, .finished, null, panel);
+        }
+        gpu.panels_held = drawn;
     }
 
     /// Sends the frame's new textures, its vertices and indices, and the shadows' casters to the
@@ -2540,7 +2596,7 @@ fn hasAlpha(format: c.SDL_GPUTextureFormat) bool {
 /// texture joins any.
 fn join(last: *Run, next: Run) bool {
     if (!std.meta.eql(last.key, next.key) or last.held != next.held or last.face != next.face or last.adds_linearly != next.adds_linearly) return false;
-    if (last.cockpit != next.cockpit) return false;
+    if (last.cockpit != next.cockpit or last.panel != next.panel) return false;
     if (!std.meta.eql(last.parameters, next.parameters) or !std.meta.eql(last.object, next.object) or last.bloom != next.bloom) return false;
     if (last.array != null and next.array != null and last.array.? != next.array.?) return false;
     if (last.first + last.count != next.first) return false;

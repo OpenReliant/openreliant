@@ -2716,10 +2716,16 @@ pub const Placement = struct {
     scale: f32 = 1,
     /// Whether a mod's display stands in for it, so that it isn't drawn.
     hidden: bool = false,
+    /// The panel it is drawn into instead of the screen (`device.Panel`), or null for the screen.
+    /// In a panel it is laid out as on the original's 640 by 480 screen, `scale` times its own
+    /// size whatever the window's, and `offset` counts the panel's pixels.
+    panel: ?device.Panel = null,
 
-    /// The whole pixels of the window it moves by, for a display drawn at `scale`.
+    /// The whole pixels of the window, or of its panel, it moves by, for a display drawn at
+    /// `scale`.
     pub fn shift(placement: Placement, scale: f32) [2]f32 {
-        return .{ @round(placement.offset[0] * scale), @round(placement.offset[1] * scale) };
+        const by: f32 = if (placement.panel != null) 1 else scale;
+        return .{ @round(placement.offset[0] * by), @round(placement.offset[1] * by) };
     }
 };
 
@@ -2735,12 +2741,14 @@ const Placing = struct {
     shift: [2]f32,
     scale: f32,
     hidden: bool,
+    /// The panel its draws go into, or null for the screen (`Placement.panel`).
+    panel: ?device.Panel,
     /// The box its draws cover this frame, moved; null until it draws.
     drawn: ?Clip = null,
 
     /// The placing of `placement`, drawing into `into`, for something drawn at `scale`.
     fn of(into: device.Device, gpa: Allocator, placement: Placement, scale: f32) Placing {
-        return .{ .into = into, .gpa = gpa, .shift = placement.shift(scale), .scale = placement.scale, .hidden = placement.hidden };
+        return .{ .into = into, .gpa = gpa, .shift = placement.shift(scale), .scale = placement.scale, .hidden = placement.hidden, .panel = placement.panel };
     }
 
     fn interface(placing: *Placing) device.Device {
@@ -2765,11 +2773,13 @@ const Placing = struct {
         from(ptr).into.overlay();
     }
 
-    fn drawPlaced(ptr: *anyopaque, state: device.State, primitive: device.Primitive, vertices: []const device.Vertex, indices: ?[]const u16) void {
+    fn drawPlaced(ptr: *anyopaque, given: device.State, primitive: device.Primitive, vertices: []const device.Vertex, indices: ?[]const u16) void {
         const placing = from(ptr);
         const shifted = placing.shift[0] != 0 or placing.shift[1] != 0;
         for (vertices) |vertex| placing.cover(vertex.x + placing.shift[0], vertex.y + placing.shift[1]);
         if (placing.hidden) return;
+        var state = given;
+        if (placing.panel) |panel| state.panel = panel;
         if (!shifted) return placing.into.draw(state, primitive, vertices, indices);
         // The display draws a few vertices at a time, moved on the stack. A larger draw is moved
         // in memory of its own, and left out where there is none.
@@ -2808,10 +2818,12 @@ pub const Placings = struct {
     }
 
     /// `base` for `instrument`: drawing through its placing, at its placement's scale, with its
-    /// parts placed as the frame's are.
+    /// parts placed as the frame's are. In a panel it draws on the original's screen, at its
+    /// placement's scale alone.
     pub fn pen(placings: *Placings, base: Pen, instrument: Instrument) Pen {
         const placing = placings.each.getPtr(instrument);
-        var other = base.sized(base.scale * placing.scale);
+        var other = base.sized(if (placing.panel != null) placing.scale else base.scale * placing.scale);
+        if (placing.panel != null) other.screen = original_screen;
         other.device = placing.interface();
         other.parts = &placings.parts;
         return other;
@@ -3158,6 +3170,20 @@ test "the mods' displays move, scale and stand in for instruments" {
     try std.testing.expectEqual(Clip{ .left = 21, .top = -8, .right = 23, .bottom = -6 }, drawing.bounds.get(.clock).?);
     try std.testing.expect(drawing.bounds.get(.radar) != null);
     try std.testing.expectEqual(null, drawing.bounds.get(.reticle));
+    // One in a panel draws into it, at its own scale on the original's screen, moved by whole
+    // pixels of the panel whatever the window's scale.
+    frame.placements.set(.radio, .{ .offset = .{ -29, -35 }, .scale = 3, .panel = 2 });
+    var panelled: Placings = .init(frame, 2);
+    const in_panel = panelled.pen(pen, .radio);
+    try std.testing.expectEqual(3, in_panel.scale);
+    try std.testing.expectEqual(original_screen, in_panel.screen);
+    drawFilled(in_panel.device, .{ .left = 29, .top = 35, .right = 31, .bottom = 37 }, .{ 1, 1, 1, 1 });
+    try std.testing.expectEqual(2, recorder.draws.items.len);
+    try std.testing.expectEqual(@as(?device.Panel, 2), recorder.draws.items[1].state.panel);
+    try std.testing.expectEqual(0, recorder.last()[0].x);
+    try std.testing.expectEqual(0, recorder.last()[0].y);
+    // The rest still draw on the screen.
+    try std.testing.expectEqual(@as(?device.Panel, null), recorder.draws.items[0].state.panel);
     // Each window that shows something is an instrument; the readouts are too.
     try std.testing.expectEqual(.target_display, Instrument.ofWindow(.target).?);
     try std.testing.expectEqual(null, Instrument.ofWindow(._unknown_5));
