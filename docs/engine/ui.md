@@ -160,10 +160,12 @@ A row has a few more fields:
 ### A page as a tab
 
 `Page.parent` names the screen a page is a tab of. StarLancer's settings screen shows the pages
-whose parent is `"settings"` (`mod_options.settings_parent`) as tabs after its own three
-(`settings.stripItem`): with one or more, the strip spaces all its tabs evenly over the page's
-width, and a label wider than its share is drawn narrower (`sheet.Label.fitted`). Without one the
-game's three tabs stand where the game has them. A mod gives the parent with
+whose parent is `"settings"` (`mod_options.settings_parent`) as tabs beside its own three
+(`settings.stripItem`): OpenReliant's own, such as CONTROLLER
+([`settings/controller.zig`](../../src/engine/game/interface/settings/controller.zig)), after
+CONTROL DEVICES, and the mods' last. With one or more, the strip spaces all its tabs evenly over the page's width, and a label
+wider than its share is drawn narrower (`sheet.Label.fitted`). Without one the game's three tabs
+stand where the game has them. A mod gives the parent with
 `options.register_page` ([Scripting](../guide/scripting.md)).
 
 ### Sections
@@ -173,6 +175,35 @@ a framed list that shows as many rows as it has room for, in up to `most_columns
 with `scrolls = false` shows all its rows, one under the other. At most one section scrolls. The
 sections stand from the top in their order, `skin.row.section_gap` apart: those that don't scroll
 take the room their rows need, and the list takes the rest.
+
+### A panel the game draws
+
+A section with a `panel` holds no rows. It keeps room, `height` units tall and as wide as the page,
+for something the game draws and handles itself, such as live readings or a list of devices.
+`page.problem` refuses a panel that scrolls, that has no name or no height, or that has rows.
+
+- `PageScreen.panelArea(placing, name)` is the panel's area, in the units it is drawn in. The game
+  draws in it on the same surface as the page, after `paint`, which draws nothing there.
+- A press on the panel ends the pass in `.{ .panel = .{ .section, .at } }`, with the pointer in the
+  panel's units. `itemAt` finds `.panel` there.
+- The mouse's wheel over the panel doesn't scroll the page's list, so that lists in the panel can
+  take it.
+
+A list in a panel scrolls with `ui.list.Held` and `widgets.listArrows`, like the page's own list.
+The CONTROLLER tab's panel holds two, the controllers and the axes of the one selected.
+
+When no section scrolls, a panel with `fills` also takes the room the other sections leave, so it
+grows with the window. The CONTROLLER tab's panel does this.
+
+### Rows side by side
+
+A section with a `grid` puts several rows on one line, in columns. Each column gives `edge`, where
+its rows' labels end, measured from the left of a row. A row's `column` says which column it goes
+in. A row starts a new line unless its column is after the column of the row before it in the same
+section. A column can have a `heading`: it is written once above the column, and that column's
+rows don't show their own labels. A grid doesn't scroll. `page.problem` refuses a grid that
+scrolls, a grid with no columns, and a row whose column the section doesn't have. On the
+CONTROLLER tab each axis has one line: its choice, then INVERT and DEAD ZONE under their headings.
 
 ### Presets
 

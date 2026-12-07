@@ -715,8 +715,8 @@ pub const Controls = struct {
         try tab.shown.paint(surface, placing(source));
         var name_buffer: [96]u8 = undefined;
         const label = source.words(.{ .string = Controller.joystick.string() });
-        const named = joystickLabel(&name_buffer, &devices.joystick, canvas.strings, canvas.fonts.small);
-        if (named.len > label.len) try surface.text(.small, .{ Controller.label_x + surface.textWidth(.small, label), Controller.joystick.y() }, named[label.len..], .plain, .left);
+        const shown_label = controllerLabel(&name_buffer, &devices.joystick, source, canvas.fonts.small);
+        if (shown_label.len > label.len and std.mem.startsWith(u8, shown_label, label)) try surface.text(.small, .{ Controller.label_x + surface.textWidth(.small, label), Controller.joystick.y() }, shown_label[label.len..], .plain, .left);
         if (tab.conflict) |conflict| {
             var buffer: [256]u8 = undefined;
             var asked = conflict.question;
@@ -756,30 +756,23 @@ pub const Controls = struct {
     };
 };
 
-/// JOYSTICK's label, followed by the joystick's name where there is one, in capitals, cut short
-/// with "..." where it would reach the check boxes.
-///
-/// **Improvement:** the game writes JOYSTICK alone.
-fn joystickLabel(buffer: []u8, joystick: *const input.Joystick, strings: *const language.Language, font: *hud.Opened) []const u8 {
-    const label = strings.string(Controller.joystick.string()) orelse "";
-    if (joystick.device == null) return label;
-    var name_buffer: [64]u8 = undefined;
-    const name = capitals(&name_buffer, joystick.name);
-    if (name.len == 0) return label;
-    var kept = name.len;
-    while (true) : (kept -= 1) {
-        const cut = if (kept < name.len) "..." else "";
-        const shown = std.mem.print(buffer, "{s} ({s}{s})", .{ label, name[0..kept], cut }) catch return label;
-        if (kept == 0 or font.textWidth(shown) <= Controller.room) return shown;
-    }
-}
+/// OpenReliant's words on the tab.
+pub const named = struct {
+    /// The first choice's label while a controller is attached: the game's JOYSTICK, and where its
+    /// settings are.
+    pub const see_controller_tab: ui.text.Ref = .of("settings.controls.see_controller_tab", "{1} (SEE THE CONTROLLER TAB)");
+};
 
-/// `text`, UTF-8, in capitals, in the game's code page (`language.encode`), as much of it as
-/// `buffer` holds; empty where it isn't UTF-8.
-fn capitals(buffer: []u8, text: []const u8) []const u8 {
-    const encoded = language.encode(buffer, text);
-    for (encoded) |*character| character.* = std.ascii.toUpper(character.*);
-    return encoded;
+/// The first choice's label: the game's JOYSTICK (string `0x235`, in the game's language), and
+/// while a controller is attached, where its settings are, unless that would reach the check boxes.
+///
+/// **Improvement:** the game writes JOYSTICK alone. OpenReliant also reads gamepads and several
+/// controllers at once, which the CONTROLLER tab sets up.
+fn controllerLabel(buffer: []u8, joystick: *const input.Joystick, source: ui.text.Source, font: *hud.Opened) []const u8 {
+    const label = source.words(.{ .string = Controller.joystick.string() });
+    if (!joystick.attached()) return label;
+    const shown = source.filled(buffer, named.see_controller_tab, &.{label});
+    return if (font.textWidth(shown) <= Controller.room) shown else label;
 }
 
 /// A binding as the list writes it (`0x0042D214` on): SHIFT + K, CONTROL + K or K, the key by its
@@ -1237,27 +1230,25 @@ test "Up, Down and the wheel scroll the list while no row waits" {
     try std.testing.expectEqual(4, fixture.tab.list.rows.first);
 }
 
-test joystickLabel {
+test controllerLabel {
     const gpa = std.testing.allocator;
     const fnt = @import("../../../../formats/fnt.zig");
     var font: hud.Opened = .open(try fnt.Font.parse(comptime fnt.testing.font(true)), null);
     defer font.deinit(gpa);
     font.widths = @splat(6);
-    const string_list = @as([0x235 - 1][]const u8, @splat("")) ++ [_][]const u8{"JOYSTICK"};
+    const string_list = @as([0x235 - 1][]const u8, @splat("")) ++ [_][]const u8{"MANCHE"};
     const strings: language.Language = .{ .strings = &string_list };
     var buffer: [96]u8 = undefined;
     var joystick: input.Joystick = .{};
-    // Without a joystick, JOYSTICK alone.
-    try std.testing.expectEqualStrings("JOYSTICK", joystickLabel(&buffer, &joystick, &strings, &font));
+    // Without a controller, the game's word alone, in its language; with one, where its settings
+    // are.
+    try std.testing.expectEqualStrings("MANCHE", controllerLabel(&buffer, &joystick, strings.source(), &font));
     var stick = input.testing.stick();
     joystick.open(stick.device(), input.default_dead_zone);
-    joystick.name = "Logitech Extreme 3D Pro";
-    try std.testing.expectEqualStrings("JOYSTICK (LOGITECH EXTREME 3D PRO)", joystickLabel(&buffer, &joystick, &strings, &font));
-    // A name too long for the room is cut short.
-    joystick.name = "Thrustmaster T.16000M FCS Hands On Throttle And Stick";
-    const shown = joystickLabel(&buffer, &joystick, &strings, &font);
-    try std.testing.expect(std.mem.endsWith(u8, shown, "...)"));
-    try std.testing.expect(font.textWidth(shown) <= Controller.room);
+    try std.testing.expectEqualStrings("MANCHE (SEE THE CONTROLLER TAB)", controllerLabel(&buffer, &joystick, strings.source(), &font));
+    // Where that doesn't fit, the game's word alone.
+    font.widths = @splat(12);
+    try std.testing.expectEqualStrings("MANCHE", controllerLabel(&buffer, &joystick, strings.source(), &font));
 }
 
 test bindingText {

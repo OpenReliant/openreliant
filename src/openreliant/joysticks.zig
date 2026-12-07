@@ -85,7 +85,7 @@ pub fn main(io: Io, arena: Allocator, args: []const [:0]const u8) !u8 {
         return 1;
     }
     const asked = joystick.Lineup.choose(found, &setup) orelse {
-        try out.print("Every attached controller is named in [{s}], and each is a throttle, pedals, or gives ThrottleAxis or TwistAxis, so none is used as the stick.\n", .{joystick.controllers_section});
+        try out.print("Every attached controller is named in [{s}], and each is a throttle, pedals, or gives an axis to XAxis, YAxis, ThrottleAxis or TwistAxis, so none is used as the stick.\n", .{joystick.controllers_section});
         for (found, 1..) |each, number| {
             var controller = joystick.Controller.open(each, setup) catch {
                 try out.print("{d}. {s}: can't be opened.\n", .{ number, each.name });
@@ -107,8 +107,9 @@ pub fn main(io: Io, arena: Allocator, args: []const [:0]const u8) !u8 {
     for (setup.names(), 0..) |named, index| {
         if (lineup.unmatched.isSet(index)) try out.print("No attached controller matches {s} in [{s}].\n", .{ named.alias, joystick.controllers_section });
     }
-    if (lineup.throttle_missing) try out.print("ThrottleAxis takes the throttle from {s}, which isn't attached or named in [{s}].\n", .{ setup.throttle.named.alias, joystick.controllers_section });
-    if (lineup.twist_missing) try out.print("TwistAxis takes the twist from {s}, which isn't attached or named in [{s}].\n", .{ setup.twist.named.alias, joystick.controllers_section });
+    inline for (comptime std.enums.values(joystick.Layout.Role)) |role| {
+        if (@field(lineup, @tagName(role) ++ "_missing")) try out.print("{s} takes its axis from {s}, which isn't attached or named in [{s}].\n", .{ joystick.settingOf(role), @field(setup, @tagName(role)).named.alias, joystick.controllers_section });
+    }
     for (found, 1..) |each, number| {
         const part = lineup.partOf(each.id);
         var controller = joystick.Controller.openAs(each, setup, part orelse .{ .stick = .{} }) catch {
@@ -152,7 +153,7 @@ pub fn main(io: Io, arena: Allocator, args: []const [:0]const u8) !u8 {
         parts[0] = .{ &rig.stick, chosen.name };
         var part_count: usize = 1;
         for (rig.list()) |*other| {
-            if (other.layout.throttle == null and other.layout.twist == null) continue;
+            if (other.layout.x == null and other.layout.y == null and other.layout.throttle == null and other.layout.twist == null) continue;
             const index = lineup.indexOf(other.id()) orelse continue;
             parts[part_count] = .{ other, lineup.list()[index].alias() };
             part_count += 1;
@@ -302,17 +303,21 @@ fn writeNamed(out: *Io.Writer, all: []const joystick.Found, found: joystick.Foun
     try out.print("{f}", .{joystick.Named.of(found, all)});
 }
 
-/// The names of the controllers that give the throttle and the twist in place of the stick.
+/// The names of the controllers that give an axis in place of the stick, named as
+/// `joystick.Layout.Role` names it.
 const SourceNames = struct {
+    x: ?[]const u8 = null,
+    y: ?[]const u8 = null,
     throttle: ?[]const u8 = null,
     twist: ?[]const u8 = null,
 };
 
 fn sourceNames(lineup: *const joystick.Lineup) SourceNames {
-    return .{
-        .throttle = if (lineup.throttle) |index| lineup.list()[index].alias() else null,
-        .twist = if (lineup.twist) |index| lineup.list()[index].alias() else null,
-    };
+    var names: SourceNames = .{};
+    inline for (comptime std.enums.values(joystick.Layout.Role)) |role| {
+        if (@field(lineup, @tagName(role))) |index| @field(names, @tagName(role)) = lineup.list()[index].alias();
+    }
+    return names;
 }
 
 /// A joystick's axis for each of its uses, and for the throttle and the twist, whether it is the
@@ -324,9 +329,7 @@ fn writeLayout(out: *Io.Writer, layout: joystick.Layout, setup: joystick.Setup, 
         switch (part) {
             .stick => {},
             .other => |gives| switch (which) {
-                .x, .y => continue,
-                .throttle => if (!gives.throttle) continue,
-                .twist => if (!gives.twist) continue,
+                inline else => |role| if (!@field(gives, @tagName(role))) continue,
             },
         }
         if (written > 0) try out.writeAll(", ");
@@ -334,9 +337,7 @@ fn writeLayout(out: *Io.Writer, layout: joystick.Layout, setup: joystick.Setup, 
         try out.print("{s}: ", .{label(which)});
         if (part == .stick) {
             const source = switch (which) {
-                .x, .y => null,
-                .throttle => from.throttle,
-                .twist => from.twist,
+                inline else => |role| @field(from, @tagName(role)),
             };
             if (source) |name| {
                 try out.print("from {s}", .{name});
@@ -345,16 +346,16 @@ fn writeLayout(out: *Io.Writer, layout: joystick.Layout, setup: joystick.Setup, 
         }
         if (layout.axisFor(which)) |axis| try out.print("axis {d}", .{axis}) else try out.writeAll("none");
         const choice = switch (which) {
-            .x, .y => continue,
-            .throttle => setup.throttle,
-            .twist => setup.twist,
+            inline else => |role| @field(setup, @tagName(role)),
         };
+        // X and Y are the first two axes unless a setting says otherwise, which needs no word.
+        if ((which == .x or which == .y) and choice == .guess) continue;
         const automatic = switch (choice) {
             .guess => true,
             .named => |named| named.axis == null,
             else => false,
         };
-        try out.writeAll(if (automatic) " (automatic)" else if (which == .throttle) " (ThrottleAxis)" else " (TwistAxis)");
+        if (automatic) try out.writeAll(" (automatic)") else try out.print(" ({s})", .{joystick.settingOf(which)});
     }
     if (written == 0) try out.writeAll("no axis read");
 }
