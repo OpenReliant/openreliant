@@ -765,6 +765,21 @@ pub const Draw = struct {
     /// Shaken a row at a time (`hud_blit`), as the display draws what it shakes while the player
     /// is hit; null for drawn still.
     shake: ?Shake = null,
+
+    /// The same draw for a part scaled `scale` times from `at`: the clip grows by the same scale
+    /// from `at`, so it still cuts the same share of the part.
+    pub fn grown(how: Draw, at: [2]i32, scale: f32) Draw {
+        var out = how;
+        const x: f32 = @floatFromInt(at[0]);
+        const y: f32 = @floatFromInt(at[1]);
+        if (how.clip) |clip| out.clip = .{
+            .left = x + (clip.left - x) * scale,
+            .top = y + (clip.top - y) * scale,
+            .right = x + (clip.right - x) * scale,
+            .bottom = y + (clip.bottom - y) * scale,
+        };
+        return out;
+    }
 };
 
 /// How the display shakes while the player is hit (`hud_blit`, `0x0048C6E0`): each row of a shape
@@ -2316,6 +2331,15 @@ test "the instruments' parts as a mod's display places them" {
     try std.testing.expectEqual(Clip{ .left = 10, .top = 10, .right = 14, .bottom = 14 }, placed.drawn.get(.radio_face).?);
 }
 
+test "Draw.grown" {
+    // Twice the size from (10, 10), a clip from 8 to 14 runs from 6 to 18; a draw with no clip keeps none.
+    const how: Draw = .{ .clip = .{ .left = 8, .top = 8, .right = 14, .bottom = 14 }, .mirror = .of(1) };
+    const grown = how.grown(.{ 10, 10 }, 2);
+    try std.testing.expectEqual(Clip{ .left = 6, .top = 6, .right = 18, .bottom = 18 }, grown.clip.?);
+    try std.testing.expectEqual(how.mirror, grown.mirror);
+    try std.testing.expectEqual(null, (Draw{}).grown(.{ 10, 10 }, 2).clip);
+}
+
 /// What `hud_init` loads for the display to draw with. An image is made of a shape or a glyph the
 /// first time it is drawn, by the display, the pause menu or a script, so each of them draws with
 /// the allocator the resources were loaded in. `deinit` frees the images with the rest.
@@ -2558,13 +2582,19 @@ pub const Pen = struct {
 
     /// Draws a sprite through a part's placement and records its bounds.
     pub fn partShape(pen: Pen, part: parts.Part, index: usize, at: [2]i32) Error!void {
-        const all = pen.parts orelse return pen.shape(index, at);
+        try pen.partShapeWith(part, index, at, .{});
+    }
+
+    /// Shape `index` at `at`, drawn as `how` says, as the part `part` of its instrument. The mods'
+    /// displays can move it, scale it from `at` or hide it, and where it draws is noted (`parts`).
+    pub fn partShapeWith(pen: Pen, part: parts.Part, index: usize, at: [2]i32, how: Draw) Error!void {
+        const all = pen.parts orelse return pen.shapeWith(index, at, how);
         const asked = all.placements.getPtrConst(part).place;
         var placing: Placing = .of(pen.device, pen.gpa, asked, pen.scale);
         defer all.note(part, placing.drawn);
         var drawn = pen.sized(pen.scale * asked.scale);
         drawn.device = placing.interface();
-        try drawn.shape(index, at);
+        try drawn.shapeWith(index, at, how.grown(at, asked.scale));
     }
 
     /// `words` in `font` at `at`, lined up by `alignment`, as the part `part` of its instrument:
@@ -2597,14 +2627,7 @@ pub const Pen = struct {
         const asked = all.placements.getPtrConst(part).place;
         var placing: Placing = .of(pen.device, pen.gpa, asked, pen.scale);
         defer all.note(part, placing.drawn);
-        var grown = how;
-        if (how.clip) |clip| grown.clip = .{
-            .left = at[0] + (clip.left - at[0]) * asked.scale,
-            .top = at[1] + (clip.top - at[1]) * asked.scale,
-            .right = at[0] + (clip.right - at[0]) * asked.scale,
-            .bottom = at[1] + (clip.bottom - at[1]) * asked.scale,
-        };
-        drawImageAs(placing.interface(), picture, size, at, pen.colour, pen.scale * asked.scale, grown);
+        drawImageAs(placing.interface(), picture, size, at, pen.colour, pen.scale * asked.scale, how.grown(corner, asked.scale));
     }
 
     /// A line in `colour` from the pixel at `from` to the pixel at `to`, a pixel of the display's
