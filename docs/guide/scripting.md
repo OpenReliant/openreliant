@@ -1643,7 +1643,7 @@ fields of each:
 |---|---|---|
 | `ui_templates` | A screen's layout: its panels (`UiTemplate`) | `lists`, `controls`, `browser`, `page`, `settings` |
 | `ui_skins` | The measures and shapes the rows, lists and buttons are drawn with (`UiSkin`) | `settings`, `audio` |
-| `ui_pages` | A page of options: its title (`UiPage`) | `audio`, `controls`, `video` |
+| `ui_pages` | A page of options: its title (`UiPage`) | `audio`, `controls`, `video`, `controller` |
 | `ui_rows` | A row of a page (`UiRow`) | Its page and its key, such as `video.bloom` |
 | `ui_presets` | A preset of a page (`UiPreset`) | Its page and its name, such as `video.modern` |
 

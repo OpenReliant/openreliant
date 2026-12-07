@@ -47,25 +47,11 @@ pub const JoystickState = extern struct {
         assert(@sizeOf(JoystickState) == 0x50);
     }
 
-    /// The numbers of the first `count` buttons that are down, for a log line: `2, 8`, or `none`.
-    pub const ButtonsDown = struct {
-        state: *const JoystickState,
-        count: u8,
-
-        pub fn format(down: ButtonsDown, writer: *std.Io.Writer) std.Io.Writer.Error!void {
-            var any = false;
-            for (down.state.buttons[0..down.count], 0..) |button, number| {
-                if (button == 0) continue;
-                try writer.print("{s}{d}", .{ if (any) ", " else "", number });
-                any = true;
-            }
-            if (!any) try writer.writeAll("none");
-        }
-    };
-
-    /// The first `count` buttons that are down, to print with `{f}`.
-    pub fn buttonsDown(state: *const JoystickState, count: u8) ButtonsDown {
-        return .{ .state = state, .count = count };
+    /// The first 32 buttons of the stick, as `JoystickState` holds them, as a set.
+    pub fn buttonSet(state: *const JoystickState) ButtonSet {
+        var set: ButtonSet = .empty;
+        for (state.buttons, 0..) |button, number| set.setValue(number, button != 0);
+        return set;
     }
 
     /// Where hat `n` points, in hundredths of a degree clockwise from forward, or null while it is
@@ -87,6 +73,85 @@ pub const JoystickState = extern struct {
             .second_slider => &state.sliders[1],
         };
     }
+};
+
+/// Added by OpenReliant: the most controllers the game reads buttons from, the stick and up to 16
+/// others (`platform.joystick.max_named`), and the most buttons it reads on each. `JoystickState`
+/// holds only the first 32 buttons of the stick, as DirectInput's `DIJOYSTATE` does.
+pub const max_controllers = 17;
+pub const max_controller_buttons = 256;
+
+/// The buttons down on each controller the game reads, the stick's first, by their numbers.
+pub const Presses = [max_controllers]ButtonSet;
+pub const ButtonSet = std.bit_set.Static(max_controller_buttons);
+pub const no_presses: Presses = @splat(.empty);
+
+/// OpenReliant's: the most axes of each controller that the CONTROLLER tab shows.
+pub const max_raw_axes = 16;
+
+/// OpenReliant's: each controller's axes as SDL reports them, from -32768 to 32767, before the
+/// game's ranges and dead zone, the stick's first. The CONTROLLER tab shows them.
+pub const RawAxes = [max_controllers][max_raw_axes]i16;
+pub const no_raw_axes: RawAxes = @splat(@splat(0));
+
+/// OpenReliant's: what the game uses an axis for.
+pub const AxisRole = enum { x, y, throttle, twist };
+
+/// OpenReliant's: an axis of a controller read with the stick, the stick being controller 0.
+pub const AxisAt = struct { controller: u8 = 0, axis: u8 };
+
+/// OpenReliant's: the axis each role is read from, or null for none.
+pub const AxisRoles = std.EnumArray(AxisRole, ?AxisAt);
+
+/// A joystick button: the controller it is on, 0 for the stick and then the others in the order
+/// `Joystick.others` and `Devices.unattached` list them, and its number there.
+pub const Button = struct {
+    controller: u16 = 0,
+    number: u8,
+};
+
+/// The button bound in `binding`, or null for none.
+pub fn buttonOf(binding: controls.Binding) ?Button {
+    const number = binding.button orelse return null;
+    return .{ .controller = binding.controller, .number = number };
+}
+
+/// Binds `button` in `binding`, or no button for null.
+pub fn setButton(binding: *controls.Binding, button: ?Button) void {
+    binding.button = if (button) |held| held.number else null;
+    binding.controller = if (button) |held| held.controller else 0;
+}
+
+/// The name `starlancer.ini` gives a controller other than the stick, in `Controllers` and before
+/// `BUTTON` in a binding, kept in place so that it outlives the file's text.
+pub const ControllerName = struct {
+    bytes: [max_len]u8 = undefined,
+    len: u8 = 0,
+
+    pub const max_len = 64;
+
+    /// `text`, cut to `max_len` bytes.
+    pub fn of(text: []const u8) ControllerName {
+        var name: ControllerName = .{ .len = @intCast(@min(text.len, max_len)) };
+        @memcpy(name.bytes[0..name.len], text[0..name.len]);
+        return name;
+    }
+
+    pub fn slice(name: *const ControllerName) []const u8 {
+        return name.bytes[0..name.len];
+    }
+};
+
+/// A controller the game reads with the stick: the name `starlancer.ini` gives it, its device's
+/// name, and how many buttons it has.
+pub const OtherController = struct {
+    name: ControllerName = .{},
+    device: ControllerName = .{},
+    /// What `Controllers` should hold to name it, where it doesn't name it yet; empty otherwise.
+    spec: ControllerName = .{},
+    /// How many axes it has (`max_raw_axes` at most).
+    axes: u8 = 0,
+    buttons: u16 = 0,
 };
 
 /// A joystick's axes, in `DIJOYSTATE` order. DirectInput identifies an axis by its offset in
@@ -131,9 +196,14 @@ pub const JoystickDevice = struct {
         capabilities: *const fn (context: *anyopaque) Capabilities,
         setRange: *const fn (context: *anyopaque, axis: Axis, min: i32, max: i32) void,
         setDeadZone: *const fn (context: *anyopaque, zone: u16) void,
-        poll: *const fn (context: *anyopaque, state: *JoystickState) error{Unplugged}!void,
+        /// Also fills `presses` (added by OpenReliant): every button of the stick, past the 32
+        /// that `state` holds, and those of the other controllers.
+        poll: *const fn (context: *anyopaque, state: *JoystickState, presses: *Presses) error{Unplugged}!void,
         /// OpenReliant's: turns the motors of a controller that rumbles.
         rumble: *const fn (context: *anyopaque, motors: force.Motors) void,
+        /// OpenReliant's: reads every controller's axes as SDL reports them. Null for a device
+        /// that has none to show.
+        rawAxes: ?*const fn (context: *anyopaque, axes: *RawAxes) void = null,
     };
 
     /// What `joystick_found` needs from the device: the counts from `GetCapabilities`, the axes
@@ -141,8 +211,9 @@ pub const JoystickDevice = struct {
     pub const Capabilities = struct {
         name: []const u8,
         axes: std.EnumSet(Axis),
-        /// `DIDEVCAPS.dwButtons`, at most the 32 `JoystickState` holds.
-        buttons: u8,
+        /// `DIDEVCAPS.dwButtons`. OpenReliant reads up to `max_controller_buttons`, where the game
+        /// reads the 32 `JoystickState` holds.
+        buttons: u16,
         /// `DIDEVCAPS.dwPOVs`, at most 4.
         hats: u8,
         /// Added by OpenReliant: whether the controller is a gamepad. A gamepad's buttons are
@@ -151,6 +222,20 @@ pub const JoystickDevice = struct {
         /// Added by OpenReliant: whether it rumbles, which is how OpenReliant plays the force
         /// feedback (`force`), in place of DirectInput's force feedback (`DIDC_FORCEFEEDBACK`).
         rumbles: bool = false,
+        /// Added by OpenReliant: the other controllers the game reads with the stick, whose
+        /// buttons the bindings can name. The names only need to last until `Joystick.open`
+        /// returns.
+        others: []const Other = &.{},
+        /// Added by OpenReliant: the name `Controllers` gives the stick, which the controls screen
+        /// shows in place of JOY; empty for none.
+        stick_name: []const u8 = "",
+        /// Added by OpenReliant: how many axes the stick has, and the axis each role is read from.
+        axis_count: u8 = 0,
+        roles: AxisRoles = .initFill(null),
+
+        /// `spec` is what `Controllers` should hold to name a controller it doesn't name yet, and
+        /// empty for one it names.
+        pub const Other = struct { name: []const u8, device: []const u8 = "", spec: []const u8 = "", buttons: u16, axes: u8 = 0 };
     };
 
     pub const Kind = enum { joystick, gamepad };
@@ -170,9 +255,10 @@ pub const JoystickDevice = struct {
         device.vtable.setDeadZone(device.context, zone);
     }
 
-    /// `Poll` and `GetDeviceState`. Fails if the device has been disconnected.
-    pub fn poll(device: JoystickDevice, state: *JoystickState) error{Unplugged}!void {
-        return device.vtable.poll(device.context, state);
+    /// `Poll` and `GetDeviceState`, and every controller's buttons into `presses`. Fails if the
+    /// device has been disconnected.
+    pub fn poll(device: JoystickDevice, state: *JoystickState, presses: *Presses) error{Unplugged}!void {
+        return device.vtable.poll(device.context, state, presses);
     }
 
     /// Turns the motors as hard as `motors` says, until the next call.
@@ -189,20 +275,38 @@ pub const Joystick = struct {
     device: ?JoystickDevice = null,
     state: JoystickState = idle,
     axes: JoystickAxes = std.mem.zeroes(JoystickAxes),
-    buttons: u8 = 0,
+    /// The stick's buttons. The game reads at most the 32 of `JoystickState`, OpenReliant up to
+    /// `max_controller_buttons`.
+    buttons: u16 = 0,
     hats: u8 = 0,
     name: []const u8 = "",
     kind: JoystickDevice.Kind = .joystick,
     /// Whether the device rumbles (`force_feedback`, `0x0050E1A4`, for OpenReliant's rumble).
     rumbles: bool = false,
-    latched: [JoystickState.max_buttons]bool = @splat(false),
+    /// OpenReliant's: the other controllers read with the stick, whose buttons are controllers 1
+    /// on in `Button`.
+    others: [max_controllers - 1]OtherController = @splat(.{}),
+    other_count: u8 = 0,
+    /// OpenReliant's: the name `Controllers` gives the stick, or empty for JOY.
+    stick_name: ControllerName = .{},
+    /// OpenReliant's: how many axes the stick has, the axis each role is read from, and every
+    /// controller's axes as the last read found them (`RawAxes`).
+    axis_count: u8 = 0,
+    roles: AxisRoles = .initFill(null),
+    raw: RawAxes = no_raw_axes,
+    /// OpenReliant's: every controller's buttons down, as the last read found them. In the game,
+    /// `state` holds the only buttons it reads.
+    pressed: Presses = no_presses,
+    latched: Presses = no_presses,
     /// OpenReliant's: the presses of the buttons that the other side has taken, which count as
     /// taken here too (`Keyboard.taken`).
-    taken: [JoystickState.max_buttons]bool = @splat(false),
+    taken: Presses = no_presses,
     /// OpenReliant's: the state the main thread last polled, while a joystick is attached, for the
     /// game frames' joystick, which has no device of its own (`Devices.takeUp`). A read takes it in
     /// place of polling. Null for the main thread's joystick, which polls its device.
-    handed: ?JoystickState = null,
+    handed: ?Handed = null,
+
+    pub const Handed = struct { state: JoystickState, pressed: Presses, raw: RawAxes = no_raw_axes };
 
     /// The state when there is no device: all zero, as `read_joystick` leaves it.
     const idle = std.mem.zeroes(JoystickState);
@@ -213,17 +317,25 @@ pub const Joystick = struct {
     /// spring of a force feedback joystick.
     ///
     /// OpenReliant's: the log then names the device, with its counts and the buttons down as it
-    /// opened, which shows a button or a switch that stays down.
+    /// opened, which shows a button or a switch that stays down. The stick keeps up to
+    /// `max_controller_buttons` buttons, and the other controllers read with it are kept too.
     pub fn open(joystick: *Joystick, device: JoystickDevice, zone: u16) void {
         const found = device.capabilities();
         joystick.* = .{
             .device = device,
-            .buttons = @min(found.buttons, JoystickState.max_buttons),
+            .buttons = @min(found.buttons, max_controller_buttons),
             .hats = @min(found.hats, JoystickState.max_hats),
             .name = found.name,
             .kind = found.kind,
             .rumbles = found.rumbles,
+            .stick_name = .of(found.stick_name),
+            .axis_count = @min(found.axis_count, max_raw_axes),
+            .roles = found.roles,
         };
+        for (found.others[0..@min(found.others.len, joystick.others.len)]) |other| {
+            joystick.others[joystick.other_count] = .{ .name = .of(other.name), .device = .of(other.device), .spec = .of(other.spec), .buttons = @min(other.buttons, max_controller_buttons), .axes = @min(other.axes, max_raw_axes) };
+            joystick.other_count += 1;
+        }
         var axes = found.axes.iterator();
         while (axes.next()) |axis| {
             const range = axis.range() orelse continue;
@@ -234,9 +346,29 @@ pub const Joystick = struct {
             }
         }
         var first = idle;
-        device.poll(&first) catch return;
-        log.info("{s} is the {s}: {d} buttons, {d} hats; buttons down as it opened: {f}", .{ found.name, @tagName(found.kind), joystick.buttons, joystick.hats, first.buttonsDown(joystick.buttons) });
+        var presses = no_presses;
+        device.poll(&first, &presses) catch return;
+        log.info("{s} is the {s}: {d} buttons, {d} hats; buttons down as it opened: {f}", .{ found.name, @tagName(found.kind), joystick.buttons, joystick.hats, ButtonsDown{ .set = &presses[0], .count = joystick.buttons } });
+        for (joystick.others[0..joystick.other_count], presses[1..][0..joystick.other_count]) |*other, *on_it| {
+            log.info("{s} is read with it: {d} buttons; buttons down as it opened: {f}", .{ other.name.slice(), other.buttons, ButtonsDown{ .set = on_it, .count = other.buttons } });
+        }
     }
+
+    /// The first `count` buttons down in `set`, for a log line: `2, 8`, or `none`.
+    pub const ButtonsDown = struct {
+        set: *const ButtonSet,
+        count: u16,
+
+        pub fn format(listed: ButtonsDown, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+            var any = false;
+            for (0..listed.count) |number| {
+                if (!listed.set.isSet(number)) continue;
+                try writer.print("{s}{d}", .{ if (any) ", " else "", number });
+                any = true;
+            }
+            if (!any) try writer.writeAll("none");
+        }
+    };
 
     /// Removes the device, for example when it has been disconnected; the joystick then reads as
     /// idle.
@@ -250,20 +382,22 @@ pub const Joystick = struct {
     /// main thread handed over instead (`handed`).
     pub fn read(joystick: *Joystick) void {
         if (joystick.handed) |polled| {
-            joystick.state = polled;
+            joystick.state = polled.state;
+            joystick.pressed = polled.pressed;
+            joystick.raw = polled.raw;
         } else {
             joystick.state = idle;
+            joystick.pressed = no_presses;
             const device = joystick.device orelse return;
-            device.poll(&joystick.state) catch {
+            device.poll(&joystick.state, &joystick.pressed) catch {
                 joystick.close();
                 return;
             };
+            if (device.vtable.rawAxes) |rawAxes| rawAxes(device.context, &joystick.raw);
         }
-        const count = joystick.buttons;
-        for (joystick.latched[0..count], joystick.taken[0..count], joystick.state.buttons[0..count]) |*latched, *taken, state| {
-            if (state != 0) continue;
-            latched.* = false;
-            taken.* = false;
+        for (&joystick.latched, &joystick.taken, joystick.pressed) |*latched, *taken, now| {
+            latched.setIntersection(now);
+            taken.setIntersection(now);
         }
     }
 
@@ -279,9 +413,59 @@ pub const Joystick = struct {
         if (joystick.rumbles) device.rumble(motors);
     }
 
-    /// Whether `button` is pressed. Numbers beyond the 32 buttons in `JoystickState` never are.
-    pub fn down(joystick: Joystick, button: u8) bool {
-        return button < joystick.state.buttons.len and joystick.state.buttons[button] != 0;
+    /// Whether the stick's button `number` is pressed. In the game, numbers beyond the 32 buttons
+    /// of `JoystickState` never are; OpenReliant reads up to `max_controller_buttons`.
+    pub fn down(joystick: *const Joystick, number: u8) bool {
+        return joystick.held(.{ .number = number });
+    }
+
+    /// Whether `button` is pressed, on the stick or another controller. A button of a controller
+    /// that isn't attached never is.
+    pub fn held(joystick: *const Joystick, button: Button) bool {
+        if (button.controller >= max_controllers) return false;
+        return joystick.pressed[button.controller].isSet(button.number);
+    }
+
+    /// The name the controls screen shows for controller `controller` in place of JOY: the name
+    /// `Controllers` gives the stick, or another controller's; null for JOY.
+    pub fn shownName(joystick: *const Joystick, controller: u16) ?[]const u8 {
+        if (controller == 0) return if (joystick.stick_name.len > 0) joystick.stick_name.slice() else null;
+        return joystick.otherName(controller);
+    }
+
+    /// The name of controller `controller`, or null for the stick or one that isn't attached.
+    pub fn otherName(joystick: *const Joystick, controller: u16) ?[]const u8 {
+        if (controller == 0 or controller > joystick.other_count) return null;
+        return joystick.others[controller - 1].name.slice();
+    }
+
+    /// How many buttons controller `controller` has, the stick's for 0, or 0 for one that isn't
+    /// attached.
+    pub fn buttonCount(joystick: *const Joystick, controller: u16) u16 {
+        if (controller == 0) return joystick.buttons;
+        if (controller > joystick.other_count) return 0;
+        return joystick.others[controller - 1].buttons;
+    }
+
+    /// The controllers the joystick reads, the stick's first: 1 and the others.
+    pub fn controllerCount(joystick: *const Joystick) u8 {
+        return 1 + joystick.other_count;
+    }
+
+    /// How many axes controller `controller` has, the stick's for 0, or 0 for one that isn't
+    /// attached.
+    pub fn axisCount(joystick: *const Joystick, controller: u8) u8 {
+        if (controller == 0) return joystick.axis_count;
+        if (controller > joystick.other_count) return 0;
+        return joystick.others[controller - 1].axes;
+    }
+
+    /// The role the game reads `at` as, or null for an axis it doesn't read.
+    pub fn roleOf(joystick: *const Joystick, at: AxisAt) ?AxisRole {
+        for (std.enums.values(AxisRole)) |role| {
+            if (joystick.roles.get(role)) |source| if (std.meta.eql(source, at)) return role;
+        }
+        return null;
     }
 };
 
@@ -384,25 +568,37 @@ pub const press_string = 0x5AE;
 pub const joy_string = 0x32C;
 
 /// A joystick button as the game writes it: JOY and the button's number, as it holds it (`%s %d`,
-/// `0x004E5444`). Print it with `{f}`.
+/// `0x004E5444`). Print it with `{f}`. Added by OpenReliant: a button of another controller has
+/// the controller's name in place of JOY.
 pub const ButtonName = struct {
     strings: *const language.Language,
     button: u8,
+    controller: ?[]const u8 = null,
 
     pub fn format(name: ButtonName, writer: *std.Io.Writer) std.Io.Writer.Error!void {
-        try writer.print("{s} {d}", .{ name.strings.string(joy_string) orelse "", name.button });
+        // A controller's name is written in capitals, as the screens write the keys' names.
+        const controller = name.controller orelse return writer.print("{s} {d}", .{ name.strings.string(joy_string) orelse "", name.button });
+        for (controller) |character| try writer.writeByte(std.ascii.toUpper(character));
+        try writer.print(" {d}", .{name.button});
     }
 };
 
-test "JoystickState.buttonsDown" {
+test "Joystick.ButtonsDown" {
     var buffer: [16]u8 = undefined;
-    var state = std.mem.zeroes(JoystickState);
-    try std.testing.expectEqualStrings("none", try std.mem.print(&buffer, "{f}", .{state.buttonsDown(12)}));
-    state.buttons[2] = JoystickState.pressed;
-    state.buttons[8] = JoystickState.pressed;
+    var set: ButtonSet = .empty;
+    try std.testing.expectEqualStrings("none", try std.mem.print(&buffer, "{f}", .{Joystick.ButtonsDown{ .set = &set, .count = 12 }}));
+    set.set(2);
+    set.set(8);
     // A button past the device's count isn't listed.
-    state.buttons[12] = JoystickState.pressed;
-    try std.testing.expectEqualStrings("2, 8", try std.mem.print(&buffer, "{f}", .{state.buttonsDown(12)}));
+    set.set(12);
+    try std.testing.expectEqualStrings("2, 8", try std.mem.print(&buffer, "{f}", .{Joystick.ButtonsDown{ .set = &set, .count = 12 }}));
+}
+
+test "JoystickState.buttonSet" {
+    var state = std.mem.zeroes(JoystickState);
+    state.buttons[31] = JoystickState.pressed;
+    const set = state.buttonSet();
+    try std.testing.expect(set.isSet(31) and !set.isSet(0));
 }
 
 test ButtonName {
@@ -410,6 +606,101 @@ test ButtonName {
     const strings: language.Language = .{ .strings = &.{} };
     // Without the strings, only the number shows.
     try std.testing.expectEqualStrings(" 3", try std.mem.print(&buffer, "{f}", .{ButtonName{ .strings = &strings, .button = 3 }}));
+    // Another controller's button shows the controller's name.
+    try std.testing.expectEqualStrings("THROTTLE 5", try std.mem.print(&buffer, "{f}", .{ButtonName{ .strings = &strings, .button = 5, .controller = "THROTTLE" }}));
+}
+
+test "every controller's raw axes and roles, handed over to the game frames" {
+    var devices: Devices = .{};
+    var stick = testStick();
+    stick.capabilities.axis_count = 8;
+    stick.capabilities.others = &.{.{ .name = "THROTTLE", .buttons = 14, .axes = 5 }};
+    stick.capabilities.roles = .init(.{ .x = .{ .axis = 0 }, .y = .{ .axis = 1 }, .throttle = .{ .controller = 1, .axis = 2 }, .twist = null });
+    devices.joystick.open(stick.device(), default_dead_zone);
+    try std.testing.expectEqual(8, devices.joystick.axisCount(0));
+    try std.testing.expectEqual(5, devices.joystick.axisCount(1));
+    try std.testing.expectEqual(0, devices.joystick.axisCount(2));
+    try std.testing.expectEqual(.throttle, devices.joystick.roleOf(.{ .controller = 1, .axis = 2 }).?);
+    try std.testing.expectEqual(null, devices.joystick.roleOf(.{ .axis = 2 }));
+    stick.raw[1][2] = -32768;
+    devices.joystick.read();
+    try std.testing.expectEqual(-32768, devices.joystick.raw[1][2]);
+    // The game frames' joystick reads them from what the main thread handed over.
+    var reading: Reading = .{};
+    devices.handOver(&reading);
+    var frames: Devices = .{};
+    frames.takeUp(&reading);
+    frames.joystick.read();
+    try std.testing.expectEqual(-32768, frames.joystick.raw[1][2]);
+}
+
+test "the buttons of the stick past 32, and of another controller" {
+    var devices: Devices = .{};
+    var stick = testStick();
+    stick.capabilities.buttons = 68;
+    stick.capabilities.others = &.{.{ .name = "THROTTLE", .buttons = 14 }};
+    devices.joystick.open(stick.device(), default_dead_zone);
+    try std.testing.expectEqual(68, devices.joystick.buttons);
+    try std.testing.expectEqualStrings("THROTTLE", devices.joystick.otherName(1).?);
+    try std.testing.expectEqual(14, devices.joystick.buttonCount(1));
+    try std.testing.expectEqual(null, devices.joystick.otherName(2));
+    // The stick's button 40 and the throttle's button 3, each counted once.
+    stick.extra[0].set(40);
+    stick.extra[1].set(3);
+    devices.joystick.read();
+    const binding = devices.bindings.getPtr(.countermeasures);
+    setButton(binding, .{ .number = 40 });
+    try std.testing.expect(devices.active(.countermeasures, true));
+    try std.testing.expect(!devices.active(.countermeasures, true));
+    setButton(binding, .{ .controller = 1, .number = 3 });
+    try std.testing.expect(devices.active(.countermeasures, true));
+    try std.testing.expect(!devices.active(.countermeasures, true));
+    // Released and pressed again, it counts again.
+    stick.extra[1].unset(3);
+    devices.joystick.read();
+    stick.extra[1].set(3);
+    devices.joystick.read();
+    try std.testing.expect(devices.active(.countermeasures, true));
+    // The stick shows as JOY, or by the name Controllers gives it, which also names it.
+    try std.testing.expectEqual(null, devices.shownName(0));
+    try std.testing.expectEqualStrings("THROTTLE", devices.shownName(1).?);
+    devices.joystick.stick_name = .of("VKB");
+    try std.testing.expectEqualStrings("VKB", devices.shownName(0).?);
+    try std.testing.expectEqual(0, devices.controllerFor("vkb", true).?);
+    try std.testing.expectEqual(0, devices.controllerFor("JOY", false).?);
+    try std.testing.expectEqual(null, devices.controllerName(0));
+    // A controller that isn't attached has no buttons down.
+    setButton(binding, .{ .controller = 5, .number = 3 });
+    try std.testing.expect(!devices.active(.countermeasures, false));
+    setButton(binding, null);
+    try std.testing.expectEqual(null, buttonOf(binding.*));
+    try std.testing.expectEqual(0, binding.controller);
+}
+
+test "Devices.controllerFor" {
+    var devices: Devices = .{};
+    var stick = testStick();
+    stick.capabilities.others = &.{.{ .name = "PEDALS2", .device = "Saitek Pro Flight Rudder Pedals", .buttons = 4 }};
+    devices.joystick.open(stick.device(), default_dead_zone);
+    // PEDALS, which Controllers gives to pedals that are unplugged, stays theirs: the Saitek
+    // pedals, whose device's name contains it, don't take it.
+    try std.testing.expectEqual(2, devices.controllerFor("PEDALS", true).?);
+    try std.testing.expectEqualStrings("PEDALS", devices.controllerName(2).?);
+    try std.testing.expectEqual(2, devices.controllerFor("pedals", false).?);
+    try std.testing.expectEqual(1, devices.controllerFor("pedals2", true).?);
+    // A name that Controllers doesn't define finds the stick or an attached controller by part
+    // of its device's name.
+    try std.testing.expectEqual(0, devices.controllerFor("stick", false).?);
+    try std.testing.expectEqual(0, devices.controllerFor("TEST", false).?);
+    try std.testing.expectEqual(1, devices.controllerFor("Rudder", false).?);
+    try std.testing.expectEqual(3, devices.controllerFor("Rudder", true).?);
+    // There is room for a different name in every binding.
+    for (0..Devices.max_unattached - devices.unattached_count) |index| {
+        var buffer: [16]u8 = undefined;
+        const name = try std.mem.print(&buffer, "BOX{d}", .{index});
+        try std.testing.expectEqualStrings(name, devices.controllerName(devices.controllerFor(name, false).?).?);
+    }
+    try std.testing.expectEqual(null, devices.controllerFor("ONE MORE", false));
 }
 
 /// A key an action can be bound to, an entry of `key_names` (`0x004E5CD0`): its DirectInput scan
@@ -1008,6 +1299,73 @@ pub const Devices = struct {
     key_names: KeyNames = .{},
     /// **Improvement:** named mod actions shown in the controls screen (#617).
     mod_actions: ?*actions.Registry = null,
+    /// OpenReliant's: the controllers that the bindings name but that aren't attached, numbered in
+    /// `Button` after those attached. Their buttons are never down, and their bindings are written
+    /// back as they were read.
+    unattached: [max_unattached]ControllerName = @splat(.{}),
+    unattached_count: u16 = 0,
+    /// OpenReliant's: counts the times `game.interface.loadKeyConfig` has numbered the controllers
+    /// again, as it does when a controller is plugged in or unplugged. A controller's number in a
+    /// binding only holds until the count changes.
+    numbering: u32 = 0,
+
+    /// Room for a different controller in every value that names a button: two for each of the
+    /// game's actions (`KeyConfig` and `JoyConfig`) and one for each mod action, so that no binding
+    /// loses its button for want of room.
+    pub const max_unattached = 2 * std.enums.values(controls.Action).len + actions.max_actions;
+
+    /// The name the controls screen shows for controller `controller` (`Button`): the stick's
+    /// name in `Controllers`, or null for JOY, or another controller's, attached or not.
+    pub fn shownName(devices: *const Devices, controller: u16) ?[]const u8 {
+        if (controller == 0) return devices.joystick.shownName(0);
+        return devices.controllerName(controller);
+    }
+
+    /// The name of controller `controller` (`Button`), attached or not, or null for the stick or a
+    /// number past them.
+    pub fn controllerName(devices: *const Devices, controller: u16) ?[]const u8 {
+        if (devices.joystick.otherName(controller)) |name| return name;
+        if (controller <= devices.joystick.other_count) return null;
+        const index = controller - devices.joystick.other_count - 1;
+        if (index >= devices.unattached_count) return null;
+        return devices.unattached[index].slice();
+    }
+
+    /// The controller `name` names in a binding, in any case. The order is: the stick for `JOY`,
+    /// `STICK` or the name `Controllers` gives it, then an attached controller by the name
+    /// `starlancer.ini` gives it, then a controller already kept as not attached. Then, unless
+    /// `defined` says that `Controllers` defines the name, the stick or an attached controller
+    /// whose device's name contains it. Any other name is kept as a controller that isn't
+    /// attached, so a name that `Controllers` gives a controller that is unplugged keeps its
+    /// bindings for that controller. Null only when there is no room left, which a load of the
+    /// bindings never reaches.
+    pub fn controllerFor(devices: *Devices, name: []const u8, defined: bool) ?u16 {
+        const joystick = &devices.joystick;
+        if (name.len == 0 or std.ascii.eqlIgnoreCase(name, stick_name) or std.ascii.eqlIgnoreCase(name, "STICK")) return 0;
+        if (joystick.stick_name.len > 0 and std.ascii.eqlIgnoreCase(name, joystick.stick_name.slice())) return 0;
+        const attached = joystick.others[0..joystick.other_count];
+        for (attached, 1..) |*other, controller| {
+            if (std.ascii.eqlIgnoreCase(other.name.slice(), name)) return @intCast(controller);
+        }
+        const first_unattached = joystick.other_count + 1;
+        for (devices.unattached[0..devices.unattached_count], first_unattached..) |*other, controller| {
+            if (std.ascii.eqlIgnoreCase(other.slice(), name)) return @intCast(controller);
+        }
+        if (!defined) {
+            if (std.ascii.findIgnoreCase(joystick.name, name) != null) return 0;
+            for (attached, 1..) |*other, controller| {
+                if (std.ascii.findIgnoreCase(other.device.slice(), name) != null) return @intCast(controller);
+            }
+        }
+        // `max_unattached` leaves room for every name the bindings can hold.
+        if (devices.unattached_count == devices.unattached.len) return null;
+        devices.unattached[devices.unattached_count] = .of(name);
+        devices.unattached_count += 1;
+        return first_unattached + devices.unattached_count - 1;
+    }
+
+    /// The name of the stick in a binding, as in `JOY BUTTON`.
+    pub const stick_name = "JOY";
 
     /// What the player steers with: the controller chosen, but the keyboard while the joystick
     /// chosen is not attached, as `load_key_config` has it (`0x0042C8A5`).
@@ -1050,7 +1408,7 @@ pub const Devices = struct {
         reading.keyboard = devices.keyboard;
         reading.joystick = devices.joystick;
         reading.joystick.device = null;
-        reading.joystick.handed = if (devices.joystick.device != null) devices.joystick.state else null;
+        reading.joystick.handed = if (devices.joystick.device != null) .{ .state = devices.joystick.state, .pressed = devices.joystick.pressed, .raw = devices.joystick.raw } else null;
         reading.motion = @as(@Vector(2, f32), reading.motion) + devices.mouse.motion;
         devices.mouse.motion = .{ 0, 0 };
         reading.buttons = devices.mouse.buttons;
@@ -1070,6 +1428,8 @@ pub const Devices = struct {
         const own = devices.joystick;
         devices.joystick = reading.joystick;
         devices.joystick.state = own.state;
+        devices.joystick.pressed = own.pressed;
+        devices.joystick.raw = own.raw;
         devices.joystick.latched = own.latched;
         devices.joystick.taken = reading.joystick.latched;
         devices.mouse.motion = @as(@Vector(2, f32), devices.mouse.motion) + reading.motion;
@@ -1100,11 +1460,13 @@ pub const Devices = struct {
     /// Shared activation semantics for original and mod bindings.
     pub fn bindingActive(devices: *Devices, binding: controls.Binding, once: bool) bool {
         const keyboard = &devices.keyboard;
-        if (binding.button) |button| {
-            if (devices.joystick.down(button)) {
+        if (buttonOf(binding)) |button| {
+            const joystick = &devices.joystick;
+            if (joystick.held(button)) {
                 if (!once) return true;
-                if (!devices.joystick.latched[button] and !devices.joystick.taken[button]) {
-                    devices.joystick.latched[button] = true;
+                const latched = &joystick.latched[button.controller];
+                if (!latched.isSet(button.number) and !joystick.taken[button.controller].isSet(button.number)) {
+                    latched.set(button.number);
                     return true;
                 }
             }
@@ -1228,6 +1590,9 @@ test "JoystickState.hat" {
 /// A joystick device for the tests: it reports `state` and records the settings the game makes.
 const TestDevice = struct {
     state: JoystickState = Joystick.idle,
+    /// Buttons down past those of `state`: the stick's past 32, and the other controllers'.
+    extra: Presses = no_presses,
+    raw: RawAxes = no_raw_axes,
     capabilities: JoystickDevice.Capabilities,
     ranges: std.EnumArray(Axis, ?[2]i32) = .initFill(null),
     dead_zone: ?u16 = null,
@@ -1241,7 +1606,13 @@ const TestDevice = struct {
             .setDeadZone = setDeadZone,
             .poll = poll,
             .rumble = rumble,
+            .rawAxes = rawAxes,
         } };
+    }
+
+    fn rawAxes(context: *anyopaque, axes: *RawAxes) void {
+        const test_device: *TestDevice = @ptrCast(@alignCast(context));
+        axes.* = test_device.raw;
     }
 
     fn rumble(context: *anyopaque, motors: force.Motors) void {
@@ -1264,10 +1635,12 @@ const TestDevice = struct {
         test_device.dead_zone = zone;
     }
 
-    fn poll(context: *anyopaque, state: *JoystickState) error{Unplugged}!void {
+    fn poll(context: *anyopaque, state: *JoystickState, presses: *Presses) error{Unplugged}!void {
         const test_device: *TestDevice = @ptrCast(@alignCast(context));
         if (test_device.unplugged) return error.Unplugged;
         state.* = test_device.state;
+        presses.* = test_device.extra;
+        presses[0].setUnion(state.buttonSet());
     }
 };
 
@@ -1319,11 +1692,11 @@ test Joystick {
     // Reading copies the device's state and clears the latches of released buttons.
     stick.state.x = 250;
     stick.state.buttons[3] = JoystickState.pressed;
-    joystick.latched[3] = true;
-    joystick.latched[4] = true;
+    joystick.latched[0].set(3);
+    joystick.latched[0].set(4);
     joystick.read();
     try std.testing.expectEqual(250, joystick.state.x);
-    try std.testing.expect(joystick.latched[3] and !joystick.latched[4]);
+    try std.testing.expect(joystick.latched[0].isSet(3) and !joystick.latched[0].isSet(4));
     try std.testing.expect(joystick.down(3) and !joystick.down(4) and !joystick.down(200));
 
     // A stick that doesn't rumble is left alone; one that does turns its motors.

@@ -5,6 +5,10 @@
 //! to scroll to. The other sections show all their rows. Under them stands a note about the row
 //! under the pointer, where the page has any. A change is kept in the store at once.
 //!
+//! A section can keep room for a panel the game draws itself (`page.Panel`). The screen gives the
+//! game its area, finds the pointer on it, and tells the game about a press there, but draws
+//! nothing in it, and leaves the mouse's wheel to it while the pointer is over it.
+//!
 //! The game draws what stands round the page, such as a title and buttons, and gives the buttons'
 //! places as `extras`, which the pointer finds with the page's own items.
 
@@ -87,8 +91,8 @@ pub const Placing = struct {
     text: text.Source = .english,
 };
 
-/// What a layout is made for: how many rows each section lays out, and whether the page has a
-/// note under it.
+/// What a layout is made for: how many rows each section lays out, or lines for a grid, and
+/// whether the page has a note under it.
 pub const Shape = struct {
     sections: []const page_module.Section = &.{.{}},
     rows: [max_sections]u8 = @splat(0),
@@ -105,6 +109,8 @@ pub const Shape = struct {
 /// How a page lies in its panel.
 pub const Layout = struct {
     skin: *const Skin,
+    /// The page's whole panel, which a panel section is as wide as.
+    panel: Area,
     /// The frame of the section that scrolls, and which section that is, if any.
     frame: Area,
     scrolling: ?u8,
@@ -113,9 +119,10 @@ pub const Layout = struct {
     per_column: u8,
     column_rows: u8,
     column_width: i32,
-    /// Where each section starts, from the top, and where the rows of those that don't scroll
-    /// start, across.
+    /// Where each section starts, from the top, how tall it is, and where the rows of those that
+    /// don't scroll start, across.
     tops: [max_sections]i32,
+    heights: [max_sections]i32,
     left: i32,
     /// Where the note is written: its middle, and its lines.
     note_at: [2]i32,
@@ -134,23 +141,36 @@ pub const Layout = struct {
             if (section.scrolls) {
                 scrolling = @intCast(at);
                 most_columns = @max(1, section.most_columns);
-            } else fixed += skin.sectionHeight(shape.rows[at]);
-            if (section.scrolls or shape.rows[at] > 0) filled += 1;
+            } else fixed += sectionHeight(skin, section, shape.rows[at]);
+            if (section.scrolls or section.panel != null or shape.rows[at] > 0) filled += 1;
         }
         const gaps = @max(0, filled - 1) * skin.row.section_gap;
         const note: i32 = if (shape.noted) skin.noteRoom() else 0;
-        const per_column = skin.rowsIn(panel.height - fixed - gaps - note);
+        const left_over = panel.height - fixed - gaps - note;
+        const per_column = skin.rowsIn(left_over);
+        // Where no section scrolls, a panel that fills takes the room left over.
+        var filling: ?usize = null;
+        if (scrolling == null) for (shape.sections, 0..) |section, at| {
+            const own = section.panel orelse continue;
+            if (own.fills) {
+                filling = at;
+                break;
+            }
+        };
         const rows: i32 = @max(1, if (scrolling) |at| shape.rows[at] else 0);
         // No more columns than the rows need, and no more rows in a column than the page has.
         const columns = std.math.clamp(@divTrunc(rows + per_column - 1, per_column), 1, @min(most_columns, @max(1, @divTrunc(width, skin.row.width))));
         const column_rows = @min(per_column, @divTrunc(rows + columns - 1, columns));
         var tops: [max_sections]i32 = @splat(panel.y);
+        var heights: [max_sections]i32 = @splat(0);
         var frame: Area = .{ .x = panel.x, .y = panel.y, .width = width, .height = 0 };
         var y = panel.y;
         var bottom = panel.y;
         for (shape.sections, 0..) |section, at| {
             tops[at] = y;
-            const height = if (section.scrolls) skin.frameHeight(column_rows) else skin.sectionHeight(shape.rows[at]);
+            var height = if (section.scrolls) skin.frameHeight(column_rows) else sectionHeight(skin, section, shape.rows[at]);
+            if (filling == at) height += @max(0, left_over);
+            heights[at] = height;
             if (section.scrolls) frame = .{ .x = panel.x, .y = y, .width = width, .height = height };
             if (height == 0) continue;
             bottom = y + height;
@@ -158,6 +178,7 @@ pub const Layout = struct {
         }
         return .{
             .skin = skin,
+            .panel = panel,
             .frame = frame,
             .scrolling = scrolling,
             .columns = @intCast(columns),
@@ -165,10 +186,44 @@ pub const Layout = struct {
             .column_rows = @intCast(@min(column_rows, max_rows)),
             .column_width = @divTrunc(width, columns),
             .tops = tops,
+            .heights = heights,
             .left = panel.x + @divTrunc(width - skin.row.width, 2),
             .note_at = .{ panel.x + @divTrunc(panel.width, 2), bottom + skin.note.gap },
             .note_lines = .{ .width = width, .height = skin.note.line_height, .most = skin.note.lines },
         };
+    }
+
+    /// How tall a section that doesn't scroll is: its panel's height, or its rows', or a grid's
+    /// lines' and its headings'.
+    fn sectionHeight(skin: *const Skin, section: page_module.Section, rows: u8) i32 {
+        if (section.panel) |panel| return panel.height;
+        if (rows == 0) return 0;
+        return headingRoom(skin, section) + skin.sectionHeight(rows);
+    }
+
+    /// The room a grid's headings take over its lines: a line of the note's, where it has any.
+    fn headingRoom(skin: *const Skin, section: page_module.Section) i32 {
+        const grid = section.grid orelse return 0;
+        for (grid.columns) |column| if (!column.heading.isNone()) return skin.note.line_height;
+        return 0;
+    }
+
+    /// The area of the panel section `section`, as wide as the page.
+    pub fn panelOf(layout: Layout, section: usize) Area {
+        return .{ .x = layout.panel.x, .y = layout.tops[section], .width = layout.panel.width, .height = layout.heights[section] };
+    }
+
+    /// The line of the grid `section`'s row in `column` on its line `place`, from the top.
+    pub fn gridLine(layout: Layout, section: page_module.Section, at: usize, column: usize, place: usize) Line {
+        const skin = layout.skin;
+        const y = skin.firstLine(layout.tops[at]) + headingRoom(skin, section) + @as(i32, @intCast(place)) * skin.pitch();
+        return .endingAt(skin, layout.left + section.grid.?.columns[column].edge, y);
+    }
+
+    /// Where the heading of the grid `section`'s `column` is written: over its controls, at the
+    /// top of the section.
+    pub fn gridHeadingAt(layout: Layout, section: page_module.Section, at: usize, column: usize) [2]i32 {
+        return .{ layout.left + section.grid.?.columns[column].edge + layout.skin.check.from, layout.tops[at] };
     }
 
     /// The rows the list shows at once.
@@ -211,13 +266,15 @@ pub const Item = union(enum) {
     slide: u8,
     /// A text's row, whose line the pointer is on.
     text: u8,
+    /// A panel the game draws, by its section.
+    panel: u8,
 
     pub const Stepped = struct { row: u8, step: Step };
 
-    /// The row it is on; none for an arrow of the list or an extra.
+    /// The row it is on; none for an arrow of the list, an extra or a panel.
     pub fn row(item: Item) ?usize {
         return switch (item) {
-            .extra, .scroll => null,
+            .extra, .scroll, .panel => null,
             .check, .slide, .text => |on| on,
             .step => |stepped| stepped.row,
         };
@@ -230,6 +287,15 @@ pub const Outcome = union(enum) {
     escape,
     /// The extra at this place was pressed.
     extra: usize,
+    /// A panel the game draws was pressed.
+    panel: PanelPress,
+};
+
+/// A press on a panel the game draws: its section, and where the pointer is, in the units the
+/// panel is drawn in, as its area is (`PageScreen.panelArea`).
+pub const PanelPress = struct {
+    section: u8,
+    at: [2]i32,
 };
 
 /// Where a row stands: on a line of its own, or as a check box beside a line.
@@ -364,11 +430,22 @@ pub const PageScreen = struct {
     /// one.
     fn shape(screen: *const PageScreen) Shape {
         var made: Shape = .{ .sections = screen.page.sections, .noted = false };
+        var columns: [max_sections]?u8 = @splat(null);
         for (screen.page.rows, 0..) |row, at| {
             if (!row.description.isNone()) made.noted = true;
-            if (screen.laidOut(at) and !row.beside and row.at == null) made.rows[row.section] += 1;
+            if (!screen.laidOut(at) or row.beside or row.at != null) continue;
+            if (!startsLine(&columns, row)) continue;
+            made.rows[row.section] += 1;
         }
         return made;
+    }
+
+    /// Whether `row` starts a new line of its section: unless its column is past the one of the
+    /// row laid out before it there (`Row.column`). `columns` keeps each section's last column.
+    fn startsLine(columns: *[max_sections]?u8, row: Row) bool {
+        defer columns[row.section] = row.column;
+        const last = columns[row.section] orelse return true;
+        return row.column <= last;
     }
 
     /// The page as it lies in `placing`: the list showing as many rows as it has room for,
@@ -383,10 +460,17 @@ pub const PageScreen = struct {
         var arranged: Arranged = .{ .layout = layout, .list = list, .places = @splat(null) };
         var lines: [max_sections]u8 = @splat(0);
         var besides: [max_sections]u8 = @splat(0);
+        var columns: [max_sections]?u8 = @splat(null);
         for (screen.page.rows, 0..) |row, at| {
             if (!screen.laidOut(at)) continue;
             const section = row.section;
             const scrolls = layout.scrolling == section;
+            const kind = screen.page.sections[section];
+            if (kind.grid != null and !row.beside and row.at == null) {
+                if (startsLine(&columns, row)) lines[section] += 1;
+                arranged.places[at] = .{ .line = layout.gridLine(kind, section, row.column, lines[section] - 1) };
+                continue;
+            }
             if (row.at) |own| {
                 arranged.places[at] = if (row.beside) .{ .beside = .{ .skin = layout.skin, .left = own[0], .y = own[1] } } else .{ .line = .endingAt(layout.skin, own[0], own[1]) };
                 continue;
@@ -426,7 +510,9 @@ pub const PageScreen = struct {
         var down = input.down;
         if (down and screen.held) down = false else screen.held = false;
         screen.lit = null;
-        screen.list.scrollBy(input.wheel, input.scroll, input.ticks);
+        // The wheel over a panel is the game's.
+        const over_panel = screen.panelIn(arranged.layout, placing.solved.point(input.pointer)) != null;
+        screen.list.scrollBy(if (over_panel) 0 else input.wheel, input.scroll, input.ticks);
         if (screen.list.rows.first != arranged.list.rows.first) arranged = screen.arrange(placing);
         const under = screen.itemIn(arranged, placing, extras, input.pointer) orelse return null;
         if (!down) {
@@ -447,6 +533,7 @@ pub const PageScreen = struct {
                 screen.slide(row, input, store, placing, arranged);
             },
             .text => |row| screen.startTyping(row, input, skin),
+            .panel => |section| return .{ .panel = .{ .section = section, .at = placing.solved.point(input.pointer) } },
         }
         // The store has the last word on a value it was given, such as one of a group of which
         // only one is on.
@@ -564,6 +651,22 @@ pub const PageScreen = struct {
         };
     }
 
+    /// The area of the panel `name` in `placing`, in the units it is drawn in; null for a name the
+    /// page has no panel by.
+    pub fn panelArea(screen: *const PageScreen, placing: Placing, name: []const u8) ?Area {
+        const section = screen.page.findPanel(name) orelse return null;
+        return screen.layoutIn(placing).panelOf(section);
+    }
+
+    /// The panel section at `at`, in the units the panel is drawn in.
+    fn panelIn(screen: *const PageScreen, layout: Layout, at: [2]i32) ?u8 {
+        for (screen.page.sections, 0..) |section, index| {
+            if (section.panel == null) continue;
+            if (layout.panelOf(index).holds(at)) return @intCast(index);
+        }
+        return null;
+    }
+
     /// What the pointer finds at `at` of the template's design: the extras, then the page's items.
     pub fn itemAt(screen: *const PageScreen, placing: Placing, extras: []const Area, at: [2]i32) ?Item {
         return screen.itemIn(screen.arrange(placing), placing, extras, at);
@@ -588,6 +691,7 @@ pub const PageScreen = struct {
                 },
             }
         }
+        if (screen.panelIn(arranged.layout, inside)) |section| return .{ .panel = section };
         return null;
     }
 
@@ -632,13 +736,25 @@ pub const PageScreen = struct {
         for (screen.page.rows, 0..) |row, at| {
             const place = arranged.places[at] orelse continue;
             var words: [page_module.number_words]u8 = undefined;
-            const shown = screen.shownRow(at, source, layout.skin.slider.travel, &words);
+            var shown = screen.shownRow(at, source, layout.skin.slider.travel, &words);
+            // A grid's column with a heading shows that once, in place of its rows' labels.
+            if (screen.page.sections[row.section].grid) |grid| if (!grid.columns[row.column].heading.isNone()) {
+                shown.label = "";
+            };
             switch (place) {
                 .beside => |line| try line.besideAs(row.box).paint(surface, shown.label, shown.control.check, shown.usable),
                 .line => |line| {
                     try line.paint(surface, shown);
                     if (row.control == .preset and screen.waiting) try surface.text(.small, .{ line.right(), line.y }, source.words(restart_to_apply), .notice, .right);
                 },
+            }
+        }
+        for (screen.page.sections, 0..) |section, at| {
+            const grid = section.grid orelse continue;
+            if (layout.heights[at] == 0) continue;
+            for (grid.columns, 0..) |column, index| {
+                if (column.heading.isNone()) continue;
+                try surface.text(.small, layout.gridHeadingAt(section, at, index), source.words(column.heading), .plain, .left);
             }
         }
         var lit_arrow: ?Arrow = null;
@@ -648,7 +764,7 @@ pub const PageScreen = struct {
                 .line => |line| try line.paintLit(surface, stepped.step),
                 .beside => {},
             },
-            .extra, .check, .slide, .text => {},
+            .extra, .check, .slide, .text, .panel => {},
         };
         if (arranged.list.scrolls()) try layout.arrows().paint(surface, lit_arrow);
         if (screen.lit) |item| if (item.row()) |row| {
@@ -1081,4 +1197,83 @@ test "a preset sets its rows, and a row is dimmed without the rows it needs" {
     screen.cancel(store);
     try std.testing.expectEqual(Value{ .boolean = false }, machine.recorder.values[4].?);
     try std.testing.expectEqual(Value{ .number = 100 }, machine.recorder.values[5].?);
+}
+
+test "a panel the game draws takes its room, and the game its presses and the wheel" {
+    const rows = comptime blk: {
+        var made: [8]Row = undefined;
+        for (&made, 0..) |*row, at| row.* = .{ .key = &[_]u8{'a' + at}, .label = .{ .words = "ROW" }, .default = .{ .boolean = false }, .control = .toggle, .section = 1 };
+        break :blk made;
+    };
+    const page: Page = .{
+        .title = .{ .words = "LIVE" },
+        .rows = &rows,
+        .sections = &.{ .{ .scrolls = false, .panel = .{ .name = "live", .height = 80 } }, .{} },
+    };
+    comptime std.debug.assert(page.problem() == null);
+    var tested: Tested = .{ .recorder = .{ .page = page } };
+    tested.open();
+    // The panel stands at the top, as wide as the page's panel, and the list under it, a section's
+    // gap below.
+    const area = tested.screen.panelArea(tested.placing, "live").?;
+    try std.testing.expectEqual(Area{ .x = 40, .y = 100, .width = 560, .height = 80 }, area);
+    try std.testing.expectEqual(null, tested.screen.panelArea(tested.placing, "dead"));
+    const layout = tested.screen.layoutIn(tested.placing);
+    try std.testing.expectEqual(area.bottom() + widgets.test_skin.row.section_gap, layout.frame.y);
+    try std.testing.expect(layout.frame.bottom() <= 300);
+    // The rows don't all fit under it: the list scrolls.
+    _ = tested.pass(tested.input(.{ 0, 0 }, false));
+    try std.testing.expect(tested.screen.list.scrolls());
+    // A press on the panel is the game's, where the panel is drawn.
+    const inside: [2]i32 = .{ area.x + 10, area.y + 20 };
+    try std.testing.expectEqual(Item{ .panel = 0 }, tested.screen.itemAt(tested.placing, &.{}, inside).?);
+    try std.testing.expectEqual(Outcome{ .panel = .{ .section = 0, .at = inside } }, tested.click(inside).?);
+    // The wheel over the panel leaves the list where it is, and over the list scrolls it.
+    var wheeled = tested.input(inside, false);
+    wheeled.wheel = -1;
+    _ = tested.pass(wheeled);
+    try std.testing.expectEqual(0, tested.screen.list.rows.first);
+    wheeled.pointer = layout.frame.middle();
+    _ = tested.pass(wheeled);
+    try std.testing.expect(tested.screen.list.rows.first > 0);
+    // In a large window it is drawn smaller, and holds the same room in its own units.
+    tested.placing = testPlacing(0.5);
+    const smaller = tested.screen.panelArea(tested.placing, "live").?;
+    try std.testing.expectEqual(80, smaller.height);
+    try std.testing.expectEqual(Item{ .panel = 0 }, tested.screen.itemAt(tested.placing, &.{}, tested.placing.solved.onDesign(smaller).middle()).?);
+}
+
+test "a grid puts rows side by side under their headings, and a panel that fills takes the rest" {
+    const grid: page_module.Section = .{ .scrolls = false, .grid = .{ .columns = &.{ .{ .edge = 80 }, .{ .edge = 200, .heading = .{ .words = "ON" } } } } };
+    const rows = [_]Row{
+        .{ .key = "a", .label = .{ .words = "A" }, .default = .{ .number = 0 }, .control = .{ .number = .{ .min = 0, .max = 9, .step = 1 } }, .section = 1 },
+        .{ .key = "a_on", .label = .{ .words = "A ON" }, .default = .{ .boolean = false }, .control = .toggle, .section = 1, .column = 1 },
+        .{ .key = "b", .label = .{ .words = "B" }, .default = .{ .number = 0 }, .control = .{ .number = .{ .min = 0, .max = 9, .step = 1 } }, .section = 1 },
+        .{ .key = "b_on", .label = .{ .words = "B ON" }, .default = .{ .boolean = false }, .control = .toggle, .section = 1, .column = 1 },
+    };
+    const page: Page = .{
+        .title = .{ .words = "GRID" },
+        .rows = &rows,
+        .sections = &.{ .{ .scrolls = false, .panel = .{ .name = "live", .height = 40, .fills = true } }, grid },
+    };
+    comptime std.debug.assert(page.problem() == null);
+    var tested: Tested = .{ .recorder = .{ .page = page } };
+    tested.open();
+    // Two lines, each with its number and its box, the box's line the number's, under the
+    // heading.
+    const a = tested.line(0);
+    const a_on = tested.line(1);
+    const b = tested.line(2);
+    try std.testing.expectEqual(a.y, a_on.y);
+    try std.testing.expectEqual(a.y + widgets.test_skin.pitch(), b.y);
+    try std.testing.expect(a_on.box().x > a.arrow(.on).right());
+    // The panel fills what the grid leaves: down to the grid, a section's gap above it.
+    const area = tested.screen.panelArea(tested.placing, "live").?;
+    const layout = tested.screen.layoutIn(tested.placing);
+    try std.testing.expectEqual(layout.tops[1] - widgets.test_skin.row.section_gap, area.bottom());
+    try std.testing.expectEqual(tested.placing.solved.areas[1].bottom(), layout.tops[1] + layout.heights[1]);
+    try std.testing.expect(area.height > 40);
+    // The box of the second line is found, and clicked turns its option on.
+    _ = tested.clickIn(tested.line(3).box());
+    try std.testing.expectEqual(Value{ .boolean = true }, tested.recorder.store().get("b_on").?);
 }

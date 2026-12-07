@@ -203,6 +203,57 @@ const Buffer = [0x80]u8;
 /// The prefix of a value that names a joystick button, followed by the button number.
 const button_name = "JOY BUTTON ";
 
+/// A button that a binding's value names in OpenReliant's looser forms (`namedButton`): the name of
+/// its controller, `JOY` for the stick, and its number, or null for a number that doesn't fit in a
+/// byte, which means no button.
+const NamedButton = struct { controller: []const u8, number: ?u8 };
+
+/// Added by OpenReliant: the button `value` names, where it is more than the game's `JOY BUTTON `
+/// and a number. The words can be in any case and spaced in any way, `BTN` can stand for `BUTTON`,
+/// and a controller's name can stand for `JOY`, as in `THROTTLE BUTTON 3`. With `bare`, for
+/// `JoyConfig`, whose values are only ever buttons, the name and the number alone are enough, as
+/// the controls screen shows them: `THROTTLE 3`. Null where `value` names no button this way.
+fn namedButton(value: []const u8, bare: bool) ?NamedButton {
+    const text = std.mem.trim(u8, value, " \t\"");
+    var start = text.len;
+    while (start > 0 and std.ascii.isDigit(text[start - 1])) start -= 1;
+    if (start == text.len) return null;
+    const number: ?u8 = std.fmt.parseInt(u8, text[start..], 10) catch null;
+    const before = std.mem.trimEnd(u8, text[0..start], " \t#");
+    for ([_][]const u8{ "BUTTON", "BTN" }) |word| {
+        if (before.len < word.len or !std.ascii.endsWithIgnoreCase(before, word)) continue;
+        const rest = before[0 .. before.len - word.len];
+        if (rest.len > 0 and rest[rest.len - 1] != ' ' and rest[rest.len - 1] != '\t') continue;
+        return .{ .controller = std.mem.trim(u8, rest, " \t"), .number = number };
+    }
+    if (!bare or before.len == 0) return null;
+    // A key with its modifier, as KeyConfig holds it, isn't a button.
+    for (std.enums.values(Modifier)) |modifier| {
+        if (std.ascii.eqlIgnoreCase(before, modifier.word() orelse continue)) return null;
+    }
+    return .{ .controller = before, .number = number };
+}
+
+/// The button `value` names for `binding`, read as the game reads `JOY BUTTON ` and a number, or
+/// in OpenReliant's looser forms (`namedButton`); false where it names none. A controller's name
+/// that `Controllers` in `file` defines always means that controller, attached or not.
+fn readButton(binding: *controls.Binding, devices: *input.Devices, file: Profile, value: []const u8, bare: bool) bool {
+    const buffer = buffered(value);
+    if (isButton(&buffer)) {
+        input.setButton(binding, if (buttonNumber(read(buffer[button_name.len..]))) |number| .{ .number = number } else null);
+        return true;
+    }
+    const named = namedButton(value, bare) orelse return false;
+    const number = named.number orelse {
+        input.setButton(binding, null);
+        return true;
+    };
+    const defined = file.value(controllers_section, named.controller) != null;
+    const controller = devices.controllerFor(named.controller, defined) orelse return false;
+    input.setButton(binding, .{ .controller = controller, .number = number });
+    return true;
+}
+
 /// `load_key_config` (`0x0042C800`): loads the input settings from the `KeyConfig` section of
 /// `starlancer.ini`, then each action's bindings from both sections, using the action's name as the
 /// key (`loadBinding`).
@@ -227,11 +278,13 @@ const button_name = "JOY BUTTON ";
 /// in `JoyConfig` sets the joystick's dead zone (`deadZone`).
 pub fn loadKeyConfig(devices: *input.Devices, settings_file: Profile) void {
     keyConfigDefaults(devices);
+    devices.unattached_count = 0;
+    devices.numbering +%= 1;
     const held = &devices.settings;
     for (std.enums.values(Setting)) |setting| setting.set(held, settings_file.int(key_section, setting.key(), setting.of(held.*)));
     held.dead_zone = deadZone(settings_file);
     for (&devices.bindings.values) |*binding| switch (devices.joystick.kind) {
-        .joystick => loadBinding(binding, settings_file),
+        .joystick => loadBinding(binding, devices, settings_file),
         .gamepad => loadPadBinding(binding, settings_file),
     };
     loadModBindings(devices, settings_file);
@@ -247,7 +300,7 @@ pub fn loadModBindings(devices: *input.Devices, file: Profile) void {
     for (registry.entries[0..registry.count]) |*entry| {
         if (entry.owner == null) continue;
         entry.binding.key = 0;
-        entry.binding.button = null;
+        input.setButton(&entry.binding, null);
     }
     for (registry.entries[0..registry.count], 0..) |entry, index| {
         if (entry.owner != null) loadModBinding(devices, file, index);
@@ -264,12 +317,15 @@ pub fn loadModBinding(devices: *input.Devices, file: Profile, index: usize) void
         readKey(&entry.binding, &buffer);
         if (entry.binding.key > std.math.maxInt(u8)) entry.binding.key = 0;
     } else if (modKeyConflict(devices, index, entry.binding.key, entry.binding.modifier)) entry.binding.key = 0;
-    const section = if (devices.joystick.kind == .gamepad) mod_pad_section else mod_joy_section;
+    const gamepad = devices.joystick.kind == .gamepad;
+    const section = if (gamepad) mod_pad_section else mod_joy_section;
     if (file.value(section, name)) |value| {
         const buffer = buffered(value);
-        entry.binding.button = if (isButton(&buffer)) buttonNumber(read(buffer[button_name.len..])) else null;
-    } else if (entry.binding.button) |button| {
-        if (modButtonConflict(devices, index, button)) entry.binding.button = null;
+        if (gamepad) {
+            entry.binding.button = if (isButton(&buffer)) buttonNumber(read(buffer[button_name.len..])) else null;
+        } else if (!readButton(&entry.binding, devices, file, value, true)) input.setButton(&entry.binding, null);
+    } else if (input.buttonOf(entry.binding)) |button| {
+        if (modButtonConflict(devices, index, button)) input.setButton(&entry.binding, null);
     }
     entry.ready = false;
     entry.held = false;
@@ -280,19 +336,19 @@ pub fn modKeyConflict(devices: *const input.Devices, except: usize, key: u16, mo
     return bindingConflict(devices, .{ .custom = except }, .{ .key = .{ .code = key, .modifier = modifier } }) != null;
 }
 
-pub fn modButtonConflict(devices: *const input.Devices, except: usize, button: u8) bool {
+pub fn modButtonConflict(devices: *const input.Devices, except: usize, button: input.Button) bool {
     return bindingConflict(devices, .{ .custom = except }, .{ .button = button }) != null;
 }
 
 pub const BindingAction = union(enum) { original: controls.Action, custom: usize };
 pub const BindingControl = union(enum) {
     key: struct { code: u16, modifier: Modifier },
-    button: u8,
+    button: input.Button,
 
     fn matches(control: BindingControl, binding: controls.Binding) bool {
         return switch (control) {
             .key => |key| binding.key == key.code and binding.modifier == key.modifier,
-            .button => |button| binding.button == button,
+            .button => |button| std.meta.eql(input.buttonOf(binding), button),
         };
     }
 };
@@ -322,27 +378,33 @@ pub fn saveModBindings(devices: *const input.Devices, file: *profile.File) Alloc
         var key: std.Io.Writer = .fixed(&buffer);
         keyValue(&key, entry.binding);
         try file.write(mod_key_section, entry.nameOf(), key.buffered());
-        var button_buffer: [32]u8 = undefined;
-        try file.write(section, entry.nameOf(), buttonValue(&button_buffer, entry.binding.button));
+        var button_buffer: ButtonText = undefined;
+        try file.write(section, entry.nameOf(), bindingButtonValue(&button_buffer, devices, entry.binding));
     }
 }
 
 /// An action's binding as `load_key_config` reads it: its `KeyConfig` value, a key or a button, then
 /// its `JoyConfig` value, a button, over it.
-fn loadBinding(binding: *controls.Binding, settings_file: Profile) void {
+///
+/// **Improvement:** a button can also be named in OpenReliant's looser forms (`namedButton`), on
+/// the stick or on another controller (`input.Devices.controllerFor`), such as
+/// `THROTTLE BUTTON 3`, or `THROTTLE 3` in `JoyConfig`. Values the game writes read the same.
+fn loadBinding(binding: *controls.Binding, devices: *input.Devices, settings_file: Profile) void {
     var default_buffer: [32]u8 = undefined;
     const default = defaultValue(&default_buffer, binding.*);
     var buffer: Buffer = @splat(0);
     copy(&buffer, settings_file.string(key_section, binding.name, default, buffer.len));
-    binding.button = null;
+    input.setButton(binding, null);
     var joy_default = default;
-    if (isButton(&buffer)) {
-        binding.button = buttonNumber(read(buffer[button_name.len..]));
+    if (readButton(binding, devices, settings_file, std.mem.sliceTo(&buffer, 0), false)) {
         joy_default = std.mem.sliceTo(&buffer, 0);
     } else readKey(binding, &buffer);
     var joy_buffer: Buffer = @splat(0);
     copy(&joy_buffer, settings_file.string(joy_section, binding.name, joy_default, joy_buffer.len));
-    if (isButton(&joy_buffer)) binding.button = buttonNumber(read(joy_buffer[button_name.len..]));
+    // The name and the number alone only count in a value JoyConfig holds, not in the default,
+    // which can be a key.
+    const written = settings_file.value(joy_section, binding.name) != null;
+    _ = readButton(binding, devices, settings_file, std.mem.sliceTo(&joy_buffer, 0), written);
 }
 
 /// A gamepad's binding, added by OpenReliant: its key from `KeyConfig`, where that names a key, and
@@ -390,6 +452,48 @@ pub fn deadZone(settings_file: Profile) u16 {
     return percent * dead_zone_unit;
 }
 
+/// Added by OpenReliant: the setting in `JoyConfig` that gives the axis of `role`, such as
+/// `ThrottleAxis` (`platform.joystick.Choice`).
+pub fn axisSetting(role: input.AxisRole) []const u8 {
+    return switch (role) {
+        .x => "XAxis",
+        .y => "YAxis",
+        .throttle => "ThrottleAxis",
+        .twist => "TwistAxis",
+    };
+}
+
+/// Added by OpenReliant: the setting in `JoyConfig` that reverses the axis of `role`, such as
+/// `ThrottleInvert`.
+pub fn invertSetting(role: input.AxisRole) []const u8 {
+    return switch (role) {
+        .x => "XInvert",
+        .y => "YInvert",
+        .throttle => "ThrottleInvert",
+        .twist => "TwistInvert",
+    };
+}
+
+/// Added by OpenReliant: the setting in `JoyConfig` that gives the dead zone of the axis of
+/// `role`, such as `ThrottleDeadZone`.
+pub fn deadZoneSetting(role: input.AxisRole) []const u8 {
+    return switch (role) {
+        .x => "XDeadZone",
+        .y => "YDeadZone",
+        .throttle => "ThrottleDeadZone",
+        .twist => "TwistDeadZone",
+    };
+}
+
+/// Added by OpenReliant: the dead zone of the axis of `role` (`deadZoneSetting`), in percent of
+/// its travel up to 100, and in hundredths of a percent as `deadZone` gives it; null where the
+/// setting is missing or isn't a number, which leaves `DeadZone` to apply.
+pub fn axisDeadZone(settings_file: Profile, role: input.AxisRole) ?u16 {
+    const text = settings_file.value(joy_section, deadZoneSetting(role)) orelse return null;
+    const percent = std.fmt.parseInt(u16, std.mem.trim(u8, text, " \t"), 10) catch return null;
+    return @as(u16, @min(percent, 100)) * dead_zone_unit;
+}
+
 /// `save_key_config` (`0x0042C630`): writes the input settings to the `KeyConfig` section of
 /// `starlancer.ini`, then each action's key there, by the action's name, after the modifier's name
 /// (`keyValue`), and its button to `JoyConfig`, `JOY BUTTON ` and the button's number, or nothing for
@@ -400,6 +504,7 @@ pub fn deadZone(settings_file: Profile) u16 {
 /// another key; OpenReliant writes the key's scan code, as it does with the other modifiers.
 pub fn saveKeyConfig(devices: *const input.Devices, settings_file: *profile.File) Allocator.Error!void {
     try saveModBindings(devices, settings_file);
+    try saveControllerNames(devices, settings_file);
     const held = devices.settings;
     for (std.enums.values(Setting)) |setting| try saveSetting(held, settings_file, setting);
     try settings_file.writeInt(joy_section, "DeadZone", held.dead_zone / dead_zone_unit);
@@ -409,9 +514,48 @@ pub fn saveKeyConfig(devices: *const input.Devices, settings_file: *profile.File
         var key: std.Io.Writer = .fixed(&key_buffer);
         keyValue(&key, binding);
         try settings_file.write(key_section, binding.name, key.buffered());
-        var button_buffer: [32]u8 = undefined;
-        try settings_file.write(buttons, binding.name, buttonValue(&button_buffer, binding.button));
+        var button_buffer: ButtonText = undefined;
+        try settings_file.write(buttons, binding.name, bindingButtonValue(&button_buffer, devices, binding));
     }
+}
+
+/// The section of `starlancer.ini` where the player names the controllers that the game reads
+/// with the stick, added by OpenReliant (`platform.joystick.Setup`).
+pub const controllers_section = "Controllers";
+
+/// Added by OpenReliant: names in `Controllers` the attached controllers it doesn't name yet whose
+/// buttons a binding uses, by the name their buttons go by, so that the bindings find them the
+/// next time the game starts. A controller that isn't used is left out, and `Controllers` keeps
+/// what it holds.
+pub fn saveControllerNames(devices: *const input.Devices, file: *profile.File) Allocator.Error!void {
+    if (devices.joystick.kind != .joystick) return;
+    var used: std.bit_set.Static(input.max_controllers) = .empty;
+    for (devices.bindings.values) |binding| {
+        if (input.buttonOf(binding)) |button| if (button.controller < input.max_controllers) used.set(button.controller);
+    }
+    if (devices.mod_actions) |registry| for (registry.entries[0..registry.count]) |entry| {
+        if (entry.owner == null) continue;
+        if (input.buttonOf(entry.binding)) |button| if (button.controller < input.max_controllers) used.set(button.controller);
+    };
+    const joystick = &devices.joystick;
+    for (joystick.others[0..joystick.other_count], 1..) |*other, controller| {
+        if (other.spec.len == 0 or !used.isSet(controller)) continue;
+        try file.write(controllers_section, other.name.slice(), other.spec.slice());
+    }
+}
+
+/// Room for a button as `bindingButtonValue` writes it, the longest controller name included.
+const ButtonText = [input.ControllerName.max_len + 16]u8;
+
+/// A binding's button as OpenReliant writes it: as the game does for the stick (`buttonValue`),
+/// and for another controller, its name, `BUTTON` and the number, as in `THROTTLE BUTTON 3`.
+fn bindingButtonValue(buffer: *ButtonText, devices: *const input.Devices, binding: controls.Binding) []const u8 {
+    const button = input.buttonOf(binding) orelse return "";
+    if (button.controller == 0) return buttonValue(buffer[0..32], button.number);
+    const name = devices.controllerName(button.controller) orelse return "";
+    var writer: std.Io.Writer = .fixed(buffer);
+    writer.print("{s} BUTTON {d}", .{ name, button.number }) catch {};
+    return writer.buffered();
 }
 
 /// The hundredths of a percent the dead zone is kept in, to the percent `DeadZone` holds.
@@ -565,6 +709,160 @@ test saveKeyConfig {
     }
 }
 
+test namedButton {
+    const Case = struct { []const u8, bool, ?NamedButton };
+    const cases = [_]Case{
+        .{ "THROTTLE BUTTON 3", false, .{ .controller = "THROTTLE", .number = 3 } },
+        .{ "  throttle   button3 ", false, .{ .controller = "throttle", .number = 3 } },
+        .{ "Throttle Btn 12", false, .{ .controller = "Throttle", .number = 12 } },
+        .{ "\"TWCS BUTTON #4\"", false, .{ .controller = "TWCS", .number = 4 } },
+        .{ "joy button 5", false, .{ .controller = "joy", .number = 5 } },
+        .{ "BUTTON 7", false, .{ .controller = "", .number = 7 } },
+        // A number past a byte names no button, as in the game.
+        .{ "THROTTLE BUTTON 300", false, .{ .controller = "THROTTLE", .number = null } },
+        // The name and the number alone, as the controls screen shows them, only where asked.
+        .{ "THROTTLE 3", true, .{ .controller = "THROTTLE", .number = 3 } },
+        .{ "THROTTLE 3", false, null },
+        // Keys, and words that only end like BUTTON, aren't buttons.
+        .{ "SHIFT 19", false, null },
+        .{ "control 19", true, null },
+        .{ "15", true, null },
+        .{ "RADIOBUTTON 2", false, null },
+        .{ "THROTTLE BUTTON", false, null },
+        .{ "", true, null },
+    };
+    for (cases) |case| {
+        const found = namedButton(case[0], case[1]);
+        if (case[2]) |expected| {
+            try std.testing.expectEqualStrings(expected.controller, found.?.controller);
+            try std.testing.expectEqual(expected.number, found.?.number);
+        } else try std.testing.expectEqual(null, found);
+    }
+}
+
+test "buttons of other controllers load and save by name" {
+    const gpa = std.testing.allocator;
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    var devices: input.Devices = .{};
+    devices.joystick.others[0] = .{ .name = .of("THROTTLE"), .device = .of("Thrustmaster TWCS Throttle"), .buttons = 14 };
+    devices.joystick.other_count = 1;
+    loadKeyConfig(&devices, .{ .text =
+        \\[KeyConfig]
+        \\HELP ME=throttle btn 2
+        \\[JoyConfig]
+        \\FIRE LASERS=JOY BUTTON 40
+        \\LAUNCH MISSILE=THROTTLE BUTTON 3
+        \\AFTERBURNERS=twcs 5
+        \\COUNTERMEASURES=PEDALS BUTTON 1
+        \\EJECT=Pedals 2
+        \\NEXT ENEMY TARGET=THROTTLE BUTTON 999
+    });
+    const throttle: u8 = 1;
+    const pedals: u8 = 2;
+    try std.testing.expectEqual(input.Button{ .number = 40 }, input.buttonOf(devices.bindings.get(.fire_lasers)).?);
+    try std.testing.expectEqual(input.Button{ .controller = throttle, .number = 3 }, input.buttonOf(devices.bindings.get(.launch_missile)).?);
+    // A KeyConfig button stands where JoyConfig has none, and part of a device's name finds it.
+    try std.testing.expectEqual(input.Button{ .controller = throttle, .number = 2 }, input.buttonOf(devices.bindings.get(.help_me)).?);
+    try std.testing.expectEqual(input.Button{ .controller = throttle, .number = 5 }, input.buttonOf(devices.bindings.get(.afterburners)).?);
+    // A controller that isn't attached is kept, once, whatever the case of its name.
+    try std.testing.expectEqual(input.Button{ .controller = pedals, .number = 1 }, input.buttonOf(devices.bindings.get(.countermeasures)).?);
+    try std.testing.expectEqual(input.Button{ .controller = pedals, .number = 2 }, input.buttonOf(devices.bindings.get(.eject)).?);
+    try std.testing.expectEqual(1, devices.unattached_count);
+    try std.testing.expectEqual(null, devices.bindings.get(.next_enemy_target).button);
+    // Each is written by its name, the attached controllers' by the name Controllers gives.
+    var file: profile.File = .{ .arena = arena_state.allocator(), .profile = .empty };
+    try saveKeyConfig(&devices, &file);
+    const saved = file.profile;
+    try std.testing.expectEqualStrings("JOY BUTTON 40", saved.value(joy_section, "FIRE LASERS").?);
+    try std.testing.expectEqualStrings("THROTTLE BUTTON 3", saved.value(joy_section, "LAUNCH MISSILE").?);
+    try std.testing.expectEqualStrings("THROTTLE BUTTON 5", saved.value(joy_section, "AFTERBURNERS").?);
+    try std.testing.expectEqualStrings("PEDALS BUTTON 1", saved.value(joy_section, "COUNTERMEASURES").?);
+    try std.testing.expectEqualStrings("PEDALS BUTTON 2", saved.value(joy_section, "EJECT").?);
+    // The file the game writes loads back the same.
+    var again: input.Devices = .{};
+    again.joystick.others = devices.joystick.others;
+    again.joystick.other_count = 1;
+    loadKeyConfig(&again, saved);
+    for (std.enums.values(controls.Action)) |action| {
+        try std.testing.expectEqual(input.buttonOf(devices.bindings.get(action)), input.buttonOf(again.bindings.get(action)));
+    }
+}
+
+test "a name in Controllers keeps its bindings while its controller is unplugged" {
+    const gpa = std.testing.allocator;
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    // PEDALS names Crosswind pedals, which are unplugged; Saitek pedals are attached, as PEDALS2.
+    var devices: input.Devices = .{};
+    devices.joystick.others[0] = .{ .name = .of("PEDALS2"), .device = .of("Saitek Pro Flight Rudder Pedals"), .spec = .of("Saitek Pro Flight Rudder Pedals"), .buttons = 4 };
+    devices.joystick.other_count = 1;
+    var file: profile.File = .{ .arena = arena_state.allocator(), .profile = .{ .text =
+        \\[Controllers]
+        \\PEDALS=Crosswind
+        \\[JoyConfig]
+        \\EJECT=PEDALS BUTTON 1
+        \\HELP ME=Rudder 2
+        \\
+    } };
+    loadKeyConfig(&devices, file.profile);
+    // EJECT stays on the Crosswind pedals, where a name Controllers doesn't define finds the
+    // Saitek pedals by their device's name.
+    try std.testing.expectEqual(input.Button{ .controller = 2, .number = 1 }, input.buttonOf(devices.bindings.get(.eject)).?);
+    try std.testing.expectEqual(input.Button{ .controller = 1, .number = 2 }, input.buttonOf(devices.bindings.get(.help_me)).?);
+    try saveKeyConfig(&devices, &file);
+    try std.testing.expectEqualStrings("PEDALS BUTTON 1", file.profile.value(joy_section, "EJECT").?);
+    try std.testing.expectEqualStrings("PEDALS2 BUTTON 2", file.profile.value(joy_section, "HELP ME").?);
+    try std.testing.expectEqualStrings("Crosswind", file.profile.value(controllers_section, "PEDALS").?);
+}
+
+test "every binding keeps its controller, however many are not attached" {
+    const gpa = std.testing.allocator;
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // Each of the game's actions names a different controller, in both sections.
+    var text: std.ArrayList(u8) = .empty;
+    try text.appendSlice(arena, "[KeyConfig]\n");
+    for (std.enums.values(controls.Action), 0..) |action, index| {
+        try text.print(arena, "{s}=KEYS{d} BUTTON 1\n", .{ controls.binding(action).name, index });
+    }
+    try text.appendSlice(arena, "[JoyConfig]\n");
+    for (std.enums.values(controls.Action), 0..) |action, index| {
+        try text.print(arena, "{s}=BOX{d} BUTTON 2\n", .{ controls.binding(action).name, index });
+    }
+    var devices: input.Devices = .{};
+    loadKeyConfig(&devices, .{ .text = text.items });
+    for (std.enums.values(controls.Action), 0..) |action, index| {
+        var buffer: [16]u8 = undefined;
+        const button = input.buttonOf(devices.bindings.get(action)).?;
+        try std.testing.expectEqual(2, button.number);
+        try std.testing.expectEqualStrings(try std.mem.print(&buffer, "BOX{d}", .{index}), devices.controllerName(button.controller).?);
+    }
+}
+
+test "a controller that Controllers doesn't name is named there once a binding uses it" {
+    const gpa = std.testing.allocator;
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    var devices: input.Devices = .{};
+    devices.joystick.others[0] = .{ .name = .of("BOX"), .device = .of("Button Box"), .spec = .of("Button Box, serial B1"), .buttons = 32 };
+    devices.joystick.others[1] = .{ .name = .of("COUGAR"), .device = .of("Cougar MFD"), .spec = .of("Cougar MFD"), .buttons = 28 };
+    devices.joystick.others[2] = .{ .name = .of("THROTTLE"), .device = .of("TWCS Throttle"), .buttons = 14 };
+    devices.joystick.other_count = 3;
+    loadKeyConfig(&devices, .empty);
+    input.setButton(devices.bindings.getPtr(.eject), .{ .controller = 1, .number = 30 });
+    input.setButton(devices.bindings.getPtr(.help_me), .{ .controller = 3, .number = 2 });
+    var file: profile.File = .{ .arena = arena_state.allocator(), .profile = .{ .text = "[Controllers]\nTHROTTLE=TWCS\n" } };
+    try saveKeyConfig(&devices, &file);
+    const saved = file.profile;
+    // The box, which a binding uses, is named; the Cougar, which none uses, isn't; THROTTLE was.
+    try std.testing.expectEqualStrings("Button Box, serial B1", saved.value(controllers_section, "BOX").?);
+    try std.testing.expectEqual(null, saved.value(controllers_section, "COUGAR"));
+    try std.testing.expectEqualStrings("TWCS", saved.value(controllers_section, "THROTTLE").?);
+    try std.testing.expectEqualStrings("BOX BUTTON 30", saved.value(joy_section, "EJECT").?);
+}
+
 test "mod defaults do not steal controls and bindings persist by qualified name" {
     const gpa = std.testing.allocator;
     var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -711,6 +1009,16 @@ test deadZone {
     try std.testing.expectEqual(1000, deadZone(.empty));
     try std.testing.expectEqual(0, deadZone(.{ .text = "[JoyConfig]\nDeadZone=0\n" }));
     try std.testing.expectEqual(10000, deadZone(.{ .text = "[JoyConfig]\nDeadZone=250\n" }));
+}
+
+test axisDeadZone {
+    const file: Profile = .{ .text = "[JoyConfig]\nXDeadZone=lots\nYDeadZone=5\nThrottleDeadZone=0\nTwistDeadZone=300\n" };
+    try std.testing.expectEqual(null, axisDeadZone(.empty, .x));
+    try std.testing.expectEqual(null, axisDeadZone(file, .x));
+    try std.testing.expectEqual(500, axisDeadZone(file, .y).?);
+    try std.testing.expectEqual(0, axisDeadZone(file, .throttle).?);
+    // Past 100%, 100%.
+    try std.testing.expectEqual(10000, axisDeadZone(file, .twist).?);
 }
 
 test {
