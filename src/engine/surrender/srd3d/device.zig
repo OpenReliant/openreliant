@@ -151,7 +151,17 @@ pub const State = struct {
     adds_linearly: bool = false,
     /// How its texture is filtered (`D3DTSS_MAGFILTER`, `D3DTSS_MINFILTER`, `D3DTSS_MIPFILTER`).
     filter: Filter = .linear,
+    /// OpenReliant's: for a draw over the finished frame, the panel it goes into instead
+    /// (`hud.Placement.panel`), which mods' surface functions show on models; null for the frame.
+    panel: ?Panel = null,
 };
+
+/// OpenReliant's: one of the panels that instruments of the flight display can be drawn into
+/// instead of the screen, for mods' surface functions to show on a model, such as a screen in the
+/// cockpit. Each is `panel_size` pixels across and down.
+pub const Panel = u2;
+pub const panel_count = 4;
+pub const panel_size = 512;
 
 /// OpenReliant's: an object's frame in the camera's, as the pipeline turns its model's points into
 /// the camera's frame (`srmesh.pipe`): its axes, scaled as the object is drawn

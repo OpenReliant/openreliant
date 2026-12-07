@@ -501,6 +501,7 @@ export type Outcome = {
 export type HudLayout = {
     offset: vector?,
     scale: number?,
+    panel: number?,
 }
 export type HudPartLayout = {
     offset: vector?,

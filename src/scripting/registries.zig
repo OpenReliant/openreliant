@@ -79,7 +79,7 @@ pub const Registry = struct {
             if (!entry.places()) continue;
             for (std.enums.values(hud.Instrument)) |instrument| {
                 const placement = all.getPtr(instrument);
-                if (entry.layout.get(instrument)) |placed| placement.* = .{ .offset = placed.offset, .scale = placed.scale, .hidden = placement.hidden };
+                if (entry.layout.get(instrument)) |placed| placement.* = .{ .offset = placed.offset, .scale = placed.scale, .hidden = placement.hidden, .panel = placed.panel };
                 if (entry.replaces.contains(instrument)) placement.hidden = true;
             }
         }
@@ -324,7 +324,10 @@ fn readLayout(call: api.Call, layout: *std.EnumArray(hud.Instrument, ?hud.Placem
     readKeyed(call, hud.Instrument, "layout", "instrument", layout, struct {
         fn read(inner: api.Call, instrument: hud.Instrument, into: *std.EnumArray(hud.Instrument, ?hud.Placement)) void {
             const given = values.read(inner.state, instruments.Layout, -1, "layout");
-            into.set(instrument, given.placement() orelse inner.raise("layout: {t}'s scale must be above 0 and at most {d}", .{ instrument, instruments.Layout.max_scale }));
+            var placement = given.placement() orelse inner.raise("layout: {t}'s scale must be above 0 and at most {d}", .{ instrument, instruments.Layout.max_scale });
+            if (!given.panelValid()) inner.raise("layout: {t}'s panel must be 1 to {d}", .{ instrument, instruments.Layout.panels });
+            if (given.panel) |panel| placement.panel = @intCast(panel - 1);
+            into.set(instrument, placement);
         }
     }.read);
 }

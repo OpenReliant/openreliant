@@ -47,6 +47,14 @@ pub const Layout = struct {
     offset: ?@Vector(3, f32) = null,
     /// How many times its own size it's drawn, growing from where it stands on the screen.
     scale: ?f32 = null,
+    /// The panel it's drawn into instead of the screen, 1 to 4, which a surface function shows
+    /// with `surfacePanel`. In a panel, the instrument is laid out as on a 640 by 480 screen,
+    /// `scale` times its own size whatever the window's, and `offset` counts the panel's pixels.
+    panel: ?u8 = null,
+
+    /// The panels there are, each `panel_size` pixels across and down.
+    pub const panels = engine.surrender.srd3d.device.panel_count;
+    pub const panel_size = engine.surrender.srd3d.device.panel_size;
 
     /// The placement it gives the instrument; null for a scale out of bounds.
     pub fn placement(layout: Layout) ?hud.Placement {
@@ -54,6 +62,12 @@ pub const Layout = struct {
         if (!(scale > 0 and scale <= max_scale)) return null;
         const offset: @Vector(3, f32) = layout.offset orelse @splat(0);
         return .{ .offset = .{ offset[0], offset[1] }, .scale = scale };
+    }
+
+    /// Whether its panel, if it names one, is one there is.
+    pub fn panelValid(layout: Layout) bool {
+        const panel = layout.panel orelse return true;
+        return panel >= 1 and panel <= panels;
     }
 };
 
