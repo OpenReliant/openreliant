@@ -1321,6 +1321,11 @@ does with them.
 A model is a `.shp` file ([`.SHP` models](../formats/shp.md)). `sltool` builds one for a mod from an
 OBJ or a glTF file. It also exports the models of the game as glTF, so that you can start from them.
 
+Each level of detail of a part draws its faces in runs: faces in a row with the same shading and
+texture make one run. The original holds at most 20 runs in a level and stops past that.
+OpenReliant holds up to 256. A model with a level that has more doesn't load. To keep the count low, put faces
+with the same texture next to each other.
+
 ### Models from OBJ
 
 `sltool shp from-obj` builds a model for a mod from a Wavefront OBJ file, which Blender and most
