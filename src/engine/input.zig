@@ -120,6 +120,73 @@ pub const Axis = enum(u3) {
 /// change it.
 pub const default_dead_zone: u16 = 1000;
 
+/// OpenReliant's: the most axes of the stick that the CONTROLLER tab shows.
+pub const max_raw_axes = 16;
+
+/// OpenReliant's: the stick's axes as SDL reports them, from -32768 to 32767, before the game's
+/// ranges and dead zone. The CONTROLLER tab shows them.
+pub const RawAxes = [max_raw_axes]i16;
+pub const no_raw_axes: RawAxes = @splat(0);
+
+/// OpenReliant's: what the game uses an axis of the stick for.
+pub const AxisRole = enum { x, y, throttle, twist };
+
+/// OpenReliant's: the axis of the stick each role is read from, by SDL's number, or null for none.
+pub const AxisRoles = std.EnumArray(AxisRole, ?u8);
+
+/// OpenReliant's: the name of a controller, kept in place so that it outlives the list it came
+/// from.
+pub const ControllerName = struct {
+    bytes: [max_len]u8 = undefined,
+    len: u8 = 0,
+
+    pub const max_len = 64;
+
+    /// `text`, cut to `max_len` bytes.
+    pub fn of(text: []const u8) ControllerName {
+        var name: ControllerName = .{ .len = @intCast(@min(text.len, max_len)) };
+        @memcpy(name.bytes[0..name.len], text[0..name.len]);
+        return name;
+    }
+
+    pub fn slice(name: *const ControllerName) []const u8 {
+        return name.bytes[0..name.len];
+    }
+};
+
+/// OpenReliant's: the controllers attached, in the order SDL lists them, which the CONTROLLER tab
+/// lists and its STICK row chooses from. `stick` is the one the game reads, and `automatic` the one
+/// it would read without `Joystick` in `JoyConfig`.
+pub const Attached = struct {
+    names: [max_attached]ControllerName = undefined,
+    count: u8 = 0,
+    stick: ?u8 = null,
+    automatic: ?u8 = null,
+
+    /// The most controllers the list holds.
+    pub const max_attached = 16;
+
+    /// Adds a controller's name, unless the list is full.
+    pub fn add(attached: *Attached, text: []const u8) void {
+        if (attached.count == max_attached) return;
+        attached.names[attached.count] = .of(text);
+        attached.count += 1;
+    }
+
+    /// The name of controller `index`.
+    pub fn name(attached: *const Attached, index: u8) []const u8 {
+        return attached.names[index].slice();
+    }
+
+    /// The first controller whose name is `text`, in any case.
+    pub fn find(attached: *const Attached, text: []const u8) ?u8 {
+        for (attached.names[0..attached.count], 0..) |*each, index| {
+            if (std.ascii.eqlIgnoreCase(each.slice(), text)) return @intCast(index);
+        }
+        return null;
+    }
+};
+
 /// A joystick device: OpenReliant's replacement for `joystick_device` (`0x005DDD24`), the game's
 /// `IDirectInputDevice7`, with the calls the game makes on it. The platform implements it for each
 /// connected controller, including gamepads.
@@ -134,6 +201,9 @@ pub const JoystickDevice = struct {
         poll: *const fn (context: *anyopaque, state: *JoystickState) error{Unplugged}!void,
         /// OpenReliant's: turns the motors of a controller that rumbles.
         rumble: *const fn (context: *anyopaque, motors: force.Motors) void,
+        /// OpenReliant's: reads the stick's axes as SDL reports them. Null for a device that has
+        /// none to show.
+        rawAxes: ?*const fn (context: *anyopaque, axes: *RawAxes) void = null,
     };
 
     /// What `joystick_found` needs from the device: the counts from `GetCapabilities`, the axes
@@ -151,6 +221,12 @@ pub const JoystickDevice = struct {
         /// Added by OpenReliant: whether it rumbles, which is how OpenReliant plays the force
         /// feedback (`force`), in place of DirectInput's force feedback (`DIDC_FORCEFEEDBACK`).
         rumbles: bool = false,
+        /// Added by OpenReliant: how many axes SDL reports, the axis each role is read from, and
+        /// the axis each role would be read from without `ThrottleAxis` and `TwistAxis`, for the
+        /// CONTROLLER tab.
+        axis_count: u8 = 0,
+        roles: AxisRoles = .initFill(null),
+        guessed: AxisRoles = .initFill(null),
     };
 
     pub const Kind = enum { joystick, gamepad };
@@ -199,10 +275,20 @@ pub const Joystick = struct {
     /// OpenReliant's: the presses of the buttons that the other side has taken, which count as
     /// taken here too (`Keyboard.taken`).
     taken: [JoystickState.max_buttons]bool = @splat(false),
+    /// OpenReliant's: how many axes the stick has, the axis each role is read from and would be
+    /// read from by the automatic choice, and its axes as the last read found them (`RawAxes`).
+    axis_count: u8 = 0,
+    roles: AxisRoles = .initFill(null),
+    guessed: AxisRoles = .initFill(null),
+    raw: RawAxes = no_raw_axes,
+    /// OpenReliant's: the controllers attached, which the driver lists after it opens the stick.
+    controllers: Attached = .{},
     /// OpenReliant's: the state the main thread last polled, while a joystick is attached, for the
     /// game frames' joystick, which has no device of its own (`Devices.takeUp`). A read takes it in
     /// place of polling. Null for the main thread's joystick, which polls its device.
-    handed: ?JoystickState = null,
+    handed: ?Handed = null,
+
+    pub const Handed = struct { state: JoystickState, raw: RawAxes = no_raw_axes };
 
     /// The state when there is no device: all zero, as `read_joystick` leaves it.
     const idle = std.mem.zeroes(JoystickState);
@@ -223,6 +309,9 @@ pub const Joystick = struct {
             .name = found.name,
             .kind = found.kind,
             .rumbles = found.rumbles,
+            .axis_count = @min(found.axis_count, max_raw_axes),
+            .roles = found.roles,
+            .guessed = found.guessed,
         };
         var axes = found.axes.iterator();
         while (axes.next()) |axis| {
@@ -250,7 +339,8 @@ pub const Joystick = struct {
     /// main thread handed over instead (`handed`).
     pub fn read(joystick: *Joystick) void {
         if (joystick.handed) |polled| {
-            joystick.state = polled;
+            joystick.state = polled.state;
+            joystick.raw = polled.raw;
         } else {
             joystick.state = idle;
             const device = joystick.device orelse return;
@@ -258,6 +348,7 @@ pub const Joystick = struct {
                 joystick.close();
                 return;
             };
+            if (device.vtable.rawAxes) |rawAxes| rawAxes(device.context, &joystick.raw);
         }
         const count = joystick.buttons;
         for (joystick.latched[0..count], joystick.taken[0..count], joystick.state.buttons[0..count]) |*latched, *taken, state| {
@@ -1050,7 +1141,7 @@ pub const Devices = struct {
         reading.keyboard = devices.keyboard;
         reading.joystick = devices.joystick;
         reading.joystick.device = null;
-        reading.joystick.handed = if (devices.joystick.device != null) devices.joystick.state else null;
+        reading.joystick.handed = if (devices.joystick.device != null) .{ .state = devices.joystick.state, .raw = devices.joystick.raw } else null;
         reading.motion = @as(@Vector(2, f32), reading.motion) + devices.mouse.motion;
         devices.mouse.motion = .{ 0, 0 };
         reading.buttons = devices.mouse.buttons;
@@ -1070,6 +1161,7 @@ pub const Devices = struct {
         const own = devices.joystick;
         devices.joystick = reading.joystick;
         devices.joystick.state = own.state;
+        devices.joystick.raw = own.raw;
         devices.joystick.latched = own.latched;
         devices.joystick.taken = reading.joystick.latched;
         devices.mouse.motion = @as(@Vector(2, f32), devices.mouse.motion) + reading.motion;
@@ -1228,6 +1320,7 @@ test "JoystickState.hat" {
 /// A joystick device for the tests: it reports `state` and records the settings the game makes.
 const TestDevice = struct {
     state: JoystickState = Joystick.idle,
+    raw: RawAxes = no_raw_axes,
     capabilities: JoystickDevice.Capabilities,
     ranges: std.EnumArray(Axis, ?[2]i32) = .initFill(null),
     dead_zone: ?u16 = null,
@@ -1241,7 +1334,13 @@ const TestDevice = struct {
             .setDeadZone = setDeadZone,
             .poll = poll,
             .rumble = rumble,
+            .rawAxes = rawAxes,
         } };
+    }
+
+    fn rawAxes(context: *anyopaque, axes: *RawAxes) void {
+        const test_device: *TestDevice = @ptrCast(@alignCast(context));
+        axes.* = test_device.raw;
     }
 
     fn rumble(context: *anyopaque, motors: force.Motors) void {
@@ -1270,6 +1369,40 @@ const TestDevice = struct {
         state.* = test_device.state;
     }
 };
+
+test "the stick's raw axes and roles, handed over to the game frames" {
+    var devices: Devices = .{};
+    var stick = testStick();
+    stick.capabilities.axis_count = 4;
+    stick.capabilities.roles = .init(.{ .x = 0, .y = 1, .throttle = 3, .twist = null });
+    stick.capabilities.guessed = .init(.{ .x = 0, .y = 1, .throttle = 3, .twist = 2 });
+    devices.joystick.open(stick.device(), default_dead_zone);
+    try std.testing.expectEqual(4, devices.joystick.axis_count);
+    try std.testing.expectEqual(3, devices.joystick.roles.get(.throttle).?);
+    try std.testing.expectEqual(2, devices.joystick.guessed.get(.twist).?);
+    stick.raw[3] = -32768;
+    devices.joystick.read();
+    try std.testing.expectEqual(-32768, devices.joystick.raw[3]);
+    // The game frames' joystick reads them from what the main thread handed over.
+    var reading: Reading = .{};
+    devices.handOver(&reading);
+    var frames: Devices = .{};
+    frames.takeUp(&reading);
+    frames.joystick.read();
+    try std.testing.expectEqual(-32768, frames.joystick.raw[3]);
+}
+
+test Attached {
+    var attached: Attached = .{};
+    attached.add("Logitech Extreme 3D Pro");
+    attached.add("Xbox Wireless Controller");
+    try std.testing.expectEqual(2, attached.count);
+    try std.testing.expectEqualStrings("Xbox Wireless Controller", attached.name(1));
+    try std.testing.expectEqual(1, attached.find("XBOX WIRELESS CONTROLLER").?);
+    try std.testing.expectEqual(null, attached.find("Xbox"));
+    for (0..Attached.max_attached) |_| attached.add("More");
+    try std.testing.expectEqual(Attached.max_attached, attached.count);
+}
 
 test "the joystick chosen, and a gamepad's roll" {
     var devices: Devices = .{};

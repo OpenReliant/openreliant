@@ -216,7 +216,9 @@ pub fn main(init: std.process.Init) !u8 {
 /// `input_init` and `load_key_config`; OpenReliant also does it whenever a controller is connected
 /// or disconnected. `platform.joystick.choose` selects the controller, and the rest of
 /// `JoyConfig`'s setup (`platform.joystick.Setup`) configures a joystick's throttle and twist axes.
-fn connectController(arena: Allocator, devices: *engine.input.Devices, controller: *?platform.joystick.Controller, settings_file: engine.profile.Profile) void {
+/// With `again`, as after the CONTROLLER tab changed the settings, the controller opens again even
+/// where it is the same. The joystick then lists the controllers attached, for the CONTROLLER tab.
+fn connectController(arena: Allocator, devices: *engine.input.Devices, controller: *?platform.joystick.Controller, settings_file: engine.profile.Profile, again: bool) void {
     const joystick = platform.joystick;
     const setup: joystick.Setup = .read(settings_file);
     const found = joystick.attached(arena) catch &.{};
@@ -224,8 +226,9 @@ fn connectController(arena: Allocator, devices: *engine.input.Devices, controlle
     if (found.len > 0 and joystick.unmatched(found, setup.preference)) {
         std.log.warn("no attached controller's name contains '{s}' (Joystick in {s}), so the game uses {s}", .{ setup.preference.?, engine.profile.settings_name, chosen.?.name });
     }
+    defer devices.joystick.controllers = attachedList(found, chosen);
     if (controller.*) |*open| {
-        if (chosen != null and chosen.?.id == open.id() and devices.joystick.device != null) return;
+        if (!again and chosen != null and chosen.?.id == open.id() and devices.joystick.device != null) return;
         devices.joystick.close();
         open.close();
         controller.* = null;
@@ -235,6 +238,20 @@ fn connectController(arena: Allocator, devices: *engine.input.Devices, controlle
         if (controller.*) |*open| devices.joystick.open(open.device(), game.interface.deadZone(settings_file));
     }
     game.interface.loadKeyConfig(devices, settings_file);
+}
+
+/// The controllers in `found`, as the CONTROLLER tab lists them: their names, `chosen` as the
+/// stick, and the one `platform.joystick.choose` takes without `Joystick`.
+fn attachedList(found: []const platform.joystick.Found, chosen: ?platform.joystick.Found) engine.input.Attached {
+    var list: engine.input.Attached = .{};
+    const automatic = platform.joystick.choose(found, null);
+    for (found) |each| {
+        if (list.count == engine.input.Attached.max_attached) break;
+        if (chosen != null and chosen.?.id == each.id) list.stick = list.count;
+        if (automatic != null and automatic.?.id == each.id) list.automatic = list.count;
+        list.add(each.name);
+    }
+    return list;
 }
 
 /// Says that `directory` holds no installed copy of the game, and what the engine needs; exit
@@ -563,6 +580,8 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     // in see, which the settings screen changes as the game plays.
     var smooth_motion = options.smooth_motion;
     var field_of_view = options.field_of_view;
+    // Set when the settings screen's CONTROLLER tab changed the controller's settings.
+    var controller_settings_changed = false;
     // OpenReliant's own options as the settings screen shows and changes them.
     var own: settings_module.Own = .{
         .pages = option_pages.pages(),
@@ -577,6 +596,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         .mod_effects = &gpu.mod_effects,
         .field_of_view = &field_of_view,
         .update_check = options.update_check,
+        .controllers_changed = &controller_settings_changed,
     };
     // The screenshots the 0 key saves in flight and O in the briefing, in the game's folder.
     var screenshots: game.xtrabits.screenshot.Screenshots = .{ .io = io, .directory = directory };
@@ -719,7 +739,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     var controller: ?platform.joystick.Controller = null;
     defer if (controller) |*open| open.close();
     // A screenshot reads no controls, so that it comes out the same whatever is plugged in.
-    if (options.screenshot == null) connectController(arena, &devices, &controller, settings_file.profile);
+    if (options.screenshot == null) connectController(arena, &devices, &controller, settings_file.profile, false);
 
     try loading.show(game.xtrabits.loading.startup_step);
     // The radio's lines, from the game's speech archive, said through the sound's speech sample,
@@ -1164,9 +1184,13 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             storage.flush();
             storage_written_at = platform.window.nanoseconds();
         }
+        if (controller_settings_changed) {
+            controller_settings_changed = false;
+            if (options.screenshot == null) connectController(arena, &devices, &controller, settings_file.profile, true);
+        }
         if (movies.controllers_changed) {
             movies.controllers_changed = false;
-            if (options.screenshot == null) connectController(arena, &devices, &controller, settings_file.profile);
+            if (options.screenshot == null) connectController(arena, &devices, &controller, settings_file.profile, false);
         }
         if (movies.fullscreen_changed) |on| {
             movies.fullscreen_changed = null;
@@ -1188,7 +1212,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 if (script_frames) |*frames| frames.key(key.scan, key.down);
             },
             .typed => |character| if (options.screenshot == null) typed.push(game.language.fromUnicode(character)),
-            .controllers => if (options.screenshot == null) connectController(arena, &devices, &controller, settings_file.profile),
+            .controllers => if (options.screenshot == null) connectController(arena, &devices, &controller, settings_file.profile, false),
             .fullscreen => |on| settings_module.keepFullscreen(settings_file, on),
             // **Improvement:** the keys named again as the layout changes, where the game names
             // them once, as it starts.

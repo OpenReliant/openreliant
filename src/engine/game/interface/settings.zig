@@ -8,7 +8,9 @@
 //! The tabs: the audio ([`settings/audio.zig`](settings/audio.zig)), the controls
 //! ([`settings/controls.zig`](settings/controls.zig)), and the video
 //! ([`settings/video.zig`](settings/video.zig)), a page of the menus' toolkit (`ui.page`) that holds
-//! the game's video settings and OpenReliant's graphics options.
+//! the game's video settings and OpenReliant's graphics options. After them come OpenReliant's own
+//! pages whose parent is the settings screen, the CONTROLLER tab
+//! ([`settings/controller.zig`](settings/controller.zig)), then the mods' pages.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -39,6 +41,7 @@ const Area = ui.layout.Area;
 
 pub const audio = @import("settings/audio.zig");
 pub const controls = @import("settings/controls.zig");
+pub const controller = @import("settings/controller.zig");
 pub const video = @import("settings/video.zig");
 
 const log = std.log.scoped(.interface);
@@ -66,10 +69,11 @@ pub const Tab = enum {
 
     /// Its label, where the game's screens write their titles (`0x0042CDA9`), each above its
     /// icon's column in GAME OPTIONS (`0x0042B320` on), found round it, as wide as it is. The one
-    /// of the tab shown is bright, and another turns gold under the pointer. With `mods` tabs of
-    /// mods' pages after the game's three, the strip spaces them all evenly (`stripItem`).
-    fn item(tab: Tab, shown: bool, mods: usize) ui.sheet.Item {
-        if (mods != 0) return stripItem(tab.ref(), @backingInt(tab), game_tabs + mods, shown);
+    /// of the tab shown is bright, and another turns gold under the pointer. With `own` tabs of
+    /// OpenReliant's pages and `mods` of mods' pages, the strip spaces them all evenly
+    /// (`stripItem`): OpenReliant's after CONTROL DEVICES, the mods' last.
+    fn item(tab: Tab, shown: bool, own: usize, mods: usize) ui.sheet.Item {
+        if (own + mods != 0) return stripItem(tab.ref(), tab.place(own), game_tabs + own + mods, shown);
         const centre: i32, const half_width: i32 = switch (tab) {
             .audio => .{ 133, 50 },
             .controls => .{ 320, 80 },
@@ -81,13 +85,26 @@ pub const Tab = enum {
             .label = if (shown) label.lighting(.bright).coloured(.bright) else label.lighting(.notice),
         };
     }
+
+    /// Its place in the strip, with `own` tabs of OpenReliant's pages after `own_after`.
+    fn place(tab: Tab, own: usize) usize {
+        const index: usize = @backingInt(tab);
+        return if (index > @backingInt(own_after)) index + own else index;
+    }
 };
+
+/// The game's tab that OpenReliant's own tabs follow: CONTROL DEVICES, since CONTROLLER sets up
+/// what it binds.
+const own_after: Tab = .controls;
 
 const game_tabs = std.enums.values(Tab).len;
 
-/// The most tabs of mods' pages the strip shows after the game's three. A label that is wider
-/// than its share of the strip is drawn narrower.
+/// The most tabs of mods' pages the strip shows after the game's and OpenReliant's own. A
+/// label that is wider than its share of the strip is drawn narrower.
 pub const most_mod_tabs = 5;
+
+/// The most tabs of OpenReliant's own pages the strip shows, after CONTROL DEVICES.
+const most_own_tabs = std.enums.values(menus.PageName).len;
 
 /// The strip while mods' pages are tabs: as wide as the page under it (`menus.settings`).
 const strip: Area = .{ .x = 45, .y = title_y - tab_above, .width = 552, .height = tab_height };
@@ -95,7 +112,8 @@ const strip: Area = .{ .x = 45, .y = title_y - tab_above, .width = 552, .height 
 /// The label `index` of a strip of `count` that are spaced evenly: centred in its share of the
 /// strip, made to fit it less the menus' inset, and found over the whole of its share.
 ///
-/// **Improvement:** the game has three tabs. A mod's page whose `parent` is `"settings"` adds one.
+/// **Improvement:** the game has three tabs. OpenReliant's CONTROLLER page adds one, and so does a
+/// mod's page whose `parent` is `"settings"`.
 fn stripItem(ref: ui.text.Ref, index: usize, count: usize, shown: bool) ui.sheet.Item {
     const width = @divTrunc(strip.width, @as(i32, @intCast(count)));
     const left = strip.x + width * @as(i32, @intCast(index));
@@ -152,6 +170,9 @@ pub const Own = struct {
         setDisplay: *const fn (context: *anyopaque, chosen: Display.Chosen) void,
         graphics: *const fn (context: *anyopaque) Graphics,
         setGraphics: *const fn (context: *anyopaque, chosen: Graphics.Chosen) void,
+        /// Opens the controllers again with the settings in `starlancer.ini`, once the screen is
+        /// left.
+        reconnect: *const fn (context: *anyopaque) void,
     };
 
     /// The sound's options: how OpenAL Soft renders the 3D sounds, for headphones (HRTF) by the
@@ -356,6 +377,10 @@ pub const Own = struct {
     pub fn setGraphics(own: Own, chosen: Graphics.Chosen) void {
         own.vtable.setGraphics(own.context, chosen);
     }
+
+    pub fn reconnect(own: Own) void {
+        own.vtable.reconnect(own.context);
+    }
 };
 
 /// The game's video settings, where the driver keeps them, which the video changes.
@@ -467,6 +492,8 @@ pub const Context = struct {
 /// What the pointer finds: a tab's label, a button, or an item of the tab shown.
 const Item = union(enum) {
     tab: Tab,
+    /// The tab of OpenReliant's own page, by its place among them.
+    own_tab: u8,
     /// The tab of a mod's page, by its place among them.
     mod_tab: u8,
     button: Button,
@@ -479,8 +506,15 @@ pub const Settings = struct {
     audio: audio.Audio = .{},
     controls: controls.Controls = .{},
     video: video.Video = .{},
+    controller: controller.Controller = .{},
     /// The tab's label under the pointer, gold.
     lit_tab: ?Tab = null,
+    /// OpenReliant's own pages that are tabs, as the last pass found them, the one shown in place
+    /// of `tab`, and the one under the pointer.
+    own_pages: [most_own_tabs]menus.PageName = undefined,
+    own_count: u8 = 0,
+    own_tab: ?u8 = null,
+    lit_own: ?u8 = null,
     /// The mods whose pages are tabs, and their titles, as the last pass found them.
     mod_names: [most_mod_tabs][]const u8 = undefined,
     mod_titles: [most_mod_tabs]ui.text.Ref = undefined,
@@ -505,6 +539,7 @@ pub const Settings = struct {
         screen.audio.enter(context);
         screen.controls.enter(context);
         screen.video.enter(context);
+        screen.controller.enter(context);
     }
 
     /// A pass of the screen's loop (`controls_screen`, `0x0042BB08` on); how it ends, once it
@@ -529,7 +564,7 @@ pub const Settings = struct {
         const devices = context.devices;
         const bindings = &screen.controls;
         screen.window = context.window;
-        screen.findMods(context);
+        screen.findTabs(context);
         devices.joystick.read();
         const escaped = devices.keyboard.pressed(input.scan.escape, .none, true);
         if (screen.question) |*question| {
@@ -545,6 +580,7 @@ pub const Settings = struct {
             return null;
         }
         if (escaped) {
+            if (screen.controller.stopPicking()) return null;
             if (bindings.waiting != null) {
                 bindings.endWait(devices);
                 return null;
@@ -560,7 +596,11 @@ pub const Settings = struct {
         screen.lit = null;
         screen.lit_tab = null;
         screen.lit_mod = null;
-        const page_holds: ?bool = if (screen.mod_tab != null) screen.mod_page.held or screen.mod_page.dragged != null else switch (screen.tab) {
+        screen.lit_own = null;
+        const page_holds: ?bool = if (screen.ownShown()) |page| switch (page) {
+            .controller => screen.controller.holdsPress(),
+            .audio, .controls, .video => null,
+        } else if (screen.mod_tab != null) screen.mod_page.held or screen.mod_page.dragged != null else switch (screen.tab) {
             .audio => screen.audio.holdsPress(),
             .controls => screen.controls.holdsPress(),
             .video => screen.video.holdsPress(),
@@ -569,7 +609,10 @@ pub const Settings = struct {
             // A press that began on the page stays the page's until it comes up, so that a knob
             // dragged over a button doesn't press it.
             const pages = holds or screen.frameItemAt(pointer.at) == null;
-            if (screen.mod_tab != null) screen.passMod(context, pointer.down and pages, false) else switch (screen.tab) {
+            if (screen.ownShown()) |page| switch (page) {
+                .controller => screen.controller.pass(context, pointer.down and pages),
+                .audio, .controls, .video => {},
+            } else if (screen.mod_tab != null) screen.passMod(context, pointer.down and pages, false) else switch (screen.tab) {
                 .audio => screen.audio.pass(context, pointer.down and pages),
                 .controls => try bindings.pass(context, pointer.down and pages),
                 .video => try screen.video.pass(context, pointer.down and pages),
@@ -580,30 +623,44 @@ pub const Settings = struct {
         if (!pointer.down) {
             switch (under) {
                 .tab => |tab| screen.lit_tab = tab,
+                .own_tab => |at| screen.lit_own = at,
                 .mod_tab => |at| screen.lit_mod = at,
                 .button => |button| screen.lit = button,
             }
         } else {
             screen.held = true;
             switch (under) {
-                .tab => |tab| if (tab != screen.tab or screen.mod_tab != null) {
-                    bindings.endWait(devices);
+                .tab => |tab| if (tab != screen.tab or screen.mod_tab != null or screen.own_tab != null) {
+                    screen.endWaits(devices);
                     screen.tab = tab;
+                    screen.mod_tab = null;
+                    screen.own_tab = null;
+                },
+                .own_tab => |at| if (screen.own_tab != at) {
+                    screen.endWaits(devices);
+                    screen.own_tab = at;
                     screen.mod_tab = null;
                 },
                 .mod_tab => |at| if (screen.mod_tab != at) {
-                    bindings.endWait(devices);
+                    screen.endWaits(devices);
+                    screen.own_tab = null;
                     screen.openMod(at, context);
                 },
                 .button => |button| switch (button) {
                     .ok => return try screen.leave(.back, context),
                     .leave => return try screen.leave(if (screen.from == .pause_menu) .continue_mission else .main_menu, context),
-                    .reset_defaults => if (screen.mod_tab != null) screen.restoreMod(context, .defaults) else switch (screen.tab) {
+                    .reset_defaults => if (screen.ownShown()) |page| switch (page) {
+                        .controller => screen.controller.reset(context),
+                        .audio, .controls, .video => {},
+                    } else if (screen.mod_tab != null) screen.restoreMod(context, .defaults) else switch (screen.tab) {
                         .audio => try screen.audio.reset(context),
                         .controls => try bindings.reset(devices, context.settings_file),
                         .video => try screen.video.reset(context),
                     },
-                    .cancel_changes => if (screen.mod_tab != null) screen.restoreMod(context, .opened) else switch (screen.tab) {
+                    .cancel_changes => if (screen.ownShown()) |page| switch (page) {
+                        .controller => screen.controller.cancel(context),
+                        .audio, .controls, .video => {},
+                    } else if (screen.mod_tab != null) screen.restoreMod(context, .opened) else switch (screen.tab) {
                         .audio => screen.audio.cancel(context),
                         .controls => bindings.cancel(devices),
                         .video => try screen.video.cancel(context),
@@ -622,9 +679,40 @@ pub const Settings = struct {
     fn leave(screen: *Settings, end: End, context: Context) Allocator.Error!End {
         screen.controls.endWait(context.devices);
         try screen.controls.save(context.devices, context.settings_file);
+        try screen.controller.save(context);
         try screen.audio.save(context);
         try screen.video.save(context);
         return end;
+    }
+
+    /// Ends a row's wait for a key and the CONTROLLER tab's wait for an axis, as another tab shows.
+    fn endWaits(screen: *Settings, devices: *input.Devices) void {
+        screen.controls.endWait(devices);
+        _ = screen.controller.stopPicking();
+    }
+
+    /// OpenReliant's own page shown, if one is.
+    fn ownShown(screen: Settings) ?menus.PageName {
+        return screen.own_pages[screen.own_tab orelse return null];
+    }
+
+    /// The pages that are tabs of the settings after the game's three: OpenReliant's own whose
+    /// parent is the settings screen, and the mods', as the pages have them now.
+    fn findTabs(screen: *Settings, context: Context) void {
+        screen.own_count = 0;
+        for (std.enums.values(menus.PageName)) |name| {
+            switch (name) {
+                .audio, .controls, .video => continue,
+                .controller => {},
+            }
+            if (!std.mem.eql(u8, menus.pageOf(name).parent, mod_options.settings_parent)) continue;
+            screen.own_pages[screen.own_count] = name;
+            screen.own_count += 1;
+        }
+        if (screen.own_tab) |shown| if (shown >= screen.own_count) {
+            screen.own_tab = null;
+        };
+        screen.findMods(context);
     }
 
     /// The mods whose pages are tabs of the settings, as the pages have them now.
@@ -639,9 +727,24 @@ pub const Settings = struct {
         };
     }
 
-    /// The label of the mod's tab `place`, after the game's three.
+    /// How many tabs there are besides the game's three.
+    fn otherTabs(screen: Settings) usize {
+        return screen.own_count + screen.mod_count;
+    }
+
+    /// The label of the game's tab `tab`.
+    fn tabItem(screen: Settings, tab: Tab, shown: bool) ui.sheet.Item {
+        return tab.item(shown, screen.own_count, screen.mod_count);
+    }
+
+    /// The label of OpenReliant's own tab `place`, after CONTROL DEVICES.
+    fn ownItem(screen: Settings, place: usize, shown: bool) ui.sheet.Item {
+        return stripItem(menus.pageOf(screen.own_pages[place]).title, @as(usize, @backingInt(own_after)) + 1 + place, game_tabs + screen.otherTabs(), shown);
+    }
+
+    /// The label of the mod's tab `place`, after the game's three and OpenReliant's own.
     fn modItem(screen: Settings, place: usize, shown: bool) ui.sheet.Item {
-        return stripItem(screen.mod_titles[place], game_tabs + place, game_tabs + screen.mod_count, shown);
+        return stripItem(screen.mod_titles[place], game_tabs + screen.own_count + place, game_tabs + screen.otherTabs(), shown);
     }
 
     /// The values of the mod whose tab is shown.
@@ -690,7 +793,8 @@ pub const Settings = struct {
 
     /// The tab's label or the button at `at`, which every tab has.
     fn frameItemAt(screen: Settings, at: [2]i32) ?Item {
-        for (std.enums.values(Tab)) |tab| if (tab.item(false, screen.mod_count).area.?.holds(at)) return .{ .tab = tab };
+        for (std.enums.values(Tab)) |tab| if (screen.tabItem(tab, false).area.?.holds(at)) return .{ .tab = tab };
+        for (0..screen.own_count) |place| if (screen.ownItem(place, false).area.?.holds(at)) return .{ .own_tab = @intCast(place) };
         for (0..screen.mod_count) |place| if (screen.modItem(place, false).area.?.holds(at)) return .{ .mod_tab = @intCast(place) };
         for (std.enums.values(Button)) |button| if (button.rect().holds(at)) return .{ .button = button };
         return null;
@@ -702,14 +806,21 @@ pub const Settings = struct {
     /// question where it is up, and OpenReliant's version. The pointer goes over it all, after
     /// what scripts draw (`canvas.Canvas.drawPointer`).
     pub fn draw(screen: Settings, canvas: Canvas, art: *hud.Art, dialog_art: *hud.Art, shown: Shown) canvas_module.Error!void {
-        const game_shown = screen.mod_tab == null;
-        for (std.enums.values(Tab)) |tab| try skin.paintItem(canvas, art, tab.item(game_shown and tab == screen.tab, screen.mod_count), screen.lit_tab == tab);
+        const game_shown = screen.mod_tab == null and screen.own_tab == null;
+        for (std.enums.values(Tab)) |tab| try skin.paintItem(canvas, art, screen.tabItem(tab, game_shown and tab == screen.tab), screen.lit_tab == tab);
+        for (0..screen.own_count) |place| {
+            const at: u8 = @intCast(place);
+            try skin.paintItem(canvas, art, screen.ownItem(place, screen.own_tab == at), screen.lit_own == at);
+        }
         for (0..screen.mod_count) |place| {
             const at: u8 = @intCast(place);
             try skin.paintItem(canvas, art, screen.modItem(place, screen.mod_tab == at), screen.lit_mod == at);
         }
         for (std.enums.values(Button)) |button| try skin.paintItem(canvas, art, button.shown(screen.from), screen.lit == button);
-        if (screen.mod_tab != null) {
+        if (screen.ownShown()) |page| switch (page) {
+            .controller => try screen.controller.draw(canvas, art, shown.devices, screen.window),
+            .audio, .controls, .video => {},
+        } else if (screen.mod_tab != null) {
             // A mod's page stands where the video's does, drawn at the template's share.
             const placed = video.placing(screen.window, canvas.strings.source());
             const painter: skin.Painter = .{ .canvas = canvas.drawnAt(placed.solved.share), .art = art };
@@ -737,6 +848,8 @@ pub const testing = struct {
         display: Own.Display = .{},
         graphics: Own.Graphics = .{},
         given: usize = 0,
+        /// How often the controllers were opened again.
+        reconnected: usize = 0,
 
         pub fn own(recorder: *Recorder) Own {
             return .{ .context = recorder, .vtable = &.{
@@ -746,7 +859,12 @@ pub const testing = struct {
                 .setDisplay = setDisplay,
                 .graphics = getGraphics,
                 .setGraphics = setGraphics,
+                .reconnect = reconnect,
             } };
+        }
+
+        fn reconnect(context: *anyopaque) void {
+            from(context).reconnected += 1;
         }
 
         fn from(context: *anyopaque) *Recorder {
@@ -882,19 +1000,25 @@ test "a mod's page is a tab of the settings" {
     var context: Context = .{ .pointer = .{}, .devices = &devices, .settings_file = &file, .ticks = 0, .own = own };
     screen.enter(.game_options, .video, context);
 
-    // Without a mod's page the game's three tabs stand where the game has them.
+    // Alone, the game's three tabs would stand where the game has them.
+    try std.testing.expectEqual(Area{ .x = 83, .y = 91, .width = 100, .height = 20 }, Tab.audio.item(false, 0, 0).area.?);
+    // Without a mod's page, the game's three and CONTROLLER share the strip evenly, CONTROLLER
+    // after CONTROL DEVICES.
     _ = screen.frame(context);
     try std.testing.expectEqual(0, screen.mod_count);
-    try std.testing.expectEqual(Area{ .x = 83, .y = 91, .width = 100, .height = 20 }, Tab.audio.item(false, 0).area.?);
+    try std.testing.expectEqual(1, screen.own_count);
+    try std.testing.expectEqual(Area{ .x = 45, .y = 91, .width = 138, .height = 20 }, screen.tabItem(.audio, false).area.?);
+    try std.testing.expectEqual(Area{ .x = 321, .y = 91, .width = 138, .height = 20 }, screen.ownItem(0, false).area.?);
+    try std.testing.expectEqual(Area{ .x = 459, .y = 91, .width = 138, .height = 20 }, screen.tabItem(.video, false).area.?);
 
-    // With one, the four share the strip evenly, the mod's last.
+    // With one, the five share it, the mod's last.
     own.pages = pilot.pages();
     context.own = own;
     _ = screen.frame(context);
     try std.testing.expectEqual(1, screen.mod_count);
-    try std.testing.expectEqual(Area{ .x = 45, .y = 91, .width = 138, .height = 20 }, Tab.audio.item(false, 1).area.?);
+    try std.testing.expectEqual(Area{ .x = 45, .y = 91, .width = 110, .height = 20 }, screen.tabItem(.audio, false).area.?);
     const tab = screen.modItem(0, false).area.?;
-    try std.testing.expectEqual(Area{ .x = 459, .y = 91, .width = 138, .height = 20 }, tab);
+    try std.testing.expectEqual(Area{ .x = 485, .y = 91, .width = 110, .height = 20 }, tab);
 
     // Its label, clicked, shows its page; the first row's box, clicked, turns the option off.
     context.pointer = .{ .at = tab.middle(), .down = true };
@@ -915,7 +1039,7 @@ test "a mod's page is a tab of the settings" {
     try std.testing.expectEqual(mod_options.Value{ .boolean = true }, pilot.kept.store().get("show").?);
     context.pointer.down = false;
     _ = screen.frame(context);
-    context.pointer = .{ .at = Tab.audio.item(false, 1).area.?.middle(), .down = true };
+    context.pointer = .{ .at = screen.tabItem(.audio, false).area.?.middle(), .down = true };
     _ = screen.frame(context);
     try std.testing.expectEqual(null, screen.mod_tab);
     try std.testing.expectEqual(Tab.audio, screen.tab);

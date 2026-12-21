@@ -226,6 +226,8 @@ pub const ModOptions = struct {
                 .reset_defaults => screen.shown.reset(store),
                 .cancel_changes => screen.shown.cancel(store),
             },
+            // A mod's page has no panel.
+            .panel => {},
         }
         return null;
     }

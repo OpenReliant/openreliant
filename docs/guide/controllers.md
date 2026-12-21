@@ -103,7 +103,7 @@ Axis  3:    0% (throttle)
 
 The view updates when you move the controls. The first line shows the values as the game reads them. The second line shows the numbers of the buttons that you hold down. On a gamepad, it also shows the name of each button. For a joystick, each axis then has a line. The line gives its number, its position from -100% to 100% of its travel, and its function in the game.
 
-Move a control or push a button, and look at the number that changes. Give this number to `ThrottleAxis`, `TwistAxis` or `JOY BUTTON`. Axis and button numbers start at 0. To stop, push Ctrl+C.
+Move a control or push a button, and look at the number that changes. Give this number to `ThrottleAxis`, `TwistAxis` or `JOY BUTTON`. The CONTROLLER tab of the game shows the same axes ([The CONTROLLER tab](#the-controller-tab)). Axis and button numbers start at 0. To stop, push Ctrl+C.
 
 ## The controls screen
 
@@ -118,6 +118,27 @@ To bind an action, click its row. Then push a key, alone or with Shift or Ctrl, 
 The keys show the names that your keyboard layout gives them. For example, on a French keyboard, the key that the US layout calls Q shows as A. To scroll the list, use the mouse wheel, or Up and Down. CANCEL CHANGES removes your changes since the screen opened. RESET DEFAULTS sets the defaults again. The screen saves your changes to `starlancer.ini` ([Settings](#settings)). It does not change the other lines of the file.
 
 If you selected the joystick and no joystick is connected, the keyboard steers until a controller is connected. The joystick stays your selection. The right stick of a gamepad always rolls. Thus, its JOYSTICK ROLL box shows ticked and dimmed.
+
+## The CONTROLLER tab
+
+The settings screen has a CONTROLLER tab, after CONTROL DEVICES. It shows your controller live and sets it up, so that you do not have to edit `starlancer.ini`. In CONTROL DEVICES, the first choice of PRIMARY CONTROLLER reads JOYSTICK (SEE THE CONTROLLER TAB) while a controller is connected.
+
+At the top of the tab:
+
+- On the left, the list of the connected controllers. STICK shows beside the one that the game uses. Click a controller to select it as the stick. The list scrolls when there are more controllers than it can show.
+- On the right, a bar for each axis of the stick, and the buttons that you hold down. The bars move as you move the axes. The axes that the game uses are gold, with what the game uses them for: X, Y, THROTTLE or TWIST. Two marks around the middle show the dead zone of these axes. The list of axes scrolls when the stick has more axes than it can show.
+- SET BY MOVING, under the axes: click THROTTLE or TWIST, then move the axis that you want. The row of that axis takes it. Escape, or a second click, stops the wait.
+
+Below, one row for each setting. Each row shows what `starlancer.ini` holds, or AUTOMATIC where it has no value:
+
+- STICK selects the controller that the game uses (`Joystick`). The arrows step through AUTOMATIC, the text in the file, and the connected controllers. AUTO shows the controller that the game selects by itself.
+- THROTTLE AXIS and TWIST AXIS select the axis of the stick for the throttle and the twist (`ThrottleAxis`, `TwistAxis`). The arrows step through AUTOMATIC, NONE and each axis. AUTO shows the axis that the automatic choice gives.
+- THROTTLE INVERT reverses the throttle (`ThrottleInvert`).
+- DEAD ZONE sets the dead zone of every axis, from 0 to 100% (`DeadZone`).
+
+On a gamepad, the axes are fixed: the left stick steers and the right stick rolls. Thus, the axis rows and THROTTLE INVERT are dimmed.
+
+When you leave the screen, the tab writes the settings that you changed to `starlancer.ini`, and leaves the others as they are. The game then opens the controller again with them. CANCEL CHANGES and RESET DEFAULTS act on the tab, as they do on the others.
 
 ## Settings
 
@@ -155,7 +176,7 @@ If you do not give a setting, it keeps its default.
 | `TwistAxis` | `JoyConfig` | automatic | Number of the twist axis, or -1 for none |
 | `ThrottleInvert` | `JoyConfig` | 0 | 1: reverse the throttle axis |
 
-**Improvement:** `DeadZone`, `Joystick`, `ThrottleAxis`, `TwistAxis` and `ThrottleInvert` are OpenReliant settings. The original game ignores them. The axis numbers are the numbers that `openreliant joysticks` shows.
+**Improvement:** `DeadZone`, `Joystick`, `ThrottleAxis`, `TwistAxis` and `ThrottleInvert` are OpenReliant settings. The CONTROLLER tab sets them ([The CONTROLLER tab](#the-controller-tab)). The original game ignores them. The axis numbers are the numbers that `openreliant joysticks` shows.
 
 ### Button bindings
 
@@ -212,5 +233,5 @@ If your controller needs one of these settings, or does not work, open an issue 
 - **The controller is not in the list**: Make sure that your system finds it. On Linux, you need read access to its device in `/dev/input`. Usually, desktop sessions give this access to the logged-in user.
 - **The ship drifts or turns by itself**: Your stick does not stop exactly in the centre. Increase `DeadZone`.
 - **Small movements do nothing**: Decrease `DeadZone`. The default of 10 is large for a modern stick.
-- **The throttle works in reverse**: Set `ThrottleInvert=1`.
-- **The wrong axis controls the throttle or twist**: Find the correct axes with `openreliant joysticks --watch`. Then set `ThrottleAxis` and `TwistAxis`.
+- **The throttle works in reverse**: Tick THROTTLE INVERT on the CONTROLLER tab, or set `ThrottleInvert=1`.
+- **The wrong axis controls the throttle or twist**: On the CONTROLLER tab, click THROTTLE or TWIST after SET BY MOVING, and move the correct axis. You can also find the axes with `openreliant joysticks --watch`, then set `ThrottleAxis` and `TwistAxis`.
