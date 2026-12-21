@@ -135,6 +135,8 @@ SDL numbers a joystick's axes in the same order on every system (X, Y, Z, Rx, Ry
 
 If SDL identifies the device as a standalone throttle, its first axis is the throttle. If SDL identifies it as a gamepad but has no mapping for it, axis 2 is the twist and there is no throttle. The game receives the throttle as its Z axis and the twist as Rz. `ThrottleAxis` and `TwistAxis` in `JoyConfig` override the guess with an SDL axis number, or -1 for none. `ThrottleInvert=1` reverses the throttle, for levers that report their highest value when pushed forward.
 
+**Improvement:** for the CONTROLLER tab, the controller also reports its axes as SDL reads them (`JoystickDevice.VTable.rawAxes`), and the axis of each role with and without `ThrottleAxis` and `TwistAxis` (`Capabilities.roles`, `Capabilities.guessed`). The driver gives the joystick the names of the controllers attached, the one it uses and the one it would use without `Joystick` (`input.Attached`). When the tab has changed the settings, the driver opens the controller again (`settings.Own.reconnect`).
+
 ### Gamepads
 
 A controller that SDL maps as a gamepad is presented to the game as a joystick with a fixed layout (`input.GamepadButton`): the left stick is X and Y, the right stick's horizontal axis is the twist, the D-pad is the hat, and there are 32 buttons. Buttons 0 to 25 are SDL's gamepad buttons in SDL's order, 26 and 27 are the triggers (pressed past a quarter of their travel), and 28 to 31 are the right stick's four directions (pushed past half). Gamepads have no throttle axis, so the throttle is controlled with ACCELERATE and DECELERATE, which gamepads bind to the right stick's up and down.

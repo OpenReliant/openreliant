@@ -13,6 +13,7 @@ const Template = ui.layout.Template;
 const canvas = @import("canvas.zig");
 const audio = @import("settings/audio.zig");
 const controls_tab = @import("settings/controls.zig");
+const controller = @import("settings/controller.zig");
 const video = @import("settings/video.zig");
 const skin_module = @import("skin.zig");
 
@@ -129,7 +130,7 @@ pub const settings: Template = .{
 /// (`records.ui_templates`, `records.ui_skins`, `records.ui_pages`).
 pub const TemplateName = enum { lists, controls, browser, page, settings };
 pub const SkinName = enum { settings, audio };
-pub const PageName = enum { audio, controls, video };
+pub const PageName = enum { audio, controls, video, controller };
 
 /// The menus' data that load scripts change: the game takes it once they have run (`install`), and
 /// the screens read it from here as they are laid out and drawn. A screen's own fixed places, and
@@ -137,7 +138,7 @@ pub const PageName = enum { audio, controls, video };
 pub const Data = struct {
     templates: std.EnumArray(TemplateName, Template) = .init(.{ .lists = lists, .controls = controls, .browser = browser, .page = page, .settings = settings }),
     skins: std.EnumArray(SkinName, ui.skin.Skin) = .init(.{ .settings = skin_module.settings, .audio = skin_module.audio }),
-    pages: std.EnumArray(PageName, ui.page.Page) = .init(.{ .audio = audio.page, .controls = controls_tab.page, .video = video.page }),
+    pages: std.EnumArray(PageName, ui.page.Page) = .init(.{ .audio = audio.page, .controls = controls_tab.page, .video = video.page, .controller = controller.page }),
 
     /// What is wrong with it, if anything: a template's panels must stay as they are named and
     /// stand, and a page's own rows where they are, since the screens find them by their places.
@@ -193,13 +194,15 @@ pub fn pageOf(name: PageName) ui.page.Page {
 
 /// OpenReliant's own text on the menus, by its names, with the English each shows. A translation
 /// replaces a text by its name (`language.text_files.Files.named`), so the names stay as they are.
-pub const named_text = ui.text.namedOf(video.page.refs() ++ video.value_text ++ audio.page.refs() ++ own_text ++ @import("mod_catalogue.zig").failure_text);
+pub const named_text = ui.text.namedOf(video.page.refs() ++ video.value_text ++ audio.page.refs() ++ controller.page.refs() ++ own_text ++ @import("mod_catalogue.zig").failure_text);
 
 /// The text the screens declare as their own (`ui.text.refsIn`).
 const own_text = blk: {
     var refs: []const ui.text.Ref = &.{};
     for ([_]type{
         @import("main_menu.zig").named,
+        controller.named,
+        controls_tab.named,
         @import("game_options.zig").named,
         @import("in_game_options.zig").named,
         @import("mod_manager.zig").named,
