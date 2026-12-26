@@ -157,6 +157,10 @@ the top down. Thus, a mod replaces the files of the mods above it. REFRESH reads
 again, to find mods that you added or removed while the screen was open.
 
 - CANCEL CHANGES puts the mods back as they were when you opened the screen.
+- The button to the right of GET MODS selects the mods that the list shows. Each click changes to the
+  next choice: SHOW ALL, SHOW ON (the mods that are on), SHOW OFF (the mods that are off) and SHOW
+  UPDATES (the mods that have an update in the catalogue). If you turn a mod on or off, it stays in the
+  list until you change the filter. The arrows that set the load order show only with SHOW ALL.
 - OPTIONS opens the page of options of the selected mod, if its scripts declare one
   ([Options](scripting.md#options)). The scripts of the mod read the values that you set. The values are kept in
   the storage file of the mod, `storage\<mod>.data`.
