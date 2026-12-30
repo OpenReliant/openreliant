@@ -51,6 +51,7 @@ pub const anims = @import("anims.zig");
 pub const bars = @import("bars.zig");
 pub const panels = @import("panels.zig");
 pub const hologram = @import("hologram.zig");
+pub const navigation = @import("navigation.zig");
 pub const racks = @import("racks.zig");
 pub const simulator_pod = @import("simulator_pod.zig");
 pub const tables = @import("tables.zig");
@@ -171,11 +172,12 @@ pub const Result = struct {
     tier: u2,
 };
 
-/// What a frame of the loadout reads (`loadout_frame`'s arguments): the clock's milliseconds and
-/// the pointer.
+/// The loadout reads the clock in milliseconds, the real mouse and, while
+/// the pad owns input, one frame of navigation.
 pub const Frame = struct {
     now: u32,
     mouse: i3d.Interface.Mouse,
+    focus: ?input.navigation.Focus = null,
 };
 
 /// The ship a loadout that teaches starts on: the Predator, ship type 0.
@@ -625,6 +627,7 @@ pub const Loadout = struct {
     /// returns false once it is clear.
     entered: bool = false,
     running: bool = false,
+    selection: ?navigation.Selection = null,
     page: Page = .ships,
     last_page: Page = .ships,
     /// The red light's level and the way it fades (`0x00524734`, `0x00523AA0`): 1 up, -1 down, 0
@@ -1086,6 +1089,7 @@ pub const Loadout = struct {
             .info_font = &loadout.stats_font,
             .palette = &loadout.palette,
             .strings = loadout.context.strings,
+            .controller = loadout.selection != null,
         };
     }
 
@@ -1180,8 +1184,29 @@ pub const Loadout = struct {
             loadout.buttons.getPtr(.exit).object.shown = !blinking;
         }
         try loadout.putInScene(false);
-        try loadout.interface.frame(arena, &loadout.view, in.now, in.mouse);
-        if (loadout.cursor) |cursor| cursor.object.shown = !loadout.interface.busy;
+        const interface = &loadout.interface;
+        // Finish a real mouse gesture before giving focus to the controller.
+        if (in.focus != null and !interface.last.left) {
+            if (loadout.selection == null) {
+                interface.focusOn(null);
+                loadout.selection = .initial(loadout);
+            }
+            const busy = interface.busy or loadout.attaching != 0;
+            interface.animate(in.now);
+            if (!interface.busy and loadout.attaching == 0) {
+                loadout.selection.?.update(loadout, if (busy) .{} else in.focus.?);
+            }
+        } else {
+            if (loadout.selection != null) {
+                interface.focusOn(null);
+                loadout.selection = null;
+                if (loadout.page == .missiles) if (loadout.shown_missile) |missile| {
+                    loadout.drawInfo(.back, .{ .missile = missile });
+                };
+            }
+            try interface.frame(arena, &loadout.view, in.now, in.mouse);
+        }
+        if (loadout.cursor) |cursor| cursor.object.shown = loadout.selection == null and !interface.busy;
         try loadout.interface.scene(gpa, &loadout.scene, false, treeToScene);
         if (loadout.rect_countdown > 0) {
             loadout.rect_countdown -= 1;
@@ -1364,7 +1389,7 @@ pub const Loadout = struct {
             loadout.clipToDisc(&ship.model);
         }
         for (loadout.icons) |*icon| loadout.clipToDisc(&icon.model);
-        _ = try loadout.step(.{ .now = loadout.now, .mouse = loadout.interface.last });
+        _ = try loadout.step(.{ .now = loadout.now, .mouse = loadout.interface.last, .focus = if (loadout.selection != null) .{} else null });
         try loadout.grabShipPage(true);
         const arena = loadout.arena.allocator();
         const cursor = try arena.create(i3d.Cursor);
@@ -1424,7 +1449,7 @@ pub const Loadout = struct {
         for (loadout.ships) |*ship| ship.object.shown = false;
         for (&loadout.scrollers) |*scroller| scroller.object.shown = true;
         loadout.showStill(false);
-        if (loadout.cursor) |cursor| cursor.object.shown = true;
+        if (loadout.cursor) |cursor| cursor.object.shown = loadout.selection == null;
         loadout.ships[loadout.chosen].object.shown = true;
         if (loadout.guns_open) gunship.object.shown = true;
         loadout.hideMissiles();
@@ -1515,7 +1540,7 @@ pub const Loadout = struct {
         try loadout.captureBackground();
         loadout.showPanels(true);
         for (&loadout.scrollers) |*scroller| scroller.object.shown = true;
-        if (loadout.cursor) |cursor| cursor.object.shown = true;
+        if (loadout.cursor) |cursor| cursor.object.shown = loadout.selection == null;
         loadout.showStill(false);
         loadout.showOthers(old, new, false);
         loadout.drawPanels(old, new);
@@ -1793,7 +1818,7 @@ pub const Loadout = struct {
         if (loadout.hum != null) loadout.hum = loadout.playSound(.hum, quiet, hog_snd.forever, hum_pitch);
         if (!loadout.spin_disc.stopped()) return;
         loadout.showBackdrop();
-        _ = try loadout.step(.{ .now = now, .mouse = loadout.interface.last });
+        _ = try loadout.step(.{ .now = now, .mouse = loadout.interface.last, .focus = if (loadout.selection != null) .{} else null });
         try loadout.grabShipPage(false);
     }
 
@@ -1862,7 +1887,9 @@ pub const Loadout = struct {
         }
         if (loadout.interface.busy) return;
         const hovered = loadout.interface.hovered orelse return;
-        if (hovered == &loadout.ships[loadout.chosen].object) return;
+        if (loadout.selection) |selection| {
+            try selection.draw(loadout, target, hovered);
+        } else if (hovered == &loadout.ships[loadout.chosen].object) return;
         const tooltip = hovered.tooltip orelse return;
         try target.text(&loadout.title_font, tooltip_at, tooltip, canvas.white, .centre);
     }
@@ -2128,7 +2155,7 @@ pub const Loadout = struct {
             if (!loadout.fitted.racks[index].fitted) marker.panel.object.shown = true;
         };
         for (&loadout.scrollers) |*scroller| scroller.object.shown = true;
-        if (loadout.cursor) |cursor| cursor.object.shown = true;
+        if (loadout.cursor) |cursor| cursor.object.shown = loadout.selection == null;
         loadout.ships[loadout.chosen].object.shown = true;
         loadout.interface.busy = false;
     }
@@ -2163,7 +2190,7 @@ pub const Loadout = struct {
         for (&loadout.scrollers) |*scroller| scroller.object.shown = true;
         loadout.ships[loadout.chosen].object.shown = true;
         loadout.showStill(false);
-        if (loadout.cursor) |cursor| cursor.object.shown = true;
+        if (loadout.cursor) |cursor| cursor.object.shown = loadout.selection == null;
         loadout.turned_back = false;
         loadout.interface.runDeferred();
     }
@@ -2345,8 +2372,8 @@ pub const Loadout = struct {
     /// A copy of `missile` made to fly between its icon and a hardpoint of the chosen ship's
     /// (`anim_attach_missile`, `0x00448B10`, and `missile_flight_create`, `0x00445D80`), the one
     /// `route` leads to (`flightHardpoint`), where the missile hangs on its centre of mass at the
-    /// ship's scale. Its Attach Missile counts as flying from then on (`attaching`), even where
-    /// no room is left for the copy; with room, the copy stands where its flight starts, the
+    /// ship's scale. Count it as flying only once its animation is registered, so a failed
+    /// allocation cannot leave input waiting for an animation that never started. It starts at the
     /// icon's place, turned as the icon is.
     fn fly(loadout: *Loadout, missile: tables.Missile, route: Route) !?*Flight {
         const ship = &loadout.ships[loadout.chosen];
@@ -2355,21 +2382,24 @@ pub const Loadout = struct {
         const icon = &loadout.icons[loadout.missilePlace(missile)];
         const lift = icon.model.centre * @as(Vector, @splat(scale));
         const at = hologram.hardpointPlace(ship.model.parts[hardpoint.part].drawn(), hardpoint.attachment, lift, scale);
-        loadout.attaching += 1;
         const slot = std.mem.findScalar(?*Flight, &loadout.flights, null) orelse return null;
         const flight = try loadout.makeFlight(missile);
         loadout.flights[slot] = flight;
         try anims.attachMissile(&flight.attach, &loadout.interface, &icon.object, &flight.object, at, attachEnded);
+        loadout.attaching += 1;
         const start = flight.attach.frames[0].key;
         flight.object.setPosition(start.position);
         flight.object.setOrientation(math.fromAngleVector(start.angles));
         return flight;
     }
 
-    /// The missile hardpoint of the chosen ship's an Attach Missile flies to or from
-    /// (`0x00448B8A` to `0x00448C8F`): the one of the first empty rack after as many empty ones
-    /// as Attach Missiles fly, or the one of the rack it flies back from; none where there is no
-    /// such rack.
+    /// Whether there is somewhere for the highlighted missile to go.
+    pub fn rackFree(loadout: *Loadout) bool {
+        return loadout.flightHardpoint(.to_next_empty) != null;
+    }
+
+    /// Find the hardpoint the missile flies to or from (`0x00448B8A` to
+    /// `0x00448C8F`). Skip empty racks already reserved by missiles in motion.
     fn flightHardpoint(loadout: *Loadout, route: Route) ?create.Hardpoint {
         const ship = &loadout.ships[loadout.chosen];
         switch (route) {

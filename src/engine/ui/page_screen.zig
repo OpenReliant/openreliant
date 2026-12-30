@@ -63,7 +63,13 @@ pub const Typed = struct {
 };
 
 /// What a pass of the screen reads.
+pub const Selection = struct {
+    row: ?u8 = null,
+    change: ?Step = null,
+};
+
 pub const Input = struct {
+    selection: ?Selection = null,
     /// Where the pointer is on the template's design, whether its button is down, and how far its
     /// wheel turned.
     pointer: [2]i32 = .{ 0, 0 },
@@ -267,6 +273,7 @@ pub const PageScreen = struct {
     list: List = .of(0, 1, 0, 0),
     /// The item under the pointer, lit while its button is up.
     lit: ?Item = null,
+    focused: ?usize = null,
     /// Whether the press that chose an item is still down.
     held: bool = false,
     /// The slider's row whose knob the pointer holds, while its button is down.
@@ -326,7 +333,7 @@ pub const PageScreen = struct {
     }
 
     /// Whether row `at` is laid out: not one the page keeps off the screen, or the store hides.
-    fn laidOut(screen: *const PageScreen, at: usize) bool {
+    pub fn laidOut(screen: *const PageScreen, at: usize) bool {
         return screen.page.rows[at].shown and screen.states[at] != .hidden;
     }
 
@@ -406,6 +413,40 @@ pub const PageScreen = struct {
         return arranged;
     }
 
+    pub fn selectable(screen: *const PageScreen, at: usize) bool {
+        return screen.laidOut(at) and screen.page.rows[at].control != .heading and screen.usable(at);
+    }
+
+    fn navigate(screen: *PageScreen, selection: Selection, input: Input, store: Store, layout: Layout) void {
+        screen.held = false;
+        screen.dragged = null;
+        screen.lit = null;
+        const at = selection.row orelse return;
+        if (at >= screen.page.rows.len or !screen.selectable(at)) return;
+        const row = screen.page.rows[at];
+        screen.focused = at;
+        screen.lit = switch (row.control) {
+            .toggle => .{ .check = at },
+            .slider => .{ .slide = at },
+            .text => .{ .text = at },
+            else => .{ .step = .{ .row = at, .step = selection.change orelse .on } },
+        };
+        if (layout.scrolling == row.section and !row.beside and row.at == null) {
+            var offset: u8 = 0;
+            for (screen.page.rows[0..at], 0..) |prior, i| {
+                if (prior.section == row.section and !prior.beside and prior.at == null and screen.laidOut(i)) offset += 1;
+            }
+            screen.list.rows.reveal(offset);
+        }
+        const change_by = selection.change orelse return;
+        if (row.control == .text) {
+            screen.startTyping(at, input, layout.skin);
+        } else {
+            screen.step(.{ .row = at, .step = change_by }, store);
+            screen.read(store);
+        }
+    }
+
     /// A pass of the screen: what it ends in, where the game goes by it. `extras` are places on
     /// the template's design that the pointer finds before the page's items.
     pub fn pass(screen: *PageScreen, input: Input, store: Store, placing: Placing, extras: []const Area) ?Outcome {
@@ -415,6 +456,11 @@ pub const PageScreen = struct {
         const skin = arranged.layout.skin;
         if (screen.typing) |row| if (screen.typeText(row, input, store, skin)) return null;
         if (input.escape) return .escape;
+        screen.focused = null;
+        if (input.selection) |selection| {
+            screen.navigate(selection, input, store, arranged.layout);
+            return null;
+        }
         // A knob held follows the pointer, wherever it goes, until the button is up.
         if (screen.dragged) |row| {
             if (input.down) {
@@ -633,6 +679,13 @@ pub const PageScreen = struct {
             const place = arranged.places[at] orelse continue;
             var words: [page_module.number_words]u8 = undefined;
             const shown = screen.shownRow(at, source, layout.skin.slider.travel, &words);
+            if (screen.focused == at) {
+                const point = switch (place) {
+                    .beside => |line| line.besideAs(row.box).labelAt(),
+                    .line => |line| [2]i32{ line.edge() - surface.textWidth(.small, shown.label), line.y },
+                };
+                try surface.text(.small, .{ point[0] - 4, point[1] }, ">", .notice, .right);
+            }
             switch (place) {
                 .beside => |line| try line.besideAs(row.box).paint(surface, shown.label, shown.control.check, shown.usable),
                 .line => |line| {

@@ -37,6 +37,14 @@ fn entry(ship: Fighter) itac.tables.Fighter {
     unreachable;
 }
 
+pub fn navigate(picker: *Picker, focus: @import("../../../input.zig").navigation.Focus) ?Action {
+    if (focus.action == .back) return .cancel;
+    const at = focus.index(@backingInt(picker.preview), options.len);
+    picker.under = at;
+    picker.preview = @fromBackingInt(@intCast(at));
+    return if (focus.action == .accept) .{ .select = picker.preview } else null;
+}
+
 pub fn frame(picker: *Picker, pointer: canvas_module.Pointer, escaped: bool) ?Action {
     picker.under = choices.hit(rows, pointer.at);
     if (escaped) return .cancel;

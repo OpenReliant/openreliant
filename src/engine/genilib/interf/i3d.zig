@@ -52,13 +52,11 @@ pub const Rect = struct {
     }
 };
 
-/// Where the pointer is as an object's callback is made: the button, 1 for the left, the only one
-/// the interface hands on; the pointer's place on the screen; and the object's place in the
-/// interface's list (`iinterface_object_index`), null where it isn't in it, which the game hands on
-/// as -1.
+/// Object callbacks receive the object's index in the interface. Mouse
+/// callbacks also receive the pointer position and button (1 for left).
 pub const Press = struct {
     button: i32 = 1,
-    at: [2]i32,
+    at: ?[2]i32 = null,
     index: ?usize,
 };
 
@@ -606,6 +604,12 @@ pub const Interface = struct {
     /// (`iinterface_step_anims`, `0x00427E70`), then, unless the interface is busy, the pointer
     /// followed (`follow`).
     pub fn frame(interface: *Interface, arena: Allocator, context: *const srapi.Context, now: u32, mouse: Mouse) Allocator.Error!void {
+        interface.animate(now);
+        if (!interface.busy) try interface.follow(arena, context, now, mouse);
+    }
+
+    /// Both input paths advance the same animations, including deferred actions.
+    pub fn animate(interface: *Interface, now: u32) void {
         // A callback may add animations as the list is stepped: those it adds are stepped too.
         // It may also take its own animation out, as the loadout's Attach Missile does as it ends:
         // the game takes each animation's next before it steps it, so the one after it is stepped
@@ -616,7 +620,28 @@ pub const Interface = struct {
             anim.step(interface.context, now);
             if (i < interface.anims.items.len and interface.anims.items[i] == anim) i += 1;
         }
-        if (!interface.busy) try interface.follow(arena, context, now, mouse);
+    }
+
+    /// Focus an object by identity. The real pointer and any mouse press stay put.
+    pub fn focusOn(interface: *Interface, next: ?*Object) void {
+        if (next == interface.hovered) return;
+        if (interface.hovered) |old| if (old.leave) |leave| {
+            leave(interface.context, old, .{ .index = interface.indexOf(old) });
+        };
+        interface.hovered = next;
+        if (next) |object| if (object.enter) |enter| {
+            enter(interface.context, object, .{ .index = interface.indexOf(object) });
+        };
+    }
+
+    /// One confirm edge runs the object's own action. A press can remove it.
+    pub fn activate(interface: *Interface, object: *Object) void {
+        if (interface.busy or !object.clickable) return;
+        const index = interface.indexOf(object) orelse return;
+        const press = object.press orelse return;
+        press(interface.context, object, .{ .index = index });
+        const current = interface.indexOf(object) orelse return;
+        if (object.release) |release| release(interface.context, object, .{ .index = current });
     }
 
     /// `iinterface_pointer` (`0x00427EA0`): the pointer at `mouse`'s place, kept on the screen; the
@@ -1055,4 +1080,30 @@ test clearScene {
     clearScene(&scene);
     try std.testing.expectEqual(0, scene.layers.get(.overlay).items.len);
     try std.testing.expectEqual(1, scene.lights.items.len);
+}
+
+test "controller focus enters once and confirms without moving or pressing the mouse" {
+    var counts: Counts = .{};
+    var interface: Interface = .create(std.testing.allocator, &counts);
+    defer interface.deinit();
+    var object = Object.create(0, "Action", true);
+    object.enter = Counts.entered;
+    object.leave = Counts.left;
+    object.press = Counts.pressed;
+    object.release = Counts.released;
+    try interface.addObject(&object, "Action");
+    interface.pointer = .{ 17, 29 };
+    interface.focusOn(&object);
+    interface.focusOn(&object);
+    interface.busy = true;
+    interface.activate(&object);
+    interface.busy = false;
+    interface.activate(&object);
+    interface.focusOn(null);
+    interface.removeObject(&object);
+    interface.activate(&object);
+    try std.testing.expectEqual(Counts{ .enter = 1, .leave = 1, .press = 1, .release = 1 }, counts);
+    try std.testing.expectEqual([2]i32{ 17, 29 }, interface.pointer);
+    try std.testing.expectEqual(null, interface.pressed);
+    try std.testing.expect(!interface.last.left);
 }

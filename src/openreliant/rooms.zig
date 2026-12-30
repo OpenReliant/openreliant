@@ -254,16 +254,25 @@ pub const Driver = struct {
     /// meanwhile.
     fn restartLoop(driver: *Driver) !?restart_screen.Choice {
         const gpa = driver.movies.gpa;
+        const devices = driver.movies.devices;
+        const nav = &devices.navigation;
+        nav.leavePage();
+        defer nav.leavePage();
         var screen: Restarting = .{ .shapes = .read(gpa, driver.resources, restart_screen.shapes_name) };
         defer if (screen.shapes) |*shapes| shapes.deinit(gpa);
         driver.startTimer();
         var last = driver.clock.game_ticks;
         while (true) {
-            if (!try driver.pump(.other)) return null;
+            const pumped = try driver.poll(.other) orelse return null;
             const ticks = driver.clock.game_ticks;
             const elapsed = ticks -% last;
             last = ticks;
-            if (screen.state.frame(driver.pointer, &driver.movies.devices.keyboard, elapsed)) |choice| return choice;
+            const active = driver.active and !driver.console_asked;
+            devices.readNavigation(if (active) .menu else .suspended, platform.window.nanoseconds() / std.time.ns_per_ms, pumped.pointer_moved);
+            if (active) {
+                if (screen.state.frame(driver.pointer, devices, elapsed)) |choice| return choice;
+            }
+            driver.scriptFrame();
             try driver.present(.{ .restart = &screen });
         }
     }
@@ -288,13 +297,13 @@ pub const Driver = struct {
         defer driver.sound.closeMusic();
         screen.state = .begin(driver.clock.game_ticks);
         while (true) {
-            if (!try driver.pump(.other)) return false;
+            if (!try driver.pump(.other, .suspended)) return false;
             if (!screen.state.frame(&driver.movies.devices.keyboard, driver.clock.game_ticks)) break;
             try driver.present(.{ .credits = &screen });
         }
         driver.sound.fadeMusic(ending.music_fade_step, driver.clock.game_ticks);
         while (driver.sound.musicPlaying()) {
-            if (!try driver.pump(.other)) return false;
+            if (!try driver.pump(.other, .suspended)) return false;
             try driver.present(.{ .credits = &screen });
         }
         return true;
@@ -348,8 +357,9 @@ pub const Driver = struct {
             .after_mission => .other,
         };
         while (true) {
-            if (!try driver.pump(shows)) return null;
+            if (!try driver.pump(shows, .rooms)) return null;
             const step = terminal.pass(.{
+                .focus = driver.padFocus(),
                 .keyboard = &driver.movies.devices.keyboard,
                 .pointer = driver.pointer,
                 .now = platform.window.nanoseconds(),
@@ -443,9 +453,9 @@ pub const Driver = struct {
         var tour: induction.Induction = .open(driver.context(), platform.window.nanoseconds());
         defer tour.close();
         while (true) {
-            if (!try driver.pump(.other)) return null;
+            if (!try driver.pump(.other, .rooms)) return null;
             const now = platform.window.nanoseconds();
-            if (tour.pass(.{ .keyboard = &driver.movies.devices.keyboard, .right = driver.pointer.right_down, .now = now })) |step| switch (step) {
+            if (tour.pass(.{ .focus = driver.padFocus(), .keyboard = &driver.movies.devices.keyboard, .right = driver.pointer.right_down, .now = now })) |step| switch (step) {
                 .way => |way| {
                     for (way) |name| _ = try driver.movies.play(name, .over_screen_from_disc) orelse return null;
                     if (tour.arrive(platform.window.nanoseconds())) |place| return place;
@@ -559,11 +569,14 @@ pub const Driver = struct {
     fn walk(driver: *Driver) !?Walked {
         const inside = &driver.inside.?;
         const mission = driver.rooms_mission;
+        defer driver.movies.devices.navigation.leavePage();
         while (true) {
-            if (!try driver.pump(.rooms)) return null;
+            if (!try driver.pump(.rooms, .rooms)) return null;
             const now = platform.window.nanoseconds();
             const pointer = driver.pointer;
             if (inside.pass(.{
+                .focus = driver.padFocus(),
+                .options = driver.movies.devices.navigation.pause_pressed,
                 .keyboard = &driver.movies.devices.keyboard,
                 .at = pointer.at,
                 .left = pointer.down,
@@ -619,8 +632,9 @@ pub const Driver = struct {
     fn simulate(driver: *Driver) !?Simulated {
         const pod = &driver.pod.?;
         while (true) {
-            if (!try driver.pump(.{ .place = .simulator })) return null;
+            if (!try driver.pump(.{ .place = .simulator }, .rooms)) return null;
             const step = pod.pass(.{
+                .focus = driver.padFocus(),
                 .keyboard = &driver.movies.devices.keyboard,
                 .pointer = driver.pointer,
                 .ticks = driver.clock.game_ticks,
@@ -652,8 +666,8 @@ pub const Driver = struct {
         var case: locker.Locker = .open(.{ .rooms = driver.context(), .steps = steps }, mission, held);
         defer case.deinit();
         while (true) {
-            if (!try driver.pump(.{ .place = .locker })) return false;
-            if (!case.pass(.{ .keyboard = &driver.movies.devices.keyboard, .pointer = driver.pointer, .now = platform.window.nanoseconds() })) return true;
+            if (!try driver.pump(.{ .place = .locker }, .rooms)) return false;
+            if (!case.pass(.{ .focus = driver.padFocus(), .keyboard = &driver.movies.devices.keyboard, .pointer = driver.pointer, .now = platform.window.nanoseconds() })) return true;
             if (case.screenshot) driver.saveScreenshot();
             try driver.present(.{ .locker = &case });
         }
@@ -669,9 +683,14 @@ pub const Driver = struct {
         // A page asked for as the last CD player closed isn't for this one.
         _ = driver.takeCdPlayerPage();
         while (true) {
-            if (!try driver.pump(.{ .cd_player = player.page })) return false;
+            if (!try driver.pump(.{ .cd_player = player.page }, .rooms)) return false;
             if (driver.takeCdPlayerPage()) |page| player.turnTo(page);
-            if (!player.pass(.{ .keyboard = &driver.movies.devices.keyboard, .pointer = driver.pointer })) return true;
+            if (!player.pass(.{
+                .focus = driver.padFocus(),
+                .accept_down = driver.movies.devices.navigation.acceptDown(),
+                .keyboard = &driver.movies.devices.keyboard,
+                .pointer = driver.pointer,
+            })) return true;
             try driver.present(.{ .cd_player = &player });
         }
     }
@@ -696,10 +715,12 @@ pub const Driver = struct {
         try driver.present(.{ .briefing = &meeting });
         while (true) {
             const active = driver.active;
-            if (!try driver.pump(.other)) return null;
+            if (!try driver.pump(.other, .rooms)) return null;
             if (driver.active != active) meeting.pause(!driver.active, platform.window.nanoseconds());
             const pointer = driver.pointer;
             const step = meeting.pass(.{
+                .focus = driver.padFocus(),
+                .options = driver.movies.devices.navigation.pause_pressed,
                 .keyboard = &driver.movies.devices.keyboard,
                 .right = pointer.right_down,
                 .ticks = driver.clock.game_ticks,
@@ -747,10 +768,10 @@ pub const Driver = struct {
         defer menu.close(gpa);
         var press: engine.input.FreshPress = .{ .held = false };
         while (true) {
-            if (!try driver.pump(.other)) return null;
+            if (!try driver.pump(.other, .rooms)) return null;
             var pointer = driver.pointer;
             pointer.down = press.pressed(pointer.down);
-            if (menu.state.frame(pointer, &driver.movies.devices.keyboard)) |choice| switch (choice) {
+            if (menu.state.respond(pointer, &driver.movies.devices.keyboard, driver.padFocus())) |choice| switch (choice) {
                 .back => return .back,
                 .main_menu => {
                     _ = try driver.movies.play(in_game_options.to_main_menu, .over_screen) orelse return null;
@@ -796,7 +817,7 @@ pub const Driver = struct {
         const window = driver.movies.presenter.window;
         defer window.takeText(false);
         while (true) {
-            if (!try driver.pump(.other)) return null;
+            if (!try driver.pump(.other, .settings)) return null;
             var pointer = driver.pointer;
             pointer.down = press.pressed(pointer.down);
             window.takeText(screen.state.takesText());
@@ -816,7 +837,7 @@ pub const Driver = struct {
         var press: engine.input.FreshPress = .{};
         screen.state.enter(.in_game_options, tab, driver.settingsContext(driver.pointer));
         while (true) {
-            if (!try driver.pump(.other)) return null;
+            if (!try driver.pump(.other, .settings)) return null;
             var pointer = driver.pointer;
             pointer.down = press.pressed(pointer.down);
             if (screen.state.frame(driver.settingsContext(pointer))) |end| return end;
@@ -831,7 +852,17 @@ pub const Driver = struct {
 
     /// What a pass of the saved games reads, with the pointer at `pointer`.
     fn savesContext(driver: *Driver, saves: saved_games.Saves, pointer: canvas.Pointer) saved_games.Context {
-        return .{ .pointer = pointer, .keyboard = &driver.movies.devices.keyboard, .typed = driver.movies.typed, .ticks = driver.clock.game_ticks, .saves = saves };
+        return .{ .pointer = pointer, .keyboard = &driver.movies.devices.keyboard, .typed = driver.movies.typed, .ticks = driver.clock.game_ticks, .saves = saves, .focus = driver.padFocus() };
+    }
+
+    /// Preserve keyboard shortcuts and the real pointer until a pad takes over.
+    fn padFocus(driver: *const Driver) ?engine.input.navigation.Focus {
+        const nav = &driver.movies.devices.navigation;
+        if (!nav.config.enabled or nav.owner != .pad) return null;
+        return switch (nav.context) {
+            .rooms, .settings => .{ .action = nav.action },
+            else => null,
+        };
     }
 
     /// Saves what the last pass changed in the settings, as the main loop does: the settings
@@ -841,14 +872,23 @@ pub const Driver = struct {
     /// timer, which steps the fades, and runs the console's pass and the scripts' frame
     /// (`ScriptFrames.screenFrame`), which tells the scripts what the loop `shows` of the rooms.
     /// Returns false if the window was closed, which quits the game (`game_exit`).
-    fn pump(driver: *Driver, shows: Shows) !bool {
-        if (driver.closed) return false;
+    fn pump(driver: *Driver, shows: Shows, context_: engine.input.navigation.Context) !bool {
+        const pumped = try driver.poll(shows) orelse return false;
+        const active = driver.active and !driver.console_asked;
+        driver.movies.devices.readNavigation(if (active) context_ else .suspended, platform.window.nanoseconds() / std.time.ns_per_ms, pumped.pointer_moved);
+        driver.scriptFrame();
+        return true;
+    }
+
+    /// A menu with its own rows can update them between polling and drawing.
+    fn poll(driver: *Driver, shows: Shows) !?Movies.Pumped {
+        if (driver.closed) return null;
         // `starlancer.ini` is in the game's folder, where the saved games are too.
         driver.settings_file.save(driver.saves.io, driver.saves.dir);
         driver.outlines.startFrame();
         const movies = driver.movies;
         const devices = movies.devices;
-        const pumped = movies.pump() orelse return false;
+        const pumped = movies.pump() orelse return null;
         if (pumped.active) |active| driver.activate(active);
         devices.keyboard.read();
         const ticks = platform.window.ticks();
@@ -859,8 +899,12 @@ pub const Driver = struct {
         driver.sound.runTimer(driver.clock, ticks);
         if (driver.console) |console| try driver.consolePass(console, window);
         driver.shows = shows;
-        if (movies.scripts) |scripts| scripts.screenFrame(window, driver.where(shows));
-        return true;
+        return pumped;
+    }
+
+    fn scriptFrame(driver: *Driver) void {
+        const movies = driver.movies;
+        if (movies.scripts) |scripts| scripts.screenFrame(movies.presenter.size(), driver.where(driver.shows));
     }
 
     /// What a loop shows of the rooms, which the scripts' frame tells the scripts
@@ -928,7 +972,7 @@ pub const Driver = struct {
         window.takeText(true);
         defer window.takeText(false);
         while (shown.isUp()) {
-            if (!try driver.pump(driver.shows)) {
+            if (!try driver.pump(driver.shows, .suspended)) {
                 driver.closed = true;
                 return;
             }
@@ -1184,7 +1228,7 @@ const Shown = struct {
         if (driver.movies.scripts) |scripts| try scripts.drawUi(target.target);
         // The pointer of the rooms, their places and the menus goes over what scripts draw, as the
         // front end's does.
-        switch (shown.screen) {
+        if (driver.padFocus() == null) switch (shown.screen) {
             .rooms => |inside| try inside.drawPointer(target),
             .itac => |terminal| try terminal.drawPointer(target),
             .pod => |pod| try pod.drawPointer(target),
@@ -1193,9 +1237,9 @@ const Shown = struct {
             .options => |menu| try menu.backdrop.drawPointer(target, driver.pointer),
             .saved_games => |screen| try screen.backdrop.drawPointer(target, driver.pointer),
             .settings => |screen| try screen.backdrop.drawPointer(target, driver.pointer),
-            .restart => |screen| try screen.drawPointer(target, driver.pointer),
+            .restart => |screen| if (driver.movies.devices.navigation.pointerVisible()) try screen.drawPointer(target, driver.pointer),
             .induction, .briefing, .credits => {},
-        }
+        };
         if (driver.console) |console| try console.shown.draw(target.target, shown.window, driver.strings, .menus);
     }
 };

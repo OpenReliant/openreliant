@@ -658,6 +658,7 @@ pub const Video = struct {
     pub fn pass(tab: *Video, context: Context, down: bool) Allocator.Error!void {
         var kept: Kept = .of(context);
         _ = tab.shown.pass(.{
+            .selection = context.selection,
             .pointer = context.pointer.at,
             .down = down,
             .wheel = context.pointer.wheel,

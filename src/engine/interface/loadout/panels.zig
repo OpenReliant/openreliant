@@ -84,6 +84,7 @@ pub const Kit = struct {
     /// `0x004436B0`).
     palette: *const tga.Palette,
     strings: *const language.Language,
+    controller: bool = false,
 
     /// The game's string `id`. The game stops for an id past its strings; OpenReliant draws
     /// nothing for it.
@@ -255,7 +256,10 @@ pub fn drawMissile(image: Image, kit: Kit, missile: tables.Missile, figures: tab
     try page.write(missile_name_at, name.slice(), .left);
     var description = kit.capitals(record.description);
     _ = try page.wrap(description_at, description.slice(), description_width, description_line_height, description_lines);
-    for (click_lines, click_at) |line, at| try page.write(at, kit.string(line), .centre);
+    if (kit.controller) {
+        try page.write(click_at[0], "LEFT / RIGHT TO BROWSE", .centre);
+        try page.write(click_at[1], "UP / DOWN TO CHANGE ROW", .centre);
+    } else for (click_lines, click_at) |line, at| try page.write(at, kit.string(line), .centre);
 
     var y: i32 = missile_first_row_y;
     for (tables.missile_rows, figures) |row, figure| {

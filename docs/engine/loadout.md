@@ -187,9 +187,17 @@ Exit Loadout Computer's release (`0x004476F0`), once the interface is free, runs
 
 **Fix:** as the disc spins away, the game turns the chosen ship by whatever angles its stack held, the ship's before it on the arc: the chosen spot gives none (`slot_place` with no facing). OpenReliant leaves it turned as it was.
 
+## Controller navigation
+
+[`navigation.zig`](../../src/engine/interface/loadout/navigation.zig) keeps focus by model slot, rack or button. Left and Right browse the current row. Up and Down step through the disc, occupied racks and available commands. Confirm selects the highlighted ship, fits a missile in the next free rack, removes a fitted missile or activates a button. From the disc, Down selects Exit Loadout Computer. Confirm starts the mission.
+
+The right shoulder opens the missile page. The left shoulder or Back returns to ships, closes the internal guns view or restores focus to the chosen ship. Start opens campaign options. Escape still works.
+
+While the controller owns input, the 3D interface advances the same animations and skips pointer hit testing. It calls the focused object's existing callbacks by identity. The gold corners use the projection of the object in the scene. A mouse gesture in progress finishes before the controller takes over.
+
 ## The pointer, the tooltip and the sounds
 
-The loadout reads only Escape and O ([Briefing](briefing.md)). The pointer is GenILib's: the left button selects and presses, and a button pressed sinks 0.2 from the camera with sound 1 until it is released. While the interface is free, the render hook (`0x0044B200`) writes the tooltip of the object under the pointer, but the chosen ship's, centred at (320, 458) in `ld_handel.fnt` through the text remap: a ship's name, or a button's label.
+The keyboard shortcuts are Escape for options and O for a screenshot ([Briefing](briefing.md)). The pointer is GenILib's: the left button selects and presses, and a button pressed sinks 0.2 from the camera with sound 1 until it is released. While the interface is free, the render hook (`0x0044B200`) writes the tooltip of the object under the pointer, but the chosen ship's, centred at (320, 458) in `ld_handel.fnt` through the text remap: a ship's name, or a button's label.
 
 **Improvement:** the tooltip is drawn with Newtown, or a font from a mod, at the window's resolution, in the same green as the bitmap font's letters and with a black outline like the original text ([Outline fonts](../formats/fnt.md#outline-fonts)). The panels, which draw their text into their own pictures, still use the bitmap font ([#520](https://github.com/OpenReliant/openreliant/issues/520)).
 

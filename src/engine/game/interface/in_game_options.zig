@@ -215,21 +215,26 @@ pub const InGameOptions = struct {
     /// the rooms; SAVE and LOAD lead to the saved games. While QUIT's question or ABOUT
     /// OPENRELIANT's box is up, it takes the pass.
     pub fn frame(menu: *InGameOptions, pointer: Pointer, keyboard: *input.Keyboard) ?Choice {
-        const escaped = keyboard.pressed(input.scan.escape, .none, true);
+        return menu.respond(pointer, keyboard, null);
+    }
+
+    pub fn respond(menu: *InGameOptions, pointer: Pointer, keyboard: *input.Keyboard, focus: ?input.navigation.Focus) ?Choice {
+        const escaped = keyboard.pressed(input.scan.escape, .none, true) or (focus != null and focus.?.action == .back);
+        const accepted = if (focus) |pad| pad.action == .accept else pointer.down;
         if (menu.leaving) return if (pointer.down) null else .back;
         if (menu.about) |*about| {
-            if (about.frame(pointer, escaped)) menu.about = null;
+            if (about.frame(pointer, escaped or (focus != null and accepted))) menu.about = null;
             return null;
         }
         if (menu.confirm) |*confirm| {
-            const answer = confirm.frame(pointer, escaped) orelse return null;
+            const answer = confirm.respond(pointer, escaped, focus) orelse return null;
             menu.confirm = null;
             return if (answer) .quit else null;
         }
         if (escaped) return .back;
-        menu.under = sheet.itemAt(.full, pointer.at);
+        menu.under = if (focus) |pad| pad.choose(Item, menu.under, std.enums.values(Item)) else sheet.itemAt(.full, pointer.at);
         const chosen = menu.under orelse return null;
-        if (!pointer.down) return null;
+        if (!accepted) return null;
         switch (chosen) {
             .save => return .save,
             .load => return .load,

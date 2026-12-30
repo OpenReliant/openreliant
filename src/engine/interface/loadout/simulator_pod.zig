@@ -163,6 +163,7 @@ pub const Context = struct {
 
 /// A pass's input.
 pub const Input = struct {
+    focus: ?input.navigation.Focus = null,
     keyboard: *input.Keyboard,
     pointer: canvas_module.Pointer,
     /// The game's ticks.
@@ -232,9 +233,15 @@ pub const Pod = struct {
     pub fn pass(pod: *Pod, in: Input) ?Step {
         pod.pointer = in.pointer;
         if (in.keyboard.pressed(input.scan.escape, .none, true)) return .closed;
-        pod.under = itemAt(pod.screen, in.pointer.at);
         defer pod.pointer_clock.advance(in.ticks, pointer_wrap);
-        if (!in.pointer.down) return null;
+        if (in.focus) |focus| {
+            if (focus.action == .back) return .closed;
+            pod.under = focus.index(pod.under orelse 0, items.get(pod.screen).len);
+            if (focus.action != .accept) return null;
+        } else {
+            pod.under = itemAt(pod.screen, in.pointer.at);
+            if (!in.pointer.down) return null;
+        }
         const index = pod.under orelse return null;
         switch (items.get(pod.screen)[index].choice) {
             .leave => return .closed,
@@ -242,6 +249,7 @@ pub const Pod = struct {
                 pod.playChoice();
                 pod.show(training_picture);
                 pod.screen = .training;
+                pod.under = null;
                 return .{ .play = .{ .name = training_movie, .kind = .over_screen } };
             },
             .mission => |mission| {

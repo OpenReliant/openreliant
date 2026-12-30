@@ -1,3 +1,5 @@
+//! Controller selection for the game's event loops and the joystick diagnostic tool.
+//!
 //! `openreliant joysticks`: lists the connected joysticks and gamepads, shows which one the game
 //! will use and, for joysticks, which axis is used for what, and whether `starlancer.ini` chose it.
 //! With `--watch` it shows live input from the selected controller as the game sees it: the buttons
@@ -18,6 +20,40 @@ const input = openreliant.engine.input;
 const interface = openreliant.engine.game.interface;
 const Profile = openreliant.engine.profile.Profile;
 const settings_name = openreliant.engine.profile.settings_name;
+
+/// The selected device stays open across movies, menus and flight. A
+/// connection event can arrive in any loop, including the first intro.
+pub const Connection = struct {
+    arena: Allocator,
+    settings: *const openreliant.engine.profile.File,
+    active: ?joystick.Controller = null,
+
+    pub fn close(connection: *Connection) void {
+        if (connection.active) |*open| open.close();
+        connection.active = null;
+    }
+
+    /// Only reload bindings when the selected device changes.
+    pub fn refresh(connection: *Connection, devices: *input.Devices) void {
+        const settings_file = connection.settings.profile;
+        const setup: joystick.Setup = .read(settings_file);
+        const found = joystick.attached(connection.arena) catch &.{};
+        const chosen = joystick.choose(found, setup.preference);
+        if (found.len > 0 and joystick.unmatched(found, setup.preference)) {
+            std.log.warn("no attached controller's name contains '{s}' (Joystick in {s}), so the game uses {s}", .{ setup.preference.?, settings_name, chosen.?.name });
+        }
+        if (connection.active) |*open| {
+            if (chosen != null and chosen.?.id == open.id() and devices.joystick.device != null) return;
+            devices.joystick.close();
+            connection.close();
+        }
+        if (chosen) |which| {
+            connection.active = joystick.Controller.open(which, setup) catch null;
+            if (connection.active) |*open| devices.joystick.open(open.device(), interface.deadZone(settings_file));
+        }
+        interface.loadKeyConfig(devices, settings_file);
+    }
+};
 
 pub const usage =
     \\usage: openreliant joysticks [<game-directory>] [--watch]
@@ -211,6 +247,7 @@ fn describe(out: *Io.Writer, number: usize, found: joystick.Found, controller: *
         found.vendor,
         found.product,
     });
+    if (controller.handle == .gamepad) try out.print(", {t} prompts", .{controller.promptFamily()});
     switch (controller.handle) {
         .gamepad => try out.writeAll(
             \\

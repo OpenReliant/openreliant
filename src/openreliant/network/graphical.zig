@@ -500,7 +500,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
         } else {
             // COMMS and its active draft get Escape before the match menu.
             consumed = pilot.chat.frame(client, flight, devices, typed, chat_font, reads_controls);
-            if (reads_controls and !consumed and devices.keyboard.pressed(engine.input.scan.escape, .none, true)) {
+            if (reads_controls and !consumed and (devices.navigation.pause_pressed or devices.keyboard.pressed(engine.input.scan.escape, .none, true))) {
                 pilot.menu_open = true;
                 pilot.pause_menu = .{};
                 typed.clear();

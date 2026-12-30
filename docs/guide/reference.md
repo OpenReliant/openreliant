@@ -372,6 +372,14 @@ Whether keys are held, and the controls bound to actions. For player and menu sc
 
 | Name | Type | What it is |
 |---|---|---|
+| `menu_enabled` | boolean | Whether semantic menu input is enabled. Available before screen registration. |
+| `menu_action` | [MenuAction](#menuaction), or nil | The semantic press or direction repeat for this menu frame. Nil during flight or when no action fired. |
+| `menu_context` | [MenuContext](#menucontext) | Which context receives input this frame. Original mode returns off. |
+| `menu_hint` | [MenuHint](#menuhint), or nil | Prompt while a native or registered screen owns selection. |
+| `menu_pointer` | boolean | Draw and hit-test the real menu pointer while the mouse owns input. |
+| `menu_click` | boolean | Whether the left pointer button went down this frame. Use ui.pointer for the position. |
+| `menu_focus(rows: { FocusRow }, selected: string?, action: MenuAction?)` | string, or nil | Move by stable row ID, skipping hidden and disabled rows. Pass nil for action to restore a selection. Up to 64 rows. |
+| `prompt(name: string)` | [InputPrompt](#inputprompt), or nil | Resolve a menu action such as ui.accept or ui.back for the current input device. Unknown names return nil. |
 | `register_action(name: string, definition: ActionDefinition)` | string | Registers an action, which `name` qualified with the mod's name names, and which the controls screen lists by its `label` for the player to bind. A default key or button that's already taken stays unbound. Returns the qualified name, which `action_down` and `on_action` use. Only menu scripts can use it. |
 | `key_down(key: Key)` | boolean | Whether `key` is held down. |
 | `action_down(action: string \| number)` | boolean | Whether the controls bound to `action` are held: its key, or its joystick button. The action is one of the game's (`Action`), the calling mod's by its own name, or any mod's by the qualified one. |
@@ -664,6 +672,14 @@ turret, and a turret's own scripts on their turret.
 
 | Member | Type or returns | Description |
 |---|---|---|
+| `menu_enabled` | boolean | Whether semantic menu input is enabled. Available before screen registration. |
+| `menu_action` | [MenuAction](#menuaction), or nil | The semantic press or direction repeat for this menu frame. Nil during flight or when no action fired. |
+| `menu_context` | [MenuContext](#menucontext) | Which context receives input this frame. Original mode returns off. |
+| `menu_hint` | [MenuHint](#menuhint), or nil | Prompt while a native or registered screen owns selection. |
+| `menu_pointer` | boolean | Draw and hit-test the real menu pointer while the mouse owns input. |
+| `menu_click` | boolean | Whether the left pointer button went down this frame. Use ui.pointer for the position. |
+| `menu_focus(rows: { FocusRow }, selected: string?, action: MenuAction?)` | string, or nil | Move by stable row ID, skipping hidden and disabled rows. Pass nil for action to restore a selection. Up to 64 rows. |
+| `prompt(name: string)` | [InputPrompt](#inputprompt), or nil | Resolve a menu action such as ui.accept or ui.back for the current input device. Unknown names return nil. |
 | `register_action(name: string, definition: ActionDefinition)` | string | Registers an action, which `name` qualified with the mod's name names, and which the controls screen lists by its `label` for the player to bind. A default key or button that's already taken stays unbound. Returns the qualified name, which `action_down` and `on_action` use. Only menu scripts can use it. |
 | `key_down(key: Key)` | boolean | Whether `key` is held down. |
 | `action_down(action: string \| number)` | boolean | Whether the controls bound to `action` are held: its key, or its joystick button. The action is one of the game's (`Action`), the calling mod's by its own name, or any mod's by the qualified one. |
@@ -1778,6 +1794,36 @@ A table a script gives, which may leave out any field.
 | `at` | vector |
 | `down` | boolean |
 
+### MenuHint
+
+| Field | Type |
+|---|---|
+| `label` | string |
+| `tabs` | boolean |
+| `hold_seconds` | number |
+| `progress` | number |
+
+### FocusRow
+
+A table a script gives, which may leave out a field with a default.
+
+| Field | Type | Default |
+|---|---|---|
+| `id` | string | needed |
+| `hidden` | boolean | false |
+| `disabled` | boolean | false |
+| `up` | string, or nil | nil |
+| `down` | string, or nil | nil |
+
+### InputPrompt
+
+| Field | Type |
+|---|---|
+| `family` | [PromptFamily](#promptfamily) |
+| `kind` | [PromptKind](#promptkind) |
+| `position` | [GamepadButton](#gamepadbutton), or nil |
+| `label` | string |
+
 ### ActionDefinition
 
 A table a script gives, which may leave out a field with a default.
@@ -2233,6 +2279,26 @@ number. A script can set a field to either.
 
 `main_menu`, `game_options`, `audio`, `briefing`, `landing_movie`, `pilot_roster`, `saved_games`, `connection`, `video`, `controls`, `mods`, `mod_options`, `game_modes`, `mode_briefing`, `mode_ending`, `mod_catalog`, or a number.
 
+### MenuAction
+
+`up`, `down`, `left`, `right`, `accept`, `back`, `previous_page`, `next_page`.
+
+### MenuContext
+
+`off`, `menu`, `flight`, `pause`, `settings`, `suspended`, `rooms`.
+
+### PromptFamily
+
+`keyboard`, `mouse`, `generic`, `xbox`, `playstation`, `nintendo`.
+
+### PromptKind
+
+`key`, `chord`, `mouse`, `button`, `axis`, `unbound`.
+
+### GamepadButton
+
+`south`, `east`, `west`, `north`, `back`, `guide`, `start`, `left_stick`, `right_stick`, `left_shoulder`, `right_shoulder`, `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`, `misc1`, `right_paddle1`, `left_paddle1`, `right_paddle2`, `left_paddle2`, `touchpad`, `misc2`, `misc3`, `misc4`, `misc5`, `misc6`, `left_trigger`, `right_trigger`, `right_stick_up`, `right_stick_down`, `right_stick_left`, `right_stick_right`.
+
 ### Key
 
 `escape`, `one`, `two`, `three`, `four`, `five`, `six`, `seven`, `eight`, `nine`, `zero`, `minus`, `equals`, `backspace`, `tab`, `q`, `w`, `e`, `r`, `t`, `y`, `u`, `i`, `o`, `p`, `left_bracket`, `right_bracket`, `enter`, `left_control`, `a`, `s`, `d`, `f`, `g`, `h`, `j`, `k`, `l`, `semicolon`, `apostrophe`, `grave`, `left_shift`, `backslash`, `z`, `x`, `c`, `v`, `b`, `n`, `m`, `comma`, `period`, `slash`, `right_shift`, `keypad_multiply`, `left_alt`, `space`, `caps_lock`, `f1`, `f2`, `f3`, `f4`, `f5`, `f6`, `f7`, `f8`, `f9`, `f10`, `num_lock`, `scroll_lock`, `keypad_7`, `keypad_8`, `keypad_9`, `keypad_minus`, `keypad_4`, `keypad_5`, `keypad_6`, `keypad_plus`, `keypad_1`, `keypad_2`, `keypad_3`, `keypad_0`, `keypad_period`, `non_us_backslash`, `f11`, `f12`, `keypad_enter`, `right_control`, `keypad_divide`, `print_screen`, `right_alt`, `pause`, `home`, `up`, `page_up`, `left`, `right`, `end`, `down`, `page_down`, `insert`, `delete`, `left_windows`, `right_windows`, `menu`, or a number.
@@ -2240,10 +2306,6 @@ number. A script can set a field to either.
 ### Modifier
 
 `none`, `shift`, `control`, `alt`, or a number.
-
-### GamepadButton
-
-`south`, `east`, `west`, `north`, `back`, `guide`, `start`, `left_stick`, `right_stick`, `left_shoulder`, `right_shoulder`, `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`, `misc1`, `right_paddle1`, `left_paddle1`, `right_paddle2`, `left_paddle2`, `touchpad`, `misc2`, `misc3`, `misc4`, `misc5`, `misc6`, `left_trigger`, `right_trigger`, `right_stick_up`, `right_stick_down`, `right_stick_left`, `right_stick_right`.
 
 ### BettyLine
 

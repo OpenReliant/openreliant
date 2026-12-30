@@ -186,7 +186,7 @@ pub const VideoReports = struct {
             video.build(itac, false);
         }
         if (itac.listStepped(&list_arrows, &video.first, video.lastFirst())) video.layOut(itac);
-        if (itac.left and play_button.holds(itac.pointer.at)) itac.report = video.chosen();
+        if (itac.pressed(.accept) or (itac.left and play_button.holds(itac.pointer.at))) itac.report = video.chosen();
         video.box.update(itac.ticks, itac.pointer);
     }
 
