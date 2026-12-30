@@ -704,6 +704,53 @@ pub const ModManager = struct {
         screen.readCatalogue(context, .go_on);
     }
 
+    pub fn presentMenu(screen: *ModManager, p: *input.menu.Panel, context: Context) ?Leave {
+        defer screen.conflicts.update(context.source.gpa, screen.*);
+        return screen.publish(p, context) catch |err| {
+            log.warn("Cannot update mods: {s}", .{@errorName(err)});
+            return null;
+        };
+    }
+    fn publish(screen: *ModManager, p: *input.menu.Panel, context: Context) Allocator.Error!?Leave {
+        screen.updateCatalogue(context);
+        p.begin("mods", "Mods", if (screen.waits()) "Restart to apply changes" else "");
+        for (screen.rows[0..screen.count], 0..) |row, i| {
+            const at: u8 = @intCast(i);
+            var buf: [input.menu.id_room]u8 = undefined;
+            const key = std.mem.print(&buf, "mod-{s}", .{row.mod.name}) catch continue;
+            const state = if (row.damaged()) "Damaged" else if (row.on) "On" else "Off";
+            if (p.row(key, row.title(), state, row.mod.about(.description) orelse row.mod.name, .action)) screen.chosen = at;
+            if (screen.chosen == at) p.selection = @intCast(p.count);
+        }
+        if (screen.chosen) |i| {
+            const selected = screen.rows[i];
+            screen.showThumbnail(context.source);
+            p.preview = screen.thumbnail;
+            if (context.catalogue) |catalogue| catalogue.installedPreview(p, context, selected.mod);
+            if (selected.listable() and p.button("toggle", if (selected.on) "Disable mod" else "Enable mod", selected.title()))
+                _ = try screen.activate(.{ .check = i }, context);
+            if (screen.optionsOf(context.source) != null and p.button("options", "Mod options", selected.title()))
+                return screen.activate(.options, context);
+            inline for (.{ Arrow.up, Arrow.down }) |way| {
+                const label = if (way == .up) "Move up" else "Move down";
+                const kind: input.menu.Kind = if (screen.moveTarget(way) == null) .disabled else .action;
+                if (p.row(@tagName(way), label, "", selected.title(), kind)) _ = try screen.activate(.{ .move = way }, context);
+            }
+        }
+        if (screen.has_catalogue and p.button("get", "Get Mods", "Browse configured repositories")) return screen.activate(.catalogue, context);
+        const button: Button = if (p.button("refresh", "Refresh", "Scan the mods folder"))
+            .refresh
+        else if (p.button("cancel", "Cancel changes", "Restore the previous mod list"))
+            .cancel_changes
+        else if (p.button("ok", "Accept", "Return to options") or p.back)
+            .ok
+        else if (p.button("main", "Main Menu", "Return to main menu"))
+            .leave
+        else
+            return null;
+        return screen.activate(.{ .button = button }, context);
+    }
+
     /// A pass of the screen's loop: how it ends, once it does. What it can't write to the settings
     /// file is logged.
     pub fn frame(screen: *ModManager, context: Context) ?Leave {
@@ -1261,6 +1308,31 @@ test "a check box turns a mod on or off and the file keeps it" {
     // The order the file now gives is the one the mods load in.
     const order: Order = .{ .profile = fixture.file.profile };
     try std.testing.expect(order.isOn("beta") and order.before("alpha", "beta"));
+}
+
+test "the menu moves only the chosen mod, blocks the ends and restores the saved order" {
+    var fixture: Fixture = undefined;
+    try fixture.init("[OpenReliantModRepositories]\n");
+    defer fixture.deinit();
+    const screen = &fixture.screen;
+    var panel: input.menu.Panel = .{ .allocator = std.testing.allocator };
+    defer panel.reset();
+    _ = screen.presentMenu(&panel, fixture.context(.{}));
+    try std.testing.expect(!panel.select("up", .accept, null));
+    try std.testing.expect(panel.select("mod-beta", .accept, null));
+    _ = screen.presentMenu(&panel, fixture.context(.{}));
+    try std.testing.expectEqual(2, panel.selection.?);
+    try std.testing.expect(!screen.waits());
+    try std.testing.expect(panel.select("up", .accept, null));
+    _ = screen.presentMenu(&panel, fixture.context(.{}));
+    _ = screen.presentMenu(&panel, fixture.context(.{}));
+    try std.testing.expectEqual(1, panel.selection.?);
+    try std.testing.expectEqualStrings("mod-beta", panel.view(1).?.id);
+    try std.testing.expect(screen.rows[0].on and screen.waits());
+    try std.testing.expect(panel.select("cancel", .accept, null));
+    _ = screen.presentMenu(&panel, fixture.context(.{}));
+    try std.testing.expect(!screen.waits());
+    try std.testing.expectEqualStrings("alpha", screen.rows[0].mod.name);
 }
 
 test "a name chooses the mod, and the lower arrows set the order" {

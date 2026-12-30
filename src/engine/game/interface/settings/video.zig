@@ -669,6 +669,12 @@ pub const Video = struct {
         try kept.flush();
     }
 
+    pub fn presentMenu(tab: *Video, context: Context, p: *@import("../../../input/menu.zig").Panel) Allocator.Error!void {
+        var kept: Kept = .of(context);
+        tab.shown.presentMenu(p, kept.store(), context.text);
+        try kept.flush();
+    }
+
     /// Whether a press that began on the page is still down: on an item, or holding a knob.
     pub fn holdsPress(tab: *const Video) bool {
         return tab.shown.held or tab.shown.dragged != null;

@@ -226,6 +226,22 @@ pub const PauseMenu = struct {
             pause_menu.entered = screen;
         }
 
+        if (frame.devices.navigation.panel) |p| {
+            if (tab != null) {
+                if (try pause_menu.settingsFrame(frame)) |next| pause_menu.at = next;
+                return;
+            }
+            p.begin("pause", "Paused", "Choose an option");
+            p.reset_focus = true;
+            if (p.button("resume", "Continue", "Resume flight") or p.back) pause_menu.at = .{ .outcome = .continue_mission };
+            if (p.button("audio", "Audio", "Volume and sound options")) pause_menu.at = .{ .screen = .audio };
+            if (p.button("controls", "Controls", "Set keys and controller buttons")) pause_menu.at = .{ .screen = .controls };
+            if (p.button("video", "Video", "Display and graphics")) pause_menu.at = .{ .screen = .video };
+            if (p.button("restart", "Restart", "Restart this mission")) pause_menu.at = .{ .outcome = .restart };
+            if (p.button("leave", "Leave mission", "End this flight")) pause_menu.at = .{ .outcome = .leave_mission };
+            return;
+        }
+
         if (tab == null and frame.devices.navigation.native() != null) frame.devices.navigation.hint = .{};
         const next = if (tab != null) try pause_menu.settingsFrame(frame) else try pause_menu.main.frame(.{
             .ui = ui,
@@ -244,7 +260,7 @@ pub const PauseMenu = struct {
     /// what the scripts draw over the menu, so that it stays on top
     /// ([#1171](https://github.com/OpenReliant/openreliant/issues/1171)).
     pub fn drawPointer(pause_menu: *PauseMenu, frame: Frame) menu.Error!void {
-        if (!frame.devices.navigation.pointerVisible()) return;
+        if (!frame.devices.navigation.pointerVisible() or frame.devices.navigation.panel != null) return;
         const fonts = if (pause_menu.fonts) |*open_fonts| open_fonts else return;
         switch (pause_menu.pointer_shown orelse return) {
             .main => try uiOf(frame, fonts).drawPointer(pause_menu.pointer),
@@ -311,6 +327,10 @@ pub const PauseMenu = struct {
         var pointer = shown.pointer;
         pointer.down = shown.press.pressed(pointer.down);
         const end = shown.screen.frame(settingsContext(frame, pointer));
+        if (frame.devices.navigation.panel != null) return switch (end orelse return null) {
+            .back, .main_menu => .{ .screen = .main },
+            .continue_mission => .{ .outcome = .continue_mission },
+        };
         hud.drawFilled(frame.target, .{ .left = 0, .top = 0, .right = @floatFromInt(frame.screen[0]), .bottom = @floatFromInt(frame.screen[1]) }, shade);
         const shapes = if (shown.shapes) |*read| &read.art else return .{ .screen = .main };
         const dialog_art = if (shown.dialog) |*read| &read.art else return .{ .screen = .main };

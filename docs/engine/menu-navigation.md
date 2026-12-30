@@ -66,3 +66,38 @@ selection in the same callback. Skip hidden or disabled rows. For native
 screens, `input.menu_hint` supplies the current label, tabs and hold progress.
 `input.prompt("ui.accept")` and `input.prompt("ui.back")` describe the current
 buttons. The [script reference](../guide/reference.md) lists the fields.
+
+## Presenting an engine menu
+
+A mod can draw the game's menu screens while the engine keeps their actions,
+validation and state. A script that only adds button legends can continue
+using `input.menu_hint` without taking ownership.
+
+1. In a menu script, call `input.menu_skin()` during registration. Only the
+   first successful script may present menus. Supply an `on_frame` handler.
+   If it is missing or fails, the engine drops pending input and releases
+   the menu. A mode's own briefing and ending remain separate.
+2. In each frame, read `input.menu_row(0)`. A nil result means there is no
+   engine page to draw. Otherwise read rows 1 through `count`. Keep focus by
+   row ID, since labels and order can change. The header's optional
+   `selection` is a one-based index into the original rows. Check `reset_focus`
+   when entering a dialog. For cached layouts track page ID, revision,
+   count and selection. Read capture progress and preview state each frame.
+3. Draw the rows and use `input.menu_action` or the actual pointer hit to
+   choose one. Send at most one command per frame. For example, a button
+   labelled Options can send `input.menu_select("options", "accept", nil)`.
+   A true result queues the command. The screen must publish the same page,
+   ID and compatible row kind on its next pass to act on it.
+
+| Target | Action | Text |
+| --- | --- | --- |
+| Button or binding | `accept` | nil |
+| Adjustable value | `left`, `right` or `accept` | nil |
+| Field | `accept` | UTF-8 within the row's byte limit |
+| Page (nil ID) | `back`, or `previous_page` and `next_page` when `tabs` is set | nil |
+
+Read printable characters with `input.menu_text(true)` while editing and call
+`input.menu_text(false)` when finished. Use `input.binding_prompts(row.id)`
+for both assignments on the controls screen. `ui.menu_preview(at, size)`
+draws an available preview in a rectangle measured in window pixels.
+The mod supplies its own layouts, fonts and any stylesheet parser.

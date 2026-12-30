@@ -534,6 +534,7 @@ pub const Settings = struct {
         screen.findMods(context);
         // **Improvement:** leave button capture in charge of its own input. In particular,
         // Back and the shoulders are valid flight bindings while a row waits for a button.
+        if (screen.from != .in_game_options) if (devices.navigation.panel) |panel| return screen.presentMenu(context, panel);
         const nav = &devices.navigation;
         if (screen.from != .in_game_options and nav.config.enabled) {
             if (bindings.waiting != null or nav.native() != null) {
@@ -634,7 +635,7 @@ pub const Settings = struct {
             return null;
         }
         if (bindings.waiting != null) {
-            bindings.capture(context);
+            bindings.capture(context, null);
             return null;
         }
         const action = focus.action;
@@ -724,6 +725,52 @@ pub const Settings = struct {
         screen.question = null;
         if (!save) screen.controls.reload(context.devices, context.settings_file.profile);
         return try screen.leave(.back, context);
+    }
+
+    fn presentMenu(screen: *Settings, context: Context, p: *input.menu.Panel) Allocator.Error!?End {
+        const bindings = &screen.controls;
+        if (screen.question != null) {
+            const yes = p.question("save_controls", "Save controls?", "Keep changes to the bindings") orelse return null;
+            return screen.answerSave(context, yes);
+        }
+        if (bindings.showing_bindings) {
+            bindings.listBindings(context, p);
+            return null;
+        }
+        const id = if (screen.mod_tab) |at| screen.mod_names[at] else @tagName(screen.tab);
+        const title = if (screen.mod_tab) |at| context.text.words(screen.mod_titles[at]) else switch (screen.tab) {
+            .controls => @as([]const u8, "Controls"),
+            .video => "Video",
+            .audio => "Audio",
+        };
+        p.begin(id, title, "Left and right adjust settings");
+        p.tabs = true;
+        if (p.back) return screen.back(context);
+        if (p.action == .next_page or p.action == .previous_page) {
+            screen.changeTab(context, if (p.action == .next_page) .on else .back);
+            return null;
+        }
+        if (screen.modStore(context)) |held| {
+            var kept = held;
+            screen.mod_page.presentMenu(p, kept.store(), context.text);
+        } else switch (screen.tab) {
+            .audio => try screen.audio.presentMenu(context, p),
+            .controls => {
+                if (p.button("bindings", "Set Controls", "Change keyboard and controller bindings")) bindings.showing_bindings = true;
+                try bindings.presentMenu(context, p);
+            },
+            .video => try screen.video.presentMenu(context, p),
+        }
+        for (0..screen.mod_count) |at| {
+            if (screen.mod_tab == @as(u8, @intCast(at))) continue;
+            if (p.button(screen.mod_names[at], context.text.words(screen.mod_titles[at]), "Mod options")) screen.openMod(@intCast(at), context);
+        }
+        if (p.button("reset", "Reset defaults", "Restore the defaults for this page")) return screen.perform(context, .reset_defaults);
+        if (p.button("revert", "Cancel changes", "Undo edits on this page")) return screen.perform(context, .cancel_changes);
+        if (p.button("ok", "Accept", "Save changes and return")) return screen.perform(context, .ok);
+        const paused = screen.from == .pause_menu;
+        if (p.button("leave", if (paused) "Continue" else "Main Menu", "Save changes and leave settings")) return screen.perform(context, .leave);
+        return null;
     }
 
     /// Leaves by `end`, each tab's settings written (`save_key_config`, `0x0042E0AE` on, and

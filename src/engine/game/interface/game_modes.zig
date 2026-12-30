@@ -54,7 +54,10 @@ pub const capacity = std.math.maxInt(u8);
 
 /// A game mode, as the screen shows it.
 pub const Mode = struct {
-    /// What the list calls it, and what the panel says of it.
+    /// Stable, qualified ID from the script registry. Standalone lists can
+    /// omit it and use their fixed position for the duration of the screen.
+    name: ?[]const u8 = null,
+    /// The title and description shown to the player.
     label: []const u8,
     description: []const u8 = "",
     /// The name of the mod that registered it, how many missions it flies, and how it flies them.
@@ -161,6 +164,28 @@ pub const GameModes = struct {
         screen.* = .{ .modes = context.modes, .count = @intCast(@min(context.modes.len, capacity)) };
         screen.list = skin.list(screen.count, Layout.forWindow(context.window).shown_rows, context.ticks);
         if (screen.count > 0) screen.chosen = 0;
+    }
+
+    /// Choosing a mode only changes the details. Bind Play to the chosen
+    /// mode so an earlier command cannot launch a different selection.
+    pub fn presentMenu(screen: *GameModes, panel: *input.menu.Panel, source: ui.text.Source) ?Leave {
+        panel.begin("modes", "Game Modes", "Choose a mode to see what it plays");
+        var key: [input.menu.id_room]u8 = undefined;
+        for (screen.modes[0..screen.count], 0..) |mode, i| {
+            const id = mode.name orelse (std.mem.print(&key, "mode{d}", .{i}) catch unreachable);
+            const at: u8 = @intCast(i);
+            if (panel.row(id, mode.label, mode.mod, mode.description, .action)) screen.chosen = at;
+            if (screen.chosen == at) panel.selection = @intCast(panel.count);
+        }
+        if (screen.chosen) |i| {
+            const mode = screen.modes[i];
+            const id = std.mem.print(&key, "play-{d}", .{i}) catch unreachable;
+            var summary: [mod_manager.name_buffer]u8 = undefined;
+            const verb = if (mode.kind == .campaign and mode.reached > 0) "Resume" else "Play";
+            if (panel.button(id, verb, mode.missionsText(source, &summary))) return .{ .play = i };
+        }
+        if (panel.button("back", "Back", "Return to the main menu") or panel.back) return .main_menu;
+        return null;
     }
 
     /// A pass of the screen's loop: how it ends, once it does. Escape leaves for the main menu, as
@@ -330,6 +355,33 @@ test "a mode is chosen, played, and the screen left" {
     // Escape leaves for the main menu.
     keyboard.down[input.scan.escape] = true;
     try std.testing.expectEqual(Leave.main_menu, screen.frame(context).?);
+}
+
+test "menu selection previews a registered mode and only its own Play command launches it" {
+    const modes = [_]Mode{
+        .{ .name = "alpha:run", .label = "Practice", .mod = "Alpha", .missions = 1 },
+        .{ .name = "beta:run", .label = "Practice", .mod = "Beta", .missions = 3, .kind = .campaign, .reached = 1 },
+    };
+    var panel: input.menu.Panel = .{ .allocator = std.testing.allocator };
+    defer panel.reset();
+    var screen: GameModes = .{ .modes = &modes, .count = modes.len, .chosen = 0 };
+    try std.testing.expectEqual(null, screen.presentMenu(&panel, .english));
+    try std.testing.expect(panel.select("beta:run", .accept, null));
+    try std.testing.expectEqual(null, screen.presentMenu(&panel, .english));
+    try std.testing.expectEqual(2, panel.selection.?);
+    try std.testing.expectEqualStrings("Beta", panel.view(2).?.value);
+    try std.testing.expectEqualStrings("Resume", panel.view(3).?.label);
+    try std.testing.expectEqualStrings("CAMPAIGN, MISSION 2 OF 3", panel.view(3).?.note);
+    try std.testing.expect(panel.select("play-1", .accept, null));
+    screen.chosen = 0;
+    try std.testing.expectEqual(null, screen.presentMenu(&panel, .english));
+    try std.testing.expect(panel.select("play-0", .accept, null));
+    try std.testing.expectEqual(Leave{ .play = 0 }, screen.presentMenu(&panel, .english).?);
+    screen = .{};
+    try std.testing.expectEqual(null, screen.presentMenu(&panel, .english));
+    try std.testing.expectEqual(null, panel.selection);
+    try std.testing.expect(panel.select("back", .accept, null));
+    try std.testing.expectEqual(Leave.main_menu, screen.presentMenu(&panel, .english).?);
 }
 
 test "the panel says how a mode flies its missions" {

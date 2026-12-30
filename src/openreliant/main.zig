@@ -411,8 +411,13 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     // The game modes the mods' load and menu scripts register at start-up, which GAME MODES lists.
     var game_modes: scripting.game_modes.Registry = .init(gpa, &storage);
     defer game_modes.deinit();
+    // Input works with no scripts. An enabled menu mod can claim the
+    // presentation during registration. Only a claimed panel allocates rows.
+    var menu_bridge: engine.input.menu.Panel = .{ .allocator = gpa };
+    defer menu_bridge.reset();
     const shared: scripting.runtime.Shared = .{
         .menu_navigation = options.navigation.enabled,
+        .menu_panel = if (options.original) null else &menu_bridge,
         .storage = &storage,
         .files = resources,
         .game = .{ .io = io, .dir = directory },
@@ -508,6 +513,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     };
     var devices: engine.input.Devices = .{};
     devices.navigation.config = options.navigation;
+    devices.navigation.panel = menu_bridge.claimed();
     if (presentation) |shown| devices.mod_actions = &shown.runtime.input_actions;
     // As `WinMain` starts, the keys named as the keyboard's layout names them (`key_names_rename`,
     // `0x004A8F82`).
@@ -1087,7 +1093,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     // Whether the system's pointer shows over the window, and whether the window holds the mouse.
     var mouse_held = false;
     // As `WinMain` opens the front end, the splash leads into the main menu (`0x004AB6A0`).
-    if (flow.in_front_end and options.screenshot == null) {
+    if (flow.in_front_end and options.screenshot == null and devices.navigation.panel == null) {
         _ = try movies.play(game.xtrabits.movie.splash_to_menu, .over_screen) orelse return;
     }
     var player_launch: PlayerLaunch = .{ .under_way = options.mission != null };
@@ -1238,6 +1244,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         const console_up = if (console) |*shown| shown.isUp() else false;
 
         if (devices.navigation.config.enabled) {
+            devices.navigation.panel = menu_bridge.claimed();
             const input_context: engine.input.navigation.Context = if (console_up or !app.active)
                 .suspended
             else if (network_pilot.flying())
@@ -1458,6 +1465,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 if (presentation) |shown| shown.optionChanged(change.mod, change.key, change.value);
             }
             if (front_outcome) |outcome| {
+                if (devices.navigation.panel) |panel| panel.hide();
                 const through = &rooms.?;
                 switch (outcome) {
                     .fly, .campaign, .loaded => try game_scripts.start(),
@@ -1679,10 +1687,10 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         // The movie a screen of the front end plays as it leads to another.
         if (front.movie) |name| {
             front.movie = null;
-            _ = try movies.play(name, .over_screen) orelse return;
+            if (devices.navigation.panel == null) _ = try movies.play(name, .over_screen) orelse return;
         }
         // Take text while a front-end field or the flight chat line is open.
-        window.takeText(console_up or (flow.in_front_end and (front.takesText() or (network_enabled and network_pilot.takesText()))));
+        window.takeText(console_up or (if (devices.navigation.panel) |panel| panel.editing else false) or (flow.in_front_end and (front.takesText() or (network_enabled and network_pilot.takesText()))));
         const orders: game.aigeneric.Context = .{ .world = world, .devices = &game_devices };
         const slot = &objects.slots[objects.player];
         // Whether the drawn frame's view frame runs this pass, with the step the launch is at.
@@ -1934,6 +1942,21 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             // In a game, the scripts read the objects as the frame draws them.
             const game_objects = shown.runtime.objects;
             if (game_objects != null) shown.runtime.objects = drawn_objects orelse game_objects;
+            if (devices.navigation.panel) |panel| {
+                panel.chars.len = 0;
+                if (panel.editing and !console_up) {
+                    while (panel.chars.len < panel.chars.bytes.len) {
+                        const c = typed.pop() orelse break;
+                        if (c >= 32 and c < 127) {
+                            panel.chars.bytes[panel.chars.len] = c;
+                            panel.chars.len += 1;
+                        }
+                    }
+                }
+                if ((!flow.in_front_end or network_frame != null) and !pause_menu.isOpen() and display.network_pause == null) {
+                    panel.hide();
+                }
+            }
             shown.frame(host);
             shown.runtime.objects = game_objects;
             // The copy is drawn with the surface functions the player scripts gave its objects.
@@ -2670,11 +2693,11 @@ const FrontEndDisplay = struct {
 
     fn draw(context: *anyopaque) Allocator.Error!void {
         const shown: *FrontEndDisplay = @ptrCast(@alignCast(context));
-        try shown.front.draw(shown.resources, shown.target, shown.window, shown.strings, shown.settings, version.string);
+        if (shown.settings.devices.navigation.panel == null) try shown.front.draw(shown.resources, shown.target, shown.window, shown.strings, shown.settings, version.string);
         if (shown.presentation) |scripts| try scripts.draw(.ui, shown.target, null);
         // The pointer, over what the scripts draw.
         const nav = &shown.settings.devices.navigation;
-        if (nav.pointerVisible())
+        if (nav.panel == null and nav.pointerVisible())
             try shown.front.drawPointer(shown.resources, shown.target, shown.window, shown.strings);
         if (shown.console) |console| try console.draw(shown.target, shown.window, shown.strings, .menus);
     }

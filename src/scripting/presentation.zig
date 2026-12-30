@@ -167,6 +167,8 @@ pub const Presentation = struct {
     runtime: *Runtime,
     runner: running.Runner,
     lists: std.EnumArray(Place, running.List) = .initFill(.empty),
+    renderer: ?usize = null,
+    registering_menu: bool = false,
     layers: std.EnumArray(drawing.Which, drawing.Layer) = .initFill(.{}),
     assets: drawing.Assets = .{},
     /// The menu scripts' screens that stand in for the front end's own (`front_end.zig`).
@@ -244,6 +246,8 @@ pub const Presentation = struct {
     /// the console's `reload` does. The player scripts start again with the game's
     /// (`startGame`).
     pub fn reload(shown: *Presentation) Allocator.Error!void {
+        shown.renderer = null;
+        if (shown.runtime.options.shared.menu_panel) |panel| panel.reset();
         shown.runner.stopAll(shown.lists.getPtr(.menu));
         shown.sounds.stop(.menu);
         try shown.runtime.recompileFolders();
@@ -262,13 +266,36 @@ pub const Presentation = struct {
 
     /// Starts the scripts each mod lists for `place`, in load order.
     fn startScripts(shown: *Presentation, comptime place: Place, loading: bool) Allocator.Error!void {
+        shown.registering_menu = place == .menu;
+        defer shown.registering_menu = false;
         for (shown.runtime.mods, 0..) |*mod, at| {
             var listed = listedScripts(mod, place);
             if (listed.next() == null) continue;
             listed = listedScripts(mod, place);
             const context = try shown.runtime.open(@intCast(at), familyOf(place), null);
-            while (listed.next()) |name| _ = try shown.runner.start(shown.lists.getPtr(place), context, name, false, null, loading);
+            while (listed.next()) |name| {
+                const panel = shown.runtime.options.shared.menu_panel;
+                const claimed = if (panel) |p| p.owner != null else false;
+                const started = try shown.runner.start(shown.lists.getPtr(place), context, name, false, null, loading);
+                if (place == .menu and !claimed) {
+                    if (panel) |p| if (p.owner != null) {
+                        shown.renderer = started;
+                        shown.checkRenderer(p);
+                    };
+                }
+            }
         }
+    }
+
+    // Only the script that claimed the menu may keep it. The runner drops
+    // failed handlers, so release the claim too when drawing can no longer run.
+    fn checkRenderer(shown: *Presentation, panel: *input.menu.Panel) void {
+        const scripts = shown.lists.get(.menu).items;
+        if (shown.renderer) |at| {
+            if (at < scripts.len and @as(*const anyopaque, scripts[at].context) == panel.owner and scripts[at].offered.handlers.get(.on_frame) != null) return;
+        }
+        shown.renderer = null;
+        panel.reset();
     }
 
     /// Starts the `Player` scripts as a game starts, with `game`, the game's scripts if any mod
@@ -418,6 +445,7 @@ pub const Presentation = struct {
         }
         shown.runner.advance(host.seconds);
         shown.runner.callAll(.on_frame, .{ .seconds = host.seconds });
+        if (shown.renderer != null) shown.checkRenderer(shown.runtime.options.shared.menu_panel.?);
         shown.runtime.registries.frame(shown.runtime, host.seconds);
     }
 
@@ -2657,4 +2685,167 @@ test "a custom camera stops before calling its callback on a replacement subject
     try std.testing.expectEqual(null, fixture.shown.runtime.registries.selected_camera);
     try std.testing.expectEqual(camera.View.cockpit, viewing.view);
     try std.testing.expectEqual(before.position, view.place.position);
+}
+
+test "the controls menu reads both assignments after a remap" {
+    var fixture: Fixture = undefined;
+    try fixture.init(&.{.{
+        "controls",
+        &.{
+            .{ "mod.ini", "[Scripts]\nMenu=menu.luau\n" },
+            .{
+                "menu.luau",
+                \\local input = require("openreliant.input")
+                \\local rows = {{id="fly"}, {id="hidden",hidden=true}, {id="exit"}}
+                \\return {engine_handlers = {on_frame = function()
+                \\    local id = input.menu_focus(rows, "fly", input.menu_action)
+                \\    assert(input.menu_context == "menu" and not input.menu_click)
+                \\    assert(input.prompt("ui.accept").position == "south")
+                \\    assert(input.prompt("missing") == nil and input.prompt("fire_lasers") == nil)
+                \\    local mapping = input.binding_prompts("fire_lasers")
+                \\    assert(mapping.key.kind == "key" and mapping.pad ~= nil)
+                \\    assert(input.binding_prompts("missing") == nil)
+                \\    require("openreliant.ui").text(vector.zero, id .. mapping.pad.label)
+                \\end}}
+            },
+        },
+    }});
+    defer fixture.deinit();
+    fixture.devices.navigation = .{ .context = .menu, .action = .down, .owner = .pad, .config = .{ .family = .playstation } };
+    fixture.devices.joystick.kind = .gamepad;
+    fixture.devices.bindings = input.defaultBindings(.gamepad);
+    fixture.frame(0.01, .{ 800, 600 });
+    try std.testing.expectEqualStrings("exitR2", fixture.shown.layers.get(.ui).text.items);
+    fixture.devices.bindings.getPtr(.fire_lasers).button = @backingInt(input.GamepadButton.east);
+    fixture.frame(0.01, .{ 1920, 1080 });
+    try std.testing.expectEqualStrings("exitCircle", fixture.shown.layers.get(.ui).text.items);
+}
+
+test "a missing or failing frame handler releases the menu and pending input" {
+    var panel: input.menu.Panel = .{ .allocator = std.testing.allocator };
+    defer panel.reset();
+    var fixture: Fixture = undefined;
+    try fixture.initShared(&.{
+        .{ "empty", &.{
+            .{ "mod.ini", "[Scripts]\nMenu=menu.luau\n" },
+            .{ "menu.luau", "assert(require('openreliant.input').menu_skin()) return {}" },
+        } },
+        .{
+            "failing",
+            &.{
+                .{ "mod.ini", "[Scripts]\nMenu=menu.luau\n" },
+                .{
+                    "menu.luau",
+                    \\local input = require("openreliant.input")
+                    \\assert(input.menu_skin())
+                    \\return {engine_handlers = {on_frame = function()
+                    \\    input.menu_select("quit", "accept", nil)
+                    \\    error("broken skin")
+                    \\end}}
+                },
+            },
+        },
+    }, .{ .menu_navigation = true, .menu_panel = &panel });
+    defer fixture.deinit();
+    fixture.devices.navigation.panel = &panel;
+    try std.testing.expect(panel.owner != null);
+    panel.begin("main", "Title", "");
+    _ = panel.button("quit", "Exit", "");
+    fixture.frame(0.01, .{ 800, 600 });
+    try std.testing.expect(panel.owner == null and !panel.pending and !panel.ready);
+}
+
+test "only the registered renderer can read and select rows" {
+    var panel: input.menu.Panel = .{ .allocator = std.testing.allocator };
+    defer panel.reset();
+    var fixture: Fixture = undefined;
+    try fixture.initShared(&.{
+        .{
+            "first",
+            &.{
+                .{ "mod.ini", "[Scripts]\nMenu=menu.luau\n" },
+                .{
+                    "menu.luau",
+                    \\local input = require("openreliant.input")
+                    \\assert(input.menu_skin())
+                    \\return {engine_handlers = {on_frame = function()
+                    \\    local page = input.menu_row(0)
+                    \\    assert(page.id == "dock" and page.count == 2 and input.menu_row(3) == nil)
+                    \\    assert(not input.menu_select("depart", "accept", nil))
+                    \\    if input.menu_action == "accept" then
+                    \\        assert(input.menu_select(input.menu_row(2).id, "accept", nil))
+                    \\    end
+                    \\end}}
+                },
+            },
+        },
+        .{
+            "second",
+            &.{
+                .{ "mod.ini", "[Scripts]\nMenu=menu.luau\n" },
+                .{
+                    "menu.luau",
+                    \\local input = require("openreliant.input")
+                    \\assert(not input.menu_skin())
+                    \\return {engine_handlers = {on_frame = function()
+                    \\    assert(input.menu_row(0) == nil)
+                    \\    assert(not input.menu_select("contracts", "accept", nil))
+                    \\    require("openreliant.ui").text(vector.zero, "observer")
+                    \\end}}
+                },
+            },
+        },
+    }, .{ .menu_navigation = true, .menu_panel = &panel });
+    defer fixture.deinit();
+    fixture.devices.navigation = .{ .context = .menu, .owner = .pad, .panel = &panel };
+    panel.begin("dock", "Salvage", "");
+    _ = panel.row("depart", "Depart", "", "", .disabled);
+    _ = panel.button("contracts", "Contracts", "");
+    fixture.frame(0.016, .{ 800, 600 });
+    try std.testing.expectEqualStrings("observer", fixture.shown.layers.get(.ui).text.items);
+    try std.testing.expect(!panel.pending);
+    fixture.devices.navigation.action = .accept;
+    fixture.frame(0.016, .{ 800, 600 });
+    try std.testing.expect(panel.pending);
+    panel.begin("dock", "Salvage", "");
+    try std.testing.expect(panel.button("contracts", "Contracts", ""));
+    try std.testing.expectEqual(null, fixture.devices.mouse.at);
+    for (fixture.shown.runtime.contexts.items) |context| try std.testing.expect(!context.closed);
+}
+
+test "a renderer submits field text and hiding the menu ends editing" {
+    var panel: input.menu.Panel = .{ .allocator = std.testing.allocator };
+    defer panel.reset();
+    var fixture: Fixture = undefined;
+    try fixture.initShared(&.{.{
+        "editor",
+        &.{
+            .{ "mod.ini", "[Scripts]\nMenu=menu.luau\n" },
+            .{
+                "menu.luau",
+                \\local input = require("openreliant.input")
+                \\assert(input.menu_skin())
+                \\return {engine_handlers = {on_frame = function()
+                \\    local typed = input.menu_text(true)
+                \\    if typed ~= "" then
+                \\        assert(input.menu_select("name", "accept", typed))
+                \\    end
+                \\end}}
+            },
+        },
+    }}, .{ .menu_navigation = true, .menu_panel = &panel });
+    defer fixture.deinit();
+    fixture.devices.navigation.panel = &panel;
+    panel.begin("pilot", "Pilot", "");
+    _ = panel.field("name", "Name", "", "", 8);
+    fixture.frame(0.016, .{ 800, 600 });
+    try std.testing.expect(panel.editing and !panel.pending);
+    @memcpy(panel.chars.bytes[0..3], "Ace");
+    panel.chars.len = 3;
+    fixture.frame(0.016, .{ 800, 600 });
+    panel.begin("pilot", "Pilot", "");
+    try std.testing.expect(panel.field("name", "Name", "", "", 8));
+    try std.testing.expectEqualStrings("Ace", panel.argument.get());
+    panel.hide();
+    try std.testing.expect(!panel.editing and panel.chars.len == 0);
 }

@@ -601,11 +601,73 @@ pub const ModCatalogue = struct {
         screen.takeInstall(context);
     }
 
+    pub fn presentMenu(screen: *ModCatalogue, p: *input.menu.Panel, context: Context, source: ui.text.Source) ?Leave {
+        screen.update(context);
+        const note = if (screen.reading != null)
+            "Loading mods..."
+        else if (screen.failed != null)
+            "Repository could not be read"
+        else if (screen.row_count == 0)
+            "No mods found"
+        else
+            "";
+        p.begin("catalogue", "Get Mods", note);
+        var key: [input.menu.id_room]u8 = undefined;
+        for (screen.rows[0..screen.row_count]) |row| switch (row) {
+            .heading => |group| {
+                const id = std.mem.print(&key, "category-{d}", .{group}) catch unreachable;
+                const category = screen.groups[group];
+                _ = p.row(id, if (category.len == 0) source.words(named.other) else category, "", "", .heading);
+            },
+            .mod => |idx| {
+                const entry = screen.entries()[idx];
+                const id = std.mem.print(&key, "entry-{s}", .{entry.id}) catch unreachable;
+                var buf: [name_buffer]u8 = undefined;
+                const status = if (screen.statusLine(source, &buf, idx)) |line|
+                    line.text
+                else if (entry.version) |version|
+                    std.mem.print(&buf, "Version {s}", .{version}) catch version
+                else
+                    "";
+                if (p.row(id, entry.title(), status, entry.description orelse "", .action)) screen.chosen = idx;
+                if (screen.chosen == idx) p.selection = @intCast(p.count);
+            },
+        };
+
+        // Look up the current selection after applying the command. An older
+        // request may have just finished for a different mod.
+        screen.takeThumbnail(context.source, screen.chosen);
+        const offer = screen.action();
+        if (screen.chosen) |idx| {
+            const entry = screen.entries()[idx];
+            screen.publishThumbnail(p, entry, true);
+            // A reload or a completed download can change the target or the
+            // operation between the input frame and this pass.
+            if (offer != .none) {
+                const id = std.mem.print(&key, "offer-{t}-{s}", .{ offer, entry.id }) catch unreachable;
+                const label = switch (offer) {
+                    .install => "Install",
+                    .update => "Update",
+                    .cancel => "Cancel download",
+                    .none => unreachable,
+                };
+                if (p.button(id, label, entry.title())) _ = screen.activate(.{ .button = .install }, context);
+            }
+        }
+        if (offer == .none) _ = p.row("unavailable", "Install", "", "", .disabled);
+        const reload_kind: input.menu.Kind = if (screen.canReload()) .action else .disabled;
+        if (p.row("reload", "Reload", "", "Check for new mods and updates", reload_kind))
+            _ = screen.activate(.{ .button = .reload }, context);
+        if (p.button("back", "Back", "Return to mods") or p.back) return screen.activate(.{ .button = .ok }, context);
+        if (p.button("main", "Main Menu", "Return to main menu")) return screen.activate(.{ .button = .leave }, context);
+        return null;
+    }
+
     /// One pass of the screen's loop. Collects the catalogue, the install and the thumbnail when their
     /// downloads finish, then handles the input. Returns how the screen ends, once it does.
     pub fn frame(screen: *ModCatalogue, context: Context) ?Leave {
         screen.update(context);
-        screen.takeThumbnail(context.source);
+        screen.takeThumbnail(context.source, screen.chosen);
         if (context.keyboard.pressed(input.scan.escape, .none, true)) return .{ .mods = .{ .installed = screen.installed_any } };
         const layout: Layout = .forWindow(context.window);
         layout.fit(&screen.list);
@@ -808,9 +870,35 @@ pub const ModCatalogue = struct {
         screen.outcome = null;
     }
 
-    /// Stores the thumbnail whose download has finished, then starts downloading the selected mod's
-    /// thumbnail if it has one that isn't downloaded yet. One thumbnail downloads at a time.
-    fn takeThumbnail(screen: *ModCatalogue, source: mod_manager.Source) void {
+    /// Borrow the catalogue image only if the installed mod has no local
+    /// preview. Keep the browser selection intact. With update checks off,
+    /// collect outstanding requests but do not start a background download.
+    pub fn installedPreview(screen: *ModCatalogue, panel: *input.menu.Panel, context: mod_manager.Context, mod: *const Mod) void {
+        if (panel.preview != null) return;
+        const qualifier = mod.qualifier();
+        for (screen.entries(), 0..) |entry, index| {
+            if (!std.ascii.eqlIgnoreCase(entry.id, qualifier)) continue;
+            const order: Order = .{ .profile = context.settings_file.profile };
+            if (order.installedFrom(mod.name)) |repo| {
+                if (!std.ascii.eqlIgnoreCase(entry.repository, repo)) return;
+            }
+            screen.takeThumbnail(context.source, if (context.update_check) @intCast(index) else null);
+            screen.publishThumbnail(panel, entry, context.update_check);
+            return;
+        }
+    }
+
+    fn publishThumbnail(screen: *const ModCatalogue, panel: *input.menu.Panel, entry: Entry, can_fetch: bool) void {
+        if (screen.thumbnails.kept(entry.id)) |kept| {
+            panel.preview = kept.image;
+        } else if (screen.thumbnail_of) |pending| {
+            panel.preview_pending = entry.thumbnail != null and (can_fetch or std.mem.eql(u8, pending.id, entry.id));
+        }
+    }
+
+    /// Collect the previous download before starting another. A null target
+    /// only collects the result.
+    fn takeThumbnail(screen: *ModCatalogue, source: mod_manager.Source, target: ?u8) void {
         const gpa = source.gpa;
         switch (screen.thumbnail_fetch.state()) {
             // Only an install is ever cancelled.
@@ -818,7 +906,7 @@ pub const ModCatalogue = struct {
             .idle => {},
             .done, .failed => screen.keepThumbnail(gpa),
         }
-        const index = screen.chosen orelse return;
+        const index = target orelse return;
         const entry = screen.entries()[index];
         const url = entry.thumbnail orelse return;
         if (screen.thumbnails.kept(entry.id) != null) return;
@@ -1255,6 +1343,68 @@ const Fixture = struct {
         return fixture.screen.frame(fixture.context(.{ .at = at, .down = true }));
     }
 };
+
+test "installed previews prefer local art, reuse matching catalogue images and leave browser focus alone" {
+    const gpa = std.testing.allocator;
+    var fixture: Fixture = undefined;
+    try fixture.initOffline();
+    defer fixture.deinit();
+    const screen = &fixture.screen;
+    screen.chosen = 1;
+    const context: mod_manager.Context = .{
+        .pointer = .{},
+        .keyboard = &fixture.keyboard,
+        .settings_file = &fixture.file,
+        .ticks = 0,
+        .source = fixture.source(),
+        .catalogue = screen,
+    };
+    var bytes: std.Io.Writer.Allocating = .init(gpa);
+    defer bytes.deinit();
+    try @import("../../../formats/png.zig").writeRgba(gpa, &bytes.writer, 4, 2, &@as([4 * 2 * 4]u8, @splat(200)));
+    const picture = mod_manager.decodeThumbnail(gpa, bytes.written(), "alpha") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(screen.thumbnails.keep(gpa, "alpha", picture));
+    var panel: input.menu.Panel = .{ .allocator = gpa };
+    defer panel.reset();
+    var manager: mod_manager.ModManager = .{};
+    defer manager.deinit();
+    manager.enter(context);
+    _ = manager.presentMenu(&panel, context);
+    try std.testing.expectEqual(picture, panel.preview.?);
+    try std.testing.expectEqual(1, screen.chosen.?);
+    try std.testing.expect(panel.select("mod-gamma", .accept, null));
+    _ = manager.presentMenu(&panel, context);
+    try std.testing.expectEqual(null, panel.preview);
+    try std.testing.expectEqual(null, screen.thumbnail_of);
+    const other = mod_manager.decodeThumbnail(gpa, bytes.written(), "gamma") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(screen.thumbnails.keep(gpa, "gamma", other));
+    try fixture.tmp.dir.writeFile(std.testing.io, .{ .sub_path = "mods/gamma/mod.png", .data = bytes.written() });
+    try manager.refresh(context);
+    _ = manager.presentMenu(&panel, context);
+    try std.testing.expectEqual(manager.thumbnail.?, panel.preview.?);
+    try std.testing.expect(panel.preview.? != screen.thumbnails.kept("gamma").?.image.?);
+}
+
+test "the catalogue publishes categories and rejects an offer for a different selection" {
+    var fixture: Fixture = undefined;
+    try fixture.initOffline();
+    defer fixture.deinit();
+    const screen = &fixture.screen;
+    var panel: input.menu.Panel = .{ .allocator = std.testing.allocator };
+    defer panel.reset();
+    _ = screen.presentMenu(&panel, fixture.context(.{}), .english);
+    try std.testing.expectEqual(.heading, panel.view(1).?.kind);
+    try std.testing.expectEqual(2, panel.selection.?);
+    try std.testing.expect(panel.select("offer-update-alpha", .accept, null));
+    screen.chosen = 1;
+    _ = screen.presentMenu(&panel, fixture.context(.{}), .english);
+    try std.testing.expectEqual(null, screen.installing);
+    try std.testing.expect(!panel.select("unavailable", .accept, null));
+    try std.testing.expect(panel.select("entry-gamma", .accept, null));
+    _ = screen.presentMenu(&panel, fixture.context(.{}), .english);
+    try std.testing.expectEqual(5, panel.selection.?);
+    try std.testing.expectEqual(null, panel.preview);
+}
 
 test "the rows are the catalogue's mods under their categories, and the panel says which are installed" {
     var fixture: Fixture = undefined;

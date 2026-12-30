@@ -597,6 +597,25 @@ pub fn Package(comptime which: Which) type {
                 return @import("registries.zig").show(call, .screen, name, true);
             }
         }.show) else {};
+        pub const menu_preview = if (which == .ui) api.Function("Draw the selected menu preview centered inside a pixel rectangle, preserving its aspect ratio. Returns false when the active skin has no preview.", &.{ "at", "size" }, struct {
+            fn draw(call: Call, at: @Vector(3, f32), size: @Vector(3, f32)) bool {
+                const panel = @import("input.zig").activePanel(call) orelse return false;
+                if (!panel.ready or size[0] <= 0 or size[1] <= 0) return false;
+                const image = panel.preview orelse return false;
+                const image_w: f32 = @floatFromInt(image.width());
+                const image_h: f32 = @floatFromInt(image.height());
+                const fit = @min(size[0] / image_w, size[1] / image_h);
+                const extent = [2]f32{ image_w * fit, image_h * fit };
+                const scripts = presentation.Presentation.of(call);
+                scripts.layers.getPtr(which).add(scripts.gpa, call, .{ .picture = .{
+                    .image = image,
+                    .at = .{ at[0] + (size[0] - extent[0]) / 2, at[1] + (size[1] - extent[1]) / 2 },
+                    .size = extent,
+                    .colour = .{ 1, 1, 1, 1 },
+                } });
+                return true;
+            }
+        }.draw) else {};
         pub const picture = api.Function("Draws a PNG from the calling mod at `at`, with `size` in window pixels (nil uses its native size), tinted by `style`. Files are cached for the script context; one that hasn't been drawn for " ++ std.fmt.comptimePrint("{d}", .{kept_frames}) ++ " frames makes room for others when the cache is full.", &.{ "at", "file", "size", "style" }, struct {
             fn draw(call: Call, at: @Vector(3, f32), path: []const u8, size: ?@Vector(3, f32), given: ?FillStyle) void {
                 const scripts = presentation.Presentation.of(call);

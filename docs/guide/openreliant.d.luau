@@ -37,6 +37,7 @@ export type Align = "left" | "center" | "right"
 export type FrontEndScreen = "main_menu" | "game_options" | "audio" | "briefing" | "landing_movie" | "pilot_roster" | "saved_games" | "connection" | "video" | "controls" | "mods" | "mod_options" | "game_modes" | "mode_briefing" | "mode_ending" | "mod_catalog" | number
 export type MenuAction = "up" | "down" | "left" | "right" | "accept" | "back" | "previous_page" | "next_page"
 export type MenuContext = "off" | "menu" | "flight" | "pause" | "settings" | "suspended"
+export type MenuRowKind = "page" | "action" | "adjust" | "field" | "binding" | "disabled" | "capture" | "heading"
 export type PromptFamily = "keyboard" | "mouse" | "generic" | "xbox" | "playstation" | "nintendo"
 export type PromptKind = "key" | "chord" | "mouse" | "button" | "axis" | "unbound"
 export type GamepadButton = "south" | "east" | "west" | "north" | "back" | "guide" | "start" | "left_stick" | "right_stick" | "left_shoulder" | "right_shoulder" | "dpad_up" | "dpad_down" | "dpad_left" | "dpad_right" | "misc1" | "right_paddle1" | "left_paddle1" | "right_paddle2" | "left_paddle2" | "touchpad" | "misc2" | "misc3" | "misc4" | "misc5" | "misc6" | "left_trigger" | "right_trigger" | "right_stick_up" | "right_stick_down" | "right_stick_left" | "right_stick_right"
@@ -307,12 +308,33 @@ export type MenuHint = {
     hold_seconds: number,
     progress: number,
 }
+export type MenuRow = {
+    id: string,
+    label: string,
+    value: string,
+    note: string,
+    kind: MenuRowKind,
+    count: number,
+    revision: number,
+    selection: number?,
+    preview_pending: boolean,
+    tabs: boolean,
+    browse: boolean,
+    reset_focus: boolean,
+    limit: number,
+    hold_seconds: number,
+    progress: number,
+}
 export type FocusRow = {
     id: string,
     hidden: boolean?,
     disabled: boolean?,
     up: string?,
     down: string?,
+}
+export type BindingPrompts = {
+    key: InputPrompt,
+    pad: InputPrompt?,
 }
 export type InputPrompt = {
     family: PromptFamily,
@@ -1121,6 +1143,8 @@ export type Ui = {
     to_game_screen: (at: vector) -> vector,
     --- Shows the screen `name`: the calling mod's by its own name, or any mod's by the qualified one. Nil closes the screen shown. Returns whether it's registered.
     show_screen: (name: string?) -> boolean,
+    --- Draw the selected menu preview centered inside a pixel rectangle, preserving its aspect ratio. Returns false when the active skin has no preview.
+    menu_preview: (at: vector, size: vector) -> boolean,
     --- Draws a PNG from the calling mod at `at`, with `size` in window pixels (nil uses its native size), tinted by `style`. Files are cached for the script context; one that hasn't been drawn for 2 frames makes room for others when the cache is full.
     picture: (at: vector, file: string, size: vector?, style: FillStyle?) -> (),
     --- Draws shape `index` with its anchor at `at`, in window pixels. The shape comes from the game's sprite set for this layer (the flight display's, or the front end screen's), or from the set that the style's `sprites` names. The style's `scale` multiplies its size in the game's pixels.
@@ -1143,14 +1167,24 @@ export type Input = {
     menu_action: MenuAction?,
     --- Which context receives input this frame. Original mode returns off.
     menu_context: MenuContext,
-    --- Prompt while a native or registered screen owns selection.
+    --- Prompt while a native or registered screen owns selection. A skin can draw legends for a registered screen without handling its input.
     menu_hint: MenuHint?,
     --- Draw and hit-test the real menu pointer while the mouse owns input.
     menu_pointer: boolean,
     --- Whether the left pointer button went down this frame. Use ui.pointer for the position.
     menu_click: boolean,
+    --- Claim the optional menu renderer during menu registration. The first skin owns it.
+    menu_skin: () -> boolean,
+    --- Read a replacement menu row. Zero returns its title and count. Rows start at one.
+    menu_row: (index: number) -> MenuRow?,
+    --- Select a row by ID with accept, left or right. Pass text only for a field. Use nil for the page with back, previous_page or next_page. Returns false for invalid, stale or duplicate selections.
+    menu_select: (id: string?, action: MenuAction, text: string?) -> boolean,
+    --- Take printable text for an active menu field. Pass false when editing ends.
+    menu_text: (editing: boolean) -> string,
     --- Move by stable row ID, skipping hidden and disabled rows. Pass nil for action to restore a selection. Up to 64 rows.
     menu_focus: (rows: { FocusRow }, selected: string?, action: MenuAction?) -> string?,
+    --- Read keyboard and gamepad assignments for a row in the controls menu, regardless of input focus. The pad is nil without a mapped gamepad. Unknown actions return nil.
+    binding_prompts: (name: string) -> BindingPrompts?,
     --- Resolve a menu action such as ui.accept or ui.back for the current input device. Unknown names return nil.
     prompt: (name: string) -> InputPrompt?,
     --- Registers an action, which `name` qualified with the mod's name names, and which the controls screen lists by its `label` for the player to bind. A default key or button that's already taken stays unbound. Returns the qualified name, which `action_down` and `on_action` use. Only menu scripts can use it.
@@ -1332,7 +1366,12 @@ export type Interfaces = {
         menu_hint: MenuHint?,
         menu_pointer: boolean,
         menu_click: boolean,
+        menu_skin: () -> boolean,
+        menu_row: (index: number) -> MenuRow?,
+        menu_select: (id: string?, action: MenuAction, text: string?) -> boolean,
+        menu_text: (editing: boolean) -> string,
         menu_focus: (rows: { FocusRow }, selected: string?, action: MenuAction?) -> string?,
+        binding_prompts: (name: string) -> BindingPrompts?,
         prompt: (name: string) -> InputPrompt?,
         register_action: (name: string, definition: ActionDefinition) -> string,
         key_down: (key: Key) -> boolean,
@@ -1431,6 +1470,7 @@ export type Interfaces = {
         from_game_screen: (at: vector) -> vector,
         to_game_screen: (at: vector) -> vector,
         show_screen: (name: string?) -> boolean,
+        menu_preview: (at: vector, size: vector) -> boolean,
         picture: (at: vector, file: string, size: vector?, style: FillStyle?) -> (),
         shape: (at: vector, index: number, style: ShapeStyle?) -> (),
         text: (at: vector, text: string, style: TextStyle?) -> (),

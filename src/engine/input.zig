@@ -12,6 +12,7 @@ const layout = @import("../formats/layout.zig");
 const profile = @import("profile.zig");
 const language = @import("game/language.zig");
 
+pub const menu = @import("input/menu.zig");
 pub const navigation = @import("input/navigation.zig");
 pub const prompts = @import("input/prompts.zig");
 pub const controls = @import("input/controls.zig");

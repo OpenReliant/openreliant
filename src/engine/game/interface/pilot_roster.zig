@@ -444,6 +444,60 @@ pub const Roster = struct {
         return roster.activate(context, chosen);
     }
 
+    /// The themed roster exposes difficulty inline. Picking, saving and
+    /// starting a campaign still use the native roster and its outcomes.
+    pub fn presentMenu(roster: *Roster, context: Context, panel: *input.menu.Panel, loading: bool, saves: bool) ?Choice {
+        if (roster.confirm != null) {
+            const answer = panel.quit() orelse return null;
+            roster.confirm = null;
+            return if (answer) .quit else null;
+        }
+        const pilot = context.pilot;
+        if (pilot.call_sign.slice().len == 0) pilot.call_sign.set("PLAYER");
+        if (roster.list_open) {
+            panel.begin("pilots", "Pilot roster", "Choose an existing pilot");
+            for (&roster.list.names, 0..) |*name, i| {
+                if (name.slice().len == 0) continue;
+                var buf: [32]u8 = undefined;
+                const id = std.mem.print(&buf, "name{d}", .{i}) catch unreachable;
+                if (panel.button(id, name.slice(), "Select pilot")) roster.pick(context, i);
+            }
+            if (panel.button("back", "Back", "Return to pilot") or panel.back) roster.list_open = false;
+            return null;
+        }
+        panel.begin(if (loading) "load" else "pilot", if (loading) "Load Game" else "New Game", "Choose a pilot");
+        if (panel.field("name", "Callsign", pilot.call_sign.slice(), "Change player name", pilot.call_sign.bytes.len)) {
+            const name = std.mem.trim(u8, panel.argument.get(), " ");
+            if (name.len > 0 and std.mem.findAny(u8, name, winmain.Typed.file_name_refused) == null) {
+                pilot.call_sign.set(name);
+                roster.finishTyping(context);
+            }
+        }
+        if (panel.button("roster", "Pilot roster", "Choose a saved callsign")) roster.list_open = true;
+        if (!loading) {
+            if (panel.row("pilot", "Pilot", if (pilot.female) "Female" else "Male", "Choose your pilot", .adjust))
+                pilot.female = !pilot.female;
+            const difficulty = switch (pilot.difficulty) {
+                .medium => "Medium",
+                .hard => "Hard",
+                else => "Easy",
+            };
+            if (panel.row("difficulty", "Difficulty", difficulty, "Change mission difficulty", .adjust))
+                _ = DifficultyDialog.activate(if (panel.action == .left) .easier else .harder, &pilot.difficulty);
+            if (panel.button("start", "Start Game", "Begin the campaign")) {
+                roster.finishTyping(context);
+                return .start_game;
+            }
+        }
+        if (saves and panel.button("saves", "Saved games", "Browse save slots")) {
+            roster.finishTyping(context);
+            return .saved_games;
+        }
+        if (panel.button("back", "Main Menu", "Return to the main menu") or panel.back) return .main_menu;
+        if (panel.button("quit", "Exit Game", "Close OpenReliant")) return roster.activate(context, .quit);
+        return null;
+    }
+
     fn pick(roster: *Roster, context: Context, row: usize) void {
         context.pilot.call_sign.set(roster.list.names[row].slice());
         if (context.pilot_profile) |file| file.saveWith(context.pilot.call_sign.slice());

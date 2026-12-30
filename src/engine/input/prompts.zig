@@ -39,6 +39,29 @@ pub fn menu(devices: *const input.Devices, action: nav.Action) Prompt {
     return keyboard(devices, @backingInt(nav.keyOf(action)), .none);
 }
 
+fn gamepad(devices: *const input.Devices, binding: input.controls.Binding, family: nav.Family) Prompt {
+    const button = binding.button orelse return .of(family, .unbound, "Unbound");
+    if (button >= input.JoystickState.max_buttons or devices.joystick.kind != .gamepad) return .of(family, .unbound, "Unbound");
+    return controller(family, @fromBackingInt(@intCast(button)));
+}
+
+/// The mapping screen shows both assignments even when the mouse or
+/// keyboard has focus. A raw joystick button has no SDL gamepad position.
+pub const BindingPrompts = struct {
+    pub const script_name = "BindingPrompts";
+    key: Prompt,
+    pad: ?Prompt,
+};
+
+pub fn mapping(devices: *const input.Devices, binding: input.controls.Binding) BindingPrompts {
+    const nav_state = &devices.navigation;
+    const family = nav_state.config.family orelse if (nav_state.pad) |pad| pad.family else .generic;
+    return .{
+        .key = keyboard(devices, binding.key, binding.modifier),
+        .pad = if (devices.joystick.kind == .gamepad) gamepad(devices, binding, family) else null,
+    };
+}
+
 fn keyboard(devices: *const input.Devices, key: u16, modifier: input.ControlBinding.Modifier) Prompt {
     const none: Prompt = .of(.keyboard, .unbound, "Unbound");
     if (key == 0 or key > std.math.maxInt(u8)) return none;
@@ -107,4 +130,29 @@ test "menu labels follow controller family and confirm position" {
     devices.navigation.config.family = .nintendo;
     try std.testing.expectEqualStrings("A", menu(&devices, .accept).text());
     try std.testing.expectEqualStrings("B", menu(&devices, .back).text());
+}
+
+test "mapping shows both assignments independently of the active prompt" {
+    var devices: input.Devices = .{ .bindings = input.defaultBindings(.gamepad) };
+    devices.joystick.kind = .gamepad;
+    devices.navigation.pad = .{ .id = 1, .family = .xbox };
+    const action = devices.bindings.getPtr(.fire_lasers);
+    action.key = @backingInt(input.Key.a);
+    devices.key_names.set(@intCast(action.key), "A");
+    action.modifier = .shift;
+    for ([_]@TypeOf(devices.navigation.owner){ .pad, .keyboard, .mouse }) |owner| {
+        devices.navigation.owner = owner;
+        const both = mapping(&devices, action.*);
+        try std.testing.expectEqualStrings("SHIFT+A", both.key.text());
+        try std.testing.expectEqualStrings("RT", both.pad.?.text());
+    }
+    devices.navigation.config.family = .playstation;
+    action.button = @backingInt(input.GamepadButton.east);
+    try std.testing.expectEqualStrings("Circle", mapping(&devices, action.*).pad.?.text());
+    action.button = null;
+    const keys = mapping(&devices, action.*);
+    try std.testing.expectEqual(Kind.unbound, keys.pad.?.kind);
+    try std.testing.expectEqualStrings("SHIFT+A", keys.key.text());
+    devices.joystick.kind = .joystick;
+    try std.testing.expect(mapping(&devices, action.*).pad == null);
 }

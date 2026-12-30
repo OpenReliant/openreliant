@@ -196,6 +196,12 @@ pub const Audio = struct {
         };
     }
 
+    pub fn presentMenu(tab: *Audio, context: Context, p: *@import("../../../input/menu.zig").Panel) Allocator.Error!void {
+        var kept: Kept = .of(context);
+        tab.shown.presentMenu(p, kept.store(), context.text);
+        kept.flush();
+    }
+
     /// Whether a press that began on the page is still down: on an item, or holding a knob.
     pub fn holdsPress(tab: *const Audio) bool {
         return tab.shown.held or tab.shown.dragged != null;

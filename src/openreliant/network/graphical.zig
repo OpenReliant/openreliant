@@ -352,6 +352,15 @@ pub fn takesText(pilot: *const Graphical) bool {
     return if (pilot.menuVisible()) pilot.session_lost == null and pilot.pause_menu.editor.focused else pilot.chat.target != null;
 }
 
+fn menuFrame(pilot: *Graphical, strings: game.language.Language, controls: MultiplayerMenu.ControlFrame) ?MultiplayerMenu.Action {
+    const view = pilot.menuView(strings).?;
+    if (controls.devices.navigation.panel) |p| {
+        _ = controls.devices.mouse.notches();
+        return MultiplayerMenu.State.presentMenu(view, p, strings.source());
+    }
+    return pilot.pause_menu.frame(view, controls);
+}
+
 pub fn menuView(pilot: *Graphical, strings: game.language.Language) ?MultiplayerMenu.View {
     if (!pilot.menuVisible()) return null;
     if (pilot.session_lost) |reason| return .{ .lost = reason };
@@ -440,7 +449,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
         return;
     }
     if (pilot.session_lost != null) {
-        if (reads_controls) if (pilot.pause_menu.frame(pilot.menuView(strings).?, controls)) |action|
+        if (reads_controls) if (pilot.menuFrame(strings, controls)) |action|
             pilot.menuAction(action, &front.connection, presentation);
         return;
     }
@@ -493,7 +502,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
         const typed = controls.typed;
         var consumed = pilot.menuVisible();
         if (consumed) {
-            if (reads_controls) if (pilot.pause_menu.frame(pilot.menuView(strings).?, controls)) |action| {
+            if (reads_controls) if (pilot.menuFrame(strings, controls)) |action| {
                 pilot.menuAction(action, &front.connection, presentation);
                 if (pilot.client == null) return;
             };

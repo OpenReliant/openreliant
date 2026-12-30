@@ -168,6 +168,8 @@ pub const testing = struct {
 pub const Shared = struct {
     /// Available to menu scripts before screen registration.
     menu_navigation: bool = false,
+    /// The optional menu renderer registers independently of navigation.
+    menu_panel: ?*openreliant.engine.input.menu.Panel = null,
     /// The mods' storage (`storage.zig`); null if it isn't kept.
     storage: ?*storage_module.Storage = null,
     /// The game's resource archive, with the mods' files taking priority (`vfs.zig`); null if there

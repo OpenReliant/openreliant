@@ -215,6 +215,18 @@ pub const ModOptions = struct {
         };
     }
 
+    pub fn presentMenu(screen: *ModOptions, p: *input.menu.Panel, context: Context, source: ui.text.Source) ?settings.End {
+        var kept: ModStore = .{ .pages = context.pages, .mod = screen.mod };
+        const store = kept.store();
+        p.begin("mod-options", source.words(screen.shown.page.title), "Mod options");
+        screen.shown.presentMenu(p, store, source);
+        if (p.button("reset", "Reset defaults", "Restore this mod's defaults")) _ = screen.perform(.reset_defaults, store);
+        if (p.button("cancel", "Cancel changes", "Restore previous values")) _ = screen.perform(.cancel_changes, store);
+        if (p.button("ok", "Accept", "Return to mods") or p.back) return screen.perform(.ok, store);
+        if (p.button("main", "Main Menu", "Return to main menu")) return screen.perform(.leave, store);
+        return null;
+    }
+
     /// A pass of the screen's loop: how it ends, once it does.
     pub fn frame(screen: *ModOptions, context: Context) ?settings.End {
         var kept: ModStore = .{ .pages = context.pages, .mod = screen.mod };

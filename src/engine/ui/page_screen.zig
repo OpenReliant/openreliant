@@ -502,6 +502,46 @@ pub const PageScreen = struct {
 
     /// An arrow of a row: the next preset's values for a preset's row, the store's next value for
     /// a row it steps, and the row's own next value for the others.
+    /// **Improvement:** skins use the same page definitions, predicates, preset code
+    /// and stores as pointer input. Invalid choices never reach the settings writer.
+    pub fn presentMenu(screen: *PageScreen, p: *@import("../input/menu.zig").Panel, store: Store, source: text.Source) void {
+        screen.read(store);
+        for (screen.page.rows, 0..) |row, i| {
+            if (!screen.laidOut(i)) continue;
+            const label = source.words(row.label);
+            var buf: [page_module.number_words]u8 = undefined;
+            const v = screen.valueOf(i);
+            var words = switch (row.control) {
+                .heading => "",
+                .preset => if (screen.preset()) |index| source.words(screen.page.presets[index].label) else source.words(custom),
+                .text => v.text,
+                .toggle => if (v.boolean) @as([]const u8, "On") else "Off",
+                else => switch (screen.said[i]) {
+                    .ref => |ref| source.words(ref),
+                    .line => screen.texts[i].slice(),
+                    .row => source.words(row.words(v, &buf)),
+                },
+            };
+            if (row.control == .slider and words.len == 0) words = std.mem.print(&buf, "{d}%", .{row.along(v, 100)}) catch "";
+            var id_buf: [150]u8 = undefined;
+            const id = std.mem.print(&id_buf, "option-{s}", .{row.key}) catch continue;
+            const title = if (label.len > 0) label else row.key;
+            const note = source.words(row.description);
+            if (row.control == .heading or !screen.usable(i)) {
+                _ = p.row(id, title, words, note, if (row.control == .heading) .heading else .disabled);
+                continue;
+            }
+            if (row.control == .text) {
+                if (!p.field(id, title, words, note, page_module.text_room)) continue;
+                screen.change(i, .{ .text = p.argument.get() }, store);
+            } else {
+                if (!p.row(id, title, words, note, .adjust)) continue;
+                screen.step(.{ .row = @intCast(i), .step = if (p.action == .left) .back else .on }, store);
+            }
+            screen.read(store);
+        }
+    }
+
     fn step(screen: *PageScreen, stepped: Item.Stepped, store: Store) void {
         const row = screen.page.rows[stepped.row];
         switch (row.control) {

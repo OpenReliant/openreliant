@@ -279,10 +279,123 @@ fn enabled(screen: *const Connection, control: Layout.Control) bool {
     };
 }
 
-/// The SHIP field, on the backdrop beside MAIN MENU.
-fn fighterField(layout: Layout) Area {
-    const bottom = layout.control(.back);
-    return .{ .x = bottom.x + 218, .y = bottom.y, .width = 140, .height = 20 };
+pub fn presentMenu(screen: *Connection, p: *input.menu.Panel, words: ui.text.Source) ?Action {
+    if (screen.quit_prompt != null) {
+        const yes = p.question("quit", "Exit game?", "Close OpenReliant") orelse return null;
+        screen.quit_prompt = null;
+        return if (yes) .quit else null;
+    }
+    if (screen.ship_picker != null) {
+        p.begin("ships", "Choose ship", "Choose your fighter");
+        for (std.enums.values(scenarios.Fighter)) |ship| {
+            if (p.button(@tagName(ship), words.words(ShipPicker.label(ship)), "Select ship")) {
+                screen.ship_picker = null;
+                if (screen.lobby) |*lobby| {
+                    lobby.ship = ship;
+                    return .{ .choose_ship = ship };
+                }
+                screen.fighter = ship;
+                return null;
+            }
+        }
+        if (p.button("back", "Back", "Keep your current ship") or p.back) screen.ship_picker = null;
+        return null;
+    }
+    if (screen.debrief) |*d| {
+        p.begin("debrief", "Debriefing", d.history_text[0..d.history_len]);
+        p.browse = true;
+        for (std.enums.values(DebriefCrew.Choice)) |choice| {
+            if (d.crew.permits(d.local_slot, choice) and p.button(@tagName(choice), @tagName(choice), "Mission outcome")) return .{ .debrief_choice = choice };
+        }
+        if (d.can_save and p.button("save", "Save Game", "Save this campaign")) return .save_campaign;
+        if (presentChat(p, d.notices)) |line| return .{ .send_chat = line };
+        if (p.button("back", "Leave", "Leave the session") or p.back) return .leave_session;
+        return null;
+    }
+    if (screen.lobby) |*lobby| {
+        if (lobby.presentMenu(p, words)) |action| return switch (action) {
+            .leave => .leave_session,
+            .main_menu => .back,
+            .quit => blk: {
+                screen.quit_prompt = .{ .message = .{ .string = @import("main_menu.zig").quit_question } };
+                break :blk null;
+            },
+            .launch => .launch_session,
+            .new_campaign => .new_campaign,
+            .load_campaign => .load_campaign,
+            .ready => |x| .{ .lobby_ready = x },
+            .remove => |x| .{ .remove_lobby_pilot = x },
+            .send_chat => |x| .{ .send_chat = x },
+            .choose_team => |x| .{ .choose_team = x },
+            .team_play => |x| .{ .team_play = x },
+            .arena_option => |x| .{ .arena_option = x },
+            .open_to => |x| .{ .open_to = x },
+            .copy_invite => .copy_invite,
+            .choose_ship => blk: {
+                screen.ship_picker = .{ .preview = lobby.ship };
+                break :blk null;
+            },
+        };
+        if (presentChat(p, lobby.notices)) |line| return .{ .send_chat = line };
+        return null;
+    }
+    if (screen.host_choice != null) {
+        p.begin("host", "Host session", "Choose a session type");
+        if (p.button("deathmatch", "Deathmatch", "Start a LAN arena")) {
+            screen.host_choice = null;
+            return .{ .host_lan = .deathmatch };
+        }
+        if (p.button("coop", "Cooperative", "Start a co-op campaign")) {
+            screen.host_choice = null;
+            return .{ .host_lan = .cooperative };
+        }
+        if (p.button("back", "Back", "Server browser") or p.back) screen.host_choice = null;
+        return null;
+    }
+    p.begin("network", "Multiplayer", words.words(screen.message));
+    if (p.button("back", "Main Menu", "Return to main menu") or p.back) return .back;
+    if (screen.waiting) |waiting| {
+        var buf: [48]u8 = undefined;
+        const lines = waiting.lines(words, &buf);
+        _ = p.row("waiting", lines[0], lines[1], lines[2], .disabled);
+        return null;
+    }
+    if (screen.busy) {
+        _ = p.row("status", "Connecting", "", "", .disabled);
+        return null;
+    }
+    if (p.row("source", "Find games", if (screen.source == .lan) "LAN" else "Internet", "Change discovery source", .adjust)) {
+        screen.source = if (screen.source == .internet) .lan else .internet;
+        screen.first = 0;
+        screen.selected = 0;
+        screen.refresh_requested = true;
+    }
+    if (screen.enabled(.refresh) and p.button("refresh", "Refresh", "Check for servers")) screen.refresh_requested = true;
+    if (p.row("ship", "Ship", words.words(ShipPicker.label(screen.fighter)), "Choose fighter", .action)) screen.ship_picker = .{ .preview = screen.fighter };
+    if (p.field("address", "Address", screen.address.slice(), "Enter an address or invitation", max_target)) screen.address.set(p.argument.get());
+    if (p.row("connect", "Connect", "", "Connect to the address", if (screen.enabled(.connect)) .action else .disabled)) return .{ .join = screen.address.slice() };
+    if (p.row("host", "Host session", "", "Create a multiplayer session", if (screen.enabled(.host)) .action else .disabled)) screen.host_choice = .{};
+    for (screen.servers(), 0..) |server, i| {
+        var buf: [96]u8 = undefined;
+        const about = std.mem.print(&buf, "{s} {d}/{d}", .{ server.mode, server.players, server.capacity }) catch "";
+        var id: [40]u8 = undefined;
+        if (p.row(std.mem.print(&id, "server-{x}", .{std.hash.Wyhash.hash(0, server.target)}) catch continue, server.name, about, server.description, if (screen.compatible(server)) .action else .disabled)) screen.selected = i;
+    }
+    if (screen.enabled(.selected) and p.button("join", "Join selected", screen.servers()[screen.selected].name)) return .{ .join = screen.servers()[screen.selected].target };
+    return null;
+}
+pub fn presentChat(p: *input.menu.Panel, history: ?*const @import("connection/chat_panel.zig").History) ?chat.Line {
+    if (p.field("chat", "Send message", "", "Type a message to send", chat.capacity)) {
+        var line: chat.Line = .{};
+        line.set(chat.trim(p.argument.get()));
+        if (line.len != 0) return line;
+    }
+    if (history) |lines| for (0..lines.count) |i| {
+        const words = lines.line(lines.count - i - 1);
+        var id: [32]u8 = undefined;
+        _ = p.row(std.mem.print(&id, "message-{d}", .{i}) catch continue, words, "", "", .heading);
+    };
+    return null;
 }
 
 pub fn frame(screen: *Connection, mouse: canvas_module.Pointer, keys: *input.Keyboard, typed: *winmain.Typed, window: [2]u32) ?Action {

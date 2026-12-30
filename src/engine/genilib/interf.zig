@@ -402,8 +402,10 @@ pub const Context = struct {
 /// The front end's state, which the game keeps in globals.
 pub const Interface = struct {
     screen: Screen = .main_menu,
+    loading_pilot: bool = false,
     /// The screen whose entering has run.
     entered: ?Screen = null,
+    using_renderer: bool = false,
     pointer: canvas.Pointer = .{},
     main_menu: main_menu.MainMenu = .{},
     game_options: game_options.GameOptions = .{},
@@ -457,12 +459,23 @@ pub const Interface = struct {
         front.enterShown(context);
         const nav = &context.devices.navigation;
         const focus = nav.native();
+        const skin = nav.panel;
         if (focus != null) nav.hint = .{};
-        front.pointer.update(&context.devices.mouse, context.window, canvas.fitted, context.elapsed);
-        var pointer = front.pointer;
-        pointer.down = front.press.pressed(front.pointer.down);
+        var pointer: canvas.Pointer = .{};
+        if (skin == null) {
+            front.pointer.update(&context.devices.mouse, context.window, canvas.fitted, context.elapsed);
+            pointer = front.pointer;
+            pointer.down = front.press.pressed(front.pointer.down);
+        }
+        const mode_screen = front.screen == .mode_briefing or front.screen == .mode_ending;
+        if (skin) |panel| {
+            if (mode_screen) panel.hide() else front.hideScripted(context);
+        }
         if (context.scripted) |scripted| {
-            if (scripted.replaces(front.screen)) {
+            if ((skin == null or mode_screen) and scripted.replaces(front.screen)) {
+                // Let the skin draw its prompts and real pointer while the
+                // registered screen owns the layout and handles selection.
+                if (skin != null) nav.hint = .{};
                 if (front.scripted_shown != front.screen) {
                     scripted.show(front.screen);
                     front.scripted_shown = front.screen;
@@ -477,6 +490,7 @@ pub const Interface = struct {
         switch (front.screen) {
             .main_menu => {
                 const choice = front.main_menu.frame(.{
+                    .panel = skin,
                     .focus = focus,
                     .pointer = pointer,
                     .keyboard = &context.devices.keyboard,
@@ -491,10 +505,10 @@ pub const Interface = struct {
                     .briefing => |mission| .{ .briefing = mission },
                     // On the way into SINGLE PLAYER, the wing's pilots start again
                     // (`campaign_pilots_reset`, `0x0042910A`).
-                    .pilot_roster => {
+                    .pilot_roster, .load_game => {
+                        front.loading_pilot = choice == .load_game;
                         if (context.saves) |saves| saves.game.wingmen.reset();
-                        front.screen = .pilot_roster;
-                        front.movie = movie.main_to_single;
+                        front.transition(.pilot_roster, movie.main_to_single);
                         return null;
                     },
                     .instant_action => .{ .fly = main_menu.instant_action },
@@ -503,8 +517,7 @@ pub const Interface = struct {
                         return null;
                     },
                     .game_options => {
-                        front.screen = .game_options;
-                        front.movie = movie.main_to_options;
+                        front.transition(.game_options, movie.main_to_options);
                         return null;
                     },
                     .connection => {
@@ -529,7 +542,10 @@ pub const Interface = struct {
                         debrief.updateText(font, pointer, front.ticks);
                     }
                 }
-                const result = front.connection.navigate(pointer, &context.devices.keyboard, context.typed, context.window, if (nav.owner == .pad) focus else null);
+                const result = if (skin) |p|
+                    front.connection.presentMenu(p, context.strings.source())
+                else
+                    front.connection.navigate(pointer, &context.devices.keyboard, context.typed, context.window, if (nav.owner == .pad) focus else null);
                 front.connection.updateHelp(context.strings.source(), pointer.at, context.window, front.ticks);
                 const action = result orelse return null;
                 switch (action) {
@@ -562,20 +578,20 @@ pub const Interface = struct {
                 }
             },
             .game_options => {
-                const choice = front.game_options.navigate(pointer, &context.devices.keyboard, focus, !nav.config.enabled or context.mods != null) orelse return null;
+                const choice = (if (skin) |panel|
+                    front.game_options.presentMenu(panel, context.mods != null)
+                else
+                    front.game_options.navigate(pointer, &context.devices.keyboard, focus, !nav.config.enabled or context.mods != null)) orelse return null;
                 switch (choice) {
                     .main_menu => {
-                        front.screen = .main_menu;
-                        front.movie = game_options.to_main_menu;
+                        front.transition(.main_menu, game_options.to_main_menu);
                     },
                     .quit => return .quit,
                     .settings => |tab| if (context.settings != null) {
-                        front.screen = screenOf(tab);
-                        front.movie = settings.opening(.game_options, tab).?.movie;
+                        front.transition(screenOf(tab), settings.opening(.game_options, tab).?.movie);
                     },
                     .mods => if (context.settings != null and context.mods != null) {
-                        front.screen = .mods;
-                        front.movie = mod_manager.opening.movie;
+                        front.transition(.mods, mod_manager.opening.movie);
                     },
                 }
                 return null;
@@ -584,9 +600,12 @@ pub const Interface = struct {
                 const mods = context.mods orelse return front.backToOptions();
                 const settings_file = context.settings orelse return front.backToOptions();
                 const args = modsContext(front, context, settings_file, mods, pointer);
-                const left = front.mod_manager.frame(args) orelse return null;
+                const left = (if (skin) |p|
+                    front.mod_manager.presentMenu(p, args)
+                else
+                    front.mod_manager.frame(args)) orelse return null;
                 switch (left) {
-                    .end => |end| front.leaveToMenus(end),
+                    .end => |end| front.leaveToMenus(end, context),
                     .options => |mod| {
                         front.options_of = mod;
                         front.screen = .mod_options;
@@ -602,7 +621,10 @@ pub const Interface = struct {
                 const mods = context.mods orelse return front.backToOptions();
                 const settings_file = context.settings orelse return front.backToOptions();
                 const args = catalogueContext(front, context, settings_file, mods, pointer);
-                const left = front.mod_catalogue.frame(args) orelse return null;
+                const left = (if (skin) |p|
+                    front.mod_catalogue.presentMenu(p, args, context.strings.source())
+                else
+                    front.mod_catalogue.frame(args)) orelse return null;
                 switch (left) {
                     // Back to the mods screen, with no movie in between. It rereads the `mods` folder
                     // if a mod was installed.
@@ -610,26 +632,32 @@ pub const Interface = struct {
                         front.mods_installed = outcome.installed;
                         front.screen = .mods;
                     },
-                    .main_menu => front.leaveToMenus(.main_menu),
+                    .main_menu => front.leaveToMenus(.main_menu, context),
                 }
                 return null;
             },
             .mod_options => {
                 const mods = context.mods orelse return front.backToOptions();
                 const args = optionsContext(front, context, mods, pointer);
-                const end = front.mod_options.frame(args) orelse return null;
+                const end = (if (skin) |p|
+                    front.mod_options.presentMenu(p, args, context.strings.source())
+                else
+                    front.mod_options.frame(args)) orelse return null;
                 switch (end) {
                     // Back to the mods screen as it was left, with no movie between.
                     .back, .continue_mission => {
                         front.screen = .mods;
                         front.entered = .mods;
                     },
-                    .main_menu => front.leaveToMenus(end),
+                    .main_menu => front.leaveToMenus(end, context),
                 }
                 return null;
             },
             .game_modes => {
-                const left = front.game_modes.frame(modesContext(front, context, pointer)) orelse return null;
+                const left = (if (skin) |panel|
+                    front.game_modes.presentMenu(panel, context.strings.source())
+                else
+                    front.game_modes.frame(modesContext(front, context, pointer))) orelse return null;
                 switch (left) {
                     .main_menu => front.screen = .main_menu,
                     .play => |mode| {
@@ -646,7 +674,7 @@ pub const Interface = struct {
                     return null;
                 };
                 const end = front.settings.frame(settingsContext(front, &context, settings_file, pointer)) orelse return null;
-                front.leaveToMenus(end);
+                front.leaveToMenus(end, context);
                 return null;
             },
             .pilot_roster => {
@@ -661,16 +689,17 @@ pub const Interface = struct {
                     .settings = context.settings,
                     .pilot_profile = context.pilot_profile,
                 };
-                const choice = front.pilot_roster.frame(roster) orelse return null;
+                const choice = (if (skin) |panel|
+                    front.pilot_roster.presentMenu(roster, panel, front.loading_pilot, context.saves != null)
+                else
+                    front.pilot_roster.frame(roster)) orelse return null;
                 switch (choice) {
                     .main_menu => {
-                        front.screen = .main_menu;
-                        front.movie = movie.single_to_main;
+                        front.transition(.main_menu, movie.single_to_main);
                     },
                     .saved_games => if (context.saves != null) {
                         front.save_source = .roster;
-                        front.screen = .saved_games;
-                        front.movie = saved_games.opening(.roster).movie;
+                        front.transition(.saved_games, saved_games.opening(.roster).movie);
                     },
                     // START GAME starts a campaign, whose wing's pilots start again
                     // (`campaign_pilots_reset`, `0x00430AB4`).
@@ -697,7 +726,7 @@ pub const Interface = struct {
                     return null;
                 }
                 const saved_context = savesContext(front, context, saves, pointer);
-                const end = front.saved_games.frame(saved_context) orelse return null;
+                const end = (if (skin) |p| front.saved_games.presentMenu(saved_context, p) else front.saved_games.frame(saved_context)) orelse return null;
                 if (source.cooperative()) {
                     front.screen = .connection;
                     switch (end) {
@@ -711,7 +740,7 @@ pub const Interface = struct {
                     }
                     return null;
                 }
-                front.movie = saved_games.leavingMovie(.load, .roster, end);
+                if (skin == null) front.movie = saved_games.leavingMovie(.load, .roster, end);
                 switch (end) {
                     .back => front.screen = .pilot_roster,
                     .main_menu => front.screen = .main_menu,
@@ -739,6 +768,12 @@ pub const Interface = struct {
                 return null;
             },
         }
+    }
+
+    /// Native transition movies belong to the original artwork.
+    fn transition(front: *Interface, screen: Screen, clip: ?[]const u8) void {
+        front.screen = screen;
+        front.movie = if (front.using_renderer) null else clip;
     }
 
     /// Goes where a mod's screen asks: to one of the front end's screens, which can be shown, into
@@ -809,7 +844,14 @@ pub const Interface = struct {
     /// before it draws a screen a transition's movie or a mission's end has just led to, so that
     /// its first frame is drawn with its own shapes and background.
     pub fn enterShown(front: *Interface, context: Context) void {
-        if (front.entered != front.screen) front.enter(context);
+        // A reload or failed renderer may return the same screen to the
+        // original menu. Reopen its resources before drawing that screen.
+        const renderer = context.devices.navigation.panel != null;
+        if (front.using_renderer != renderer) {
+            front.using_renderer = renderer;
+            if (!renderer) front.settings.controls.endWait(context.devices);
+            front.enter(context);
+        } else if (front.entered != front.screen) front.enter(context);
     }
 
     /// Enters the shown screen, as each screen does before its loop, leaving the last: its shapes
@@ -851,7 +893,13 @@ pub const Interface = struct {
                 const shown = front.mod_options.enter(front.options_of, optionsContext(front, context, mods, front.pointer));
                 if (!shown) front.screen = .mods;
             },
-            .pilot_roster => front.pilot_roster.enter(context.typed, &front.pilot),
+            .pilot_roster => {
+                front.pilot_roster.enter(context.typed, &front.pilot);
+                if (context.devices.navigation.panel != null) {
+                    front.pilot_roster.typing = false;
+                    front.pilot.difficulty = .medium;
+                }
+            },
             .game_modes => front.game_modes.enter(modesContext(front, context, front.pointer)),
             .saved_games => {
                 const source = front.save_source;
@@ -861,10 +909,10 @@ pub const Interface = struct {
             },
             else => {},
         }
-        if (context.resources) |resources| resources.show(front.screen) catch |err| {
+        if (context.devices.navigation.panel == null) if (context.resources) |resources| resources.show(front.screen) catch |err| {
             log.warn("{f}'s shapes and background are left out: {s}", .{ front.screen, @errorName(err) });
         };
-        if (front.screen == .saved_games and front.save_source.cooperative()) {
+        if (context.devices.navigation.panel == null and front.screen == .saved_games and front.save_source.cooperative()) {
             if (context.resources) |resources| resources.background.show(resources.gpa, resources.archive, saved_games.opening(front.save_source).background);
         }
         front.entered = front.screen;
@@ -872,8 +920,8 @@ pub const Interface = struct {
 
     /// Ends the settings screen or the mods screen, which GAME OPTIONS opened, as `end` says: back to
     /// GAME OPTIONS or on to the main menu, after the movie that leads there.
-    fn leaveToMenus(front: *Interface, end: settings.End) void {
-        front.movie = settings.leavingMovie(.game_options, end);
+    fn leaveToMenus(front: *Interface, end: settings.End, context: Context) void {
+        if (context.devices.navigation.panel == null) front.movie = settings.leavingMovie(.game_options, end);
         front.screen = switch (end) {
             .back, .continue_mission => .game_options,
             .main_menu => .main_menu,
@@ -1329,6 +1377,46 @@ test "back from GET MODS, the mods screen rereads the mods folder when a mod was
     try std.testing.expectEqual(1, front.mod_manager.count);
 }
 
+test "replacement menu drives transitions without movies, routes campaigns, and keeps instant action" {
+    var panel: input.menu.Panel = .{ .allocator = std.testing.allocator };
+    defer panel.reset();
+    const p = &panel;
+    var devices: input.Devices = .{};
+    devices.navigation.panel = p;
+    var typed: winmain.Typed = .{};
+    var state: Interface = .{};
+    defer state.deinit();
+    const ctx: Context = .{ .devices = &devices, .typed = &typed, .window = .{ 800, 600 }, .elapsed = 1 };
+    _ = state.frame(ctx);
+    try std.testing.expect(p.select("new", .accept, null));
+    _ = state.frame(ctx);
+    _ = state.frame(ctx);
+    try std.testing.expectEqual(Screen.pilot_roster, state.screen);
+    try std.testing.expectEqual(null, state.movie);
+    try std.testing.expect(p.select("name", .accept, "MIRAGE"));
+    _ = state.frame(ctx);
+    try std.testing.expectEqualStrings("MIRAGE", state.pilot.call_sign.slice());
+    try std.testing.expect(p.select("difficulty", .right, null));
+    _ = state.frame(ctx);
+    try std.testing.expectEqual(.hard, state.pilot.difficulty);
+    try std.testing.expect(p.select("start", .accept, null));
+    try std.testing.expect(state.frame(ctx).? == .campaign);
+    _ = state.frame(ctx);
+    try std.testing.expect(p.select(null, .back, null));
+    _ = state.frame(ctx);
+    _ = state.frame(ctx);
+    try std.testing.expect(p.select("options", .accept, null));
+    _ = state.frame(ctx);
+    _ = state.frame(ctx);
+    try std.testing.expectEqual(Screen.game_options, state.screen);
+    try std.testing.expectEqual(null, state.movie);
+    try std.testing.expect(p.select(null, .back, null));
+    _ = state.frame(ctx);
+    _ = state.frame(ctx);
+    try std.testing.expect(p.select("instant", .accept, null));
+    try std.testing.expectEqual(main_menu.instant_action.mission, state.frame(ctx).?.fly.mission);
+}
+
 test "native selection opens the original controls screen without pointer input" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
@@ -1356,4 +1444,42 @@ test "native selection opens the original controls screen without pointer input"
     try std.testing.expectEqual(Screen.controls, front.screen);
     try std.testing.expectEqual(at, devices.mouse.at);
     try std.testing.expect(!devices.mouse.buttons.left and !nav.pointerVisible());
+}
+
+test "both presentations use the roster list and the same difficulty cycle" {
+    var panel: input.menu.Panel = .{ .allocator = std.testing.allocator };
+    defer panel.reset();
+    var devices: input.Devices = .{};
+    devices.navigation.panel = &panel;
+    var typed: winmain.Typed = .{};
+    var front: Interface = .{};
+    defer front.deinit();
+    const ctx: Context = .{ .devices = &devices, .typed = &typed, .window = .{ 800, 600 }, .elapsed = 1 };
+    _ = front.frame(ctx);
+    try std.testing.expect(panel.select("new", .accept, null));
+    _ = front.frame(ctx);
+    _ = front.frame(ctx);
+    try std.testing.expect(panel.select("name", .accept, "RAVEN"));
+    _ = front.frame(ctx);
+    try std.testing.expectEqualStrings("RAVEN", front.pilot_roster.list.names[0].slice());
+    for (0..3) |_| {
+        try std.testing.expect(panel.select("difficulty", .left, null));
+        _ = front.frame(ctx);
+    }
+    try std.testing.expectEqual(.medium, front.pilot.difficulty);
+    try std.testing.expect(panel.select("back", .accept, null));
+    _ = front.frame(ctx);
+    _ = front.frame(ctx);
+    try std.testing.expect(panel.select("load", .accept, null));
+    _ = front.frame(ctx);
+    _ = front.frame(ctx);
+    try std.testing.expectEqualStrings("load", panel.view(0).?.id);
+    try std.testing.expect(!panel.select("start", .accept, null));
+    try std.testing.expect(panel.select("roster", .accept, null));
+    _ = front.frame(ctx);
+    _ = front.frame(ctx);
+    try std.testing.expect(panel.select("name0", .accept, null));
+    _ = front.frame(ctx);
+    try std.testing.expectEqualStrings("RAVEN", front.pilot.call_sign.slice());
+    try std.testing.expectEqual(null, front.movie);
 }

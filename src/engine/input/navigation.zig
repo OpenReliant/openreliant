@@ -170,6 +170,7 @@ pub const State = struct {
     now_ms: u64 = 0,
     // A capture cannot carry a held button across focus or device changes.
     session: u32 = 0,
+    panel: ?*input.menu.Panel = null,
     hint: ?Hint = null,
     owner: Owner = .keyboard,
     pad: ?Pad = null,
@@ -190,6 +191,7 @@ pub const State = struct {
     /// Retire a page before another event loop can draw or activate it.
     /// Keep the physical state so a held control must come up first.
     pub fn leavePage(state: *State) void {
+        if (state.panel) |panel| panel.hide();
         state.hint = null;
         state.action = null;
         state.clicked = false;
@@ -198,7 +200,7 @@ pub const State = struct {
     }
 
     pub fn native(state: *const State) ?Focus {
-        if (!state.config.enabled or state.owner == .mouse) return null;
+        if (!state.config.enabled or state.panel != null or state.owner == .mouse) return null;
         return switch (state.context) {
             .menu, .pause, .settings => .{ .action = state.action },
             else => null,
@@ -290,6 +292,11 @@ pub const State = struct {
             state.direction = null;
             state.wait_stick = stick != null;
             state.wait_direction = moving;
+            return;
+        }
+        // Use the same wheel notches as the native list.
+        if (state.panel != null and @abs(devices.mouse.wheel) >= 1) {
+            state.action = if (devices.mouse.wheel > 0) .up else .down;
             return;
         }
         if (state.wait_direction) return;

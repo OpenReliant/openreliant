@@ -143,6 +143,28 @@ pub const GameOptions = struct {
         return menu.activate(menu.under orelse return null);
     }
 
+    pub fn presentMenu(menu: *GameOptions, panel: *input.menu.Panel, mods: bool) ?Choice {
+        if (menu.about != null) {
+            panel.begin("about", "About OpenReliant", "OpenReliant / StarLancer engine");
+            if (panel.button("back", "Back", "Return to options") or panel.back) menu.about = null;
+            return null;
+        }
+        if (menu.confirm != null) {
+            const answer = panel.quit() orelse return null;
+            menu.confirm = null;
+            return if (answer) .quit else null;
+        }
+        panel.begin("options", "Options", "Select a category");
+        if (panel.button("audio", "Audio", "Volumes and sound processing")) return menu.activate(.audio);
+        if (panel.button("controls", "Controls", "Input device and key bindings")) return menu.activate(.control_devices);
+        if (panel.button("video", "Video", "Display and graphics settings")) return menu.activate(.video);
+        if (mods and panel.button("mods", "Mods", "Manage installed mods")) return menu.activate(.mods);
+        if (panel.button("about", "About", "About OpenReliant")) return menu.activate(.about);
+        if (panel.button("back", "Main Menu", "Return to the main menu") or panel.back) return .main_menu;
+        if (panel.button("quit", "Exit Game", "Close OpenReliant")) return menu.activate(.quit);
+        return null;
+    }
+
     fn activate(menu: *GameOptions, chosen: Item) ?Choice {
         switch (chosen) {
             .audio => return .{ .settings = .audio },

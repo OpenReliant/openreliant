@@ -97,6 +97,44 @@ pub const State = struct {
 
     first_score: usize = 0,
 
+    /// Reuse the live roster, score ordering and generation checks from frame().
+    pub fn presentMenu(view: View, p: *input.menu.Panel, words: ui.text.Source) ?Action {
+        switch (view) {
+            .lost => |why| {
+                const note = words.words(why);
+                p.begin("lost", "Session lost", note);
+                if (p.button("ok", "OK", note) or p.back) return .leave_match;
+            },
+            .match => |game| {
+                p.begin("match", words.words(named.match_menu), game.paused_by orelse "Match in progress");
+                p.browse = true;
+                p.reset_focus = true;
+                if (p.row("resume", "Continue", "", game.paused_by orelse "Return to flight", if (game.can_continue) .action else .disabled) or (game.can_continue and p.back)) return .resume_match;
+                if (p.button("leave", "Leave mission", "Leave the session")) return .leave_match;
+                var scores: Scores = undefined;
+                for (game.teams.rows[0..game.teams.count]) |team| {
+                    var text: [64]u8 = undefined;
+                    _ = p.row(@tagName(team.team), @tagName(team.team), std.mem.print(&text, "{d} / {d}", .{ team.score.kills, team.score.deaths }) catch "", "Kills / deaths", .disabled);
+                }
+                for (scores.collect(game)) |row| {
+                    var id: [64]u8 = undefined;
+                    var text: [80]u8 = undefined;
+                    const pilot = row.pilot;
+                    const key = std.mem.print(&id, "score-{d}-{d}", .{ row.slot, pilot.generation }) catch continue;
+                    const line = std.mem.print(&text, "{s} {d} / {d}   {d} ms", .{ if (pilot.team) |t| @tagName(t) else "", pilot.kills.count, pilot.deaths, pilot.ping_ms orelse 0 }) catch "";
+                    _ = p.row(key, pilot.name.slice(), line, "Kills / deaths and ping", .disabled);
+                    if (game.players[row.slot].?.can_drop) {
+                        var drop: [72]u8 = undefined;
+                        if (p.row(std.mem.print(&drop, "drop-{s}", .{key}) catch continue, "Remove pilot", pilot.name.slice(), "Remove this player from the session", .action))
+                            return .{ .drop = .{ .slot = @intCast(row.slot), .generation = pilot.generation } };
+                    }
+                }
+                if (@import("../interface/connection.zig").presentChat(p, game.history)) |line| return .{ .send_chat = line };
+            },
+        }
+        return null;
+    }
+
     /// `pause_screen_multiplayer` (0x0048E510) handles Continue, Leave Mission and the chat field.
     /// `pause_session_lost` (0x0048E370) waits for acknowledgment before leaving.
     pub fn frame(state: *State, view: View, controls: ControlFrame) ?Action {
@@ -389,6 +427,29 @@ test "paused standings show all stock slots and stop their paging before chat" {
         try std.testing.expectEqual(count, last.end());
         try std.testing.expect(rowY(available - 1, teams) + row_height <= chat_y);
     }
+}
+
+test "the replacement match menu observes shared pause, takes chat and acknowledges a loss" {
+    var panel: input.menu.Panel = .{ .allocator = std.testing.allocator };
+    defer panel.reset();
+    const p = &panel;
+    var history: History = .{};
+    var view: View = .{ .match = .{ .all = undefined, .history = &history, .players = &.{}, .can_continue = false } };
+    try std.testing.expectEqual(null, State.presentMenu(view, p, .english));
+    try std.testing.expect(!p.select("resume", .accept, null));
+    try std.testing.expect(p.select(null, .back, null));
+    try std.testing.expectEqual(null, State.presentMenu(view, p, .english));
+    try std.testing.expect(p.select("chat", .accept, " hello "));
+    const line = State.presentMenu(view, p, .english).?.send_chat;
+    try std.testing.expectEqualStrings("hello", line.slice());
+    view.match.can_continue = true;
+    try std.testing.expectEqual(null, State.presentMenu(view, p, .english));
+    try std.testing.expect(p.select("resume", .accept, null));
+    try std.testing.expect(State.presentMenu(view, p, .english).? == .resume_match);
+    view = .{ .lost = .{ .words = "Disconnected" } };
+    try std.testing.expectEqual(null, State.presentMenu(view, p, .english));
+    try std.testing.expect(p.select("ok", .accept, null));
+    try std.testing.expect(State.presentMenu(view, p, .english).? == .leave_match);
 }
 
 test "a shared pause guest cannot resume the simulation by pressing Escape" {

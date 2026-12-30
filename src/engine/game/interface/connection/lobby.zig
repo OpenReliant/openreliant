@@ -571,6 +571,61 @@ fn scrollPlayers(lobby: *Lobby, pointer: canvas_module.Pointer) void {
     lobby.first_pilot = list.first;
 }
 
+pub fn presentMenu(lobby: *Lobby, p: *input.menu.Panel, words: ui.text.Source) ?Action {
+    const coop = lobby.mission != null;
+    p.begin("lobby", if (coop) "Cooperative" else "Deathmatch", "Session lobby");
+    p.browse = true;
+    if (p.button("leave", "Leave session", "Return to the server browser") or p.back) return .leave;
+    if (lobby.role == .host and lobby.role.host.can_launch and p.button("launch", "Launch", "Start the mission")) return .launch;
+    if (coop) {
+        if (lobby.role == .guest and lobby.local_slot < Crew.size and p.row("ready", "Ready", if (lobby.isReady(lobby.local_slot)) "Yes" else "No", "Change readiness", .adjust)) return .{ .ready = !lobby.isReady(lobby.local_slot) };
+        if (lobby.role == .host) {
+            if (p.button("new", "New campaign", "Start a cooperative campaign")) return .new_campaign;
+            if (p.button("load", "Load campaign", "Load a cooperative save")) return .load_campaign;
+            if (p.row("difficulty", "Difficulty", @tagName(lobby.difficulty), "Change difficulty", .adjust)) {
+                lobby.difficulty = harder(lobby.difficulty);
+                if (p.action == .left) lobby.difficulty = harder(lobby.difficulty);
+            }
+        }
+    } else {
+        if (p.row("ship", "Ship", @tagName(lobby.ship), "Choose a fighter", .action)) return .choose_ship;
+        if (lobby.role == .host and p.row("mode", "Scenario", words.words(scenario_options[@backingInt(lobby.scenario)]), "Change scenario", .adjust)) {
+            lobby.scenario = @fromBackingInt(@intCast(ui.page.steppedIndex(@backingInt(lobby.scenario), scenario_options.len, if (p.action == .left) .back else .on)));
+            if (lobby.scenario.record().teams == .none) lobby.teams = false;
+        }
+        for (arena_switches) |setting| if (setting.visible(lobby)) {
+            const on = switch (setting.control) {
+                .ai_turrets => lobby.options.ai_turrets,
+                .target_players => lobby.options.target_players,
+                .teams => lobby.teams,
+                else => unreachable,
+            };
+            if (p.row(@tagName(setting.control), words.words(setting.label), if (on) "On" else "Off", setting.help_text, .adjust)) return switch (setting.control) {
+                .ai_turrets => .{ .arena_option = .ai_turrets },
+                .target_players => .{ .arena_option = .target_players },
+                .teams => .{ .team_play = !lobby.teams },
+                else => unreachable,
+            };
+        };
+        if (lobby.teams) for (std.enums.values(Team)) |team| if (p.button(@tagName(team), @tagName(team), "Choose this team")) return .{ .choose_team = team };
+    }
+    if (lobby.reach()) |access| {
+        if (p.row("internet", "Internet", if (access.internet()) "On" else "Off", "Allow internet connections", .adjust)) return .{ .open_to = if (access.internet()) .lan else .invite };
+        if (access.internet() and p.row("listed", "List publicly", if (access == .public) "Yes" else "No", "Change visibility", .adjust)) return .{ .open_to = if (access == .public) .invite else .public };
+        if (lobby.invite() == .ready and p.button("copy", "Copy invite", "Copy the invitation")) return .copy_invite;
+    }
+    for (lobby.roster, 0..) |*entry, slot| if (entry.*) |*pilot| {
+        var buf: [64]u8 = undefined;
+        var key: [64]u8 = undefined;
+        const selectable = coop and lobby.role == .host and slot != 0;
+        if (p.row(std.mem.print(&key, "pilot-{d}-{d}", .{ slot, pilot.generation }) catch continue, pilotName(words, slot, &pilot.name, &buf), if (lobby.teams) @tagName(pilot.team) else if (coop and lobby.isReady(slot)) "Ready" else "", "Session pilot", if (selectable) .action else .heading)) lobby.selected = .{ .slot = @intCast(slot), .generation = pilot.generation };
+    };
+    if (coop and lobby.role == .host) if (lobby.selectedPilot()) |pilot| if (p.button("remove", "Remove pilot", "Remove the selected pilot")) return .{ .remove = pilot };
+    if (p.button("main", "Main Menu", "Return to the main menu")) return .main_menu;
+    if (p.button("quit", "Exit Game", "Close OpenReliant")) return .quit;
+    return null;
+}
+
 fn controlEnabled(lobby: *const Lobby, control: Control) bool {
     const coop = lobby.mission != null;
     return switch (control) {

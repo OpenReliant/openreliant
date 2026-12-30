@@ -258,7 +258,7 @@ pub const Driver = struct {
         const nav = &devices.navigation;
         nav.leavePage();
         defer nav.leavePage();
-        var screen: Restarting = .{ .shapes = .read(gpa, driver.resources, restart_screen.shapes_name) };
+        var screen: Restarting = .{};
         defer if (screen.shapes) |*shapes| shapes.deinit(gpa);
         driver.startTimer();
         var last = driver.clock.game_ticks;
@@ -269,6 +269,15 @@ pub const Driver = struct {
             last = ticks;
             const active = driver.active and !driver.console_asked;
             devices.readNavigation(if (active) .menu else .suspended, platform.window.nanoseconds() / std.time.ns_per_ms, pumped.pointer_moved);
+            // Publish this frame's rows before running the renderer. If it
+            // stops, the native screen takes over on the following pass.
+            if (nav.panel) |panel| {
+                if (panel.owner == null) nav.panel = null;
+            }
+            if (nav.panel == null and !screen.loaded) {
+                screen.shapes = .read(gpa, driver.resources, restart_screen.shapes_name);
+                screen.loaded = true;
+            }
             if (active) {
                 if (screen.state.frame(driver.pointer, devices, elapsed)) |choice| return choice;
             }
@@ -1105,6 +1114,7 @@ const SettingsScreen = struct {
 /// The restart screen, and its shapes.
 const Restarting = struct {
     state: restart_screen.Restart = .{},
+    loaded: bool = false,
     shapes: ?canvas.Shapes = null,
 
     fn draw(screen: *Restarting, target: canvas.Canvas) canvas.Error!void {

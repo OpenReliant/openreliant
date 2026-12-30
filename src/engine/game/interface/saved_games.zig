@@ -394,6 +394,40 @@ pub const SavedGames = struct {
         context.typed.clear();
     }
 
+    pub fn presentMenu(screen: *SavedGames, context: Context, p: *input.menu.Panel) ?End {
+        if (screen.save_error != null) {
+            p.begin("save_error", "Save failed", "The save could not be written");
+            if (p.button("ok", "OK", "Return to saves") or p.back) screen.save_error = null;
+            return null;
+        }
+        if (screen.confirm != null) {
+            const yes = p.question("save_quit", "Exit game?", "Close OpenReliant") orelse return null;
+            screen.confirm = null;
+            return if (yes) screen.leave(context.saves, .quit) else null;
+        }
+        const saving = screen.mode == .save;
+        p.begin(if (saving) "save" else "saves", if (saving) "Save Game" else "Saved games", if (screen.scrolled.count == 0) "No saved games found" else "Select a slot");
+        if (screen.typing and saving) {
+            if (p.field("name", "Save name", screen.name.slice(), "Enter a name for this save", typed_room)) screen.name.set(p.argument.get());
+            if (p.button("write", "Save", "Write this slot")) return screen.saveAs(context.saves);
+        }
+        for (screen.list[0..screen.scrolled.count], 0..) |*entry, i| {
+            var buf: [32]u8 = undefined;
+            var desc: [96]u8 = undefined;
+            const value = std.mem.print(&desc, "{s}  /  {d}", .{ entry.pilot.slice(), gameflow.displayNumber(entry.mission) }) catch "";
+            if (p.row(std.mem.print(&buf, "slot{d}", .{i}) catch continue, entry.name.slice(), value, if (screen.selected == @as(u8, @intCast(i))) "Select again to confirm" else "Select this save", if (saving and i == save.autosave_slot) .disabled else .action))
+                return screen.choose(context, @intCast(i));
+        }
+        if (saving and p.button("new", "New save", "Create a new slot")) screen.newSave(context);
+        if (!saving and screen.selected != null and p.button("load", "Load", "Load the selected slot")) {
+            if (screen.load(context.saves, screen.selected.?)) return .done;
+        }
+        if (p.button("back", "Back", "Return") or p.back) return screen.leave(context.saves, .back);
+        if (screen.from.shows(.main_menu) and p.button("main", "Main Menu", "Return to the main menu")) return screen.leave(context.saves, .main_menu);
+        if (screen.from.shows(.quit) and p.button("quit", "Exit Game", "Close OpenReliant")) screen.confirm = .{ .message = .{ .string = quit_question } };
+        return null;
+    }
+
     /// A pass of `saved_games`' loop (`0x00431B4A` on). The box saying a save failed and QUIT's
     /// question take the pass while up. Escape leaves; Down and Up scroll the list while held.
     /// While the name is typed, saving, the cursor blinks, and Enter or a click on OK saves the game
