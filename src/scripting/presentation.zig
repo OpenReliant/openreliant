@@ -2544,6 +2544,85 @@ test "the campaign example briefs each of its missions, and plays its movie firs
     for (fixture.shown.runtime.contexts.items) |context| try std.testing.expect(!context.closed);
 }
 
+test "registered screens receive menu actions once across briefing, launch and ending" {
+    const gpa = std.testing.allocator;
+    var storage: @import("storage.zig").Storage = .{ .gpa = gpa };
+    defer storage.deinit();
+    var modes: game_modes.Registry = .init(gpa, &storage);
+    defer modes.deinit();
+    var fixture: Fixture = undefined;
+    try fixture.initShared(&.{.{
+        "example",
+        &.{
+            .{ "mod.ini", "[Scripts]\nMenu=menu.luau\n" },
+            .{
+                "menu.luau",
+                \\local core = require("openreliant.core")
+                \\local ui = require("openreliant.ui")
+                \\local input = require("openreliant.input")
+                \\assert(input.menu_enabled)
+                \\local launch = true
+                \\ui.register_screen("briefing", {frame = function()
+                \\    assert(input.prompt("ui.accept") ~= nil and input.prompt("fire_lasers") == nil)
+                \\    local action = input.menu_action
+                \\    if action == "down" then launch = false end
+                \\    if input.menu_click or (action == "accept" and launch) then ui.launch_mission()
+                \\    elseif action == "back" or action == "accept" then ui.go_to("main_menu") end
+                \\end})
+                \\ui.register_screen("ending", {frame = function()
+                \\    if input.menu_action == "accept" then ui.go_to("main_menu") end
+                \\end})
+                \\core.register_game_mode({name="test",label="Test",missions={1,2,3},
+                \\    campaign=true,briefing="briefing",ending="ending"})
+            },
+        },
+    }}, .{ .storage = &storage, .modes = &modes, .menu_navigation = true });
+    defer fixture.deinit();
+    modes.close();
+    modes.start(0);
+    const scripted = fixture.shown.scripted();
+    const nav = &fixture.devices.navigation;
+    nav.* = .{ .config = .{ .enabled = true }, .context = .menu, .owner = .pad };
+    // A resting pointer over Main Menu cannot steal controller focus.
+    fixture.devices.mouse.at = .{ 0.5, 0.78 };
+    scripted.vtable.show(scripted.context, .mode_briefing);
+    fixture.frame(0.016, .{ 640, 480 });
+    nav.action = .accept;
+    fixture.frame(0.016, .{ 640, 480 });
+    try std.testing.expectEqual(interf.Request.launch_mission, scripted.vtable.take(scripted.context).?);
+    _ = modes.goesOn(.playing, .success);
+    // Raw key notifications also arrive on the keyboard. This must move
+    // one row, even when both paths observe the same key.
+    fixture.shown.key(.down, true);
+    fixture.shown.key(.down, false);
+    nav.owner = .keyboard;
+    nav.action = .down;
+    fixture.frame(0.016, .{ 640, 480 });
+    fixture.shown.key(.enter, true);
+    fixture.shown.key(.enter, false);
+    try std.testing.expectEqual(null, scripted.vtable.take(scripted.context));
+    nav.action = .accept;
+    fixture.frame(0.016, .{ 640, 480 });
+    try std.testing.expectEqual(interf.Request{ .go = .main_menu }, scripted.vtable.take(scripted.context).?);
+    _ = modes.goesOn(.playing, .success);
+    nav.owner = .pad;
+    nav.action = .back;
+    fixture.frame(0.016, .{ 640, 480 });
+    try std.testing.expectEqual(interf.Request{ .go = .main_menu }, scripted.vtable.take(scripted.context).?);
+    nav.owner = .mouse;
+    nav.action = null;
+    nav.clicked = true;
+    fixture.devices.mouse.at = .{ 0.5, 0.7 };
+    fixture.frame(0.016, .{ 640, 480 });
+    try std.testing.expectEqual(interf.Request.launch_mission, scripted.vtable.take(scripted.context).?);
+    scripted.vtable.show(scripted.context, .mode_ending);
+    nav.owner = .pad;
+    nav.clicked = false;
+    nav.action = .accept;
+    fixture.frame(0.016, .{ 640, 480 });
+    try std.testing.expectEqual(interf.Request{ .go = .main_menu }, scripted.vtable.take(scripted.context).?);
+}
+
 test "a custom camera stops before calling its callback on a replacement subject" {
     var fixture: Fixture = undefined;
     try fixture.init(&.{.{

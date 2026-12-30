@@ -277,6 +277,7 @@ pub const Saves = struct {
 
 /// What a pass of the screen reads, and what it saves and loads with.
 pub const Context = struct {
+    focus: ?input.navigation.Focus = null,
     pointer: Pointer,
     keyboard: *input.Keyboard,
     typed: *winmain.Typed,
@@ -296,6 +297,7 @@ pub const SavedGames = struct {
     scrolled: canvas_module.Scrolled(u8) = .{ .shown = rows },
     /// The save selected (`saved_games_selected`, `0x0051D9F8`).
     selected: ?u8 = null,
+    focused: ?usize = null,
     /// The selected save's rank and level (`saved_games_rank`, `0x0051DA10`; `saved_games_tier`,
     /// `0x00520258`), and the date its file was last written (`saved_games_time_text`), where it
     /// has been read.
@@ -404,18 +406,45 @@ pub const SavedGames = struct {
     pub fn frame(screen: *SavedGames, context: Context) ?End {
         const pointer = context.pointer;
         const keyboard = context.keyboard;
-        const escaped = keyboard.pressed(input.scan.escape, .none, true);
+        const escaped = keyboard.pressed(input.scan.escape, .none, true) or (context.focus != null and context.focus.?.action == .back);
         if (screen.loaded) return if (pointer.down) null else .done;
         if (screen.save_error) |*box| {
-            if (box.frame(pointer, escaped)) screen.save_error = null;
+            if (box.frame(pointer, escaped or (context.focus != null and context.focus.?.action == .accept))) screen.save_error = null;
             return null;
         }
         if (screen.confirm) |*confirm| {
-            const answer = confirm.frame(pointer, escaped) orelse return null;
+            const answer = confirm.respond(pointer, escaped, context.focus) orelse return null;
             screen.confirm = null;
             return if (answer) screen.leave(context.saves, .quit) else null;
         }
         if (escaped) return screen.leave(context.saves, .back);
+        if (context.focus) |focus| {
+            if (screen.typing and screen.mode == .save) {
+                hud.typeInto(context.typed, &screen.name.bytes, &screen.name.len, null);
+                return if (focus.action == .accept) screen.saveAs(context.saves) else null;
+            }
+            // Keep preview and activation separate. Moving through this list
+            // must never load a game or start overwriting a slot.
+            const first: usize = if (screen.mode == .save) save.autosave_slot + 1 else 0;
+            const entries = screen.scrolled.count -| first;
+            const footer = [_]Button{ .act, .back, .main_menu, .quit };
+            const visible = if (screen.from.shows(.main_menu)) footer.len else 2;
+            const start: usize = @intFromBool(screen.mode == .load and entries == 0);
+            const at = focus.index(screen.focused orelse ((screen.selected orelse 0) -| first), entries + visible - start);
+            screen.focused = at;
+            if (at < entries) {
+                const slot: u8 = @intCast(at + first);
+                screen.scrolled.reveal(slot);
+                screen.under = .{ .row = @intCast(slot - screen.scrolled.first) };
+                if (screen.selected != slot or focus.action == .accept) return screen.choose(context, slot);
+                return null;
+            }
+            const button = footer[at - entries + start];
+            screen.under = .{ .button = button };
+            if (focus.action != .accept) return null;
+            return screen.press(context, button, false);
+        }
+        screen.focused = null;
         if (keyboard.pressed(@backingInt(input.Key.down), .none, false)) screen.scrolled.scroll(.down);
         if (keyboard.pressed(@backingInt(input.Key.up), .none, false)) screen.scrolled.scroll(.up);
         // **Improvement:** the mouse's wheel scrolls the list too.
@@ -459,19 +488,23 @@ pub const SavedGames = struct {
                 if (row >= @min(screen.scrolled.count, rows)) return null;
                 return screen.choose(context, screen.scrolled.first + row);
             },
-            .button => |button| switch (button) {
-                .back => return screen.leave(context.saves, .back),
-                .act => switch (screen.mode) {
-                    .load => if (screen.selected) |slot| {
-                        if (!screen.load(context.saves, slot)) return null;
-                        screen.loaded = true;
-                        return if (pointer.down) null else .done;
-                    },
-                    .save => screen.newSave(context),
+            .button => |button| return screen.press(context, button, pointer.down),
+        }
+    }
+
+    fn press(screen: *SavedGames, context: Context, button: Button, held: bool) ?End {
+        switch (button) {
+            .back => return screen.leave(context.saves, .back),
+            .act => switch (screen.mode) {
+                .load => if (screen.selected) |slot| {
+                    if (!screen.load(context.saves, slot)) return null;
+                    screen.loaded = true;
+                    return if (held) null else .done;
                 },
-                .main_menu => return screen.leave(context.saves, .main_menu),
-                .quit => screen.confirm = .{ .message = .{ .string = quit_question } },
+                .save => screen.newSave(context),
             },
+            .main_menu => return screen.leave(context.saves, .main_menu),
+            .quit => screen.confirm = .{ .message = .{ .string = quit_question } },
         }
         return null;
     }

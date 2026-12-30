@@ -481,6 +481,42 @@ pub const Controller = struct {
         return c.SDL_GetJoystickID(controller.sdlJoystick());
     }
 
+    /// **Improvement:** use SDL's mapped type. SDL on Fedora reports the PowerA
+    /// Xbox Series X (20d6:206e) as a standard gamepad with no console type.
+    pub fn promptFamily(controller: Controller) input.navigation.Family {
+        const pad = controller.handle.gamepad.pad;
+        return switch (c.SDL_GetGamepadType(pad)) {
+            c.SDL_GAMEPAD_TYPE_XBOX360, c.SDL_GAMEPAD_TYPE_XBOXONE => .xbox,
+            c.SDL_GAMEPAD_TYPE_PS3, c.SDL_GAMEPAD_TYPE_PS4, c.SDL_GAMEPAD_TYPE_PS5 => .playstation,
+            c.SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO, c.SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR => .nintendo,
+            else => if (c.SDL_GetGamepadVendor(pad) == 0x20d6 and c.SDL_GetGamepadProduct(pad) == 0x206e) .xbox else .generic,
+        };
+    }
+
+    /// **Improvement:** read the raw left stick before flight calibration. Buttons come from
+    /// the same SDL mapping as the flight controls, including trigger and stick thresholds.
+    pub fn menuPad(controller: Controller, state: *const JoystickState) ?input.navigation.Pad {
+        if (controller.handle != .gamepad) return null;
+        const pad = controller.handle.gamepad.pad;
+        if (!c.SDL_GamepadConnected(pad)) return null;
+        var buttons: u32 = 0;
+        for (state.buttons, 0..) |down, i| if (down != 0) {
+            buttons |= @as(u32, 1) << @intCast(i);
+        };
+        return .{
+            .id = controller.id(),
+            .family = controller.promptFamily(),
+            .x = c.SDL_GetGamepadAxis(pad, c.SDL_GAMEPAD_AXIS_LEFTX),
+            .y = c.SDL_GetGamepadAxis(pad, c.SDL_GAMEPAD_AXIS_LEFTY),
+            .buttons = buttons,
+        };
+    }
+
+    fn sampleMenu(context: *anyopaque, state: *const JoystickState) ?input.navigation.Pad {
+        const controller: *Controller = @ptrCast(@alignCast(context));
+        return controller.menuPad(state);
+    }
+
     /// The controller as a joystick device for the game.
     pub fn device(controller: *Controller) input.JoystickDevice {
         return .{ .context = controller, .vtable = &.{
@@ -488,6 +524,7 @@ pub const Controller = struct {
             .setRange = setRange,
             .setDeadZone = setDeadZone,
             .poll = poll,
+            .menuPad = sampleMenu,
             .rumble = rumble,
         } };
     }
@@ -790,6 +827,9 @@ test "reading a gamepad" {
             return read.buttons[@backingInt(which)] != 0;
         }
     }.down;
+    const sample = controller.menuPad(&state).?;
+    try std.testing.expectEqual(-32768, sample.x);
+    try std.testing.expect(sample.buttons & input.navigation.mask(.dpad_down) != 0);
     try std.testing.expect(button(state, .south));
     try std.testing.expect(button(state, .right_trigger) and !button(state, .left_trigger));
     try std.testing.expect(button(state, .right_stick_up) and !button(state, .right_stick_down));

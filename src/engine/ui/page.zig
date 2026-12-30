@@ -578,3 +578,58 @@ test Page {
     bad.presets = &.{.{ .name = "odd", .label = .{ .words = "ODD" }, .values = &.{.{ .key = "bloom", .value = .{ .boolean = true } }} }};
     try std.testing.expectEqualStrings("a preset names a row the page lacks", bad.problem().?);
 }
+
+/// **Improvement:** semantic focus follows row keys across relayouts. A skin may supply
+/// explicit neighbours. Otherwise the page wraps in reading order, skipping unavailable rows.
+pub const FocusRow = struct {
+    pub const script_name = "FocusRow";
+    id: []const u8,
+    hidden: bool = false,
+    disabled: bool = false,
+    up: ?[]const u8 = null,
+    down: ?[]const u8 = null,
+
+    fn available(row: FocusRow) bool {
+        return !row.hidden and !row.disabled;
+    }
+};
+
+pub fn focus(rows: []const FocusRow, current: ?[]const u8, move: ?Step) ?[]const u8 {
+    var at: ?usize = null;
+    if (current) |key| {
+        for (rows, 0..) |row, index| {
+            if (row.available() and std.mem.eql(u8, row.id, key)) {
+                at = index;
+                break;
+            }
+        }
+    }
+    if (at) |index| {
+        const step = move orelse return rows[index].id;
+        const neighbour = if (step == .back) rows[index].up else rows[index].down;
+        if (neighbour) |wanted| {
+            for (rows) |row| if (row.available() and std.mem.eql(u8, wanted, row.id)) return row.id;
+        }
+    }
+    var index = at;
+    for (0..rows.len) |_| {
+        index = steppedIndex(index, rows.len, move orelse .on);
+        if (rows[index.?].available()) return rows[index.?].id;
+    }
+    return null;
+}
+
+test "stable focus skips hidden and disabled rows and restores the parent after a modal" {
+    const rows = [_]FocusRow{
+        .{ .id = "fly", .up = "options" },   .{ .id = "locked", .disabled = true },
+        .{ .id = "secret", .hidden = true }, .{ .id = "options" },
+        .{ .id = "quit" },
+    };
+    const parent = focus(&rows, "fly", .on);
+    try std.testing.expectEqualStrings("options", parent.?);
+    try std.testing.expectEqualStrings("options", focus(&rows, "fly", .back).?);
+    try std.testing.expectEqualStrings("cancel", focus(&.{.{ .id = "cancel" }}, null, null).?);
+    try std.testing.expectEqualStrings("options", focus(&rows, parent, null).?);
+    try std.testing.expectEqual(null, focus(rows[1..3], null, .back));
+    try std.testing.expectEqual(null, focus(&.{}, null, .on));
+}

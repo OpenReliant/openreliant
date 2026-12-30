@@ -58,6 +58,39 @@ fn registerAction(call: Call, name: []const u8, definition: Definition) []const 
 
 /// What `openreliant.input` holds.
 pub const package = struct {
+    pub const menu_enabled = api.Field(bool, "Whether semantic menu input is enabled. Available before screen registration.", struct {
+        pub fn get(call: Call) bool {
+            return call.runtime().options.shared.menu_navigation;
+        }
+    });
+    pub const menu_action = api.Field(?navigation.Action, "The semantic press or direction repeat for this menu frame. Nil during flight or when no action fired.", struct {
+        pub fn get(call: Call) ?navigation.Action {
+            return Presentation.hostOf(call).devices.navigation.action;
+        }
+    });
+    pub const menu_context = api.Field(navigation.Context, "Which context receives input this frame. Original mode returns off.", struct {
+        pub fn get(call: Call) navigation.Context {
+            return Presentation.hostOf(call).devices.navigation.context;
+        }
+    });
+    pub const menu_hint = api.Field(?navigation.Hint, "Prompt while a native or registered screen owns selection.", struct {
+        pub fn get(call: Call) ?navigation.Hint {
+            const nav = &Presentation.hostOf(call).devices.navigation;
+            return if (nav.native() != null) nav.hint else null;
+        }
+    });
+    pub const menu_pointer = api.Field(bool, "Draw and hit-test the real menu pointer while the mouse owns input.", struct {
+        pub fn get(call: Call) bool {
+            return Presentation.hostOf(call).devices.navigation.pointerVisible();
+        }
+    });
+    pub const menu_click = api.Field(bool, "Whether the left pointer button went down this frame. Use ui.pointer for the position.", struct {
+        pub fn get(call: Call) bool {
+            return Presentation.hostOf(call).devices.navigation.clicked;
+        }
+    });
+    pub const menu_focus = api.Function("Move by stable row ID, skipping hidden and disabled rows. Pass nil for action to restore a selection. Up to 64 rows.", &.{ "rows", "selected", "action" }, focus);
+    pub const prompt = api.Function("Resolve a menu action such as ui.accept or ui.back for the current input device. Unknown names return nil.", &.{"name"}, resolvePrompt);
     pub const register_action = api.Function("Registers an action, which `name` qualified with the mod's name names, and which the controls screen lists by its `label` for the player to bind. A default key or button that's already taken stays unbound. Returns the qualified name, which `action_down` and `on_action` use. Only menu scripts can use it.", &.{ "name", "definition" }, registerAction);
     pub const key_down = api.Function("Whether `key` is held down.", &.{"key"}, keyDown);
     pub const action_down = api.Function("Whether the controls bound to `action` are held: its key, or its joystick button. The action is one of the game's (`Action`), the calling mod's by its own name, or any mod's by the qualified one.", &.{"action"}, actionDown);
@@ -80,4 +113,20 @@ fn actionDown(call: Call, identifier: Identifier) bool {
         },
         .number => |number| if (number < controls.defaults.len) host.devices.active(@fromBackingInt(number), false) else call.raise("custom actions must be named", .{}),
     };
+}
+
+const navigation = engine_input.navigation;
+const prompts = engine_input.prompts;
+const page = openreliant.engine.ui.page;
+
+fn focus(_: Call, rows: values.List(page.FocusRow, page.max_options), selected: ?[]const u8, action: ?navigation.Action) ?[]const u8 {
+    const step: ?page.Step = if (action == .up) .back else if (action == .down) .on else null;
+    return page.focus(rows.slice(), selected, step);
+}
+
+fn resolvePrompt(call: Call, name: []const u8) ?prompts.Prompt {
+    const devices = Presentation.hostOf(call).devices;
+    if (!std.mem.startsWith(u8, name, "ui.")) return null;
+    const action = values.byName(navigation.Action, name[3..]) orelse return null;
+    return prompts.menu(devices, action);
 }

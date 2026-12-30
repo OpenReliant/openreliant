@@ -182,6 +182,7 @@ pub const Audio = struct {
         var kept: Kept = .of(context);
         const dragged = tab.shown.dragged;
         _ = tab.shown.pass(.{
+            .selection = context.selection,
             .pointer = context.pointer.at,
             .down = down,
             .wheel = 0,
@@ -328,4 +329,26 @@ test "3D SOUND's arrows and the check boxes change OpenReliant's options" {
     try std.testing.expect(recorder.audio.reverb);
     click(&tab, &context, .{ 50, 379 });
     try std.testing.expect(!recorder.audio.compressor);
+}
+
+test "native row adjustment changes the live mixer and cancel restores its opening value" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var file: profile.File = .{ .arena = arena.allocator(), .profile = .empty };
+    var devices: input.Devices = .{};
+    var sound: hog_snd.Sound = .{};
+    const context: Context = .{
+        .pointer = .{},
+        .devices = &devices,
+        .settings_file = &file,
+        .ticks = 0,
+        .sound = &sound,
+        .selection = .{ .row = @intCast(page.find("music").?), .change = .back },
+    };
+    var tab: Audio = .{};
+    tab.enter(context);
+    tab.pass(context, false);
+    try std.testing.expectEqual(79, sound.volumes.music);
+    tab.cancel(context);
+    try std.testing.expectEqual(80, sound.volumes.music);
 }

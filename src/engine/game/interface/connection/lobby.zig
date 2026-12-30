@@ -468,6 +468,10 @@ fn setupFrame(lobby: *Lobby, pointer: canvas_module.Pointer, escape: bool) ?Acti
         .none;
     if (escape) lobby.setup_open = false;
     if (escape or !pointer.down) return null;
+    return lobby.activateSetup(open_to);
+}
+
+fn activateSetup(lobby: *Lobby, open_to: Reach) ?Action {
     switch (lobby.setup_hover) {
         .none => return null,
         // An internet game starts for invited players only: the host lists it if they want.
@@ -567,6 +571,71 @@ fn scrollPlayers(lobby: *Lobby, pointer: canvas_module.Pointer) void {
     lobby.first_pilot = list.first;
 }
 
+fn controlEnabled(lobby: *const Lobby, control: Control) bool {
+    const coop = lobby.mission != null;
+    return switch (control) {
+        .back, .main_menu, .quit => true,
+        .launch => lobby.role == .host and lobby.role.host.can_launch,
+        .ready => coop and lobby.role == .guest and lobby.local_slot < Crew.size,
+        .remove => coop and lobby.role == .host and lobby.selectedPilot() != null,
+        .new_campaign, .load_campaign, .difficulty => coop and lobby.role == .host,
+        .ship => !coop,
+        .team => !coop and lobby.teams,
+        .ai_turrets, .target_players, .teams => for (arena_switches) |setting| {
+            if (setting.control == control) break setting.visible(lobby);
+        } else false,
+        .mode => !coop and lobby.role == .host,
+        .setup => lobby.reach() != null,
+    };
+}
+
+pub fn navigate(lobby: *Lobby, focus: input.navigation.Focus) ?Action {
+    const accept = focus.action == .accept;
+    const back = focus.action == .back;
+    if (lobby.mode_open) {
+        const at = focus.index(@backingInt(lobby.preview), scenario_options.len);
+        lobby.option_under = at;
+        lobby.preview = @fromBackingInt(@intCast(at));
+        if (accept) {
+            lobby.scenario = lobby.preview;
+            if (lobby.scenario.record().teams == .none) lobby.teams = false;
+        }
+        if (accept or back) lobby.mode_open = false;
+        return null;
+    }
+    if (lobby.team_open) {
+        const teams = std.enums.values(Team);
+        const at = focus.index(lobby.option_under orelse 0, teams.len);
+        lobby.option_under = at;
+        if (back or accept or !lobby.teams) lobby.team_open = false;
+        return if (accept and lobby.teams) .{ .choose_team = teams[at] } else null;
+    }
+    if (lobby.setup_open) {
+        if (back or lobby.reach() == null) {
+            lobby.setup_open = false;
+            return null;
+        }
+        const access = lobby.reach().?;
+        const Option = @TypeOf(lobby.setup_hover);
+        const options = [_]Option{ .internet, .done, .listed, .copy };
+        const count: usize = if (lobby.invite() == .ready) 4 else if (access.internet()) 3 else 2;
+        lobby.setup_hover = focus.choose(Option, lobby.setup_hover, options[0..count]);
+        return if (accept) lobby.activateSetup(access) else null;
+    }
+    if (back) return .leave;
+    var order: [std.enums.values(Control).len]Control = undefined;
+    var count: usize = 0;
+    for (std.enums.values(Control)) |control| {
+        if (!lobby.controlEnabled(control)) continue;
+        order[count] = control;
+        count += 1;
+    }
+    lobby.hover = focus.choose(Control, lobby.hover, order[0..count]);
+    if (!accept) return null;
+    if (lobby.hover == .mode) lobby.preview = lobby.scenario;
+    return lobby.activate(lobby.hover.?);
+}
+
 pub fn frame(lobby: *Lobby, mouse: canvas_module.Pointer, keys: *input.Keyboard, typed: *Typed, _: [2]u32) ?Action {
     var pointer = mouse;
     pointer.down = mouse.down and !lobby.pointer_held;
@@ -604,7 +673,13 @@ pub fn frame(lobby: *Lobby, mouse: canvas_module.Pointer, keys: *input.Keyboard,
     if (lobby.mission != null and lobby.role == .host and lobby.rosterPanel().holds(pointer.at)) {
         lobby.selected = lobby.pilotAt(pointer.at);
     }
-    return switch (lobby.hover orelse return null) {
+    const control = lobby.hover orelse return null;
+    if (control == .mode) lobby.preview = @fromBackingInt(@as(u8, @intCast(@min(scenario_options.len - 1, @divFloor(@max(pointer.at[1] - mode_first_y, 0), mode_step)))));
+    return lobby.activate(control);
+}
+
+fn activate(lobby: *Lobby, control: Control) ?Action {
+    return switch (control) {
         .back => .leave,
         .main_menu => .main_menu,
         .quit => .quit,
@@ -635,7 +710,6 @@ pub fn frame(lobby: *Lobby, mouse: canvas_module.Pointer, keys: *input.Keyboard,
             // The original list and description remain visible. Use the approved picker for
             // expanded descriptions and confirmation.
             lobby.mode_open = true;
-            lobby.preview = @fromBackingInt(@as(u8, @intCast(@min(scenario_options.len - 1, @divFloor(@max(pointer.at[1] - mode_first_y, 0), mode_step)))));
             lobby.option_under = null;
             break :mode null;
         },
@@ -830,10 +904,10 @@ pub fn draw(lobby: *const Lobby, canvas: canvas_module.Canvas, art: *hud.Art, pa
     }
     if (lobby.mode_open) try lobby.drawModes(surface, source);
     if (lobby.setup_open) try lobby.drawSetup(surface, source);
-    if (lobby.team_open and lobby.teams) for (std.enums.values(Team)) |team| {
+    if (lobby.team_open and lobby.teams) for (std.enums.values(Team), 0..) |team, index| {
         const box = teamOption(team);
         surface.box(box);
-        drawSwatch(surface, team, box, 2);
+        drawSwatch(surface, team, box, if (lobby.option_under == index) 0 else 2);
     };
 }
 

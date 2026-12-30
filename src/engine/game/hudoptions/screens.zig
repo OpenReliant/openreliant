@@ -33,14 +33,6 @@ const Leave = enum {
     }
 };
 
-/// Draws a screen's `items` under `title`, and returns the one the pointer's button went down on,
-/// by its choice.
-fn choose(comptime Choice: type, items: *const std.EnumArray(Choice, Item), title: menu.String, context: Context) Error!?Choice {
-    const found = try context.ui.draw(&items.values, title, context.pointer) orelse return null;
-    if (!context.pointer.pressed) return null;
-    return std.EnumArray(Choice, Item).Indexer.keyForIndex(found);
-}
-
 /// Pause screen 1, `pause_screen_main` (`0x0048E8D0`): the settings screens by their icons, and the
 /// ways out of the pause.
 pub const Main = struct {
@@ -68,9 +60,42 @@ pub const Main = struct {
         };
     }
 
+    focus: Choice = .continue_game,
+
+    /// **Improvement:** the six real choices form two rows. Focus survives a trip into a tab.
+    fn move(main: *Main, action: @import("../../input.zig").navigation.Action) void {
+        const rows = [2][3]Choice{ .{ .audio, .controls, .video }, .{ .restart, .continue_game, .leave_mission } };
+        for (rows, 0..) |row, y| {
+            for (row, 0..) |choice, x| {
+                if (choice != main.focus) continue;
+                main.focus = switch (action) {
+                    .left, .previous_page => row[(x + row.len - 1) % row.len],
+                    .right, .next_page => row[(x + 1) % row.len],
+                    .up, .down => rows[1 - y][x],
+                    else => choice,
+                };
+                return;
+            }
+        }
+    }
+
+    fn choose(main: *Main, context: Context) Error!?Choice {
+        const nav = context.navigation;
+        const action = if (nav) |state| state.action else null;
+        if (action) |direction| main.move(direction);
+        const pointer = nav == null or nav.?.family() == .mouse;
+        const found = try context.ui.drawFocused(&items.values, .select_an_option, if (pointer) context.pointer else null, if (pointer) null else std.EnumArray(Choice, Item).Indexer.indexOf(main.focus));
+        if (pointer) {
+            const index = found orelse return null;
+            main.focus = std.EnumArray(Choice, Item).Indexer.keyForIndex(index);
+            if (context.pointer.pressed and (nav == null or nav.?.context == .pause)) return main.focus;
+        } else if (action == .accept) return main.focus;
+        return null;
+    }
+
     /// Escape goes on with the mission.
-    pub fn frame(_: *Main, context: Context) Error!?Next {
-        if (try choose(Choice, &items, .select_an_option, context)) |choice| {
+    pub fn frame(main: *Main, context: Context) Error!?Next {
+        if (try main.choose(context)) |choice| {
             if (Leave.of(choice)) |way| return way.next();
             return switch (choice) {
                 .audio => .{ .screen = .audio },
@@ -79,7 +104,7 @@ pub const Main = struct {
                 else => null,
             };
         }
-        return if (context.escaped) .{ .outcome = .continue_mission } else null;
+        return if (context.escaped or (context.navigation != null and context.navigation.?.action == .back)) .{ .outcome = .continue_mission } else null;
     }
 };
 
@@ -96,4 +121,18 @@ test "the main screen's items as the game's table has them" {
     try std.testing.expectEqual([2]f32{ 0.25, 0.5 }, audio_icon.anchor);
     try std.testing.expectEqual(menu.Shape.speaker_lit, audio_icon.lit);
     try std.testing.expectEqual([2]i32{ 0, 65 }, audio_icon.text_offset);
+}
+
+test "pause focus moves between tabs and mission outcomes" {
+    var main: Main = .{};
+    main.move(.up);
+    try std.testing.expectEqual(Main.Choice.controls, main.focus);
+    main.move(.previous_page);
+    try std.testing.expectEqual(Main.Choice.audio, main.focus);
+    main.move(.left);
+    try std.testing.expectEqual(Main.Choice.video, main.focus);
+    main.move(.down);
+    try std.testing.expectEqual(Main.Choice.leave_mission, main.focus);
+    main.move(.left);
+    try std.testing.expectEqual(Main.Choice.continue_game, main.focus);
 }
