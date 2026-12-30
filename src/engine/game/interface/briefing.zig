@@ -311,6 +311,8 @@ pub const Stage = enum {
 
 /// What a pass reads.
 pub const Input = struct {
+    focus: ?input.navigation.Focus = null,
+    options: bool = false,
     keyboard: *input.Keyboard,
     /// Whether the pointer's right button is down (`interface_pointer_right_down`).
     right: bool,
@@ -318,6 +320,10 @@ pub const Input = struct {
     ticks: u32,
     /// What the loadout's frame reads (`read_mouse`, the clock), where the caller runs it.
     hologram: ?loadout.Frame = null,
+
+    fn back(in: Input) bool {
+        return in.keyboard.pressed(input.scan.escape, .none, true) or (in.focus != null and in.focus.?.action == .back);
+    }
 };
 
 /// What a pass leads to, which the briefing's caller then runs.
@@ -560,7 +566,7 @@ pub const Briefing = struct {
         briefing.screenshot = in.keyboard.pressed(@backingInt(screenshot_key), .none, true);
         const sound = briefing.context.sound;
         const speaking = briefing.spoken() != null;
-        const over = in.keyboard.pressed(input.scan.escape, .none, true) or
+        const over = in.back() or
             (!briefing.playing and !speaking) or
             briefing.right.pressed(in.right) or
             (speaking and !briefing.speech.playing(sound));
@@ -609,14 +615,15 @@ pub const Briefing = struct {
     /// ended, and its O a screenshot.
     fn hologramPass(briefing: *Briefing, in: Input) ?Step {
         const hologram = briefing.hologram.?;
-        if (in.keyboard.pressed(input.scan.escape, .none, true)) {
+        if (in.options or in.keyboard.pressed(input.scan.escape, .none, true)) {
             // The scene's objects are let go of, the loadout's speech paused, and every sound ended
             // (`0x004377A8` to `0x004377E8`).
             hologram.pauseSpeech(true);
             briefing.context.sound.endAll();
             return .options;
         }
-        const frame = in.hologram orelse return null;
+        var frame = in.hologram orelse return null;
+        frame.focus = in.focus;
         const running = hologram.frame(frame, in.keyboard) catch |err| blk: {
             log.warn("the loadout ends: {s}", .{@errorName(err)});
             break :blk false;
@@ -706,7 +713,7 @@ pub const Briefing = struct {
             var buffer: [tag_line_size]u8 = undefined;
             if (briefing.lastWordLine(&buffer)) |line| briefing.sayWords(line);
         }
-        const over = in.keyboard.pressed(input.scan.escape, .none, true) or briefing.frame == tag_last or briefing.right.pressed(in.right);
+        const over = in.back() or briefing.frame == tag_last or briefing.right.pressed(in.right);
         if (!over) return null;
         briefing.speech.stop(briefing.context.gpa, briefing.context.sound);
         briefing.freeLine();

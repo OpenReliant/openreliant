@@ -283,6 +283,7 @@ pub const Context = struct {
 
 /// A pass's input.
 pub const Input = struct {
+    focus: ?input.navigation.Focus = null,
     keyboard: *input.Keyboard,
     pointer: canvas_module.Pointer,
     /// The time in nanoseconds, and the game's ticks.
@@ -728,6 +729,7 @@ pub const Itac = struct {
     film: rooms.Film = .{},
     stage: Stage = .start,
     section: ?Section = null,
+    focus: ?input.navigation.Focus = null,
     side: Side = .coalition,
     /// The fade of the section's title and text over its movies (`itac_fade`, `0x0052082C`;
     /// `itac_fade_state`, `0x00520324`).
@@ -826,9 +828,10 @@ pub const Itac = struct {
     pub fn pass(itac: *Itac, in: Input) ?Step {
         itac.timer(in.now);
         itac.left_held = itac.left and in.pointer.down;
-        itac.left = in.pointer.down;
+        itac.focus = in.focus;
+        itac.left = in.focus == null and in.pointer.down;
         itac.pointer = in.pointer;
-        const escape = in.keyboard.pressed(input.scan.escape, .none, true);
+        const escape = in.keyboard.pressed(input.scan.escape, .none, true) or itac.pressed(.back);
         switch (itac.stage) {
             .start => {
                 itac.stage = .power;
@@ -852,6 +855,7 @@ pub const Itac = struct {
                 }
                 if (escape) return itac.close();
                 itac.nowAndThen(in.ticks);
+                if (in.focus) |focus| itac.navigate(focus, in.now);
                 if (itac.left) if (canvas_module.itemAt(Section, &buttons, in.pointer.at)) |section| if (section != itac.section and itac.sections.contains(section)) itac.choose(section, in.now);
                 itac.pointer_clock.advance(in.ticks, pointer_wrap);
                 if (itac.stage == .shown) {
@@ -862,7 +866,7 @@ pub const Itac = struct {
                         itac.stage = .{ .report_pressed = report };
                         return .hold;
                     }
-                    itac.tooltip_shown = if (itac.frozen) null else itac.tooltips.update(&button_tooltips, in.pointer.at, in.ticks);
+                    itac.tooltip_shown = if (itac.frozen or in.focus != null) null else itac.tooltips.update(&button_tooltips, in.pointer.at, in.ticks);
                 }
             },
             .report_pressed => |report| {
@@ -1150,7 +1154,7 @@ pub const Itac = struct {
         } else {
             if (itac.picture.image) |*image| canvas.fill(image);
             if (itac.section != null) try itac.drawSection(canvas, itac.fade);
-            if (!itac.frozen) try itac.drawLit(canvas);
+            if (!itac.frozen and itac.focus == null) try itac.drawLit(canvas);
             if (!itac.frozen and itac.panesShow()) if (itac.tooltip_shown) |index| try itac.drawTooltip(canvas, button_tooltips[index]);
         }
     }
@@ -1229,9 +1233,58 @@ pub const Itac = struct {
         return itac.rebuild;
     }
 
+    pub fn pressed(itac: *const Itac, action: input.navigation.Action) bool {
+        return if (itac.focus) |focus| focus.action == action else false;
+    }
+
+    /// Move between available sections, leaving Exit to Back. The shoulders
+    /// scroll the current article independently of the list selection.
+    fn navigate(itac: *Itac, focus: input.navigation.Focus, now: u64) void {
+        const current = itac.section orelse return;
+        switch (focus.action orelse return) {
+            .left, .right => {
+                var order: [std.enums.values(Section).len]Section = undefined;
+                var count: usize = 0;
+                for (std.enums.values(Section)) |section| {
+                    if (section == .exit or !itac.sections.contains(section)) continue;
+                    order[count] = section;
+                    count += 1;
+                }
+                if (count == 0) return;
+                const next = focus.choose(Section, current, order[0..count]);
+                if (current != next) itac.choose(next, now);
+            },
+            .previous_page, .next_page => {
+                const box = switch (current) {
+                    .debriefings => &itac.debriefings.box,
+                    .news_reports => &itac.news.box,
+                    .video_reports => &itac.videos.box,
+                    .ships => &itac.ships.box,
+                    .squadrons => &itac.squadrons.box,
+                    .personnel => &itac.personnel.box,
+                    else => return,
+                };
+                box.wheel(if (focus.action == .next_page) -1 else 1);
+            },
+            else => {},
+        }
+    }
+
     /// The place of the entry of `entries` the left button chooses this pass, where it isn't
     /// `chosen` already, as the sections read their lists (`itac_hit`).
-    pub fn entryChosen(itac: *const Itac, entries: []const ListEntry, chosen: ?u8) ?u8 {
+    pub fn entryChosen(itac: *Itac, entries: []const ListEntry, chosen: ?u8) ?u8 {
+        if (itac.focus) |*focus| {
+            if (entries.len == 0 or (focus.action != .up and focus.action != .down)) return null;
+            const down = focus.action == .down;
+            const at = for (entries, 0..) |entry, i| {
+                if (entry.place != chosen) continue;
+                // At the edge leave this press for the list's scroll arrow.
+                if (if (down) i + 1 == entries.len else i == 0) return null;
+                break if (down) i + 1 else i - 1;
+            } else if (down) @as(usize, 0) else entries.len - 1;
+            focus.action = null;
+            return entries[at].place;
+        }
         if (!itac.left) return null;
         const place = entryAt(entries, itac.pointer.at) orelse return null;
         return if (chosen == place) null else place;
@@ -1240,6 +1293,8 @@ pub const Itac = struct {
     /// The arrow of `arrows` the left button presses this pass, the press repeating while it is
     /// held (`itac_repeat`), as the sections step their lists.
     pub fn arrowPressed(itac: *Itac, arrows: *const [2]Rect) ?usize {
+        if (itac.pressed(.up)) return 1;
+        if (itac.pressed(.down)) return 0;
         if (!itac.left) return null;
         const arrow = canvas_module.hit(arrows, itac.pointer.at) orelse return null;
         if (!itac.repeat.fires(itac.left_held)) return null;
@@ -1271,11 +1326,15 @@ pub const Itac = struct {
     /// A press on one of a sided section's two buttons, `side_buttons`, that shows the other side:
     /// sound 8, and the side changed (`0x004259B6` and the others). Whether it changed.
     pub fn sidePressed(itac: *Itac, side_buttons: *const [2]Rect) bool {
-        if (!itac.left) return false;
-        const button = canvas_module.hit(side_buttons, itac.pointer.at) orelse return false;
-        if (button_sides[button] == itac.side) return false;
+        const next: Side = if (itac.pressed(.accept))
+            (if (itac.side == .alliance) .coalition else .alliance)
+        else if (itac.left)
+            button_sides[canvas_module.hit(side_buttons, itac.pointer.at) orelse return false]
+        else
+            return false;
+        if (next == itac.side) return false;
         itac.play(.side, low_volume, 1);
-        itac.side = button_sides[button];
+        itac.side = next;
         return true;
     }
 

@@ -268,6 +268,8 @@ pub const Context = struct {
 
 /// A pass's input.
 pub const Input = struct {
+    focus: ?input.navigation.Focus = null,
+    accept_down: bool = false,
     keyboard: *input.Keyboard,
     pointer: canvas_module.Pointer,
 };
@@ -290,6 +292,8 @@ pub const CdPlayer = struct {
     /// The pointer as the pass read it, and what lies under it.
     pointer: canvas_module.Pointer = .{},
     under: ?Hotspot = null,
+    browsing: bool = false,
+    focused_row: usize = 0,
     /// Whether the left button was down on the last pass (`0x0051DB40`), so that a press counts
     /// on the pass it goes down.
     held: bool = false,
@@ -364,8 +368,14 @@ pub const CdPlayer = struct {
     pub fn pass(player: *CdPlayer, in: Input) bool {
         player.pointer = in.pointer;
         if (in.keyboard.pressed(input.scan.escape, .none, true) or player.leaving) return false;
-        player.under = player.hotspotOn(in.pointer.at);
-        const pressed = in.pointer.down and !player.held;
+        player.browsing = in.focus != null;
+        if (in.focus) |focus| {
+            if (focus.action == .back) return false;
+            player.under = player.browse(focus);
+            if (player.under.? == .row) player.focused_row = player.under.?.row;
+        } else player.under = player.hotspotOn(in.pointer.at);
+        const pressed = if (in.focus) |focus| focus.action == .accept else in.pointer.down and !player.held;
+        const held = if (in.focus != null) in.accept_down else in.pointer.down;
         player.held = in.pointer.down;
         if (pressed and player.under != null) player.playPress();
         if (player.under) |under| switch (under) {
@@ -401,8 +411,8 @@ pub const CdPlayer = struct {
                 .leave => if (pressed) {
                     player.leaving = true;
                 },
-                .volume_up => if (in.pointer.down) player.turn(player.context.volume.* +| 1),
-                .volume_down => if (in.pointer.down) player.turn(player.context.volume.* -| 1),
+                .volume_up => if (held) player.turn(player.context.volume.* +| 1),
+                .volume_down => if (held) player.turn(player.context.volume.* -| 1),
             },
             // A row chooses its piece, and the piece chosen plays.
             .row => |row| if (pressed) {
@@ -415,6 +425,28 @@ pub const CdPlayer = struct {
         };
         player.follow();
         return true;
+    }
+
+    /// The track list sits between the volume controls and the transport.
+    fn browse(player: *const CdPlayer, focus: input.navigation.Focus) Hotspot {
+        const count = player.list().len;
+        const row_target: Hotspot = if (count > 0) .{ .row = @min(player.focused_row, count - 1) } else .{ .button = .play };
+        const current = player.under orelse row_target;
+        switch (current) {
+            .row => |row| {
+                if (focus.action == .left) return .{ .button = .volume_up };
+                if (focus.action == .right or count == 0) return .{ .button = .play };
+                return .{ .row = focus.index(row, count) };
+            },
+            .button => |button| {
+                if (button == .volume_up or button == .volume_down) {
+                    if (focus.action == .right) return row_target;
+                    return .{ .button = focus.choose(Button, button, &.{ .volume_up, .volume_down }) };
+                }
+                if (focus.action == .left) return row_target;
+                return .{ .button = focus.choose(Button, button, &.{ .play, .pause, .stop, .next, .previous, .repeat, .shuffle, .leave }) };
+            },
+        }
     }
 
     /// The next or the previous track, at `place`, played (`0x004385B9` on).
@@ -485,6 +517,9 @@ pub const CdPlayer = struct {
         var y: i32 = first_line;
         for (player.list(), 0..) |piece, row| {
             defer y += row_spacing;
+            if (player.browsing) if (player.under) |over| {
+                if (over == .row and over.row == row) try surface.text(.small, .{ number_x - 14, y }, ">", .bright, .left);
+            };
             const colour: ui.draw.Colour = if (player.selected == player.placeOf(row)) .bright else .plain;
             try surface.text(.small, .{ number_x, y }, player.number(row), colour, .left);
             try surface.text(.small, .{ name_x, y }, piece.name.in(canvas.strings.*), colour, .left);
@@ -789,4 +824,26 @@ test "a script turns the page" {
     // A row of the page shown chooses the Yamato's piece.
     try click(&player, &keyboard, rowAt(3));
     try std.testing.expectEqual(15, player.selected.?);
+}
+
+test "the controller moves between the CD buttons and the same track without starting it" {
+    var tested: rooms.testing.Tested = undefined;
+    try testedWith(&tested, .reliant);
+    defer tested.deinit();
+    var keyboard: input.Keyboard = .{};
+    var volume: Volume = full_volume;
+    var player: CdPlayer = .open(.{ .rooms = tested.context(), .volume = &volume }, 18, 0);
+    defer player.deinit();
+    var in: Input = .{ .keyboard = &keyboard, .pointer = .{}, .focus = .{} };
+    for ([_]input.navigation.Action{ .down, .right, .left, .left, .right }) |action| {
+        in.focus.?.action = action;
+        try std.testing.expect(player.pass(in));
+    }
+    try std.testing.expectEqual(1, player.under.?.row);
+    try std.testing.expectEqual(null, player.selected);
+    in.focus.?.action = .accept;
+    try std.testing.expect(player.pass(in));
+    try std.testing.expectEqual(1, player.selected.?);
+    in.focus.?.action = .back;
+    try std.testing.expect(!player.pass(in));
 }

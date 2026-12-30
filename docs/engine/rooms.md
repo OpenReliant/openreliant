@@ -19,6 +19,8 @@ As the rooms open, they write the pilot's profile with the call sign ([The pilot
 
 **Improvements**, each marked so in the code:
 
+- With controller navigation enabled, either stick or the D-pad turns left or right once per tilt. Return to centre before the next turn. Up and down select between objects in the same view. Confirm takes the labelled exit or feeds the fish. Back skips a transition or leaves a close-up. In a settled room Back does nothing. Start opens the options while walking. Moving the mouse gives the pointer back.
+- The `rooms` input context uses the installed view records. An ordinary exit touching a side of the screen is a turn. An action on the same edge, such as the Yamato's television, remains a separate choice. Both input methods take the same exit, with the same movie, sound and return view. The front end's menu skin does not own these choices.
 - The rooms' pointer, and the in-game options', is where the system's is over the window, as the front end's is ([Front end](front-end.md#the-pointer)). The game adds up DirectInput's movements.
 - OpenReliant's version is written in the window's corner of the in-game options, as on the front end's screens. The rooms, the news report and the induction don't show it.
 - The in-game options' ABOUT STARLANCER is ABOUT OPENRELIANT ([The in-game options](#the-in-game-options)).

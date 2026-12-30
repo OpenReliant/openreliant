@@ -656,9 +656,9 @@ pub const Art = struct {
         art.images[index] = null;
     }
 
-    /// The shape whose rectangle the shape at `index` is drawn over: its own, or for a picture
-    /// that `Pictures.over_first` places, the first's.
-    fn placedAs(art: Art, index: usize) ?spr.Shape {
+    /// The shape that supplies the anchor and size for `index`. Replacement
+    /// pictures with `Pictures.over_first` use the first shape's bounds.
+    pub fn placedAs(art: Art, index: usize) ?spr.Shape {
         const pictures = art.pictures orelse return art.shape(index);
         if (!pictures.over_first or index >= art.pictured.len or !art.pictured[index]) return art.shape(index);
         return art.shape(pictures.first);
@@ -683,9 +683,9 @@ pub const Art = struct {
         };
     }
 
-    /// The image of the shape at `index`, made the first time it is drawn: the picture in its place
-    /// where there is one (`picture`), else the shape's own, its index 0 as `index_zero` has it.
-    fn image(art: *Art, gpa: Allocator, index: usize) Error!?*srtexture.Image {
+    /// Get the cached image for `index`. On first use, load its replacement
+    /// picture or decode the shape with the set's index-zero transparency.
+    pub fn image(art: *Art, gpa: Allocator, index: usize) Error!?*srtexture.Image {
         if (index >= art.images.len) return null;
         if (art.images[index]) |*made| return made;
         const found = art.shape(index) orelse return null;

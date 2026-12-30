@@ -14,6 +14,11 @@ shows each award and how, which `tablegen locker` reads out of the executable
 [`openreliant/rooms.zig`](../../src/openreliant/rooms.zig)). The medals and ribbons are the
 campaign's ([Saved games](../formats/save.md)).
 
+Once the lid is fully open, either stick or the D-pad moves between awards the pilot owns.
+The locker draws a soft outline behind the selected sprite at the same anchor used by the
+animation. It builds the outline from the final shape's alpha channel the first time the
+player selects it, and frees it with the sprite set. The lid movies stay unchanged.
+
 **Fixes:**
 
 - The lid's movies are each the locker's own. The game opens three of the four into another

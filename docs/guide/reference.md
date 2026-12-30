@@ -2285,7 +2285,7 @@ number. A script can set a field to either.
 
 ### MenuContext
 
-`off`, `menu`, `flight`, `pause`, `settings`, `suspended`.
+`off`, `menu`, `flight`, `pause`, `settings`, `suspended`, `rooms`.
 
 ### PromptFamily
 

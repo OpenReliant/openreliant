@@ -26,6 +26,7 @@ pub const Context = enum {
     pause,
     settings,
     suspended,
+    rooms,
     pub const script_name = "MenuContext";
 };
 pub const Family = enum {
@@ -56,6 +57,8 @@ pub const Pad = struct {
     family: Family,
     x: i16 = 0,
     y: i16 = 0,
+    right_x: i16 = 0,
+    right_y: i16 = 0,
     buttons: u32 = 0,
 };
 
@@ -89,9 +92,13 @@ pub fn keyOf(action: Action) Key {
     };
 }
 
-fn stickDirection(pad: Pad, previous: ?Action) ?Action {
-    const x = @abs(pad.x);
-    const y = @abs(pad.y);
+fn stickDirection(pad: Pad, previous: ?Action, context: Context) ?Action {
+    // In the rooms either stick can look around. Take both axes from the same stick.
+    const right = context == .rooms and @max(@abs(pad.right_x), @abs(pad.right_y)) > @max(@abs(pad.x), @abs(pad.y));
+    const dx = if (right) pad.right_x else pad.x;
+    const dy = if (right) pad.right_y else pad.y;
+    const x = @abs(dx);
+    const y = @abs(dy);
     const threshold: u16 = if (previous == null) engage else release;
     if (@max(x, y) < threshold) return null;
     // Keep the current axis near diagonals. Cross directly to the other side only above engage.
@@ -101,7 +108,7 @@ fn stickDirection(pad: Pad, previous: ?Action) ?Action {
         !(y >= release and x < y + diagonal_margin)
     else
         x > y;
-    const dir: Action = if (horizontal) (if (pad.x > 0) .right else .left) else (if (pad.y > 0) .down else .up);
+    const dir: Action = if (horizontal) (if (dx > 0) .right else .left) else (if (dy > 0) .down else .up);
     if (dir != previous and @max(x, y) < engage) return null;
     return dir;
 }
@@ -205,6 +212,11 @@ pub const State = struct {
         };
     }
 
+    pub fn acceptDown(state: *const State) bool {
+        const pad = state.pad orelse return false;
+        return state.owner == .pad and pad.buttons & mask(position(state.config, .accept)) != 0;
+    }
+
     pub fn pointerVisible(state: *const State) bool {
         return !state.config.enabled or state.owner == .mouse;
     }
@@ -229,7 +241,7 @@ pub const State = struct {
         const buttons = if (incoming) |pad| pad.buttons else 0;
         const before = if (state.pad) |pad| pad.buttons else 0;
         const pressed = if (connected) 0 else buttons & ~before;
-        const stick = if (incoming) |pad| stickDirection(pad, if (connected) null else state.stick) else null;
+        const stick = if (incoming) |pad| stickDirection(pad, if (connected) null else state.stick, context) else null;
         if (connected or incoming == null) {
             state.wait_stick = stick != null;
             state.held_pad = buttons;
@@ -241,7 +253,7 @@ pub const State = struct {
         const right_click = mouse.right and !state.pointer.right;
         const pointer_press = state.clicked or right_click;
         const tracks_pointer = switch (context) {
-            .menu, .pause, .settings => true,
+            .menu, .pause, .settings, .rooms => true,
             else => state.owner != .pad or devices.controlMode() == .mouse,
         };
         if ((moved and !connected and tracks_pointer) or pointer_press or devices.mouse.wheel != 0)
@@ -278,6 +290,7 @@ pub const State = struct {
             return;
         }
         if (context == .suspended or context == .off) return;
+        if (context == .rooms) state.pause_pressed = pressed & mask(.start) != 0;
         if ((context == .pause and pressed & mask(.start) != 0) or right_click) state.action = .back;
         for ([_]Action{ .back, .accept, .previous_page, .next_page }) |action| {
             const key = @backingInt(keyOf(action));
@@ -298,6 +311,14 @@ pub const State = struct {
             if ((state.owner == .keyboard and devices.keyboard.down[key]) or
                 (state.owner == .pad and buttons & mask(position(state.config, action)) != 0)) break action;
         } else if (state.owner == .pad and !state.wait_stick) stick else null;
+        // A turn is a journey to another view, even when transitions are off.
+        // Never repeat it or carry the tilt through a movie or into a close-up.
+        if (context == .rooms and direction != null) {
+            state.wait_stick = stick != null;
+            state.wait_direction = moving;
+            state.action = direction;
+            return;
+        }
         if (direction != state.direction) {
             state.direction = direction;
             state.action = direction;
@@ -470,4 +491,38 @@ test "toolbar focus follows its action when optional controls disappear" {
     try std.testing.expectEqual(null, accept.toolbar(Item, .install, actions[1..], true));
     try std.testing.expectEqual(Item.back, accept.toolbar(Item, .back, actions[1..], true).?);
     try std.testing.expectEqual(Item.reload, left.toolbar(Item, null, actions[1..], false).?);
+}
+
+test "either stick turns once per tilt in rooms, including through a skip" {
+    var devices: input.Devices = .{};
+    var nav: State = .{ .config = .{ .enabled = true } };
+    var pad: Pad = .{ .id = 7, .family = .playstation };
+    nav.update(&devices, .rooms, 0, pad, false);
+    pad.right_x = -24000;
+    nav.update(&devices, .rooms, 1, pad, false);
+    try std.testing.expectEqual(Action.left, nav.action.?);
+    try std.testing.expect(!nav.pointerVisible());
+    nav.update(&devices, .rooms, 1000, pad, false);
+    try std.testing.expectEqual(null, nav.action);
+    pad.buttons = mask(.east);
+    nav.update(&devices, .rooms, 1001, pad, false);
+    try std.testing.expectEqual(Action.back, nav.action.?);
+    pad.buttons = 0;
+    nav.update(&devices, .rooms, 2000, pad, false);
+    try std.testing.expectEqual(null, nav.action);
+    pad.right_x = -5000;
+    nav.update(&devices, .rooms, 2010, pad, true);
+    try std.testing.expect(nav.pointerVisible());
+    pad.x = 21000;
+    nav.update(&devices, .rooms, 2020, pad, false);
+    try std.testing.expectEqual(Action.right, nav.action.?);
+    nav.update(&devices, .suspended, 2030, pad, false);
+    nav.update(&devices, .rooms, 2040, pad, false);
+    nav.update(&devices, .rooms, 2050, pad, false);
+    try std.testing.expectEqual(null, nav.action);
+    pad.x = 0;
+    nav.update(&devices, .menu, 2060, pad, false);
+    pad.right_y = 26000;
+    nav.update(&devices, .menu, 2070, pad, false);
+    try std.testing.expectEqual(null, nav.action);
 }

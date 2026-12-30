@@ -14,6 +14,8 @@
 //! The timer it runs, 15 times a second (`0x00437DE0`), is left out: nothing it counts shows.
 
 const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Image = @import("../../surrender/surrenderlib/srtexture.zig").Image;
 
 const gameflow = @import("../gameflow.zig");
 const input = @import("../../input.zig");
@@ -186,6 +188,7 @@ pub const Context = struct {
 
 /// A pass's input.
 pub const Input = struct {
+    focus: ?input.navigation.Focus = null,
     keyboard: *input.Keyboard,
     pointer: canvas_module.Pointer,
     /// The clock's nanoseconds, which the lid's movie keeps time by.
@@ -209,6 +212,7 @@ pub const Locker = struct {
     /// The pointer as the pass read it, and the award under it (`0x0051D494`).
     pointer: canvas_module.Pointer = .{},
     under: ?Item = null,
+    controller: bool = false,
     /// Whether the pass asked for a screenshot of the screen, which the caller then saves
     /// (`screenshot_save`).
     screenshot: bool = false,
@@ -233,8 +237,8 @@ pub const Locker = struct {
     pub fn deinit(locker: *Locker) void {
         const gpa = locker.context.rooms.gpa;
         locker.film.close();
-        for (&locker.medal_sets) |*set| if (set.*) |*held| held.shapes.deinit(gpa);
-        for (&locker.ribbon_sets) |*set| if (set.*) |*held| held.shapes.deinit(gpa);
+        for (&locker.medal_sets) |*set| if (set.*) |*held| held.deinit(gpa);
+        for (&locker.ribbon_sets) |*set| if (set.*) |*held| held.deinit(gpa);
         if (locker.pointer_shapes) |*shapes| shapes.deinit(gpa);
         locker.* = undefined;
     }
@@ -259,22 +263,42 @@ pub const Locker = struct {
     /// so does its arriving. Then the lid's movie steps on, as the drawing steps it.
     pub fn pass(locker: *Locker, in: Input) bool {
         locker.pointer = in.pointer;
+        locker.controller = in.focus != null;
         locker.screenshot = false;
-        const escape = in.keyboard.pressed(input.scan.escape, .none, true);
+        const action = if (in.focus) |focus| focus.action else null;
+        const escape = in.keyboard.pressed(input.scan.escape, .none, true) or action == .back;
         switch (locker.lid) {
             .up => {
-                locker.under = locker.itemAt(in.pointer.at);
+                locker.under = if (in.focus) |focus| locker.inspect(focus) else locker.itemAt(in.pointer.at);
                 if (escape) {
                     locker.send(.down);
                 } else {
                     locker.screenshot = in.keyboard.pressed(@backingInt(screenshot_key), .none, true);
-                    if (locker.arrived and (in.pointer.down or in.pointer.right_down)) locker.send(.down);
+                    const close = if (in.focus != null) action == .accept else in.pointer.down or in.pointer.right_down;
+                    if (locker.arrived and close) locker.send(.down);
                 }
             },
             .down => if (escape or locker.arrived) return false,
         }
         locker.advance(in.now);
         return true;
+    }
+
+    /// Skip empty positions. An empty case still shows the close label.
+    fn inspect(locker: *const Locker, focus: input.navigation.Focus) ?Item {
+        var found: [yamato_items.len]usize = undefined;
+        var count: usize = 0;
+        var at: usize = 0;
+        for (locker.case.items, 0..) |shown, i| {
+            if (!locker.held.has(shown.award)) continue;
+            if (locker.under) |current| if (current.name == shown.name) {
+                at = count;
+            };
+            found[count] = i;
+            count += 1;
+        }
+        if (count == 0) return null;
+        return locker.case.items[found[focus.index(at, count)]];
     }
 
     /// The award of this carrier's locker that holds `at` (`interface_hit`, `0x00436899`).
@@ -322,12 +346,23 @@ pub const Locker = struct {
     pub fn draw(locker: *Locker, canvas: Canvas) canvas_module.Error!void {
         locker.film.draw(canvas);
         if (locker.tableFrame()) |frame| {
+            const selected = locker.focusedSet();
             for (&locker.medal_sets, &locker.ribbon_sets, locker.case.medals, locker.case.ribbons) |*medal, *ribbon, medal_display, ribbon_display| {
-                if (medal.*) |*set| try drawAward(canvas, set, medal_display, frame);
-                if (ribbon.*) |*set| try drawAward(canvas, set, ribbon_display, frame);
+                if (medal.*) |*set| try drawAward(canvas, set, medal_display, frame, set == selected);
+                if (ribbon.*) |*set| try drawAward(canvas, set, ribbon_display, frame, set == selected);
             }
         }
         if (locker.lid == .up and locker.arrived) try canvas.label(locker.label());
+    }
+
+    fn focusedSet(locker: *const Locker) ?*const Set {
+        if (!locker.controller or locker.lid != .up or !locker.arrived) return null;
+        const selected = locker.under orelse return null;
+        const set = switch (selected.award) {
+            .medal => |medal| &locker.medal_sets[std.enums.EnumIndexer(gameflow.Medal).indexOf(medal)],
+            .ribbon => |i| &locker.ribbon_sets[i],
+        };
+        return if (set.*) |*found| found else null;
     }
 
     /// The pointer, the front end's.
@@ -348,6 +383,12 @@ pub const Locker = struct {
 const Set = struct {
     shapes: canvas_module.Shapes,
     empty: usize,
+    glow: ?Image = null,
+
+    fn deinit(set: *Set, gpa: Allocator) void {
+        if (set.glow) |glow| glow.deinit(gpa);
+        set.shapes.deinit(gpa);
+    }
 
     /// The shape of the set drawn for shape `shape` of the award's table: counted from the set's
     /// first shape that shows, and no further than its last.
@@ -364,11 +405,13 @@ const Set = struct {
 };
 
 /// Draws an award at its shape for frame `frame` of its table, where it shows one (`Set.shapeFor`).
-fn drawAward(canvas: Canvas, set: *Set, display: tables.Display, frame: usize) canvas_module.Error!void {
+fn drawAward(canvas: Canvas, set: *Set, display: tables.Display, frame: usize, selected: bool) canvas_module.Error!void {
     const shape = shapeAt(display, frame);
     if (shape == 0) return;
     const painter: skin.Painter = .{ .canvas = canvas, .art = &set.shapes.art };
-    try painter.surface().shape(set.shapeFor(shape), display.at);
+    const index = set.shapeFor(shape);
+    if (selected) try highlight(canvas, set, index, display.at);
+    try painter.surface().shape(index, display.at);
 }
 
 /// The shape `display` shows on frame `frame` of its table, 0 for none.
@@ -493,4 +536,92 @@ test "Escape sends the lid down, then ends it" {
     keyboard.read();
     keyboard.down[input.scan.escape] = true;
     try std.testing.expect(!locker.pass(.{ .keyboard = &keyboard, .pointer = .{}, .now = 0 }));
+}
+
+test "a gamepad inspects only owned awards and closes an empty locker on either ship" {
+    var tested: rooms.testing.Tested = undefined;
+    try tested.init(&.{ "rel_locklup.bik", "rel_lockldo.bik", "locklidup.bik", "lokliddo.bik" }, &.{}, &pointer_stand_in);
+    defer tested.deinit();
+    var keyboard: input.Keyboard = .{};
+    for ([_]u16{ 1, 19 }) |mission| {
+        var locker: Locker = .open(.{ .rooms = tested.context() }, mission, .{});
+        defer locker.deinit();
+        try std.testing.expectEqual(null, locker.inspect(.{}));
+        locker.held.medals.insert(.silver);
+        locker.held.ribbons.set(2);
+        locker.under = locker.inspect(.{});
+        try std.testing.expectEqual(0x56A, locker.label());
+        locker.under = locker.inspect(.{ .action = .right });
+        try std.testing.expectEqual(0x56F, locker.label());
+        locker.held = .{};
+        try std.testing.expect(locker.pass(.{ .keyboard = &keyboard, .pointer = .{}, .focus = .{ .action = .back }, .now = 0 }));
+        try std.testing.expectEqual(Lid.down, locker.lid);
+    }
+}
+
+const radius = 8;
+
+/// Only the open lid takes focus. Cache one soft outline per award, using the
+/// alpha and anchor of its final sprite, including replacement pictures.
+fn highlight(canvas: Canvas, set: *Set, index: usize, at: [2]i32) Allocator.Error!void {
+    const art = &set.shapes.art;
+    const source = try art.image(canvas.gpa, index) orelse return;
+    const bounds = art.placedAs(index) orelse return;
+    if (set.glow == null) {
+        if (!source.readable()) return;
+        set.glow = try halo(canvas.gpa, source, bounds.width(), bounds.height());
+    }
+    canvas.image(&set.glow.?, .{ at[0] + bounds.header.x1 - radius, at[1] + bounds.header.y1 - radius });
+}
+
+/// Spread alpha horizontally then vertically, in the sprite's logical pixels.
+fn halo(gpa: Allocator, source: *const Image, width: u32, height: u32) Allocator.Error!Image {
+    const stride = width + 2 * radius;
+    const rows = height + 2 * radius;
+    const mask = try gpa.alloc(u8, @as(usize, stride) * height);
+    defer gpa.free(mask);
+    @memset(mask, 0);
+    const rgba = try gpa.alloc(u8, @as(usize, stride) * rows * 4);
+    errdefer gpa.free(rgba);
+    @memset(rgba, 0);
+    const weights = [_]u16{ 3, 9, 20, 38, 62, 96, 137, 182, 210, 182, 137, 96, 62, 38, 20, 9, 3 };
+    comptime std.debug.assert(weights.len == 2 * radius + 1);
+    const pixels = source.levels[0].texels;
+    for (0..height) |y| {
+        const row = (y * source.height() / height) * source.width();
+        for (0..width) |x| {
+            const offset = row + x * source.width() / width;
+            const alpha = pixels[offset * 4 + 3];
+            if (alpha == 0) continue;
+            for (weights, 0..) |weight, i| {
+                const a = &mask[y * stride + x + i];
+                a.* = @max(a.*, @as(u8, @intCast(weight * alpha / 255)));
+            }
+        }
+    }
+    for (mask, 0..) |alpha, pos| {
+        if (alpha == 0) continue;
+        for (weights, 0..) |weight, i| {
+            const pixel = rgba[(pos + i * stride) * 4 ..][0..4];
+            pixel.* = .{ 137, 223, 255, @max(pixel[3], @as(u8, @intCast(weight * alpha / 210))) };
+        }
+    }
+    return Image.single(gpa, stride, rows, rgba);
+}
+
+test "award halo follows the alpha of the placed shape and fades on both axes" {
+    const gpa = std.testing.allocator;
+    const rgba = try gpa.alloc(u8, 8);
+    @memset(rgba, 0);
+    rgba[7] = 255;
+    const source = try Image.single(gpa, 2, 1, rgba);
+    defer source.deinit(gpa);
+    const glow = try halo(gpa, &source, 2, 1);
+    defer glow.deinit(gpa);
+    const data = glow.levels[0].texels;
+    const centre = (glow.width() * radius + radius + 1) * 4 + 3;
+    try std.testing.expectEqual(0, data[3]);
+    try std.testing.expect(data[centre] > data[centre - 4]);
+    try std.testing.expectEqual(data[centre - 4], data[centre + glow.width() * 4]);
+    try std.testing.expectEqual(data[centre - 4], data[centre + 4]);
 }

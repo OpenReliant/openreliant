@@ -415,6 +415,8 @@ pub const Controller = struct {
     handle: Handle,
     /// The axis layout of a plain joystick; gamepads use `gamepad_axes`.
     layout: Layout,
+    /// One raw sample per axis for flight, stick buttons and room navigation.
+    axes: [c.SDL_GAMEPAD_AXIS_COUNT]i16 = @splat(0),
     /// The axis ranges and dead zone the game set.
     ranges: std.EnumArray(Axis, ?[2]i32) = .initFill(null),
     dead_zone: u16 = input.default_dead_zone,
@@ -493,7 +495,7 @@ pub const Controller = struct {
         };
     }
 
-    /// **Improvement:** read the raw left stick before flight calibration. Buttons come from
+    /// **Improvement:** read the raw sticks before flight calibration. Buttons come from
     /// the same SDL mapping as the flight controls, including trigger and stick thresholds.
     pub fn menuPad(controller: Controller, state: *const JoystickState) ?input.navigation.Pad {
         if (controller.handle != .gamepad) return null;
@@ -506,8 +508,10 @@ pub const Controller = struct {
         return .{
             .id = controller.id(),
             .family = controller.promptFamily(),
-            .x = c.SDL_GetGamepadAxis(pad, c.SDL_GAMEPAD_AXIS_LEFTX),
-            .y = c.SDL_GetGamepadAxis(pad, c.SDL_GAMEPAD_AXIS_LEFTY),
+            .x = controller.axes[c.SDL_GAMEPAD_AXIS_LEFTX],
+            .y = controller.axes[c.SDL_GAMEPAD_AXIS_LEFTY],
+            .right_x = controller.axes[c.SDL_GAMEPAD_AXIS_RIGHTX],
+            .right_y = controller.axes[c.SDL_GAMEPAD_AXIS_RIGHTY],
             .buttons = buttons,
         };
     }
@@ -605,13 +609,14 @@ pub const Controller = struct {
             .gamepad => |held| {
                 const gamepad = held.pad;
                 if (!c.SDL_GamepadConnected(gamepad)) return error.Unplugged;
-                for (gamepad_axes) |pair| controller.setAxis(state, pair[0], c.SDL_GetGamepadAxis(gamepad, pair[1]));
+                for (&controller.axes, 0..) |*axis, i| axis.* = c.SDL_GetGamepadAxis(gamepad, @intCast(i));
+                for (gamepad_axes) |pair| controller.setAxis(state, pair[0], controller.axes[@intCast(pair[1])]);
                 for (&state.buttons, 0..) |*button, index| {
                     const down = switch (sources.get(@fromBackingInt(@intCast(index)))) {
                         .button => |which| c.SDL_GetGamepadButton(gamepad, which),
-                        .trigger => |which| c.SDL_GetGamepadAxis(gamepad, which) >= trigger_press,
+                        .trigger => |which| controller.axes[@intCast(which)] >= trigger_press,
                         .stick => |stick| pushed: {
-                            const value = c.SDL_GetGamepadAxis(gamepad, stick.axis);
+                            const value = controller.axes[@intCast(stick.axis)];
                             break :pushed if (stick.positive) value >= stick_press else value <= -stick_press;
                         },
                     };
@@ -829,6 +834,8 @@ test "reading a gamepad" {
     }.down;
     const sample = controller.menuPad(&state).?;
     try std.testing.expectEqual(-32768, sample.x);
+    try std.testing.expectEqual(32767, sample.right_x);
+    try std.testing.expectEqual(-32768, sample.right_y);
     try std.testing.expect(sample.buttons & input.navigation.mask(.dpad_down) != 0);
     try std.testing.expect(button(state, .south));
     try std.testing.expect(button(state, .right_trigger) and !button(state, .left_trigger));

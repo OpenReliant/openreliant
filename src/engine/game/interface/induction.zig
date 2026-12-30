@@ -78,6 +78,7 @@ pub fn after(place: Place) After {
 
 /// What a pass reads: the keyboard, the pointer's right button, and now, in nanoseconds.
 pub const Input = struct {
+    focus: ?input.navigation.Focus = null,
     keyboard: *input.Keyboard,
     right: bool,
     now: u64,
@@ -132,11 +133,12 @@ pub const Induction = struct {
     /// button ends it; as the scene ends, or on Space, the way on to the next place.
     pub fn pass(induction: *Induction, in: Input) ?Step {
         const keyboard = in.keyboard;
-        if (keyboard.pressed(input.scan.escape, .none, true) or induction.right.pressed(in.right)) {
+        const action = if (in.focus) |focus| focus.action else null;
+        if (keyboard.pressed(input.scan.escape, .none, true) or action == .back or induction.right.pressed(in.right)) {
             induction.close();
             return .{ .over = induction.place };
         }
-        const on = !induction.speech.playing(induction.context.sound) or keyboard.pressed(@backingInt(input.Key.space), .none, true);
+        const on = action == .accept or !induction.speech.playing(induction.context.sound) or keyboard.pressed(@backingInt(input.Key.space), .none, true);
         if (!on) return null;
         induction.speech.stop(induction.context.gpa, induction.context.sound);
         induction.film.close();

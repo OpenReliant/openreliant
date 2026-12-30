@@ -535,7 +535,7 @@ pub const Settings = struct {
         // **Improvement:** leave button capture in charge of its own input. In particular,
         // Back and the shoulders are valid flight bindings while a row waits for a button.
         const nav = &devices.navigation;
-        if (screen.from != .in_game_options and nav.config.enabled) {
+        if (nav.config.enabled) {
             if (bindings.waiting != null or nav.native() != null) {
                 return screen.navigate(context, nav.native() orelse .{});
             }

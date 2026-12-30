@@ -700,8 +700,63 @@ pub const News = struct {
     const subtitle_bottom = canvas.label_at[1] - 4;
 };
 
+/// The exits of a settled view, by their place in its table. Only an ordinary
+/// doorway on an edge is a turn. The Yamato's television also meets the edge.
+/// Keep any additional exits on the same edge available as interactions.
+const Directions = struct {
+    left: ?u8 = null,
+    right: ?u8 = null,
+    targets: [View.max_exits]u8 = undefined,
+    ahead: ?u8 = null,
+    count: usize = 0,
+
+    fn of(table: *const Views, view: View) Directions {
+        var result: Directions = .{};
+        for (view.exits, 0..) |exit, index| {
+            const next = table[exit];
+            const area = next.hotspot;
+            const place: u8 = @intCast(index);
+            if (next.action == .none and area.width > 0) {
+                if (area.x <= 0 and result.left == null) {
+                    result.left = place;
+                    continue;
+                }
+                if (@as(i32, area.x) + area.width >= canvas.size[0] and result.right == null) {
+                    result.right = place;
+                    continue;
+                }
+            }
+            // Prefer the object straight ahead to a television above it.
+            if (area.holds(.{ canvas.size[0] / 2, canvas.size[1] / 2 })) result.ahead = place;
+            // Order interactions from top to bottom, regardless of the order
+            // the records use for pointer hit testing.
+            var at = result.count;
+            while (at > 0) : (at -= 1) {
+                const previous = result.targets[at - 1];
+                if (table[view.exits[previous]].hotspot.centre()[1] <= area.centre()[1]) break;
+                result.targets[at] = previous;
+            }
+            result.targets[at] = place;
+            result.count += 1;
+        }
+        return result;
+    }
+
+    fn target(dirs: Directions, current: ?u8, focus: input.navigation.Focus) ?u8 {
+        if (dirs.count == 0) return null;
+        const choices = dirs.targets[0..dirs.count];
+        const at = if (current) |place| std.mem.findScalar(u8, choices, place) else null;
+        const index = at orelse std.mem.findScalar(u8, choices, dirs.ahead orelse choices[0]).?;
+        if (focus.action == .up) return choices[index -| 1];
+        if (focus.action == .down) return choices[@min(index + 1, choices.len - 1)];
+        return choices[index];
+    }
+};
+
 /// What a pass reads.
 pub const Input = struct {
+    focus: ?input.navigation.Focus = null,
+    options: bool = false,
     keyboard: *input.Keyboard,
     /// Where the pointer is on the front end's screen, and its buttons.
     at: [2]i32,
@@ -751,7 +806,7 @@ pub const Rooms = struct {
     arrived: bool = false,
     film: Film = .{},
     pointer: Pointer = .{},
-    /// The exit under the pointer, by its place in the view's exits (`0x00520184`).
+    /// The focused exit or the one under the pointer, by its place in the view's exits (`0x00520184`).
     hover: ?u8 = null,
     /// Whether the buttons were down as a pass took them up, which a press then waits to come up
     /// (the loop's `iVar13`, `iVar22`).
@@ -862,7 +917,13 @@ pub const Rooms = struct {
             return null;
         }
         if (rooms.jump) rooms.jumpToEnd(in.now);
-        if (in.keyboard.pressed(input.scan.escape, .none, true)) return .options;
+        if (in.keyboard.pressed(input.scan.escape, .none, true) or in.options) return .options;
+        if (in.focus) |focus| {
+            if (focus.action == .back and rooms.phase == .way_in) {
+                if (!rooms.arrived) rooms.skip();
+                return null;
+            }
+        }
         if (rooms.arrived) {
             const view = rooms.current();
             if (view.action == .briefing) {
@@ -879,8 +940,29 @@ pub const Rooms = struct {
             }
             rooms.settle(in.now);
         }
-        if (rooms.phase == .settled) rooms.food(in);
+        if (in.focus) |focus| {
+            rooms.left_held = in.left;
+            rooms.right_held = in.right;
+            if (rooms.phase != .settled) return null;
+            const view = rooms.current();
+            const dirs = Directions.of(installed, view);
+            rooms.hover = dirs.target(rooms.hover, focus);
+            if (focus.action == .back) {
+                if (view.action == .fish_tank and view.exits.len == 1) _ = rooms.take(view.exits[0], in);
+                return null;
+            }
+            if (rooms.hover == null) rooms.food(in);
+            const place = switch (focus.action orelse return null) {
+                .left => dirs.left,
+                .right => dirs.right,
+                .accept => rooms.hover,
+                else => null,
+            };
+            if (place) |index| _ = rooms.take(view.exits[index], in);
+            return null;
+        }
 
+        if (rooms.phase == .settled) rooms.food(in);
         rooms.pointer.place(in.at);
         rooms.hover = null;
         const view = rooms.current();
@@ -933,8 +1015,9 @@ pub const Rooms = struct {
     fn food(rooms: *Rooms, in: Input) void {
         const view = rooms.current();
         if (view.loop != null or rooms.fish.feeding != null or view.action != .fish_tank) return;
-        rooms.fish.over_food = Fish.food_hotspot.holds(rooms.pointer.at);
-        if (!rooms.fish.over_food or !in.left) return;
+        rooms.fish.over_food = in.focus != null or Fish.food_hotspot.holds(rooms.pointer.at);
+        const feed = if (in.focus) |focus| focus.action == .accept else in.left;
+        if (!rooms.fish.over_food or !feed) return;
         rooms.fish.over_food = false;
         rooms.fish.feeding = 0;
         rooms.fish.fed_at = in.ticks;
@@ -947,10 +1030,13 @@ pub const Rooms = struct {
     /// on.
     fn take(rooms: *Rooms, exit: u8, in: Input) bool {
         const next = installed[exit];
-        if (next.sound) |sound| if (!in.right or (in.left and !in.transitions)) {
+        if (next.sound) |sound| if (in.focus != null or !in.right or (in.left and !in.transitions)) {
             if (rooms.hum) |hum| _ = rooms.context.sound.playInScene(hum.bank, sound, hog_snd.loudest, hog_snd.once, hog_snd.centre, hog_snd.own_pitch);
         };
         rooms.view = exit;
+        rooms.hover = null;
+        rooms.fish.over_food = false;
+        rooms.fish.feeding = null;
         const way = next.movie orelse {
             rooms.arrived = true;
             rooms.phase = .way_in;
@@ -959,11 +1045,9 @@ pub const Rooms = struct {
         rooms.crew.take(rooms.context.sound, way);
         rooms.enter(way, in.now, false);
         rooms.arrived = false;
-        rooms.hover = null;
         rooms.phase = .way_in;
-        if (in.right or (in.left and !rooms.left_held and !in.transitions)) rooms.skip();
-        rooms.fish.over_food = false;
-        rooms.fish.feeding = null;
+        const skip_way = if (in.focus != null) !in.transitions else in.right or (in.left and !rooms.left_held and !in.transitions);
+        if (skip_way) rooms.skip();
         return true;
     }
 
@@ -1029,6 +1113,7 @@ pub const Rooms = struct {
             .locker => rooms.playStep(.locker_after),
             .cd_player => {},
         }
+        rooms.hover = null;
         rooms.view = rooms.carrier.after(place);
         rooms.enter(rooms.current().movie, now, place == .cd_player);
         rooms.arrived = false;
@@ -1039,6 +1124,7 @@ pub const Rooms = struct {
     pub fn restart(rooms: *Rooms, mission: u16, now: u64) void {
         rooms.mission = mission;
         rooms.carrier = .of(mission);
+        rooms.hover = null;
         rooms.view = rooms.carrier.start();
         rooms.enter(rooms.current().movie, now, false);
         rooms.arrived = false;
@@ -1081,7 +1167,8 @@ pub const Rooms = struct {
     fn newsPass(rooms: *Rooms, in: Input) bool {
         const news = &(rooms.news orelse return false);
         rooms.pointer.at = in.at;
-        if (in.keyboard.pressed(input.scan.escape, .none, true) or in.left or in.right) {
+        const dismissed = if (in.focus) |focus| focus.action == .accept or focus.action == .back else in.left or in.right;
+        if (in.keyboard.pressed(input.scan.escape, .none, true) or dismissed) {
             rooms.endNews();
             return false;
         }
@@ -1477,4 +1564,112 @@ test "the news report" {
     _ = passAt(&rooms, &keyboard, .{ 320, 200 }, false, false, frame);
     try std.testing.expectEqual(null, rooms.news);
     try std.testing.expectEqual(rooms.carrier.after(.news), rooms.view);
+}
+
+test "turns and interactions cover both carriers without consulting a pointer" {
+    for (views.views) |view| {
+        const dirs = Directions.of(&views.views, view);
+        var covered: [View.max_exits]bool = @splat(false);
+        if (dirs.left) |i| {
+            try std.testing.expectEqual(0, views.views[view.exits[i]].hotspot.x);
+            covered[i] = true;
+        }
+        if (dirs.right) |i| {
+            const area = views.views[view.exits[i]].hotspot;
+            try std.testing.expect(area.x + area.width == canvas.size[0]);
+            covered[i] = true;
+        }
+        var chosen = dirs.target(null, .{});
+        if (dirs.count == 2) {
+            const other = dirs.target(chosen, .{ .action = .up }).?;
+            try std.testing.expectEqual(Action.news, views.views[view.exits[other]].action);
+            try std.testing.expectEqual(chosen, dirs.target(other, .{ .action = .down }));
+            chosen = other;
+        }
+        for (0..dirs.count) |_| {
+            try std.testing.expect(!covered[chosen.?]);
+            covered[chosen.?] = true;
+            chosen = dirs.target(chosen, .{ .action = .down });
+        }
+        for (covered[0..view.exits.len]) |seen| try std.testing.expect(seen);
+    }
+}
+
+test "a turn, a choice of television or locker, and a return to the real pointer" {
+    var tested: testing.Tested = undefined;
+    try tested.init(&.{ "rel_ladd_bunk.bik", "rel_doorloop.bik", "rel_t2l.bik", "rel_tv_far_away_loop.bik", "rel_c2lock.bik", "rel_lock2c.bik" }, &.{}, &.{});
+    defer tested.deinit();
+    var rooms: Rooms = .open(tested.context(), 1, Carrier.start(.reliant), 0);
+    defer rooms.close();
+    var keyboard: input.Keyboard = .{};
+    var in: Input = .{ .focus = .{}, .keyboard = &keyboard, .at = .{ 10, 200 }, .left = false, .right = false, .transitions = false, .now = 0, .ticks = 0 };
+    rooms.arrived = true;
+    in.focus.?.action = .right;
+    _ = rooms.pass(in);
+    try std.testing.expectEqualStrings("rel_t2l.bik", rooms.current().movie.?);
+    try std.testing.expect(rooms.arrived);
+    in.focus.?.action = .up;
+    _ = rooms.pass(in);
+    try std.testing.expectEqual(Action.news, installed[rooms.current().exits[rooms.hover.?]].action);
+    in.focus.?.action = .down;
+    _ = rooms.pass(in);
+    try std.testing.expectEqual(Action.locker, installed[rooms.current().exits[rooms.hover.?]].action);
+    in.focus.?.action = .accept;
+    _ = rooms.pass(in);
+    try std.testing.expectEqual(null, rooms.hover);
+    in.focus.?.action = null;
+    try std.testing.expectEqual(Step{ .place = .locker }, rooms.pass(in).?);
+    rooms.leave(.locker, in.now);
+    rooms.arrived = true;
+    in.focus.?.action = null;
+    _ = rooms.pass(in);
+    try std.testing.expectEqual(Carrier.after(.reliant, .locker), rooms.view);
+    in.focus = null;
+    _ = rooms.pass(in);
+    try std.testing.expectEqual(0, rooms.hover.?);
+}
+
+test "the fish tank ignores a missing turn, feeds once and backs out by its only exit" {
+    var tested: testing.Tested = undefined;
+    try tested.init(&.{ "itac2fis.bik", "move_a_.bik", "fish2rot.bik" }, &.{}, &.{});
+    defer tested.deinit();
+    const tank = comptime viewAt(0x0050AD48);
+    var rooms: Rooms = .open(tested.context(), 19, tank, 0);
+    defer rooms.close();
+    var keyboard: input.Keyboard = .{};
+    var in: Input = .{ .focus = .{ .action = .left }, .keyboard = &keyboard, .at = .{ 590, 200 }, .left = false, .right = false, .transitions = true, .now = 0, .ticks = 0 };
+    rooms.arrived = true;
+    _ = rooms.pass(in);
+    try std.testing.expectEqual(tank, rooms.view);
+    try std.testing.expect(rooms.fish.over_food);
+    in.focus.?.action = .accept;
+    _ = rooms.pass(in);
+    try std.testing.expectEqual(0, rooms.fish.feeding.?);
+    in.focus.?.action = .back;
+    try std.testing.expectEqual(null, rooms.pass(in));
+    try std.testing.expectEqual(views.views[tank].exits[0], rooms.view);
+    try std.testing.expectEqual(null, rooms.fish.feeding);
+}
+
+test "Yamato start keeps the original exits and only Start opens options on a pad" {
+    var tested: testing.Tested = undefined;
+    try tested.init(&.{"b2iloop.bik"}, &.{}, &.{});
+    defer tested.deinit();
+    var rooms: Rooms = .open(tested.context(), 19, Carrier.start(.yamato), 0);
+    defer rooms.close();
+    var keyboard: input.Keyboard = .{};
+    var in: Input = .{ .focus = .{}, .keyboard = &keyboard, .at = .{ 550, 222 }, .left = false, .right = false, .transitions = false, .now = 0, .ticks = 0 };
+    rooms.arrived = true;
+    _ = rooms.pass(in);
+    in.focus.?.action = .down;
+    _ = rooms.pass(in);
+    try std.testing.expectEqual(Action.itac, installed[rooms.current().exits[rooms.hover.?]].action);
+    in.focus.?.action = .back;
+    try std.testing.expectEqual(null, rooms.pass(in));
+    in.options = true;
+    try std.testing.expectEqual(Step.options, rooms.pass(in).?);
+    in.options = false;
+    in.focus = null;
+    _ = rooms.pass(in);
+    try std.testing.expectEqual(null, rooms.hover);
 }
