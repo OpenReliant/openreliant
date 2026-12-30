@@ -36,9 +36,8 @@ pub const Movies = struct {
     /// The disc's archive open, which the movies of a mission's flight come from, and whose folder,
     /// the game's, holds the others.
     disc: *game.interface.disc.Disc,
-    /// Whether a controller was connected or taken out while a movie played, which the game's loop
-    /// then takes up.
-    controllers_changed: bool = false,
+    /// The same connection as the main loop, absent for screenshots.
+    controllers: ?*@import("joysticks.zig").Connection = null,
     /// Set when Alt and Enter switched to full screen (true) or back to a window (false) while a
     /// movie played. The game's loop then saves it (`settings.keepFullscreen`).
     fullscreen_changed: ?bool = null,
@@ -82,7 +81,7 @@ pub const Movies = struct {
 
     /// The window's messages since the last pass, as the message pump reads them: the keys, the
     /// pointer, its buttons and its wheel into the devices, the wheel's notches no screen took
-    /// last pass let go, and a controller connected or taken out noted. Null where the window was
+    /// last pass let go, and the controller updated on a connection change. Null where the window was
     /// closed, which quits the game (`game_exit`).
     pub fn pump(movies: *Movies) ?Pumped {
         if (movies.service) |service| if (!service.tick(service.context)) return null;
@@ -95,14 +94,16 @@ pub const Movies = struct {
                 devices.keyboard.down[@backingInt(key.scan)] = key.down;
                 if (movies.scripts) |scripts| scripts.key(key.scan, key.down);
             },
-            .pointer => |pointer| devices.mouse.at = pointer.at,
+            .pointer => |pointer| {
+                if (devices.mouse.track(pointer.at, pointer.moved)) pumped.pointer_moved = true;
+            },
             .button => |button| switch (button.which) {
                 .left => devices.mouse.buttons.left = button.down,
                 .right => devices.mouse.buttons.right = button.down,
             },
             .wheel => |turned| devices.mouse.wheel += turned,
             .active => |active| pumped.active = active,
-            .controllers => movies.controllers_changed = true,
+            .controllers => if (movies.controllers) |live| live.refresh(devices),
             .fullscreen => |on| movies.fullscreen_changed = on,
             .keymap => platform.keyboard.nameKeys(&devices.key_names),
             .typed => |character| movies.typed.push(game.language.fromUnicode(character)),
@@ -112,16 +113,26 @@ pub const Movies = struct {
 
     /// What the messages told besides the input: whether the window went inactive or active
     /// again, where it did.
-    pub const Pumped = struct { active: ?bool = null };
+    pub const Pumped = struct { active: ?bool = null, pointer_moved: bool = false };
 
     /// Runs the loop of `player`, which plays the movie `name`, until it ends; null if the window
     /// was closed meanwhile.
     fn run(movies: *Movies, player: *movie.Player, name: []const u8) !?movie.End {
         const devices = movies.devices;
+        devices.navigation.leavePage();
+        defer devices.navigation.leavePage();
+        var active = true;
         while (true) {
             const pumped = movies.pump() orelse return null;
             // The message pump pauses the movie while the window is away (`BinkPause`).
-            if (pumped.active) |active| player.bink.pause(!active, platform.window.nanoseconds());
+            const now = platform.window.nanoseconds();
+            if (pumped.active) |on| {
+                active = on;
+                player.bink.pause(!active, now);
+            }
+            devices.readNavigation(if (active) .menu else .suspended, now / std.time.ns_per_ms, pumped.pointer_moved);
+            // The player handles Escape and the movie's right-click policy.
+            if (devices.navigation.owner == .pad and devices.navigation.action == .back) return .skipped;
             if (movies.timer) |timer| timer.sound.runTimer(timer.clock, platform.window.ticks());
             devices.keyboard.read();
             const end = player.pass(&devices.keyboard, devices.mouse.buttons.right, platform.window.nanoseconds()) catch |err| end: {

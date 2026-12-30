@@ -455,6 +455,9 @@ pub const Interface = struct {
     pub fn frame(front: *Interface, context: Context) ?Outcome {
         front.ticks +%= @intCast(@max(context.elapsed, 0));
         front.enterShown(context);
+        const nav = &context.devices.navigation;
+        const focus = nav.native();
+        if (focus != null) nav.hint = .{};
         front.pointer.update(&context.devices.mouse, context.window, canvas.fitted, context.elapsed);
         var pointer = front.pointer;
         pointer.down = front.press.pressed(front.pointer.down);
@@ -474,6 +477,7 @@ pub const Interface = struct {
         switch (front.screen) {
             .main_menu => {
                 const choice = front.main_menu.frame(.{
+                    .focus = focus,
                     .pointer = pointer,
                     .keyboard = &context.devices.keyboard,
                     .sound = context.sound,
@@ -525,7 +529,7 @@ pub const Interface = struct {
                         debrief.updateText(font, pointer, front.ticks);
                     }
                 }
-                const result = front.connection.frame(pointer, &context.devices.keyboard, context.typed, context.window);
+                const result = front.connection.navigate(pointer, &context.devices.keyboard, context.typed, context.window, if (nav.owner == .pad) focus else null);
                 front.connection.updateHelp(context.strings.source(), pointer.at, context.window, front.ticks);
                 const action = result orelse return null;
                 switch (action) {
@@ -558,7 +562,7 @@ pub const Interface = struct {
                 }
             },
             .game_options => {
-                const choice = front.game_options.frame(pointer, &context.devices.keyboard) orelse return null;
+                const choice = front.game_options.navigate(pointer, &context.devices.keyboard, focus, !nav.config.enabled or context.mods != null) orelse return null;
                 switch (choice) {
                     .main_menu => {
                         front.screen = .main_menu;
@@ -579,7 +583,8 @@ pub const Interface = struct {
             .mods => {
                 const mods = context.mods orelse return front.backToOptions();
                 const settings_file = context.settings orelse return front.backToOptions();
-                const left = front.mod_manager.frame(modsContext(front, context, settings_file, mods, pointer)) orelse return null;
+                const args = modsContext(front, context, settings_file, mods, pointer);
+                const left = front.mod_manager.frame(args) orelse return null;
                 switch (left) {
                     .end => |end| front.leaveToMenus(end),
                     .options => |mod| {
@@ -596,7 +601,8 @@ pub const Interface = struct {
             .mod_catalog => {
                 const mods = context.mods orelse return front.backToOptions();
                 const settings_file = context.settings orelse return front.backToOptions();
-                const left = front.mod_catalogue.frame(catalogueContext(front, context, settings_file, mods, pointer)) orelse return null;
+                const args = catalogueContext(front, context, settings_file, mods, pointer);
+                const left = front.mod_catalogue.frame(args) orelse return null;
                 switch (left) {
                     // Back to the mods screen, with no movie in between. It rereads the `mods` folder
                     // if a mod was installed.
@@ -610,7 +616,8 @@ pub const Interface = struct {
             },
             .mod_options => {
                 const mods = context.mods orelse return front.backToOptions();
-                const end = front.mod_options.frame(optionsContext(front, context, mods, pointer)) orelse return null;
+                const args = optionsContext(front, context, mods, pointer);
+                const end = front.mod_options.frame(args) orelse return null;
                 switch (end) {
                     // Back to the mods screen as it was left, with no movie between.
                     .back, .continue_mission => {
@@ -643,7 +650,8 @@ pub const Interface = struct {
                 return null;
             },
             .pilot_roster => {
-                const choice = front.pilot_roster.frame(.{
+                const roster: pilot_roster.Context = .{
+                    .focus = focus,
                     .pointer = pointer,
                     .keyboard = &context.devices.keyboard,
                     .typed = context.typed,
@@ -652,7 +660,8 @@ pub const Interface = struct {
                     .pilot = &front.pilot,
                     .settings = context.settings,
                     .pilot_profile = context.pilot_profile,
-                }) orelse return null;
+                };
+                const choice = front.pilot_roster.frame(roster) orelse return null;
                 switch (choice) {
                     .main_menu => {
                         front.screen = .main_menu;
@@ -687,7 +696,8 @@ pub const Interface = struct {
                     front.screen = .connection;
                     return null;
                 }
-                const end = front.saved_games.frame(savesContext(front, context, saves, pointer)) orelse return null;
+                const saved_context = savesContext(front, context, saves, pointer);
+                const end = front.saved_games.frame(saved_context) orelse return null;
                 if (source.cooperative()) {
                     front.screen = .connection;
                     switch (end) {
@@ -788,8 +798,8 @@ pub const Interface = struct {
         };
     }
 
-    /// Takes away the mod's screen shown in place of the front end's, as the front end ends.
-    fn hideScripted(front: *Interface, context: Context) void {
+    /// Release the registered screen before leaving or playing its movie.
+    pub fn hideScripted(front: *Interface, context: Context) void {
         if (front.scripted_shown == null) return;
         if (context.scripted) |scripted| scripted.show(null);
         front.scripted_shown = null;
@@ -810,7 +820,7 @@ pub const Interface = struct {
         front.press = .{};
         switch (front.screen) {
             .main_menu => {
-                front.main_menu.enter(&front.pointer, context.sound);
+                front.main_menu.enter(if (!context.devices.navigation.config.enabled) &front.pointer else null, context.sound);
                 if (context.pilot_profile) |pilot_profile| pilot_profile.open(&front.pilot.call_sign);
             },
             .connection => {
@@ -1026,22 +1036,22 @@ fn modsContext(front: *Interface, context: Context, settings_file: *profile.File
     // The mods screen reads the catalogue through the GET MODS screen, where CHECK FOR UPDATES is
     // on; without OpenReliant's options, as in the tests, it reads nothing from the web.
     const update_check = if (context.own) |own| own.display().chosen.update_check else false;
-    return .{ .pointer = pointer, .keyboard = &context.devices.keyboard, .settings_file = settings_file, .ticks = front.ticks, .source = source, .catalogue = &front.mod_catalogue, .update_check = update_check, .window = context.window };
+    return .{ .focus = context.devices.navigation.native(), .pointer = pointer, .keyboard = &context.devices.keyboard, .settings_file = settings_file, .ticks = front.ticks, .source = source, .catalogue = &front.mod_catalogue, .update_check = update_check, .window = context.window };
 }
 
 /// What a pass of the GET MODS screen reads, with the pointer at `pointer`.
 fn catalogueContext(front: *const Interface, context: Context, settings_file: *profile.File, source: mod_manager.Source, pointer: canvas.Pointer) mod_catalogue.Context {
-    return .{ .pointer = pointer, .keyboard = &context.devices.keyboard, .settings_file = settings_file, .ticks = front.ticks, .source = source, .window = context.window };
+    return .{ .focus = context.devices.navigation.native(), .pointer = pointer, .keyboard = &context.devices.keyboard, .settings_file = settings_file, .ticks = front.ticks, .source = source, .window = context.window };
 }
 
 /// What a pass of the game modes screen reads, with the pointer at `pointer`.
 fn modesContext(front: *const Interface, context: Context, pointer: canvas.Pointer) game_modes.Context {
-    return .{ .pointer = pointer, .keyboard = &context.devices.keyboard, .ticks = front.ticks, .modes = context.modes, .window = context.window };
+    return .{ .focus = context.devices.navigation.native(), .pointer = pointer, .keyboard = &context.devices.keyboard, .ticks = front.ticks, .modes = context.modes, .window = context.window };
 }
 
 /// What a pass of a mod's options reads, with the pointer at `pointer`.
 fn optionsContext(front: *const Interface, context: Context, source: mod_manager.Source, pointer: canvas.Pointer) mod_options.Context {
-    return .{ .pointer = pointer, .keyboard = &context.devices.keyboard, .typed = context.typed, .ticks = front.ticks, .pages = source.pages, .window = context.window };
+    return .{ .focus = context.devices.navigation.native(), .pointer = pointer, .keyboard = &context.devices.keyboard, .typed = context.typed, .ticks = front.ticks, .pages = source.pages, .window = context.window };
 }
 
 /// The screen of the settings screen's `tab`, the game's screen for it.
@@ -1055,7 +1065,7 @@ fn screenOf(tab: settings.Tab) Screen {
 
 /// What a pass of the saved games reads, with the pointer at `pointer`.
 fn savesContext(front: *const Interface, context: Context, saves: saved_games.Saves, pointer: canvas.Pointer) saved_games.Context {
-    return .{ .pointer = pointer, .keyboard = &context.devices.keyboard, .typed = context.typed, .ticks = front.ticks, .saves = saves };
+    return .{ .focus = context.devices.navigation.native(), .pointer = pointer, .keyboard = &context.devices.keyboard, .typed = context.typed, .ticks = front.ticks, .saves = saves };
 }
 
 test "the front end's first choices" {
@@ -1317,4 +1327,33 @@ test "back from GET MODS, the mods screen rereads the mods folder when a mod was
     try std.testing.expect(!front.mods_installed);
     front.enterShown(context);
     try std.testing.expectEqual(1, front.mod_manager.count);
+}
+
+test "native selection opens the original controls screen without pointer input" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var file: profile.File = .{ .arena = arena.allocator(), .profile = .empty };
+    var devices: input.Devices = .{};
+    const nav = &devices.navigation;
+    nav.* = .{ .config = .{ .enabled = true }, .owner = .pad, .context = .menu };
+    var typed: winmain.Typed = .{};
+    var front: Interface = .{};
+    defer front.deinit();
+    const ctx: Context = .{ .devices = &devices, .typed = &typed, .window = .{ 800, 600 }, .elapsed = 1, .settings = &file };
+    const at = devices.mouse.at;
+    nav.action = .right;
+    _ = front.frame(ctx);
+    _ = front.frame(ctx);
+    nav.action = .accept;
+    _ = front.frame(ctx);
+    try std.testing.expectEqual(Screen.game_options, front.screen);
+    try std.testing.expectEqualStrings(movie.main_to_options, front.movie.?);
+    front.movie = null;
+    nav.action = .right;
+    _ = front.frame(ctx);
+    nav.action = .accept;
+    _ = front.frame(ctx);
+    try std.testing.expectEqual(Screen.controls, front.screen);
+    try std.testing.expectEqual(at, devices.mouse.at);
+    try std.testing.expect(!devices.mouse.buttons.left and !nav.pointerVisible());
 }

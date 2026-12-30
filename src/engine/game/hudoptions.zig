@@ -69,6 +69,7 @@ pub const Context = struct {
     pointer: menu.Pointer,
     /// Whether Escape went down since the last frame (`key_pressed`, once).
     escaped: bool,
+    navigation: ?*const input.navigation.State = null,
 };
 
 /// What `pause_menu_draw` draws with.
@@ -175,6 +176,7 @@ pub const PauseMenu = struct {
         pause_menu.fonts = .{ .gpa = gpa, .small = small, .large = large };
         pause_menu.at = .{ .screen = .main };
         pause_menu.entered = null;
+        pause_menu.main = .{};
         pause_menu.archive = archive;
     }
 
@@ -223,21 +225,26 @@ pub const PauseMenu = struct {
             if (tab) |shown| pause_menu.enterSettings(frame, shown);
             pause_menu.entered = screen;
         }
+
+        if (tab == null and frame.devices.navigation.native() != null) frame.devices.navigation.hint = .{};
         const next = if (tab != null) try pause_menu.settingsFrame(frame) else try pause_menu.main.frame(.{
             .ui = ui,
             .pointer = pause_menu.pointer,
+            .navigation = if (frame.devices.navigation.config.enabled) &frame.devices.navigation else null,
             .escaped = frame.devices.keyboard.pressed(input.scan.escape, .none, true),
         });
         if (next) |going| pause_menu.at = going;
         if (tab != null) return;
         if (frame.version) |version| try hud.drawVersion(ui.fonts.small, ui.gpa, ui.target, ui.screen, version, ui.scale);
-        pause_menu.pointer_shown = .main;
+        if (frame.devices.navigation.pointerVisible())
+            pause_menu.pointer_shown = .main;
     }
 
     /// The end of `pause_menu_draw`: the pointer of the screen drawn, which OpenReliant draws after
     /// what the scripts draw over the menu, so that it stays on top
     /// ([#1171](https://github.com/OpenReliant/openreliant/issues/1171)).
     pub fn drawPointer(pause_menu: *PauseMenu, frame: Frame) menu.Error!void {
+        if (!frame.devices.navigation.pointerVisible()) return;
         const fonts = if (pause_menu.fonts) |*open_fonts| open_fonts else return;
         switch (pause_menu.pointer_shown orelse return) {
             .main => try uiOf(frame, fonts).drawPointer(pause_menu.pointer),

@@ -166,6 +166,8 @@ pub const testing = struct {
 
 /// What every state shares.
 pub const Shared = struct {
+    /// Available to menu scripts before screen registration.
+    menu_navigation: bool = false,
     /// The mods' storage (`storage.zig`); null if it isn't kept.
     storage: ?*storage_module.Storage = null,
     /// The game's resource archive, with the mods' files taking priority (`vfs.zig`); null if there

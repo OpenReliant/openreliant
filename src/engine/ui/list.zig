@@ -17,6 +17,12 @@ pub fn Scrolled(comptime Int: type) type {
 
         const List = @This();
 
+        /// Scroll just far enough to keep the selected row visible.
+        pub fn reveal(list: *List, at: Int) void {
+            if (list.shown == 0 or at >= list.count) return;
+            if (at < list.first) list.first = at else if (at >= list.end()) list.first = at - (list.shown - 1);
+        }
+
         /// The list a row on, or back, where it holds more than it shows and the last, or the
         /// first, is not shown.
         pub fn scroll(list: *List, way: Arrow) void {

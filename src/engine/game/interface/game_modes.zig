@@ -124,6 +124,7 @@ pub const Item = union(enum) {
 
 /// What a pass of the screen reads.
 pub const Context = struct {
+    focus: ?input.navigation.Focus = null,
     pointer: Pointer,
     keyboard: *input.Keyboard,
     /// The timer's ticks (`game_ticks`), which a held arrow scrolls the list by.
@@ -172,6 +173,18 @@ pub const GameModes = struct {
         screen.lit = null;
         const layout: Layout = .forWindow(context.window);
         layout.fit(&screen.list);
+        if (context.focus) |focus| {
+            if (focus.action == .back) return .main_menu;
+            if (screen.list.rows.count == 0) {
+                screen.lit = .{ .button = .leave };
+                return if (focus.action == .accept) .main_menu else null;
+            }
+            const at = focus.index(screen.chosen orelse 0, screen.list.rows.count);
+            screen.chosen = @intCast(at);
+            screen.list.rows.reveal(@intCast(at));
+            screen.lit = .{ .button = .play };
+            return if (focus.action == .accept) .{ .play = @intCast(at) } else null;
+        }
         screen.list.scrollBy(pointer.wheel, canvas_module.heldArrow(context.keyboard), context.ticks);
         const under = screen.itemIn(layout, pointer.at) orelse return null;
         if (!pointer.down) {

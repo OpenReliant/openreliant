@@ -29,6 +29,7 @@ pub const Row = union(enum) {
         /// What it is bound to, or the words that stand for nothing.
         bound: []const u8,
         state: State = .bound,
+        focused: bool = false,
     };
 
     /// A row waiting for something to bind is bright, and one bound to nothing has a warning
@@ -104,7 +105,8 @@ pub const Layout = struct {
                     }
                 },
                 .entry => |entry| {
-                    const colour: draw.Colour = if (entry.state == .waiting) .bright else .plain;
+                    if (entry.focused) surface.fill(layout.rowArea(row), .chosen);
+                    const colour: draw.Colour = if (entry.focused or entry.state == .waiting) .bright else .plain;
                     try surface.text(.small, from, entry.name, colour, .left);
                     try surface.text(.small, .{ layout.bound.x + look.inset[0], from[1] }, entry.bound, if (entry.state == .unbound) .warning else colour, .left);
                 },

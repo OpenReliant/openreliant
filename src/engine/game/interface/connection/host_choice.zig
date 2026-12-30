@@ -26,6 +26,11 @@ pub const help = [_]@import("../../itac/tooltips.zig").Tooltip{
 
 hover: ?Action = null,
 
+pub fn navigate(choice: *HostChoice, focus: input.navigation.Focus) ?Action {
+    choice.hover = focus.choose(Action, choice.hover, &.{ .cooperative, .deathmatch, .cancel });
+    return if (focus.action == .back) .cancel else if (focus.action == .accept) choice.hover else null;
+}
+
 pub fn frame(choice: *HostChoice, pointer: canvas_module.Pointer, keys: *input.Keyboard) ?Action {
     choice.hover = if (deathmatch.holds(pointer.at)) .deathmatch else if (cooperative.holds(pointer.at)) .cooperative else if (cancel.holds(pointer.at)) .cancel else null;
     if (keys.pressed(input.scan.escape, .none, true)) return .cancel;

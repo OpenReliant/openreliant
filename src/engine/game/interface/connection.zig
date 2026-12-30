@@ -50,7 +50,7 @@ const Layout = struct {
     // The button's last painted row is 13 layout units below the hit target's top.
     pub const button_last_row = 13;
     pub const row_height = 21;
-    pub const Control = enum { internet, lan, refresh, host, selected, connect, back };
+    pub const Control = enum { internet, lan, refresh, host, selected, connect, fighter, back };
     pub const Point = [2]i32;
 
     /// The browser's panels solved for the window (`menus.browser`), which the points of the backdrop
@@ -102,6 +102,7 @@ const Layout = struct {
             .internet, .selected, .host, .back => 108,
             .refresh, .connect => 96,
             .lan => 146,
+            .fighter => 140,
         };
         const x: i32, const y: i32 = switch (which) {
             .internet => .{ games.x, sources_y },
@@ -110,6 +111,7 @@ const Layout = struct {
             .host => .{ chosen.right() - width, sources_y },
             .selected => .{ chosen.x + footer_inset + button_left_overhang, chosen.bottom() - footer_inset - button_last_row },
             .connect => .{ chosen.x + inset, field.y + 1 + @divTrunc(field.height - field_height, 2) },
+            .fighter => .{ title_at[0] + 218, navigation_y },
             .back => .{ title_at[0], navigation_y },
         };
         return .{ .x = x, .y = y, .width = width, .height = 20 };
@@ -227,7 +229,7 @@ pub fn updateHelp(screen: *Connection, source: ui.text.Source, at: [2]i32, windo
         .own(.of(layout.control(.connect)), named.help_connect),
         .{ .rect = .of(layout.control(.selected)), .string = 0x586, .fallback = "Join the selected game." },
         .own(.of(if (screen.host_available) layout.control(.host) else .{}), named.help_host),
-        .{ .rect = .of(fighterField(layout)), .string = 0x5A3, .fallback = "Choose a fighter to fly." },
+        .{ .rect = .of(layout.control(.fighter)), .string = 0x5A3, .fallback = "Choose a fighter to fly." },
     };
     if (screen.help.update(&tips, at, ticks)) |index| screen.shown_help = tips[index];
 }
@@ -269,7 +271,7 @@ fn compatible(screen: *const Connection, server: Server) bool {
 fn enabled(screen: *const Connection, control: Layout.Control) bool {
     return switch (control) {
         .back => true,
-        .internet, .lan => !screen.busy,
+        .internet, .lan, .fighter => !screen.busy,
         .connect => !screen.busy and screen.address.len != 0,
         .selected => !screen.busy and screen.selected < screen.servers().len and screen.compatible(screen.servers()[screen.selected]),
         .host => screen.host_available and !screen.busy,
@@ -284,15 +286,19 @@ fn fighterField(layout: Layout) Area {
 }
 
 pub fn frame(screen: *Connection, mouse: canvas_module.Pointer, keys: *input.Keyboard, typed: *winmain.Typed, window: [2]u32) ?Action {
+    return screen.navigate(mouse, keys, typed, window, null);
+}
+
+pub fn navigate(screen: *Connection, mouse: canvas_module.Pointer, keys: *input.Keyboard, typed: *winmain.Typed, window: [2]u32, focus: ?input.navigation.Focus) ?Action {
     if (screen.quit_prompt) |*prompt| {
         typed.clear();
-        const confirmed = prompt.frame(mouse, keys.pressed(input.scan.escape, .none, true)) orelse return null;
+        const confirmed = prompt.respond(mouse, keys.pressed(input.scan.escape, .none, true), focus) orelse return null;
         screen.quit_prompt = null;
         return if (confirmed) .quit else null;
     }
     if (screen.host_choice) |*choice| {
         typed.clear();
-        const action = choice.frame(mouse, keys) orelse return null;
+        const action = (if (focus) |f| choice.navigate(f) else choice.frame(mouse, keys)) orelse return null;
         screen.host_choice = null;
         return switch (action) {
             .cancel => null,
@@ -302,7 +308,7 @@ pub fn frame(screen: *Connection, mouse: canvas_module.Pointer, keys: *input.Key
     }
     if (screen.ship_picker) |*picker| {
         typed.clear();
-        const action = picker.frame(mouse, keys.pressed(input.scan.escape, .none, true)) orelse return null;
+        const action = (if (focus) |f| picker.navigate(f) else picker.frame(mouse, keys.pressed(input.scan.escape, .none, true))) orelse return null;
         screen.ship_picker = null;
         switch (action) {
             .cancel => return null,
@@ -316,13 +322,13 @@ pub fn frame(screen: *Connection, mouse: canvas_module.Pointer, keys: *input.Key
             },
         }
     }
-    if (screen.debrief) |*debrief| return switch (debrief.frame(mouse, keys, typed) orelse return null) {
+    if (screen.debrief) |*debrief| return switch ((if (focus) |f| debrief.navigate(f) else debrief.frame(mouse, keys, typed)) orelse return null) {
         .leave => .leave_session,
         .save => .save_campaign,
         .choice => |choice| .{ .debrief_choice = choice },
         .message => |line| .{ .send_chat = line },
     };
-    if (screen.lobby) |*lobby| return switch (lobby.frame(mouse, keys, typed, window) orelse return null) {
+    if (screen.lobby) |*lobby| return switch ((if (focus) |f| lobby.navigate(f) else lobby.frame(mouse, keys, typed, window)) orelse return null) {
         .leave => .leave_session,
         .main_menu => .back,
         .quit => ask: {
@@ -348,18 +354,33 @@ pub fn frame(screen: *Connection, mouse: canvas_module.Pointer, keys: *input.Key
     const layout = Layout.init(window);
     const at = layout.point(mouse.at);
     const escape = keys.pressed(input.scan.escape, .none, true);
-    screen.hover = for (std.enums.values(Layout.Control)) |control| {
-        if (screen.enabled(control) and layout.control(control).holds(mouse.at)) break control;
-    } else null;
-    if (escape or (mouse.down and screen.hover == .back))
-        return .back;
-    if (screen.busy) return null;
-    if (mouse.down) {
-        if (fighterField(layout).holds(mouse.at)) {
-            screen.ship_picker = .{ .preview = screen.fighter };
-            screen.editing = false;
-            return null;
+    if (focus) |f| {
+        if (f.action == .back) return .back;
+        const list = screen.servers();
+        if (!screen.busy and list.len != 0 and (f.action == .left or f.action == .right)) {
+            screen.selected = f.index(screen.selected, list.len);
+            var scroll: canvas_module.Scrolled(usize) = .{ .first = screen.first, .count = list.len, .shown = layout.rows() };
+            scroll.reveal(screen.selected);
+            screen.first = scroll.first;
         }
+        var choices: [std.enums.values(Layout.Control).len]Layout.Control = undefined;
+        var n: usize = 0;
+        for (std.enums.values(Layout.Control)) |control| {
+            if (!screen.enabled(control)) continue;
+            choices[n] = control;
+            n += 1;
+        }
+        const vertical: input.navigation.Focus = .{ .action = if (f.action == .left or f.action == .right) null else f.action };
+        screen.hover = vertical.choose(Layout.Control, screen.hover, choices[0..n]);
+    } else {
+        screen.hover = for (std.enums.values(Layout.Control)) |control| {
+            if (screen.enabled(control) and layout.control(control).holds(mouse.at)) break control;
+        } else null;
+    }
+    const activate = if (focus) |f| f.action == .accept else mouse.down;
+    if (escape or (activate and screen.hover == .back)) return .back;
+    if (screen.busy) return null;
+    if (activate) {
         if (screen.hover) |control| switch (control) {
             .internet, .lan => {
                 screen.source = if (control == .internet) .internet else .lan;
@@ -367,6 +388,11 @@ pub fn frame(screen: *Connection, mouse: canvas_module.Pointer, keys: *input.Key
                 screen.first = 0;
                 screen.selected = 0;
                 screen.editing = false;
+            },
+            .fighter => {
+                screen.ship_picker = .{ .preview = screen.fighter };
+                screen.editing = false;
+                return null;
             },
             .selected => return .{ .join = screen.servers()[screen.selected].target },
             .refresh => screen.refresh_requested = true,
@@ -383,7 +409,7 @@ pub fn frame(screen: *Connection, mouse: canvas_module.Pointer, keys: *input.Key
     }
     const list = screen.servers();
     var scroll: canvas_module.Scrolled(usize) = .{ .first = @min(screen.first, list.len -| layout.rows()), .count = list.len, .shown = layout.rows() };
-    if (layout.list.holds(at)) {
+    if (focus == null and layout.list.holds(at)) {
         scroll.wheel(mouse.wheel);
         if (mouse.down and at[1] >= layout.rowTop(0)) {
             const index = scroll.first + @as(usize, @intCast(@divTrunc(at[1] - layout.rowTop(0), Layout.row_height)));
@@ -403,6 +429,7 @@ pub fn frame(screen: *Connection, mouse: canvas_module.Pointer, keys: *input.Key
             screen.address.len += 1;
         }
     }
+    if (focus != null) return null;
     if (keys.pressed(@backingInt(input.Key.enter), .none, true) or keys.pressed(@backingInt(input.Key.keypad_enter), .none, true)) {
         if (screen.editing and screen.enabled(.connect)) return .{ .join = screen.address.slice() };
         if (!screen.editing and screen.enabled(.selected)) return .{ .join = list[screen.selected].target };
@@ -417,6 +444,7 @@ const labels = std.EnumArray(Layout.Control, Label).init(.{
     .host = .stringOr(0x13C, "HOST GAME"),
     .selected = .stringOr(0x13B, "JOIN GAME"),
     .connect = named.connect,
+    .fighter = choose_label,
     .back = .stringOr(0xBB, "MAIN MENU"),
 });
 const title: Label = .stringOr(0x16D, "MULTIPLAYER");
@@ -480,6 +508,7 @@ fn drawBrowser(screen: *const Connection, backdrop: canvas_module.Canvas, canvas
     try screen.drawDetails(surface, source, layout);
     try screen.drawAddress(surface, source, layout, ticks);
     for (std.enums.values(Layout.Control)) |control| {
+        if (control == .fighter) continue;
         const lit = screen.hover == control or switch (control) {
             .internet => screen.source == .internet,
             .lan => screen.source == .lan,
@@ -493,9 +522,9 @@ fn drawBrowser(screen: *const Connection, backdrop: canvas_module.Canvas, canvas
         };
         try placed.paint(full, source.words(labels.get(control)), screen.enabled(control), lit);
     }
-    const choose = fighterField(layout);
+    const choose = layout.control(.fighter);
     try full.text(.small, .{ choose.x - 9, choose.y }, source.words(choose_label), .plain, .right);
-    try skin.button(choose).paint(full, source.words(ShipPicker.label(screen.fighter)), !screen.busy, screen.ship_picker != null);
+    try skin.button(choose).paint(full, source.words(ShipPicker.label(screen.fighter)), !screen.busy, screen.ship_picker != null or screen.hover == .fighter);
 }
 const choose_label: Label = .stringOr(0x2C3, "SHIP");
 
@@ -695,7 +724,7 @@ test "the browser's navigation stands on the backdrop at full size in a large wi
     _ = screen.frame(.{ .at = layout.control(.lan).middle() }, &keys, &typed, size);
     try std.testing.expectEqual(Layout.Control.lan, screen.hover.?);
     // SHIP opens the picker from its place beside MAIN MENU.
-    _ = screen.frame(.{ .at = fighterField(layout).middle(), .down = true }, &keys, &typed, size);
+    _ = screen.frame(.{ .at = layout.control(.fighter).middle(), .down = true }, &keys, &typed, size);
     try std.testing.expect(screen.ship_picker != null);
 }
 
@@ -744,4 +773,15 @@ test "Waiting.lines" {
     try std.testing.expectEqualStrings("1 / 8 JOINED", lines[1]);
     // The longest count still fits.
     _ = (Waiting{ .joined = 255, .limit = 255 }).lines(.english, &buffer);
+}
+
+test "native browser skips unavailable actions and restores focus after the fighter picker" {
+    var screen: Connection = .{ .host_available = false, .discovery_available = false };
+    var keys: input.Keyboard = .{};
+    var typed: winmain.Typed = .{};
+    const window = [2]u32{ 800, 600 };
+    const actions = [_]input.navigation.Action{ .down, .down, .accept, .right, .back };
+    for (actions) |action| _ = screen.navigate(.{}, &keys, &typed, window, .{ .action = action });
+    try std.testing.expect(screen.ship_picker == null and screen.hover == .fighter);
+    try std.testing.expect(screen.navigate(.{}, &keys, &typed, window, .{ .action = .back }).? == .back);
 }

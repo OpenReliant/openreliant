@@ -445,6 +445,7 @@ const save_question = 0x5AB;
 
 /// What a frame of the screen reads, and changes.
 pub const Context = struct {
+    selection: ?ui.page_screen.Selection = null,
     /// The pointer, its button down where the press is the screen's to take.
     pointer: Pointer,
     devices: *input.Devices,
@@ -474,6 +475,7 @@ const Item = union(enum) {
 
 /// The screen's state.
 pub const Settings = struct {
+    focused: usize = 0,
     from: From = .game_options,
     tab: Tab = .controls,
     audio: audio.Audio = .{},
@@ -530,13 +532,18 @@ pub const Settings = struct {
         const bindings = &screen.controls;
         screen.window = context.window;
         screen.findMods(context);
-        devices.joystick.read();
+        // **Improvement:** leave button capture in charge of its own input. In particular,
+        // Back and the shoulders are valid flight bindings while a row waits for a button.
+        const nav = &devices.navigation;
+        if (screen.from != .in_game_options and nav.config.enabled) {
+            if (bindings.waiting != null or nav.native() != null) {
+                return screen.navigate(context, nav.native() orelse .{});
+            }
+        } else devices.joystick.read();
         const escaped = devices.keyboard.pressed(input.scan.escape, .none, true);
         if (screen.question) |*question| {
             const answer = question.frame(context.pointer, escaped) orelse return null;
-            screen.question = null;
-            if (!answer) bindings.reload(devices, context.settings_file.profile);
-            return try screen.leave(.back, context);
+            return screen.answerSave(context, answer);
         }
         if (bindings.busy(context, escaped)) return null;
         if (escaped and screen.mod_tab != null and screen.mod_page.takesText()) {
@@ -549,11 +556,7 @@ pub const Settings = struct {
                 bindings.endWait(devices);
                 return null;
             }
-            if (bindings.changed) {
-                screen.question = .{ .message = .{ .string = save_question } };
-                return null;
-            }
-            return try screen.leave(.back, context);
+            return screen.back(context);
         }
         var pointer = context.pointer;
         if (pointer.down and screen.held) pointer.down = false else screen.held = false;
@@ -595,23 +598,132 @@ pub const Settings = struct {
                     bindings.endWait(devices);
                     screen.openMod(at, context);
                 },
-                .button => |button| switch (button) {
-                    .ok => return try screen.leave(.back, context),
-                    .leave => return try screen.leave(if (screen.from == .pause_menu) .continue_mission else .main_menu, context),
-                    .reset_defaults => if (screen.mod_tab != null) screen.restoreMod(context, .defaults) else switch (screen.tab) {
-                        .audio => try screen.audio.reset(context),
-                        .controls => try bindings.reset(devices, context.settings_file),
-                        .video => try screen.video.reset(context),
-                    },
-                    .cancel_changes => if (screen.mod_tab != null) screen.restoreMod(context, .opened) else switch (screen.tab) {
-                        .audio => screen.audio.cancel(context),
-                        .controls => bindings.cancel(devices),
-                        .video => try screen.video.cancel(context),
-                    },
-                },
+                .button => |button| return screen.perform(context, button),
             }
         }
         return null;
+    }
+
+    fn changeTab(screen: *Settings, context: Context, step: ui.page.Step) void {
+        const index: usize = if (screen.mod_tab) |at| game_tabs + @as(usize, at) else @backingInt(screen.tab);
+        const next = ui.page.steppedIndex(index, game_tabs + @as(usize, screen.mod_count), step);
+        if (next >= game_tabs) screen.openMod(@intCast(next - game_tabs), context) else {
+            screen.tab = @fromBackingInt(@intCast(next));
+            screen.mod_tab = null;
+        }
+        screen.focused = 0;
+    }
+
+    // A tab has up to three groups in order: bindings, option rows, frame buttons.
+    // The same PageScreen and button handlers own edits from all input devices.
+    fn navigate(screen: *Settings, given: Context, focus: input.navigation.Focus) Allocator.Error!?End {
+        var context = given;
+        context.selection = .{};
+        const devices = context.devices;
+        const bindings = &screen.controls;
+        const nav = &devices.navigation;
+        nav.hint = .{};
+        if (screen.question) |*question| {
+            const answer = question.respond(context.pointer, false, nav.native()) orelse return null;
+            return screen.answerSave(context, answer);
+        }
+        bindings.refresh(devices);
+        if (bindings.conflict != null) {
+            _ = bindings.busy(context, false);
+            if (bindings.conflict == null) bindings.finishCapture(devices);
+            return null;
+        }
+        if (bindings.waiting != null) {
+            bindings.capture(context);
+            return null;
+        }
+        const action = focus.action;
+        if (screen.mod_tab != null and screen.mod_page.takesText()) {
+            screen.passMod(context, false, action == .back);
+            return null;
+        }
+        if (action == .back) return screen.back(context);
+        if (action == .previous_page or action == .next_page) screen.changeTab(context, if (action == .next_page) .on else .back);
+        screen.lit = null;
+        screen.lit_tab = null;
+        screen.lit_mod = null;
+        screen.held = false;
+        const page = if (screen.mod_tab != null) &screen.mod_page else switch (screen.tab) {
+            .audio => &screen.audio.shown,
+            .controls => &bindings.shown,
+            .video => &screen.video.shown,
+        };
+        const binding_count: usize = if (screen.mod_tab == null and screen.tab == .controls) bindings.list.rows.count else 0;
+        const buttons = [_]Button{ .ok, .reset_defaults, .leave, .cancel_changes };
+        const footer = binding_count + page.page.rows.len;
+        const count = footer + buttons.len;
+        var at = @min(screen.focused, count - 1);
+        if (action == .up or action == .down) at = focus.index(at, count);
+        const jump = at < binding_count and (action == .left or action == .right);
+        if (jump) at = if (action == .left) footer else binding_count;
+        while (at < footer) {
+            if (at < binding_count) {
+                if (controls.Controls.hasBinding(devices, at)) break;
+            } else if (page.selectable(at - binding_count)) break;
+            at = ui.page.steppedIndex(at, count, if (action == .up) .back else .on);
+        }
+        screen.focused = at;
+        nav.hint = .{ .tabs = true };
+        if (at < binding_count) {
+            nav.hint.?.label = "Bind";
+            bindings.selectBinding(context, at, action == .accept);
+            return null;
+        }
+        bindings.focused = null;
+        if (at >= footer) {
+            screen.lit = buttons[at - footer];
+            page.focused = null;
+            page.lit = null;
+            if (action == .accept) return screen.perform(context, screen.lit.?);
+            return null;
+        }
+        context.selection = .{ .row = @intCast(at - binding_count), .change = if (jump) null else focus.change() };
+        if (screen.mod_tab != null) screen.passMod(context, false, false) else switch (screen.tab) {
+            .audio => screen.audio.pass(context, false),
+            .controls => try bindings.pass(context, false),
+            .video => try screen.video.pass(context, false),
+        }
+        return null;
+    }
+
+    // Both the original buttons and named menu rows use these operations.
+    fn perform(screen: *Settings, context: Context, button: Button) Allocator.Error!?End {
+        const devices = context.devices;
+        const bindings = &screen.controls;
+        switch (button) {
+            .ok => return try screen.leave(.back, context),
+            .leave => return try screen.leave(if (screen.from == .pause_menu) .continue_mission else .main_menu, context),
+            .reset_defaults => if (screen.mod_tab != null) screen.restoreMod(context, .defaults) else switch (screen.tab) {
+                .audio => try screen.audio.reset(context),
+                .controls => try bindings.reset(devices, context.settings_file),
+                .video => try screen.video.reset(context),
+            },
+            .cancel_changes => if (screen.mod_tab != null) screen.restoreMod(context, .opened) else switch (screen.tab) {
+                .audio => screen.audio.cancel(context),
+                .controls => bindings.cancel(devices),
+                .video => try screen.video.cancel(context),
+            },
+        }
+        return null;
+    }
+
+    fn back(screen: *Settings, context: Context) Allocator.Error!?End {
+        if (screen.controls.changed) {
+            screen.question = .{ .message = .{ .string = save_question } };
+            return null;
+        }
+        return try screen.leave(.back, context);
+    }
+
+    fn answerSave(screen: *Settings, context: Context, save: bool) Allocator.Error!?End {
+        screen.question = null;
+        if (!save) screen.controls.reload(context.devices, context.settings_file.profile);
+        return try screen.leave(.back, context);
     }
 
     /// Leaves by `end`, each tab's settings written (`save_key_config`, `0x0042E0AE` on, and
@@ -667,11 +779,12 @@ pub const Settings = struct {
         const typing = screen.mod_page.takesText();
         const typed = if (context.own) |own| own.typed else null;
         _ = screen.mod_page.pass(.{
+            .selection = context.selection,
             .pointer = context.pointer.at,
             .down = down,
             .wheel = context.pointer.wheel,
             .escape = escape,
-            .enter = typing and keyboard.pressed(@backingInt(input.Key.enter), .none, true),
+            .enter = typing and (keyboard.pressed(@backingInt(input.Key.enter), .none, true) or (context.selection != null and context.devices.navigation.action == .accept)),
             .scroll = if (typing) null else canvas_module.heldArrow(keyboard),
             .ticks = context.ticks,
             .typed = if (typed) |queue| mod_options.typedOf(queue) else .none,
@@ -923,4 +1036,39 @@ test "a mod's page is a tab of the settings" {
 
 test {
     std.testing.refAllDecls(@This());
+}
+
+test "native controls report capture progress and restore the original binding on hold" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var file: profile.File = .{ .arena = arena.allocator(), .profile = .empty };
+    var devices: input.Devices = .{};
+    const nav = &devices.navigation;
+    nav.* = .{ .config = .{ .enabled = true }, .context = .settings, .owner = .pad, .pad = .{ .id = 1, .family = .xbox } };
+    const ctx: Context = .{ .pointer = .{}, .devices = &devices, .settings_file = &file, .ticks = 0 };
+    var screen: Settings = .{};
+    screen.enter(.game_options, .controls, ctx);
+    const original = devices.bindings.get(.cockpit_camera).key;
+    nav.action = .accept;
+    _ = screen.frame(ctx);
+    try std.testing.expect(screen.controls.waiting != null);
+    nav.action = null;
+    _ = screen.frame(ctx);
+    nav.action = .back;
+    nav.pad.?.buttons = input.navigation.mask(.east);
+    nav.now_ms = 100;
+    _ = screen.frame(ctx);
+    nav.action = null;
+    nav.now_ms = 1600;
+    _ = screen.frame(ctx);
+    try std.testing.expectEqual(@as(f32, 0.5), nav.hint.?.progress);
+    nav.now_ms = 3100;
+    _ = screen.frame(ctx);
+    try std.testing.expectEqual(@as(f32, 1), nav.hint.?.progress);
+    try std.testing.expect(screen.controls.waiting == null and screen.controls.conflict == null);
+    try std.testing.expectEqual(original, devices.bindings.get(.cockpit_camera).key);
+    nav.pad.?.buttons = 0;
+    nav.action = .next_page;
+    _ = screen.frame(ctx);
+    try std.testing.expectEqual(Tab.video, screen.tab);
 }

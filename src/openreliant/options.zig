@@ -59,6 +59,8 @@ pub const Arg = enum {
     @"--no-compressor",
     @"--no-sound",
     @"--no-mods",
+    @"--prompt-family",
+    @"--confirm-position",
     @"--mods",
     @"--no-intro",
     @"--developer-mode",
@@ -153,6 +155,8 @@ const docs: std.enums.EnumArray(Arg, Doc) = .init(.{
     .@"--no-compressor" = .{ .section = .sound, .text = "leave the mix's loudness as it is, only keeping its peaks in check" },
     .@"--no-sound" = .{ .section = .sound, .text = "play without sound" },
     .@"--no-mods" = .{ .section = .other, .text = "start without the mods in the game's mods folder" },
+    .@"--prompt-family" = .{ .section = .other, .value = "<auto|xbox|playstation|nintendo|generic>", .text = "choose the labels for a gamepad in controller menus (auto by default)" },
+    .@"--confirm-position" = .{ .section = .other, .value = "<south|east>", .text = "physical gamepad button that confirms a choice (south by default)" },
     .@"--mods" = .{ .section = .other, .value = "<mod,...>", .text = "start with only these mods, up to 64, in this order, whatever the mods screen has on. Give the name of a mod in the game's mods folder, or the path to a mod's folder or .hog file elsewhere. A mod that needs another loads only if that one comes before it. The mods screen stays shut, so its list doesn't change. --no-mods overrides it" },
     .@"--no-intro" = .{ .section = .other, .text = "start without the three movies the game plays as it starts, as --mission and --screenshot do" },
     .@"--developer-mode" = .{ .section = .other, .text = "the tools for writing mods' scripts: the scripting console, which F11 brings up where a mod has scripts, and folder mods' scripts reloading when they or their shaders are saved" },
@@ -260,6 +264,7 @@ pub const Problem = union(enum) {
 };
 
 pub const Options = struct {
+    navigation: engine.input.navigation.Config = .{ .enabled = true },
     /// The folder the game is installed in, as the command line names it; null to look for it
     /// (`install.findGame`).
     directory: ?[]const u8 = null,
@@ -465,7 +470,18 @@ pub const Options = struct {
     /// Takes in `arg`, with its value where it has one.
     pub fn apply(options: *Options, arg: Arg, value: []const u8) error{BadValue}!void {
         switch (arg) {
+            .@"--confirm-position" => options.navigation.confirm = std.meta.stringToEnum(engine.input.navigation.Confirm, value) orelse return error.BadValue,
+            .@"--prompt-family" => {
+                if (std.mem.eql(u8, value, "auto")) {
+                    options.navigation.family = null;
+                } else {
+                    const family = std.meta.stringToEnum(engine.input.navigation.Family, value) orelse return error.BadValue;
+                    if (family == .mouse or family == .keyboard) return error.BadValue;
+                    options.navigation.family = family;
+                }
+            },
             .@"--original" => {
+                options.navigation.enabled = false;
                 options.original = true;
                 options.settings = .original;
                 options.smooth_motion = false;
@@ -892,4 +908,16 @@ test help_page {
     }
     var lines = std.mem.splitScalar(u8, help_page, '\n');
     while (lines.next()) |line| try std.testing.expect(line.len <= help.width);
+}
+
+test "native navigation and installed menus work without launch switches" {
+    try std.testing.expect((try testing.parsed(&.{})).navigation.enabled);
+    try std.testing.expect(!(try testing.parsed(&.{"--original"})).navigation.enabled);
+    try std.testing.expect((try testing.parsed(&.{"--no-mods"})).navigation.enabled);
+    const chosen = (try testing.parsed(&.{ "--prompt-family", "nintendo", "--confirm-position", "east" })).navigation;
+    try std.testing.expect(chosen.enabled);
+    try std.testing.expectEqual(engine.input.navigation.Family.nintendo, chosen.family.?);
+    try std.testing.expectEqual(engine.input.navigation.Confirm.east, chosen.confirm);
+    try std.testing.expectError(error.Usage, testing.parsed(&.{ "--confirm-position", "a" }));
+    try std.testing.expectError(error.Usage, testing.parsed(&.{ "--prompt-family", "keyboard" }));
 }

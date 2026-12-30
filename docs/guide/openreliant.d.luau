@@ -35,9 +35,13 @@ export type HudWindowPhase = "shut" | "opening" | "closing" | "open"
 export type Font = "default" | "hud" | "menu_small" | "menu_large"
 export type Align = "left" | "center" | "right"
 export type FrontEndScreen = "main_menu" | "game_options" | "audio" | "briefing" | "landing_movie" | "pilot_roster" | "saved_games" | "connection" | "video" | "controls" | "mods" | "mod_options" | "game_modes" | "mode_briefing" | "mode_ending" | "mod_catalog" | number
+export type MenuAction = "up" | "down" | "left" | "right" | "accept" | "back" | "previous_page" | "next_page"
+export type MenuContext = "off" | "menu" | "flight" | "pause" | "settings" | "suspended"
+export type PromptFamily = "keyboard" | "mouse" | "generic" | "xbox" | "playstation" | "nintendo"
+export type PromptKind = "key" | "chord" | "mouse" | "button" | "axis" | "unbound"
+export type GamepadButton = "south" | "east" | "west" | "north" | "back" | "guide" | "start" | "left_stick" | "right_stick" | "left_shoulder" | "right_shoulder" | "dpad_up" | "dpad_down" | "dpad_left" | "dpad_right" | "misc1" | "right_paddle1" | "left_paddle1" | "right_paddle2" | "left_paddle2" | "touchpad" | "misc2" | "misc3" | "misc4" | "misc5" | "misc6" | "left_trigger" | "right_trigger" | "right_stick_up" | "right_stick_down" | "right_stick_left" | "right_stick_right"
 export type Key = "escape" | "one" | "two" | "three" | "four" | "five" | "six" | "seven" | "eight" | "nine" | "zero" | "minus" | "equals" | "backspace" | "tab" | "q" | "w" | "e" | "r" | "t" | "y" | "u" | "i" | "o" | "p" | "left_bracket" | "right_bracket" | "enter" | "left_control" | "a" | "s" | "d" | "f" | "g" | "h" | "j" | "k" | "l" | "semicolon" | "apostrophe" | "grave" | "left_shift" | "backslash" | "z" | "x" | "c" | "v" | "b" | "n" | "m" | "comma" | "period" | "slash" | "right_shift" | "keypad_multiply" | "left_alt" | "space" | "caps_lock" | "f1" | "f2" | "f3" | "f4" | "f5" | "f6" | "f7" | "f8" | "f9" | "f10" | "num_lock" | "scroll_lock" | "keypad_7" | "keypad_8" | "keypad_9" | "keypad_minus" | "keypad_4" | "keypad_5" | "keypad_6" | "keypad_plus" | "keypad_1" | "keypad_2" | "keypad_3" | "keypad_0" | "keypad_period" | "non_us_backslash" | "f11" | "f12" | "keypad_enter" | "right_control" | "keypad_divide" | "print_screen" | "right_alt" | "pause" | "home" | "up" | "page_up" | "left" | "right" | "end" | "down" | "page_down" | "insert" | "delete" | "left_windows" | "right_windows" | "menu" | number
 export type Modifier = "none" | "shift" | "control" | "alt" | number
-export type GamepadButton = "south" | "east" | "west" | "north" | "back" | "guide" | "start" | "left_stick" | "right_stick" | "left_shoulder" | "right_shoulder" | "dpad_up" | "dpad_down" | "dpad_left" | "dpad_right" | "misc1" | "right_paddle1" | "left_paddle1" | "right_paddle2" | "left_paddle2" | "touchpad" | "misc2" | "misc3" | "misc4" | "misc5" | "misc6" | "left_trigger" | "right_trigger" | "right_stick_up" | "right_stick_down" | "right_stick_left" | "right_stick_right"
 export type BettyLine = "missiles_gone" | "armor_failing" | "screamer" | "havoc" | "jack_hammer" | "vagabond" | "imp" | "bandit" | "raptor" | "hawk" | "solomon" | "countermeasures_low" | "countermeasures_gone" | "cloak_on" | "cloak_off" | "blind_fire_on" | "blind_fire_off" | "spectral_shields_on" | "spectral_shields_off" | number
 export type EffectStage = "before_hud" | "after_hud"
 export type Axis = "x" | "y" | "z"
@@ -296,6 +300,25 @@ export type Size = {
 export type Pointer = {
     at: vector,
     down: boolean,
+}
+export type MenuHint = {
+    label: string,
+    tabs: boolean,
+    hold_seconds: number,
+    progress: number,
+}
+export type FocusRow = {
+    id: string,
+    hidden: boolean?,
+    disabled: boolean?,
+    up: string?,
+    down: string?,
+}
+export type InputPrompt = {
+    family: PromptFamily,
+    kind: PromptKind,
+    position: GamepadButton?,
+    label: string,
 }
 export type ActionDefinition = {
     label: string,
@@ -1114,6 +1137,22 @@ export type Ui = {
 
 --- Whether keys are held, and the controls bound to actions.
 export type Input = {
+    --- Whether semantic menu input is enabled. Available before screen registration.
+    menu_enabled: boolean,
+    --- The semantic press or direction repeat for this menu frame. Nil during flight or when no action fired.
+    menu_action: MenuAction?,
+    --- Which context receives input this frame. Original mode returns off.
+    menu_context: MenuContext,
+    --- Prompt while a native or registered screen owns selection.
+    menu_hint: MenuHint?,
+    --- Draw and hit-test the real menu pointer while the mouse owns input.
+    menu_pointer: boolean,
+    --- Whether the left pointer button went down this frame. Use ui.pointer for the position.
+    menu_click: boolean,
+    --- Move by stable row ID, skipping hidden and disabled rows. Pass nil for action to restore a selection. Up to 64 rows.
+    menu_focus: (rows: { FocusRow }, selected: string?, action: MenuAction?) -> string?,
+    --- Resolve a menu action such as ui.accept or ui.back for the current input device. Unknown names return nil.
+    prompt: (name: string) -> InputPrompt?,
     --- Registers an action, which `name` qualified with the mod's name names, and which the controls screen lists by its `label` for the player to bind. A default key or button that's already taken stays unbound. Returns the qualified name, which `action_down` and `on_action` use. Only menu scripts can use it.
     register_action: (name: string, definition: ActionDefinition) -> string,
     --- Whether `key` is held down.
@@ -1287,6 +1326,14 @@ export type Interfaces = {
         set_view: (view: string | number, object: Object?) -> boolean,
     },
     Controls: {
+        menu_enabled: boolean,
+        menu_action: MenuAction?,
+        menu_context: MenuContext,
+        menu_hint: MenuHint?,
+        menu_pointer: boolean,
+        menu_click: boolean,
+        menu_focus: (rows: { FocusRow }, selected: string?, action: MenuAction?) -> string?,
+        prompt: (name: string) -> InputPrompt?,
         register_action: (name: string, definition: ActionDefinition) -> string,
         key_down: (key: Key) -> boolean,
         action_down: (action: string | number) -> boolean,

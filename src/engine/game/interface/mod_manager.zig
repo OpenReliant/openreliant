@@ -504,6 +504,7 @@ pub const Item = union(enum) {
 
 /// What a pass of the screen reads, and changes.
 pub const Context = struct {
+    focus: ?input.navigation.Focus = null,
     pointer: Pointer,
     keyboard: *input.Keyboard,
     /// `starlancer.ini`, which the order and the state of the mods are written to.
@@ -694,8 +695,13 @@ pub const ModManager = struct {
         const wanted = name orelse return;
         for (screen.rows[0..screen.count], 0..) |row, at| if (std.ascii.eqlIgnoreCase(row.mod.name, wanted)) {
             screen.chosen = @intCast(at);
-            screen.show(@intCast(at));
+            screen.list.rows.reveal(@intCast(at));
         };
+    }
+
+    fn updateCatalogue(screen: *ModManager, context: Context) void {
+        screen.has_catalogue = bigfile.catalogue.Repositories.of(context.settings_file.profile).any();
+        screen.readCatalogue(context, .go_on);
     }
 
     /// A pass of the screen's loop: how it ends, once it does. What it can't write to the settings
@@ -714,21 +720,66 @@ pub const ModManager = struct {
     /// down, and lit while it is up.
     fn pass(screen: *ModManager, context: Context) Allocator.Error!?Leave {
         if (context.keyboard.pressed(input.scan.escape, .none, true)) return .{ .end = .back };
-        var pointer = context.pointer;
-        if (pointer.down and screen.held) pointer.down = false else screen.held = false;
-        screen.lit = null;
         const layout: Layout = .forWindow(context.window);
         layout.fit(&screen.list);
-        screen.list.scrollBy(pointer.wheel, canvas_module.heldArrow(context.keyboard), context.ticks);
         screen.has_options = screen.optionsOf(context.source) != null;
-        screen.has_catalogue = bigfile.catalogue.Repositories.of(context.settings_file.profile).any();
-        screen.readCatalogue(context, .go_on);
-        const under = screen.itemIn(layout, pointer.at) orelse return null;
-        if (!pointer.down) {
-            screen.lit = under;
-            return null;
+        screen.updateCatalogue(context);
+        if (context.focus) |nav| {
+            screen.held = false;
+            if (nav.action == .back) return .{ .end = .back };
+            const chosen = screen.chosen;
+            defer if (chosen != screen.chosen) {
+                screen.has_options = screen.optionsOf(context.source) != null;
+            };
+            const item = screen.navigate(nav) orelse return null;
+            return screen.activate(item, context);
         }
+        var pointer = context.pointer;
+        if (pointer.down and screen.held) pointer.down = false else screen.held = false;
+        screen.list.scrollBy(pointer.wheel, canvas_module.heldArrow(context.keyboard), context.ticks);
+        screen.lit = screen.itemIn(layout, pointer.at);
+        if (!pointer.down) return null;
+        const item = screen.lit orelse return null;
         screen.held = true;
+        screen.lit = null;
+        return screen.activate(item, context);
+    }
+
+    fn navigate(screen: *ModManager, nav: input.navigation.Focus) ?Item {
+        var actions: [2 + std.enums.values(Button).len]Item = undefined;
+        var count: usize = 0;
+        if (screen.has_options) {
+            actions[count] = .options;
+            count += 1;
+        }
+        if (screen.has_catalogue) {
+            actions[count] = .catalogue;
+            count += 1;
+        }
+        for (std.enums.values(Button)) |button| {
+            actions[count] = .{ .button = button };
+            count += 1;
+        }
+        if (nav.toolbar(Item, screen.lit, actions[0..count], screen.count != 0)) |item| {
+            const activate_now = nav.action == .accept and std.meta.eql(screen.lit, @as(?Item, item));
+            screen.lit = item;
+            return if (activate_now) item else null;
+        }
+        screen.lit = null;
+        if (screen.count == 0) return null;
+        const at = screen.chosen orelse 0;
+        const row: u8 = if (nav.action == .up or nav.action == .down) @intCast(nav.index(at, screen.count)) else at;
+        screen.chosen = row;
+        screen.list.rows.reveal(row);
+        return switch (nav.action orelse return null) {
+            .accept => .{ .check = row },
+            .previous_page => .{ .move = .up },
+            .next_page => .{ .move = .down },
+            else => null,
+        };
+    }
+
+    fn activate(screen: *ModManager, under: Item, context: Context) Allocator.Error!?Leave {
         switch (under) {
             .button => |button| switch (button) {
                 .ok => return .{ .end = .back },
@@ -789,23 +840,24 @@ pub const ModManager = struct {
         try screen.save(context);
     }
 
-    /// Moves the chosen mod a place up or down the order, past a mod the settings file can keep.
-    fn move(screen: *ModManager, way: Arrow, context: Context) Allocator.Error!void {
-        const from = screen.chosen orelse return;
+    /// The buttons and the move command use the same bounds and fixed rows.
+    fn moveTarget(screen: *const ModManager, way: Arrow) ?u8 {
+        const from = screen.chosen orelse return null;
         const to = switch (way) {
-            .up => if (from == 0) return else from - 1,
-            .down => if (from + 1 == screen.count) return else from + 1,
+            .up => if (from == 0) return null else from - 1,
+            .down => if (from + 1 == screen.count) return null else from + 1,
         };
-        if (!screen.rows[from].listable() or !screen.rows[to].listable()) return;
-        std.mem.swap(Row, &screen.rows[from], &screen.rows[to]);
-        screen.chosen = to;
-        screen.show(to);
-        try screen.save(context);
+        if (!screen.rows[from].listable() or !screen.rows[to].listable()) return null;
+        return to;
     }
 
-    /// Scrolls the list to show `row`.
-    fn show(screen: *ModManager, row: u8) void {
-        while (screen.list.place(row) == null) screen.list.rows.scroll(if (row < screen.list.rows.first) .up else .down);
+    fn move(screen: *ModManager, way: Arrow, context: Context) Allocator.Error!void {
+        const to = screen.moveTarget(way) orelse return;
+        const from = screen.chosen.?;
+        std.mem.swap(Row, &screen.rows[from], &screen.rows[to]);
+        screen.chosen = to;
+        screen.list.rows.reveal(to);
+        try screen.save(context);
     }
 
     /// CANCEL CHANGES: the mods as the screen opened.
@@ -1598,4 +1650,32 @@ test "the list shows as many rows as fit as the window changes" {
     Layout.backdrop.fit(&list);
     try std.testing.expectEqual(shown_rows, list.rows.shown);
     try std.testing.expectEqual(20 - large.shown_rows, list.rows.first);
+}
+
+test "controller manages installed mods, moves the selection and enters its options without a pointer" {
+    var fixture: Fixture = undefined;
+    try fixture.init("");
+    defer fixture.deinit();
+    const screen = &fixture.screen;
+    var ctx = fixture.context(.{});
+    ctx.focus = .{ .action = .down };
+    _ = screen.frame(ctx);
+    try std.testing.expectEqualStrings("beta", screen.rows[screen.chosen.?].mod.name);
+    ctx.focus = .{ .action = .accept };
+    _ = screen.frame(ctx);
+    try std.testing.expect(!screen.rows[1].on);
+    ctx.focus = .{ .action = .previous_page };
+    _ = screen.frame(ctx);
+    try std.testing.expectEqual(0, screen.chosen.?);
+    try std.testing.expectEqualStrings("beta", screen.rows[0].mod.name);
+    ctx.focus = .{ .action = .right };
+    _ = screen.frame(ctx);
+    ctx.focus = .{ .action = .accept };
+    try std.testing.expectEqualStrings("beta", screen.frame(ctx).?.options);
+    ctx.focus = .{ .action = .down };
+    _ = screen.frame(ctx);
+    ctx.focus = .{ .action = .accept };
+    try std.testing.expect(screen.frame(ctx).? == .catalogue);
+    ctx.focus = .{ .action = .back };
+    try std.testing.expectEqual(settings.End.back, screen.frame(ctx).?.end);
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* Navigate the original menus with a controller or keyboard, switch back to the mouse and skip the opening movies with Back. See [controller navigation](docs/engine/menu-navigation.md).
+
 ## [1.1.0-rc.9](https://github.com/OpenReliant/openreliant/compare/v1.1.0-rc.8...v1.1.0-rc.9) (2026-12-06)
 
 

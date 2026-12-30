@@ -2,6 +2,7 @@
 //! screens' other questions put up over a screen.
 
 const std = @import("std");
+const Focus = @import("../../input/navigation.zig").Focus;
 
 const hud = @import("../hud.zig");
 const ui = @import("../../ui.zig");
@@ -54,6 +55,13 @@ pub const Confirm = struct {
     fn question(confirm: Confirm) Label {
         const label: Label = .{ .ref = confirm.message, .at = .{ 0x140, 0xD0 }, .alignment = .centre, .font = .large };
         return label.wrapped(message_lines);
+    }
+
+    pub fn respond(confirm: *Confirm, pointer: Pointer, escaped: bool, focus: ?Focus) ?bool {
+        const f = focus orelse return confirm.frame(pointer, escaped);
+        if (escaped or f.action == .back) return false;
+        confirm.under = f.choose(Answer, confirm.under, &.{ .no, .yes });
+        return if (f.action == .accept) confirm.under == .yes else null;
     }
 
     /// A pass of `interface_confirm`'s loop (`0x0042AA80`), `escaped` whether Escape went down

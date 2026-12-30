@@ -111,7 +111,8 @@ pub const Display = struct {
             };
             try menu.state.draw(menu.view, canvas, art);
             if (display.presentation) |scripts| try scripts.draw(.ui, display.device, null);
-            return menu.state.drawPointer(canvas, art);
+            if (display.devices.navigation.pointerVisible()) try menu.state.drawPointer(canvas, art);
+            return;
         }
         if (display.pause_menu.isOpen()) {
             const frame = display.pauseFrame();
