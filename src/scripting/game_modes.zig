@@ -284,8 +284,9 @@ pub const Registry = struct {
         const memory = registry.arena.allocator();
         try registry.modes.ensureUnusedCapacity(registry.gpa, 1);
         try registry.shown.ensureUnusedCapacity(registry.gpa, 1);
+        const qualified = try memory.dupe(u8, name);
         registry.modes.appendAssumeCapacity(.{
-            .name = try memory.dupe(u8, name),
+            .name = qualified,
             .mod = try memory.dupe(u8, folder),
             .missions = try entries(memory, given.missions.slice()),
             .ship = given.ship,
@@ -300,6 +301,7 @@ pub const Registry = struct {
             .records = if (names.records) |file| try memory.dupe(u8, file) else null,
         });
         registry.shown.appendAssumeCapacity(.{
+            .name = qualified,
             .label = try memory.dupe(u8, given.label),
             .description = try memory.dupe(u8, given.description),
             .mod = try memory.dupe(u8, mod),

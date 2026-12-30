@@ -621,7 +621,7 @@ pub fn pauseFlightVoices(sound: *hog_snd.Sound, on: bool) void {
 /// controls (`pause_screen` 2). Whether the game paused.
 pub fn pauseKeys(pausing: Pausing, devices: *input.Devices) !bool {
     if (pausing.clock.paused) return false;
-    if (devices.keyboard.pressed(input.scan.escape, .none, true)) {
+    if (devices.keyboard.pressed(input.scan.escape, .none, true) or devices.navigation.pause_pressed) {
         try pause(pausing, true);
         return true;
     }

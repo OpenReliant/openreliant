@@ -182,6 +182,7 @@ pub const Audio = struct {
         var kept: Kept = .of(context);
         const dragged = tab.shown.dragged;
         _ = tab.shown.pass(.{
+            .selection = context.selection,
             .pointer = context.pointer.at,
             .down = down,
             .wheel = 0,
@@ -193,6 +194,12 @@ pub const Audio = struct {
         if (dragged == effects_row and tab.shown.dragged == null) if (context.sound) |sound| {
             _ = sound.playStandard(test_sound, sound.volumes.effects, hog_snd.once, hog_snd.centre, hog_snd.own_pitch);
         };
+    }
+
+    pub fn presentMenu(tab: *Audio, context: Context, p: *@import("../../../input/menu.zig").Panel) Allocator.Error!void {
+        var kept: Kept = .of(context);
+        tab.shown.presentMenu(p, kept.store(), context.text);
+        kept.flush();
     }
 
     /// Whether a press that began on the page is still down: on an item, or holding a knob.
@@ -328,4 +335,26 @@ test "3D SOUND's arrows and the check boxes change OpenReliant's options" {
     try std.testing.expect(recorder.audio.reverb);
     click(&tab, &context, .{ 50, 379 });
     try std.testing.expect(!recorder.audio.compressor);
+}
+
+test "native row adjustment changes the live mixer and cancel restores its opening value" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var file: profile.File = .{ .arena = arena.allocator(), .profile = .empty };
+    var devices: input.Devices = .{};
+    var sound: hog_snd.Sound = .{};
+    const context: Context = .{
+        .pointer = .{},
+        .devices = &devices,
+        .settings_file = &file,
+        .ticks = 0,
+        .sound = &sound,
+        .selection = .{ .row = @intCast(page.find("music").?), .change = .back },
+    };
+    var tab: Audio = .{};
+    tab.enter(context);
+    tab.pass(context, false);
+    try std.testing.expectEqual(79, sound.volumes.music);
+    tab.cancel(context);
+    try std.testing.expectEqual(80, sound.volumes.music);
 }

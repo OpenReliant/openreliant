@@ -229,6 +229,7 @@ const ThumbnailOf = struct { gpa: Allocator, id: []u8 };
 
 /// What one pass of the screen reads and changes.
 pub const Context = struct {
+    focus: ?input.navigation.Focus = null,
     pointer: Pointer,
     keyboard: *input.Keyboard,
     /// `starlancer.ini`, which names the repositories to read, gives the order of the installed
@@ -280,6 +281,7 @@ pub const ModCatalogue = struct {
     list: ui.list.Held = skin.list(0, shown_rows, 0),
     /// The item under the pointer, highlighted while the button is up.
     lit: ?Item = null,
+    focused_row: ?u8 = null,
     /// Whether the button press that selected an item is still held. Nothing else is selected until
     /// it is released.
     held: bool = false,
@@ -312,6 +314,7 @@ pub const ModCatalogue = struct {
         const source = context.source;
         screen.running = source.version;
         screen.lit = null;
+        screen.focused_row = null;
         screen.held = false;
         screen.installed_any = false;
         screen.makeRows();
@@ -361,6 +364,7 @@ pub const ModCatalogue = struct {
         var order: [most_mods]u8 = undefined;
         for (order[0..all.len], 0..) |*at, index| at.* = @intCast(index);
         std.mem.sort(u8, order[0..all.len], all, entryBefore);
+        screen.focused_row = null;
         screen.row_count = 0;
         screen.group_count = 0;
         var current: ?u8 = null;
@@ -471,6 +475,8 @@ pub const ModCatalogue = struct {
         screen.gathering = null;
         if (screen.loaded) |*old| old.deinit();
         screen.loaded = gathered;
+        // A highlighted Install belonged to the previous listing.
+        screen.lit = null;
         screen.folded = .empty;
         screen.makeRows();
         screen.list = skin.list(screen.row_count, Layout.forWindow(context.window).shown_rows, context.ticks);
@@ -574,7 +580,7 @@ pub const ModCatalogue = struct {
         const row: u8 = for (screen.rows[0..screen.row_count], 0..) |row, at| {
             if (row == .mod and row.mod == index) break @intCast(at);
         } else return;
-        while (screen.list.place(row) == null) screen.list.rows.scroll(if (row < screen.list.rows.first) .up else .down);
+        screen.list.rows.reveal(row);
     }
 
     /// What INSTALL does for the selected mod; nothing when no mod is selected.
@@ -589,26 +595,137 @@ pub const ModCatalogue = struct {
         return screen.installing == null and screen.reading == null;
     }
 
-    /// One pass of the screen's loop. Collects the catalogue, the install and the thumbnail when their
-    /// downloads finish, then handles the input. Returns how the screen ends, once it does.
-    pub fn frame(screen: *ModCatalogue, context: Context) ?Leave {
+    fn update(screen: *ModCatalogue, context: Context) void {
         screen.running = context.source.version;
         screen.continueReading(context);
         screen.takeInstall(context);
-        screen.takeThumbnail(context.source);
+    }
+
+    pub fn presentMenu(screen: *ModCatalogue, p: *input.menu.Panel, context: Context, source: ui.text.Source) ?Leave {
+        screen.update(context);
+        const note = if (screen.reading != null)
+            "Loading mods..."
+        else if (screen.failed != null)
+            "Repository could not be read"
+        else if (screen.row_count == 0)
+            "No mods found"
+        else
+            "";
+        p.begin("catalogue", "Get Mods", note);
+        var key: [input.menu.id_room]u8 = undefined;
+        for (screen.rows[0..screen.row_count]) |row| switch (row) {
+            .heading => |group| {
+                const id = std.mem.print(&key, "category-{d}", .{group}) catch unreachable;
+                const category = screen.groups[group];
+                _ = p.row(id, if (category.len == 0) source.words(named.other) else category, "", "", .heading);
+            },
+            .mod => |idx| {
+                const entry = screen.entries()[idx];
+                const id = std.mem.print(&key, "entry-{s}", .{entry.id}) catch unreachable;
+                var buf: [name_buffer]u8 = undefined;
+                const status = if (screen.statusLine(source, &buf, idx)) |line|
+                    line.text
+                else if (entry.version) |version|
+                    std.mem.print(&buf, "Version {s}", .{version}) catch version
+                else
+                    "";
+                if (p.row(id, entry.title(), status, entry.description orelse "", .action)) screen.chosen = idx;
+                if (screen.chosen == idx) p.selection = @intCast(p.count);
+            },
+        };
+
+        // Look up the current selection after applying the command. An older
+        // request may have just finished for a different mod.
+        screen.takeThumbnail(context.source, screen.chosen);
+        const offer = screen.action();
+        if (screen.chosen) |idx| {
+            const entry = screen.entries()[idx];
+            screen.publishThumbnail(p, entry, true);
+            // A reload or a completed download can change the target or the
+            // operation between the input frame and this pass.
+            if (offer != .none) {
+                const id = std.mem.print(&key, "offer-{t}-{s}", .{ offer, entry.id }) catch unreachable;
+                const label = switch (offer) {
+                    .install => "Install",
+                    .update => "Update",
+                    .cancel => "Cancel download",
+                    .none => unreachable,
+                };
+                if (p.button(id, label, entry.title())) _ = screen.activate(.{ .button = .install }, context);
+            }
+        }
+        if (offer == .none) _ = p.row("unavailable", "Install", "", "", .disabled);
+        const reload_kind: input.menu.Kind = if (screen.canReload()) .action else .disabled;
+        if (p.row("reload", "Reload", "", "Check for new mods and updates", reload_kind))
+            _ = screen.activate(.{ .button = .reload }, context);
+        if (p.button("back", "Back", "Return to mods") or p.back) return screen.activate(.{ .button = .ok }, context);
+        if (p.button("main", "Main Menu", "Return to main menu")) return screen.activate(.{ .button = .leave }, context);
+        return null;
+    }
+
+    /// One pass of the screen's loop. Collects the catalogue, the install and the thumbnail when their
+    /// downloads finish, then handles the input. Returns how the screen ends, once it does.
+    pub fn frame(screen: *ModCatalogue, context: Context) ?Leave {
+        screen.update(context);
+        screen.takeThumbnail(context.source, screen.chosen);
         if (context.keyboard.pressed(input.scan.escape, .none, true)) return .{ .mods = .{ .installed = screen.installed_any } };
-        var pointer = context.pointer;
-        if (pointer.down and screen.held) pointer.down = false else screen.held = false;
-        screen.lit = null;
         const layout: Layout = .forWindow(context.window);
         layout.fit(&screen.list);
-        screen.list.scrollBy(pointer.wheel, canvas_module.heldArrow(context.keyboard), context.ticks);
-        const under = screen.itemIn(layout, pointer.at) orelse return null;
-        if (!pointer.down) {
-            screen.lit = under;
-            return null;
+        if (context.focus) |nav| {
+            screen.held = false;
+            if (nav.action == .back) return screen.activate(.{ .button = .ok }, context);
+            return screen.activate(screen.navigate(nav) orelse return null, context);
         }
+        screen.focused_row = null;
+        var pointer = context.pointer;
+        if (pointer.down and screen.held) pointer.down = false else screen.held = false;
+        screen.list.scrollBy(pointer.wheel, canvas_module.heldArrow(context.keyboard), context.ticks);
+        screen.lit = screen.itemIn(layout, pointer.at);
+        if (!pointer.down) return null;
+        const item = screen.lit orelse return null;
         screen.held = true;
+        screen.lit = null;
+        return screen.activate(item, context);
+    }
+
+    fn navigate(screen: *ModCatalogue, nav: input.navigation.Focus) ?Item {
+        var actions: [std.enums.values(Button).len]Item = undefined;
+        var length: usize = 0;
+        for ([_]Button{ .install, .reload, .ok, .leave }) |button| {
+            if (!screen.usable(button)) continue;
+            actions[length] = .{ .button = button };
+            length += 1;
+        }
+        if (nav.toolbar(Item, screen.lit, actions[0..length], screen.row_count != 0)) |item| {
+            const activate_now = nav.action == .accept and std.meta.eql(screen.lit, @as(?Item, item));
+            screen.lit = item;
+            return if (activate_now) item else null;
+        }
+        screen.lit = null;
+        if (screen.row_count == 0) return null;
+        const rows = screen.rows[0..screen.row_count];
+        const current = screen.focused_row orelse for (rows, 0..) |row, at| {
+            if (row == .mod and row.mod == screen.chosen) break @as(u8, @intCast(at));
+        } else 0;
+        const at: u8 = if (nav.action == .up or nav.action == .down) @intCast(nav.index(current, rows.len)) else current;
+        screen.focused_row = at;
+        screen.list.rows.reveal(at);
+        switch (rows[at]) {
+            .heading => |group| {
+                const heading = Item{ .fold = group };
+                screen.lit = heading;
+                if (nav.action == .accept) return heading;
+            },
+            .mod => |index| {
+                screen.chosen = index;
+                // Enter the action bar first. Selecting a row never downloads a file.
+                if (nav.action == .accept) screen.lit = actions[0];
+            },
+        }
+        return null;
+    }
+
+    fn activate(screen: *ModCatalogue, under: Item, context: Context) ?Leave {
         switch (under) {
             .button => |button| switch (button) {
                 .ok => return .{ .mods = .{ .installed = screen.installed_any } },
@@ -621,7 +738,11 @@ pub const ModCatalogue = struct {
                 screen.held = false;
             },
             .choose => |index| screen.chosen = index,
-            .fold => |group| screen.fold(group),
+            .fold => |group| {
+                const focused = screen.focused_row;
+                screen.fold(group);
+                screen.focused_row = focused;
+            },
         }
         return null;
     }
@@ -749,9 +870,35 @@ pub const ModCatalogue = struct {
         screen.outcome = null;
     }
 
-    /// Stores the thumbnail whose download has finished, then starts downloading the selected mod's
-    /// thumbnail if it has one that isn't downloaded yet. One thumbnail downloads at a time.
-    fn takeThumbnail(screen: *ModCatalogue, source: mod_manager.Source) void {
+    /// Borrow the catalogue image only if the installed mod has no local
+    /// preview. Keep the browser selection intact. With update checks off,
+    /// collect outstanding requests but do not start a background download.
+    pub fn installedPreview(screen: *ModCatalogue, panel: *input.menu.Panel, context: mod_manager.Context, mod: *const Mod) void {
+        if (panel.preview != null) return;
+        const qualifier = mod.qualifier();
+        for (screen.entries(), 0..) |entry, index| {
+            if (!std.ascii.eqlIgnoreCase(entry.id, qualifier)) continue;
+            const order: Order = .{ .profile = context.settings_file.profile };
+            if (order.installedFrom(mod.name)) |repo| {
+                if (!std.ascii.eqlIgnoreCase(entry.repository, repo)) return;
+            }
+            screen.takeThumbnail(context.source, if (context.update_check) @intCast(index) else null);
+            screen.publishThumbnail(panel, entry, context.update_check);
+            return;
+        }
+    }
+
+    fn publishThumbnail(screen: *const ModCatalogue, panel: *input.menu.Panel, entry: Entry, can_fetch: bool) void {
+        if (screen.thumbnails.kept(entry.id)) |kept| {
+            panel.preview = kept.image;
+        } else if (screen.thumbnail_of) |pending| {
+            panel.preview_pending = entry.thumbnail != null and (can_fetch or std.mem.eql(u8, pending.id, entry.id));
+        }
+    }
+
+    /// Collect the previous download before starting another. A null target
+    /// only collects the result.
+    fn takeThumbnail(screen: *ModCatalogue, source: mod_manager.Source, target: ?u8) void {
         const gpa = source.gpa;
         switch (screen.thumbnail_fetch.state()) {
             // Only an install is ever cancelled.
@@ -759,7 +906,7 @@ pub const ModCatalogue = struct {
             .idle => {},
             .done, .failed => screen.keepThumbnail(gpa),
         }
-        const index = screen.chosen orelse return;
+        const index = target orelse return;
         const entry = screen.entries()[index];
         const url = entry.thumbnail orelse return;
         if (screen.thumbnails.kept(entry.id) != null) return;
@@ -879,7 +1026,11 @@ pub const ModCatalogue = struct {
             var encoded: [name_buffer]u8 = undefined;
             const lines: ui.draw.Lines = .{ .width = nameWidth(layout), .height = row_spacing, .most = 1 };
             switch (screen.rows[row]) {
-                .heading => |group| try surface.wrapped(.large, nameAt(layout, place), language.encodeOrKeep(&encoded, screen.headingOf(canvas.strings.source(), &name_text, group)), .plain, .left, lines),
+                .heading => |group| {
+                    const highlighted = std.meta.eql(screen.lit, Item{ .fold = group });
+                    const heading = screen.headingOf(canvas.strings.source(), &name_text, group);
+                    try surface.wrapped(.large, nameAt(layout, place), language.encodeOrKeep(&encoded, heading), if (highlighted) .bright else .plain, .left, lines);
+                },
                 .mod => |index| {
                     const entry = screen.entries()[index];
                     const is_chosen = screen.chosen == index;
@@ -1193,6 +1344,68 @@ const Fixture = struct {
     }
 };
 
+test "installed previews prefer local art, reuse matching catalogue images and leave browser focus alone" {
+    const gpa = std.testing.allocator;
+    var fixture: Fixture = undefined;
+    try fixture.initOffline();
+    defer fixture.deinit();
+    const screen = &fixture.screen;
+    screen.chosen = 1;
+    const context: mod_manager.Context = .{
+        .pointer = .{},
+        .keyboard = &fixture.keyboard,
+        .settings_file = &fixture.file,
+        .ticks = 0,
+        .source = fixture.source(),
+        .catalogue = screen,
+    };
+    var bytes: std.Io.Writer.Allocating = .init(gpa);
+    defer bytes.deinit();
+    try @import("../../../formats/png.zig").writeRgba(gpa, &bytes.writer, 4, 2, &@as([4 * 2 * 4]u8, @splat(200)));
+    const picture = mod_manager.decodeThumbnail(gpa, bytes.written(), "alpha") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(screen.thumbnails.keep(gpa, "alpha", picture));
+    var panel: input.menu.Panel = .{ .allocator = gpa };
+    defer panel.reset();
+    var manager: mod_manager.ModManager = .{};
+    defer manager.deinit();
+    manager.enter(context);
+    _ = manager.presentMenu(&panel, context);
+    try std.testing.expectEqual(picture, panel.preview.?);
+    try std.testing.expectEqual(1, screen.chosen.?);
+    try std.testing.expect(panel.select("mod-gamma", .accept, null));
+    _ = manager.presentMenu(&panel, context);
+    try std.testing.expectEqual(null, panel.preview);
+    try std.testing.expectEqual(null, screen.thumbnail_of);
+    const other = mod_manager.decodeThumbnail(gpa, bytes.written(), "gamma") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(screen.thumbnails.keep(gpa, "gamma", other));
+    try fixture.tmp.dir.writeFile(std.testing.io, .{ .sub_path = "mods/gamma/mod.png", .data = bytes.written() });
+    try manager.refresh(context);
+    _ = manager.presentMenu(&panel, context);
+    try std.testing.expectEqual(manager.thumbnail.?, panel.preview.?);
+    try std.testing.expect(panel.preview.? != screen.thumbnails.kept("gamma").?.image.?);
+}
+
+test "the catalogue publishes categories and rejects an offer for a different selection" {
+    var fixture: Fixture = undefined;
+    try fixture.initOffline();
+    defer fixture.deinit();
+    const screen = &fixture.screen;
+    var panel: input.menu.Panel = .{ .allocator = std.testing.allocator };
+    defer panel.reset();
+    _ = screen.presentMenu(&panel, fixture.context(.{}), .english);
+    try std.testing.expectEqual(.heading, panel.view(1).?.kind);
+    try std.testing.expectEqual(2, panel.selection.?);
+    try std.testing.expect(panel.select("offer-update-alpha", .accept, null));
+    screen.chosen = 1;
+    _ = screen.presentMenu(&panel, fixture.context(.{}), .english);
+    try std.testing.expectEqual(null, screen.installing);
+    try std.testing.expect(!panel.select("unavailable", .accept, null));
+    try std.testing.expect(panel.select("entry-gamma", .accept, null));
+    _ = screen.presentMenu(&panel, fixture.context(.{}), .english);
+    try std.testing.expectEqual(5, panel.selection.?);
+    try std.testing.expectEqual(null, panel.preview);
+}
+
 test "the rows are the catalogue's mods under their categories, and the panel says which are installed" {
     var fixture: Fixture = undefined;
     try fixture.initOffline();
@@ -1484,4 +1697,29 @@ test "the repositories are read one after another, and one that can't be read is
     try std.testing.expectEqual(0, screen.reading.?);
     try std.testing.expectEqual(null, screen.failed);
     try std.testing.expect(screen.loaded != null);
+}
+
+test "controller browses the catalogue and folds groups without starting an install" {
+    var fixture: Fixture = undefined;
+    try fixture.initOffline();
+    defer fixture.deinit();
+    const screen = &fixture.screen;
+    var ctx = fixture.context(.{});
+    ctx.focus = .{ .action = .up };
+    _ = screen.frame(ctx);
+    try std.testing.expect(screen.lit.? == .fold);
+    const before = screen.row_count;
+    ctx.focus = .{ .action = .accept };
+    _ = screen.frame(ctx);
+    try std.testing.expect(screen.row_count < before);
+    _ = screen.frame(ctx);
+    try std.testing.expectEqual(before, screen.row_count);
+    ctx.focus = .{ .action = .down };
+    _ = screen.frame(ctx);
+    ctx.focus = .{ .action = .accept };
+    _ = screen.frame(ctx);
+    try std.testing.expect(screen.lit.? == .button);
+    try std.testing.expectEqual(null, screen.installing);
+    ctx.focus = .{ .action = .back };
+    try std.testing.expect(screen.frame(ctx).? == .mods);
 }

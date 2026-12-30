@@ -254,16 +254,34 @@ pub const Driver = struct {
     /// meanwhile.
     fn restartLoop(driver: *Driver) !?restart_screen.Choice {
         const gpa = driver.movies.gpa;
-        var screen: Restarting = .{ .shapes = .read(gpa, driver.resources, restart_screen.shapes_name) };
+        const devices = driver.movies.devices;
+        const nav = &devices.navigation;
+        nav.leavePage();
+        defer nav.leavePage();
+        var screen: Restarting = .{};
         defer if (screen.shapes) |*shapes| shapes.deinit(gpa);
         driver.startTimer();
         var last = driver.clock.game_ticks;
         while (true) {
-            if (!try driver.pump(.other)) return null;
+            const pumped = try driver.poll(.other) orelse return null;
             const ticks = driver.clock.game_ticks;
             const elapsed = ticks -% last;
             last = ticks;
-            if (screen.state.frame(driver.pointer, &driver.movies.devices.keyboard, elapsed)) |choice| return choice;
+            const active = driver.active and !driver.console_asked;
+            devices.readNavigation(if (active) .menu else .suspended, platform.window.nanoseconds() / std.time.ns_per_ms, pumped.pointer_moved);
+            // Publish this frame's rows before running the renderer. If it
+            // stops, the native screen takes over on the following pass.
+            if (nav.panel) |panel| {
+                if (panel.owner == null) nav.panel = null;
+            }
+            if (nav.panel == null and !screen.loaded) {
+                screen.shapes = .read(gpa, driver.resources, restart_screen.shapes_name);
+                screen.loaded = true;
+            }
+            if (active) {
+                if (screen.state.frame(driver.pointer, devices, elapsed)) |choice| return choice;
+            }
+            driver.scriptFrame();
             try driver.present(.{ .restart = &screen });
         }
     }
@@ -842,13 +860,20 @@ pub const Driver = struct {
     /// (`ScriptFrames.screenFrame`), which tells the scripts what the loop `shows` of the rooms.
     /// Returns false if the window was closed, which quits the game (`game_exit`).
     fn pump(driver: *Driver, shows: Shows) !bool {
-        if (driver.closed) return false;
+        _ = try driver.poll(shows) orelse return false;
+        driver.scriptFrame();
+        return true;
+    }
+
+    /// A menu with its own rows can update them between polling and drawing.
+    fn poll(driver: *Driver, shows: Shows) !?Movies.Pumped {
+        if (driver.closed) return null;
         // `starlancer.ini` is in the game's folder, where the saved games are too.
         driver.settings_file.save(driver.saves.io, driver.saves.dir);
         driver.outlines.startFrame();
         const movies = driver.movies;
         const devices = movies.devices;
-        const pumped = movies.pump() orelse return false;
+        const pumped = movies.pump() orelse return null;
         if (pumped.active) |active| driver.activate(active);
         devices.keyboard.read();
         const ticks = platform.window.ticks();
@@ -859,8 +884,12 @@ pub const Driver = struct {
         driver.sound.runTimer(driver.clock, ticks);
         if (driver.console) |console| try driver.consolePass(console, window);
         driver.shows = shows;
-        if (movies.scripts) |scripts| scripts.screenFrame(window, driver.where(shows));
-        return true;
+        return pumped;
+    }
+
+    fn scriptFrame(driver: *Driver) void {
+        const movies = driver.movies;
+        if (movies.scripts) |scripts| scripts.screenFrame(movies.presenter.size(), driver.where(driver.shows));
     }
 
     /// What a loop shows of the rooms, which the scripts' frame tells the scripts
@@ -1085,6 +1114,7 @@ const SettingsScreen = struct {
 /// The restart screen, and its shapes.
 const Restarting = struct {
     state: restart_screen.Restart = .{},
+    loaded: bool = false,
     shapes: ?canvas.Shapes = null,
 
     fn draw(screen: *Restarting, target: canvas.Canvas) canvas.Error!void {
@@ -1193,7 +1223,7 @@ const Shown = struct {
             .options => |menu| try menu.backdrop.drawPointer(target, driver.pointer),
             .saved_games => |screen| try screen.backdrop.drawPointer(target, driver.pointer),
             .settings => |screen| try screen.backdrop.drawPointer(target, driver.pointer),
-            .restart => |screen| try screen.drawPointer(target, driver.pointer),
+            .restart => |screen| if (driver.movies.devices.navigation.pointerVisible()) try screen.drawPointer(target, driver.pointer),
             .induction, .briefing, .credits => {},
         }
         if (driver.console) |console| try console.shown.draw(target.target, shown.window, driver.strings, .menus);

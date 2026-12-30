@@ -170,6 +170,8 @@ pub const Choice = union(enum) {
     /// SINGLE PLAYER's screen, the pilot roster, MULTI PLAYER's, the connection, and GAME
     /// OPTIONS'.
     pilot_roster,
+    /// A skin can offer a direct route to the same roster for loading.
+    load_game,
     connection,
     game_options,
     /// INSTANT ACTION (`instant_action`).
@@ -234,6 +236,8 @@ pub const instant_action: Flight = .{
 
 /// What a frame of the menu reads and plays through.
 pub const Context = struct {
+    focus: ?input.navigation.Focus = null,
+    panel: ?*input.menu.Panel = null,
     pointer: Pointer,
     keyboard: *input.Keyboard,
     sound: ?*hog_snd.Sound = null,
@@ -268,11 +272,11 @@ pub const MainMenu = struct {
     /// (`campaign_new`, `0x00428C33`). OpenReliant reads the pilot's profile again as the menu is
     /// entered, as that does (`gameflow.ProfileFile.open`), and starts every mission the front end
     /// flies from a new campaign's variables (`gameflow.restartPoint`).
-    pub fn enter(menu: *MainMenu, pointer: *Pointer, sound: ?*hog_snd.Sound) void {
+    pub fn enter(menu: *MainMenu, pointer: ?*Pointer, sound: ?*hog_snd.Sound) void {
         menu.under = null;
         menu.confirm = null;
         menu.release = null;
-        pointer.at = .{ 320, 200 };
+        if (pointer) |native| native.at = .{ 320, 200 };
         if (sound) |playing| if (!playing.musicPlaying()) playing.playMusic(music_name, 0, music_level, .now);
     }
 
@@ -286,9 +290,13 @@ pub const MainMenu = struct {
     /// answer it. YES opens the release's page, and either answer closes it for good.
     pub fn frame(menu: *MainMenu, context: Context) ?Choice {
         const keyboard = context.keyboard;
-        const escaped = keyboard.pressed(input.scan.escape, .none, true);
+        const escaped = context.panel == null and (keyboard.pressed(input.scan.escape, .none, true) or
+            (context.focus != null and context.focus.?.action == .back));
         if (menu.confirm) |*confirm| {
-            const answer = confirm.frame(context.pointer, escaped) orelse return null;
+            const answer = (if (context.panel) |rows|
+                if (menu.release) |version| rows.question("release", "View new release?", version) else rows.quit()
+            else
+                confirm.respond(context.pointer, escaped, context.focus)) orelse return null;
             menu.confirm = null;
             if (menu.release == null) return if (answer) .quit else null;
             menu.release = null;
@@ -305,16 +313,19 @@ pub const MainMenu = struct {
             menu.confirm = .{ .message = .{ .string = quit_question } };
             return null;
         }
-        if (menu.typed < code.len and keyboard.pressed(@backingInt(code[menu.typed]), .control, true)) {
-            menu.typed += 1;
-            if (menu.typed == code.len) menu.developer = true;
-        }
-        if (menu.developer) if (menu.developerKeys(keyboard)) |choice| return choice;
+        if (menu.shortcut(keyboard)) |choice| return choice;
 
         menu.has_modes = context.game_modes;
-        menu.under = sheet.itemAt(menu.shown(), context.pointer.at);
+        if (context.panel) |rows| return menu.presentMenu(rows);
+        if (context.focus) |focus| {
+            const order = [_]Item{ .single_player, .multi_player, .game_options, .instant_action, .quit, .game_modes };
+            menu.under = focus.choose(Item, menu.under, order[0..if (menu.has_modes) order.len else order.len - 1]);
+            if (focus.action != .accept) return null;
+        } else {
+            menu.under = sheet.itemAt(menu.shown(), context.pointer.at);
+            if (!context.pointer.down) return null;
+        }
         const chosen = menu.under orelse return null;
-        if (!context.pointer.down) return null;
         if (context.sound) |sound| if (context.bank) |bank| {
             _ = sound.play(bank, click_sound, click_volume, 1, click_pan, 0);
         };
@@ -332,11 +343,38 @@ pub const MainMenu = struct {
         };
     }
 
+    /// The renderer only supplies a choice. The front end runs the same
+    /// transition, mission or confirmation as the original menu.
+    fn presentMenu(menu: *MainMenu, rows: *input.menu.Panel) ?Choice {
+        var mission: [24]u8 = undefined;
+        const note = if (menu.developer) std.mem.print(&mission, "M{d}", .{menu.mission}) catch unreachable else "";
+        rows.begin("main", "OpenReliant", note);
+        if (rows.button("new", "New Game", "Start a single player campaign")) return .pilot_roster;
+        if (rows.button("load", "Load Game", "Choose a pilot and load a saved game")) return .load_game;
+        if (rows.button("instant", "Instant Action", "Launch OpenReliant's instant action mission")) return .instant_action;
+        if (rows.button("network", "Multiplayer", "Find a server or host a session")) return .connection;
+        if (menu.has_modes and rows.button("modes", "Game Modes", "Play modes added by mods")) return .game_modes;
+        if (rows.button("options", "Options", "Change audio, controls, video and mods")) return .game_options;
+        if (rows.button("quit", "Exit Game", "Return to the desktop") or rows.back)
+            menu.confirm = .{ .message = .{ .string = quit_question } };
+        return null;
+    }
+
     /// The items the menu shows: GAME MODES only while there are game modes.
     fn shown(menu: MainMenu) ui.sheet.Sheet(Item).Shown {
         var items: ui.sheet.Sheet(Item).Shown = .full;
         items.setPresent(.game_modes, menu.has_modes);
         return items;
+    }
+
+    /// Preserve the developer shortcuts with a script drawing the menu.
+    fn shortcut(menu: *MainMenu, keyboard: *input.Keyboard) ?Choice {
+        if (menu.typed < code.len and keyboard.pressed(@backingInt(code[menu.typed]), .control, true)) {
+            menu.typed += 1;
+            if (menu.typed == code.len) menu.developer = true;
+        }
+        if (menu.developer) if (menu.developerKeys(keyboard)) |choice| return choice;
+        return null;
     }
 
     /// The developers' keys (`0x00428C9B` on): Enter with Shift starts the mission without its

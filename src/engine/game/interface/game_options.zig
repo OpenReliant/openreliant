@@ -100,6 +100,7 @@ pub const Choice = union(enum) {
 pub const GameOptions = struct {
     /// The item under the pointer (`roster_item`, `0x00520130`).
     under: ?Item = null,
+    show_mods: bool = true,
     /// QUIT's question, and ABOUT OPENRELIANT's box, while either is up.
     confirm: ?dialog.Confirm = null,
     about: ?About = null,
@@ -109,20 +110,62 @@ pub const GameOptions = struct {
     /// and ABOUT opens its box.
     /// While QUIT's question or ABOUT OPENRELIANT's box is up, it takes the pass.
     pub fn frame(menu: *GameOptions, pointer: Pointer, keyboard: *input.Keyboard) ?Choice {
-        const escaped = keyboard.pressed(input.scan.escape, .none, true);
+        return menu.navigate(pointer, keyboard, null, true);
+    }
+
+    fn shown(menu: GameOptions) Sheet(Item).Shown {
+        var visible: Sheet(Item).Shown = .full;
+        visible.setPresent(.mods, menu.show_mods);
+        return visible;
+    }
+
+    pub fn navigate(menu: *GameOptions, pointer: Pointer, keyboard: *input.Keyboard, focus: ?input.navigation.Focus, mods: bool) ?Choice {
+        menu.show_mods = mods;
+        const escaped = keyboard.pressed(input.scan.escape, .none, true) or (focus != null and focus.?.action == .back);
         if (menu.about) |*about| {
-            if (about.frame(pointer, escaped)) menu.about = null;
+            if (if (focus) |f| escaped or f.action == .accept else about.frame(pointer, escaped)) menu.about = null;
             return null;
         }
         if (menu.confirm) |*confirm| {
-            const answer = confirm.frame(pointer, escaped) orelse return null;
+            const answer = confirm.respond(pointer, escaped, focus) orelse return null;
             menu.confirm = null;
             return if (answer) .quit else null;
         }
         if (escaped) return .main_menu;
-        menu.under = sheet.itemAt(.full, pointer.at);
-        const chosen = menu.under orelse return null;
-        if (!pointer.down) return null;
+        if (focus) |f| {
+            const with_mods = [_]Item{ .audio, .control_devices, .video, .about, .mods, .main_menu, .quit };
+            menu.under = f.choose(Item, menu.under, if (mods) &with_mods else &.{ .audio, .control_devices, .video, .about, .main_menu, .quit });
+            if (f.action != .accept) return null;
+        } else {
+            menu.under = sheet.itemAt(menu.shown(), pointer.at);
+            if (!pointer.down) return null;
+        }
+        return menu.activate(menu.under orelse return null);
+    }
+
+    pub fn presentMenu(menu: *GameOptions, panel: *input.menu.Panel, mods: bool) ?Choice {
+        if (menu.about != null) {
+            panel.begin("about", "About OpenReliant", "OpenReliant / StarLancer engine");
+            if (panel.button("back", "Back", "Return to options") or panel.back) menu.about = null;
+            return null;
+        }
+        if (menu.confirm != null) {
+            const answer = panel.quit() orelse return null;
+            menu.confirm = null;
+            return if (answer) .quit else null;
+        }
+        panel.begin("options", "Options", "Select a category");
+        if (panel.button("audio", "Audio", "Volumes and sound processing")) return menu.activate(.audio);
+        if (panel.button("controls", "Controls", "Input device and key bindings")) return menu.activate(.control_devices);
+        if (panel.button("video", "Video", "Display and graphics settings")) return menu.activate(.video);
+        if (mods and panel.button("mods", "Mods", "Manage installed mods")) return menu.activate(.mods);
+        if (panel.button("about", "About", "About OpenReliant")) return menu.activate(.about);
+        if (panel.button("back", "Main Menu", "Return to the main menu") or panel.back) return .main_menu;
+        if (panel.button("quit", "Exit Game", "Close OpenReliant")) return menu.activate(.quit);
+        return null;
+    }
+
+    fn activate(menu: *GameOptions, chosen: Item) ?Choice {
         switch (chosen) {
             .audio => return .{ .settings = .audio },
             .control_devices => return .{ .settings = .controls },
@@ -144,9 +187,9 @@ pub const GameOptions = struct {
         const painter: skin.Painter = .{ .canvas = canvas, .art = art };
         const surface = painter.surface();
         const text = canvas.strings.source();
-        try sheet.paintShapes(surface, .full, menu.under);
+        try sheet.paintShapes(surface, menu.shown(), menu.under);
         try title.paint(surface, text, false);
-        try sheet.paintLabels(surface, text, .full, menu.under);
+        try sheet.paintLabels(surface, text, menu.shown(), menu.under);
         if (menu.about) |about| try about.draw(canvas, about_art);
         if (menu.confirm) |confirm| try confirm.draw(canvas, dialog_art);
         try canvas.drawVersion();

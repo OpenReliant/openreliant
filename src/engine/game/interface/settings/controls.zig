@@ -393,13 +393,19 @@ fn conflictAt(devices: *const input.Devices, except: RowAction, control: interfa
 
 /// The tab's state, which the game keeps in globals and on `controls_screen`'s stack.
 pub const Controls = struct {
+    const cancel_seconds = 3;
+    const cancel_ms = cancel_seconds * std.time.ms_per_s;
+
     /// The input settings and the bindings as the screen opened (`0x0042BA7F` on), which CANCEL
     /// CHANGES puts back.
     kept: struct { settings: input.Settings, bindings: input.Bindings } = .{ .settings = .{}, .bindings = input.defaultBindings(.joystick) },
     /// The controllers and the check boxes, as the page shows them.
     shown: ui.page_screen.PageScreen = .{},
+    showing_bindings: bool = false,
+    cancel_hold: ?struct { started_ms: u64, session: u32 } = null,
     /// The list: the 80 rows of `controls_list`, 12 shown from the first (`0x00520234`) at full
     /// size.
+    focused: ?usize = null,
     list: ui.list.Held = skin.list(controls.list.len, rows, 0),
     /// Whether the press that chose a row is still down.
     held: bool = false,
@@ -451,7 +457,12 @@ pub const Controls = struct {
         const devices = context.devices;
         tab.refresh(devices);
         if (tab.conflict) |*asking| {
-            const answer = asking.question.frame(context.pointer, escaped) orelse return true;
+            const panel = if (tab.showing_bindings) devices.navigation.panel else null;
+            const focus = if (context.selection != null) devices.navigation.native() else null;
+            const answer = (if (panel) |p|
+                p.question("conflict", "Reassign control?", context.text.words(.{ .string = asking.holder.binding(devices).string }))
+            else
+                asking.question.respond(context.pointer, escaped, focus)) orelse return true;
             const conflict = asking.*;
             tab.conflict = null;
             const waiting = tab.waiting orelse return true;
@@ -495,6 +506,130 @@ pub const Controls = struct {
         return fresh;
     }
 
+    pub fn presentMenu(tab: *Controls, context: Context, p: *@import("../../../input/menu.zig").Panel) Allocator.Error!void {
+        var kept: Kept = .{ .devices = context.devices };
+        tab.shown.presentMenu(p, kept.store(), context.text);
+        try kept.flush(context.settings_file);
+    }
+
+    // A short press binds Back on release. Only a continuous hold on the same
+    // pad cancels. Never treat a disconnect or loss of focus as a release.
+    pub fn capture(tab: *Controls, context: Context, panel: ?*input.menu.Panel) void {
+        const devices = context.devices;
+        const nav = &devices.navigation;
+        var progress: f32 = 0;
+        defer {
+            if (panel) |p| {
+                p.hold_seconds = cancel_seconds;
+                p.progress = progress;
+            } else {
+                nav.hint = .{ .label = "Cancel", .hold_seconds = cancel_seconds, .progress = progress };
+            }
+        }
+        if (devices.keyboard.down[input.scan.escape] or (panel != null and panel.?.back) or (nav.owner == .mouse and nav.action == .back)) {
+            tab.endWait(devices);
+            return;
+        }
+        if (nav.context == .suspended or (tab.cancel_hold != null and tab.cancel_hold.?.session != nav.session)) {
+            tab.endWait(devices);
+            return;
+        }
+        if (tab.held) {
+            if (nav.pad) |pad| if (pad.buttons != 0) return;
+            for (devices.keyboard.down) |down| if (down) return;
+            for (devices.joystick.state.buttons) |down| if (down != 0) return;
+            tab.held = false;
+            tab.stale = .empty;
+        }
+        const back = input.navigation.position(nav.config, .back);
+        const down = if (nav.pad) |pad| pad.buttons & input.navigation.mask(back) != 0 else false;
+        if (down and tab.cancel_hold == null) tab.cancel_hold = .{ .started_ms = nav.now_ms, .session = nav.session };
+        if (tab.cancel_hold) |hold| {
+            const elapsed = nav.now_ms -| hold.started_ms;
+            if (elapsed >= cancel_ms) {
+                progress = 1;
+                tab.endWait(devices);
+                return;
+            }
+            if (down) {
+                progress = @as(f32, @floatFromInt(elapsed)) / cancel_ms;
+                return;
+            }
+            tab.cancel_hold = null;
+            tab.assignButton(devices, @backingInt(back));
+        } else tab.wait(context);
+        const bound = (tab.waiting orelse return).action.binding(devices);
+        if (tab.conflict == null and (bound.key != 0 or bound.button != null)) tab.finishCapture(devices);
+    }
+
+    /// Capture owns the face buttons and shoulders until it finishes.
+    pub fn listBindings(tab: *Controls, context: Context, p: *input.menu.Panel) void {
+        const devices = context.devices;
+        tab.refresh(devices);
+        if (tab.conflict != null) {
+            _ = tab.busy(context, false);
+            if (tab.conflict == null) tab.finishCapture(devices);
+            return;
+        }
+        if (tab.waiting) |waiting| {
+            p.begin("capture", "Set control", "Press a key or button. Escape cancels.");
+            _ = p.row("waiting", waiting.action.binding(devices).name, "Waiting", "Press a key or button. Escape cancels.", .capture);
+            tab.capture(context, p);
+            return;
+        }
+        p.begin("bindings", "Set Controls", "Choose an action to bind a key or gamepad button");
+        for (0..tab.list.rows.count) |i| {
+            const action = actionAt(devices, i) orelse continue;
+            const binding = action.binding(devices);
+            const name = switch (action) {
+                .original => |a| @tagName(a),
+                .custom => |idx| devices.mod_actions.?.entries[idx].nameOf(),
+            };
+            const label = switch (action) {
+                .original => context.text.words(.{ .string = binding.string }),
+                .custom => |idx| devices.mod_actions.?.entries[idx].labelOf(),
+            };
+            const mapping = input.prompts.mapping(devices, binding.*);
+            const resolved = if (devices.navigation.owner == .pad) mapping.pad orelse mapping.key else mapping.key;
+            if (p.row(name, if (label.len == 0) name else label, resolved.text(), "Select to assign a button or key", .binding)) {
+                tab.list.rows.first = 0;
+                tab.begin(@intCast(i), devices);
+                tab.held = true;
+            }
+        }
+        if (p.button("back", "Back", "Return to controls") or p.back) tab.showing_bindings = false;
+    }
+
+    pub fn finishCapture(tab: *Controls, devices: *input.Devices) void {
+        const waiting = tab.waiting orelse return;
+        const binding = waiting.action.mutable(devices);
+        if (binding.key == 0) {
+            binding.key = waiting.old.key;
+            binding.modifier = waiting.old.modifier;
+        }
+        if (binding.button == null) binding.button = waiting.old.button;
+        tab.waiting = null;
+        tab.held = false;
+    }
+
+    pub fn hasBinding(devices: *const input.Devices, at: usize) bool {
+        return actionAt(devices, at) != null;
+    }
+
+    pub fn selectBinding(tab: *Controls, context: Context, at: usize, bind: bool) void {
+        const placed: Placed = .in(context.window);
+        tab.list = tab.list.showing(placed.list.shown());
+        tab.list.rows.reveal(@intCast(at));
+        tab.focused = at;
+        tab.arrow = null;
+        tab.shown.lit = null;
+        tab.shown.focused = null;
+        if (bind) {
+            tab.begin(@intCast(at - tab.list.rows.first), context.devices);
+            tab.held = true;
+        }
+    }
+
     /// Whether a press that began on the tab is still down.
     pub fn holdsPress(tab: *const Controls) bool {
         return tab.shown.held or tab.held;
@@ -511,11 +646,13 @@ pub const Controls = struct {
         tab.refresh(devices);
         const placed: Placed = .in(context.window);
         tab.list = tab.list.showing(placed.list.shown());
-        tab.scrollKeys(context);
+        tab.focused = null;
+        if (context.selection == null) tab.scrollKeys(context);
         var kept: Kept = .{ .devices = devices };
-        _ = tab.shown.pass(.{ .pointer = context.pointer.at, .down = down, .ticks = context.ticks, .typed = .none }, kept.store(), placing(context.text), &.{});
+        _ = tab.shown.pass(.{ .selection = context.selection, .pointer = context.pointer.at, .down = down, .ticks = context.ticks, .typed = .none }, kept.store(), placing(context.text), &.{});
         try kept.flush(context.settings_file);
         tab.arrow = null;
+        if (context.selection != null) return;
         var pressed = down;
         if (pressed and tab.held) pressed = false else tab.held = false;
         if (placed.list.itemAt(tab.list.rows.end() - tab.list.rows.first, placed.solved.point(context.pointer.at))) |item| switch (item) {
@@ -535,6 +672,7 @@ pub const Controls = struct {
     /// a divider leaves the waiting row waiting.
     fn begin(tab: *Controls, row: u8, devices: *input.Devices) void {
         tab.restore(devices);
+        tab.cancel_hold = null;
         const action = actionAt(devices, tab.list.rows.first + row) orelse return;
         const binding = action.mutable(devices);
         tab.waiting = .{ .action = action, .old = binding.*, .generation = action.generation(devices) };
@@ -557,6 +695,8 @@ pub const Controls = struct {
     /// where it has taken nothing.
     pub fn endWait(tab: *Controls, devices: *input.Devices) void {
         tab.restore(devices);
+        tab.cancel_hold = null;
+        tab.held = false;
         tab.waiting = null;
     }
 
@@ -607,6 +747,12 @@ pub const Controls = struct {
         const joystick = &devices.joystick;
         if (joystick.device == null) return;
         const button = tab.freshButton(joystick.*) orelse return;
+        tab.assignButton(devices, button);
+    }
+
+    fn assignButton(tab: *Controls, devices: *input.Devices, button: u8) void {
+        const waiting = tab.waiting orelse return;
+        const binding = waiting.action.mutable(devices);
         if (conflictAt(devices, waiting.action, .{ .button = button })) |holder| {
             tab.conflict = .{ .taken = .{ .button = button }, .holder = holder, .generation = holder.generation(devices) };
             return;
@@ -628,7 +774,7 @@ pub const Controls = struct {
     }
 
     /// A reload can remove actions while the tab is open. Cancel a stale wait before using it.
-    fn refresh(tab: *Controls, devices: *const input.Devices) void {
+    pub fn refresh(tab: *Controls, devices: *const input.Devices) void {
         if (devices.mod_actions) |registry| {
             tab.list.rows.count = registry.rowCount();
             tab.list.rows.first = @min(tab.list.rows.first, tab.list.rows.count -| tab.list.rows.shown);
@@ -718,12 +864,13 @@ pub const Controls = struct {
             const action = actionAt(devices, at) orelse return .divider;
             const waiting = if (listed.tab.waiting) |waits| std.meta.eql(waits.action, action) else false;
             const binding = action.binding(devices).*;
-            const written = bindingText(bound, binding, listed.strings, &devices.key_names);
+            const written = bindingText(bound, binding, listed.strings, devices);
             return .{ .entry = .{
                 .name = switch (action) {
                     .original => source.words(.{ .string = binding.string }),
                     .custom => language.encode(name, action.label(devices, listed.strings)),
                 },
+                .focused = listed.tab.focused == at,
                 .bound = if (written.len != 0) written else source.words(.{ .string = if (waiting) input.press_string else not_assigned }),
                 .state = if (waiting) .waiting else if (written.len != 0) .bound else .unbound,
             } };
@@ -757,13 +904,26 @@ fn capitals(buffer: []u8, text: []const u8) []const u8 {
     return encoded;
 }
 
+/// A mapped pad has a stable position and a family-specific legend. Keep
+/// the original numbered button for raw joysticks and the original UI.
+fn writeButton(writer: *std.Io.Writer, devices: *const input.Devices, strings: *const language.Language, button: u8) void {
+    const nav = &devices.navigation;
+    if (nav.config.enabled and devices.joystick.kind == .gamepad and button < input.JoystickState.max_buttons) {
+        if (nav.pad) |pad| {
+            writer.writeAll(input.prompts.buttonLabel(nav.config.family orelse pad.family, @fromBackingInt(@intCast(button)))) catch {};
+            return;
+        }
+    }
+    writer.print("{f}", .{input.ButtonName{ .strings = strings, .button = button }}) catch {};
+}
+
 /// A binding as the list writes it (`0x0042D214` on): SHIFT + K, CONTROL + K or K, the key by its
 /// name in `names`, then AND JOY n for a button, n as the file numbers it; empty for none. Alt
 /// isn't written. A binding without a key has no name, as the loaders leave it none
 /// (`0x0042CA2B`).
-fn bindingText(buffer: []u8, binding: Binding, strings: *const language.Language, names: *const input.KeyNames) []const u8 {
+fn bindingText(buffer: []u8, binding: Binding, strings: *const language.Language, devices: *const input.Devices) []const u8 {
     var writer: std.Io.Writer = .fixed(buffer);
-    const name = names.ofBound(binding.key);
+    const name = devices.key_names.ofBound(binding.key);
     const modifier: ?u32 = switch (binding.modifier) {
         .shift => shift_string,
         .control => control_string,
@@ -775,8 +935,8 @@ fn bindingText(buffer: []u8, binding: Binding, strings: *const language.Language
         writer.writeAll(name) catch {};
     }
     if (binding.button) |button| {
-        if (writer.end != 0) writer.writeAll(strings.string(and_string) orelse "") catch {};
-        writer.print("{f}", .{input.ButtonName{ .strings = strings, .button = button }}) catch {};
+        if (writer.end != 0) writer.writeAll(strings.string(and_string) orelse if (devices.navigation.config.enabled) " / " else "") catch {};
+        writeButton(&writer, devices, strings, button);
     }
     return writer.buffered();
 }
@@ -800,7 +960,11 @@ fn question(buffer: []u8, conflict: Conflict, strings: *const language.Language,
                 writer.print("\"{s}\"", .{name}) catch {};
             }
         },
-        .button => |button| writer.print("\"{f}\"", .{input.ButtonName{ .strings = strings, .button = button }}) catch {},
+        .button => |button| {
+            writer.writeByte('"') catch {};
+            writeButton(&writer, devices, strings, button);
+            writer.writeByte('"') catch {};
+        },
     }
     const holder = conflict.holder.label(devices, strings);
     writer.print("\n{s} {s}\n{s}", .{ strings.string(assigned_string) orelse "", holder, strings.string(anyway_string) orelse "" }) catch {};
@@ -1173,15 +1337,87 @@ test joystickLabel {
 
 test bindingText {
     const strings: language.Language = .{ .strings = &.{} };
-    var names: input.KeyNames = .{};
+    var devices: input.Devices = .{};
     var buffer: [64]u8 = undefined;
     const fire = controls.binding(.fire_lasers);
     // Without the game's strings, the key's name, then the button.
-    try std.testing.expectEqualStrings("SPACE 0", bindingText(&buffer, fire, &strings, &names));
-    try std.testing.expectEqualStrings(" + E", bindingText(&buffer, controls.binding(.previous_enemy_target), &strings, &names));
-    try std.testing.expectEqualStrings("", bindingText(&buffer, .{ .name = "", .string = 0, .key = 0, .modifier = .none, .button = null }, &strings, &names));
-    try std.testing.expectEqualStrings("Unknown", bindingText(&buffer, .{ .name = "", .string = 0, .key = 250, .modifier = .none, .button = null }, &strings, &names));
+    try std.testing.expectEqualStrings("SPACE 0", bindingText(&buffer, fire, &strings, &devices));
+    try std.testing.expectEqualStrings(" + E", bindingText(&buffer, controls.binding(.previous_enemy_target), &strings, &devices));
+    try std.testing.expectEqualStrings("", bindingText(&buffer, .{ .name = "", .string = 0, .key = 0, .modifier = .none, .button = null }, &strings, &devices));
+    try std.testing.expectEqualStrings("Unknown", bindingText(&buffer, .{ .name = "", .string = 0, .key = 250, .modifier = .none, .button = null }, &strings, &devices));
     // A key by the name the keyboard's layout gives it.
-    names.set(0x39, "Leertaste");
-    try std.testing.expectEqualStrings("Leertaste 0", bindingText(&buffer, fire, &strings, &names));
+    devices.key_names.set(0x39, "Leertaste");
+    try std.testing.expectEqualStrings("Leertaste 0", bindingText(&buffer, fire, &strings, &devices));
+    devices.navigation = .{ .config = .{ .enabled = true }, .pad = .{ .id = 1, .family = .playstation } };
+    devices.joystick.kind = .gamepad;
+    try std.testing.expectEqualStrings("Leertaste / Cross", bindingText(&buffer, fire, &strings, &devices));
+}
+
+test "a three second Back hold cancels capture, a shorter press binds on release" {
+    var fixture: Fixture = .init();
+    defer fixture.deinit();
+    fixture.enter();
+    var panel: input.menu.Panel = .{ .allocator = std.testing.allocator };
+    defer panel.reset();
+    const tab = &fixture.tab;
+    const devices = &fixture.devices;
+    const nav = &devices.navigation;
+    nav.panel = &panel;
+    nav.context = .menu;
+    nav.pad = .{ .id = 1, .family = .xbox };
+    devices.joystick.kind = .gamepad;
+    devices.bindings = input.defaultBindings(.gamepad);
+    for (&devices.bindings.values) |*binding| binding.button = null;
+    const binding = devices.bindings.getPtr(.cockpit_camera);
+    binding.button = @backingInt(input.GamepadButton.north);
+    const initial = binding.*;
+    tab.showing_bindings = true;
+    const context = fixture.context(.{});
+    tab.begin(0, devices);
+    tab.held = true;
+    nav.pad.?.buttons = input.navigation.mask(.south);
+    tab.listBindings(context, &panel);
+    try std.testing.expect(tab.held);
+    nav.pad.?.buttons = 0;
+    tab.listBindings(context, &panel);
+    try std.testing.expect(!tab.held);
+
+    nav.now_ms = 100;
+    nav.pad.?.buttons = input.navigation.mask(.east);
+    tab.listBindings(context, &panel);
+    try std.testing.expectEqual(3, panel.hold_seconds);
+    try std.testing.expectEqual(0, panel.progress);
+    nav.now_ms = 1600;
+    tab.listBindings(context, &panel);
+    try std.testing.expectEqual(0.5, panel.progress);
+    nav.now_ms = 3099;
+    tab.listBindings(context, &panel);
+    try std.testing.expect(tab.waiting != null);
+    nav.now_ms = 3100;
+    tab.listBindings(context, &panel);
+    try std.testing.expectEqual(1, panel.progress);
+    try std.testing.expect(tab.waiting == null and !tab.changed and tab.conflict == null);
+    try std.testing.expectEqualDeep(initial, binding.*);
+
+    tab.begin(0, devices);
+    tab.listBindings(context, &panel);
+    nav.now_ms += 2999;
+    nav.pad.?.buttons = 0;
+    tab.listBindings(context, &panel);
+    try std.testing.expect(tab.waiting == null and tab.changed);
+    try std.testing.expectEqual(@backingInt(input.GamepadButton.east), binding.button.?);
+    try std.testing.expectEqual(initial.key, binding.key);
+
+    // Swapping confirm and back also swaps the hold button. Losing the
+    // controller or window focus must never commit an interrupted press.
+    nav.config.confirm = .east;
+    tab.begin(0, devices);
+    nav.pad.?.buttons = input.navigation.mask(.south);
+    tab.listBindings(context, &panel);
+    try std.testing.expect(tab.cancel_hold != null);
+    nav.session += 1;
+    nav.pad = null;
+    tab.listBindings(context, &panel);
+    try std.testing.expect(tab.waiting == null and tab.cancel_hold == null);
+    try std.testing.expectEqual(@backingInt(input.GamepadButton.east), binding.button.?);
 }

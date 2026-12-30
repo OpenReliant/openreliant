@@ -137,6 +137,7 @@ pub const Item = ui.page_screen.Item;
 
 /// What a pass of the screen reads, and changes.
 pub const Context = struct {
+    focus: ?input.navigation.Focus = null,
     pointer: Pointer,
     keyboard: *input.Keyboard,
     /// The characters typed, which a text option takes while it is typed.
@@ -181,6 +182,7 @@ pub const ModOptions = struct {
     /// The mod whose page it shows.
     mod: []const u8 = "",
     shown: PageScreen = .{},
+    focused: usize = 0,
 
     /// Opens the page of `mod`; false where it has none.
     pub fn enter(screen: *ModOptions, mod: []const u8, context: Context) bool {
@@ -213,19 +215,58 @@ pub const ModOptions = struct {
         };
     }
 
+    pub fn presentMenu(screen: *ModOptions, p: *input.menu.Panel, context: Context, source: ui.text.Source) ?settings.End {
+        var kept: ModStore = .{ .pages = context.pages, .mod = screen.mod };
+        const store = kept.store();
+        p.begin("mod-options", source.words(screen.shown.page.title), "Mod options");
+        screen.shown.presentMenu(p, store, source);
+        if (p.button("reset", "Reset defaults", "Restore this mod's defaults")) _ = screen.perform(.reset_defaults, store);
+        if (p.button("cancel", "Cancel changes", "Restore previous values")) _ = screen.perform(.cancel_changes, store);
+        if (p.button("ok", "Accept", "Return to mods") or p.back) return screen.perform(.ok, store);
+        if (p.button("main", "Main Menu", "Return to main menu")) return screen.perform(.leave, store);
+        return null;
+    }
+
     /// A pass of the screen's loop: how it ends, once it does.
     pub fn frame(screen: *ModOptions, context: Context) ?settings.End {
         var kept: ModStore = .{ .pages = context.pages, .mod = screen.mod };
         const store = kept.store();
-        const outcome = screen.shown.pass(screen.read(context), store, placing(context.window), &button_areas) orelse return null;
+        var controls = screen.read(context);
+        const placed = placing(context.window);
+        if (context.focus) |nav| {
+            controls.escape = nav.action == .back;
+            controls.enter = nav.action == .accept;
+            controls.selection = .{};
+            if (!screen.takesText()) {
+                if (controls.escape) return .back;
+                const footer = screen.shown.page.rows.len;
+                const count = footer + buttons.len;
+                var at = screen.focused;
+                if (nav.action == .up or nav.action == .down) at = nav.index(at, count);
+                while (at < footer and !screen.shown.selectable(at))
+                    at = ui.page.steppedIndex(at, count, if (nav.action == .up) .back else .on);
+                screen.focused = at;
+                if (at >= footer) {
+                    screen.shown.focused = null;
+                    screen.shown.lit = .{ .extra = at - footer };
+                    return if (nav.action == .accept) screen.perform(buttons[at - footer], store) else null;
+                }
+                controls.selection = .{ .row = @intCast(at), .change = nav.change() };
+            }
+        }
+        const outcome = screen.shown.pass(controls, store, placed, &button_areas) orelse return null;
         switch (outcome) {
             .escape => return .back,
-            .extra => |at| switch (buttons[at]) {
-                .ok => return .back,
-                .leave => return .main_menu,
-                .reset_defaults => screen.shown.reset(store),
-                .cancel_changes => screen.shown.cancel(store),
-            },
+            .extra => |at| return screen.perform(buttons[at], store),
+        }
+    }
+
+    fn perform(screen: *ModOptions, button: settings.Button, store: ui.page.Store) ?settings.End {
+        switch (button) {
+            .ok => return .back,
+            .leave => return .main_menu,
+            .reset_defaults => screen.shown.reset(store),
+            .cancel_changes => screen.shown.cancel(store),
         }
         return null;
     }
@@ -395,4 +436,17 @@ test "a text option takes the keyboard's characters, and Enter keeps the line" {
     keyboard.down[@backingInt(input.Key.enter)] = true;
     _ = screen.frame(context);
     try std.testing.expectEqualStrings("Viper2", recorder.kept.values[0].?.text);
+}
+
+test "controller edits a native mod option and backs out without a pointer" {
+    var recorder: Recorder = .{ .mod = "example", .kept = .{ .page = .{ .title = .{ .words = "Example" }, .rows = &test_options } } };
+    var keyboard: input.Keyboard = .{};
+    var typed: winmain.Typed = .{};
+    var screen: ModOptions = .{};
+    var ctx: Context = .{ .focus = .{ .action = .accept }, .pointer = .{}, .keyboard = &keyboard, .typed = &typed, .ticks = 0, .pages = recorder.pages() };
+    try std.testing.expect(screen.enter("example", ctx));
+    _ = screen.frame(ctx);
+    try std.testing.expectEqual(Value{ .boolean = false }, recorder.kept.values[0].?);
+    ctx.focus = .{ .action = .back };
+    try std.testing.expectEqual(settings.End.back, screen.frame(ctx).?);
 }

@@ -12,6 +12,9 @@ const layout = @import("../formats/layout.zig");
 const profile = @import("profile.zig");
 const language = @import("game/language.zig");
 
+pub const menu = @import("input/menu.zig");
+pub const navigation = @import("input/navigation.zig");
+pub const prompts = @import("input/prompts.zig");
 pub const controls = @import("input/controls.zig");
 pub const force = @import("input/force.zig");
 pub const power = @import("input/power.zig");
@@ -132,6 +135,8 @@ pub const JoystickDevice = struct {
         setRange: *const fn (context: *anyopaque, axis: Axis, min: i32, max: i32) void,
         setDeadZone: *const fn (context: *anyopaque, zone: u16) void,
         poll: *const fn (context: *anyopaque, state: *JoystickState) error{Unplugged}!void,
+        /// Mapped buttons and raw stick travel, when the device is a gamepad.
+        menuPad: ?*const fn (context: *anyopaque, state: *const JoystickState) ?navigation.Pad = null,
         /// OpenReliant's: turns the motors of a controller that rumbles.
         rumble: *const fn (context: *anyopaque, motors: force.Motors) void,
     };
@@ -932,6 +937,14 @@ pub const Mouse = struct {
     /// up. Added by OpenReliant, as the game reads no wheel.
     wheel: f32 = 0,
 
+    /// Retain the true position for hit testing. An initial report or a
+    /// sub-pixel movement must not steal focus from the controller.
+    pub fn track(mouse: *Mouse, at: [2]f32, moved: [2]f32) bool {
+        const changed = mouse.at != null and (@abs(moved[0]) >= 2 or @abs(moved[1]) >= 2);
+        mouse.at = at;
+        return changed;
+    }
+
     /// Where the pointer is, in pixels of an area `size` pixels across, such as the window; null
     /// until the pointer has been over the window.
     pub fn pixelsIn(mouse: Mouse, size: [2]u32) ?@Vector(2, f32) {
@@ -995,6 +1008,7 @@ pub const Reading = struct {
 /// bindings and the input settings. The main thread has one set, which the platform fills; the
 /// game frames have their own, which take up what the main thread has read (`Reading`).
 pub const Devices = struct {
+    navigation: navigation.State = .{},
     keyboard: Keyboard = .{},
     joystick: Joystick = .{},
     mouse: Mouse = .{},
@@ -1027,6 +1041,18 @@ pub const Devices = struct {
         return devices.settings.twist_enabled or devices.joystick.kind == .gamepad;
     }
 
+    /// The main loop and screens with their own event loop use the same
+    /// device, button edges, release guards and directional repeat.
+    pub fn readNavigation(devices: *Devices, context: navigation.Context, now_ms: u64, moved: bool) void {
+        if (!devices.navigation.config.enabled) return;
+        devices.joystick.read();
+        const pad = if (devices.joystick.device) |device|
+            if (device.vtable.menuPad) |sample| sample(device.context, &devices.joystick.state) else null
+        else
+            null;
+        devices.navigation.update(devices, context, now_ms, pad, moved);
+    }
+
     /// Reads the keyboard, the joystick and the mouse, as `simulation_step` does at the start of
     /// each step.
     pub fn read(devices: *Devices) void {
@@ -1056,6 +1082,11 @@ pub const Devices = struct {
         reading.buttons = devices.mouse.buttons;
         reading.bindings = devices.bindings;
         reading.settings = devices.settings;
+        if (devices.navigation.config.enabled) {
+            devices.navigation.filter(reading);
+            // Presentation scripts and pauseKeys read the main thread's state too.
+            devices.navigation.filterPad(&devices.joystick.state);
+        }
     }
 
     /// OpenReliant's: the game frames' devices take up what the main thread handed over in
@@ -1112,6 +1143,7 @@ pub const Devices = struct {
         const number = binding.key >= @backingInt(Key.one) and binding.key <= @backingInt(Key.eight);
         if (keyboard.numbers_taken and number) return false;
         const key = std.math.lossyCast(u8, binding.key);
+        if (devices.navigation.context == .flight and devices.navigation.held_keys[key]) return false;
         if (once) return keyboard.pressed(key, binding.modifier, true);
         return switch (binding.modifier) {
             .none => !keyboard.shift() and !keyboard.control() and keyboard.down[key],

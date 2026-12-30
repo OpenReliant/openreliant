@@ -96,12 +96,26 @@ pub const Restart = struct {
     /// What was chosen, as the screen fades out, the pointer put away meanwhile (`0x0051DB50`).
     chosen: ?Choice = null,
 
+    /// The same three outcomes serve the native buttons and a replacement
+    /// page. The caller still owns the restart hook and campaign state.
+    pub fn presentMenu(panel: *input.menu.Panel) ?Choice {
+        panel.begin("restart", "Mission ended", "Replay the mission or leave");
+        panel.reset_focus = true;
+        if (panel.button("briefing", "Replay from briefing", "Return to the mission briefing")) return .replay_from_briefing;
+        if (panel.button("launch", "Replay from launch", "Fly again with the same loadout")) return .replay_from_launch;
+        if (panel.button("main", "Main Menu", "Leave this mission") or panel.back) return .main_menu;
+        return null;
+    }
+
     /// A pass of the screen's loop, `elapsed` game ticks after the last. Until a choice is made,
     /// it grows brighter up to full, Escape chooses MAIN MENU, and a press on a button chooses its
     /// choice at once (`0x0043EC9F`). Then it grows darker, and ends with the choice once dark, or
     /// at once as Escape is pressed again (`0x0043ECF7` on).
-    pub fn frame(screen: *Restart, pointer: Pointer, keyboard: *input.Keyboard, elapsed: u32) ?Choice {
-        const escaped = keyboard.pressed(input.scan.escape, .none, true);
+    pub fn frame(screen: *Restart, pointer: Pointer, devices: *input.Devices, elapsed: u32) ?Choice {
+        const nav = &devices.navigation;
+        if (nav.panel) |panel| return presentMenu(panel);
+        const focus = nav.native();
+        const escaped = devices.keyboard.pressed(input.scan.escape, .none, true) or nav.action == .back;
         const step = @as(f32, @floatFromInt(elapsed)) * fade_step;
         if (screen.chosen) |chosen| {
             if (escaped) return chosen;
@@ -115,8 +129,14 @@ pub const Restart = struct {
             screen.chosen = .main_menu;
             return null;
         }
-        screen.under = ui.layout.keyAt(Choice, &rects, pointer.at);
-        if (pointer.down) screen.chosen = screen.under;
+        if (focus) |keys| {
+            nav.hint = .{};
+            screen.under = keys.choose(Choice, screen.under, std.enums.values(Choice));
+            if (keys.action == .accept) screen.chosen = screen.under;
+        } else if (nav.pointerVisible()) {
+            screen.under = ui.layout.keyAt(Choice, &rects, pointer.at);
+            if (if (nav.config.enabled) nav.clicked else pointer.down) screen.chosen = screen.under;
+        }
         return null;
     }
 
@@ -146,24 +166,84 @@ pub const Restart = struct {
 };
 
 test Restart {
-    var keyboard: input.Keyboard = .{};
+    var devices: input.Devices = .{};
     var screen: Restart = .{};
     // It fades in over 30 ticks, and stays at full.
-    try std.testing.expectEqual(null, screen.frame(.{ .at = .{ 10, 10 } }, &keyboard, 15));
+    try std.testing.expectEqual(null, screen.frame(.{ .at = .{ 10, 10 } }, &devices, 15));
     try std.testing.expectApproxEqAbs(0.5, screen.brightness, 1e-6);
-    try std.testing.expectEqual(null, screen.frame(.{ .at = .{ 10, 10 } }, &keyboard, 30));
+    try std.testing.expectEqual(null, screen.frame(.{ .at = .{ 10, 10 } }, &devices, 30));
     try std.testing.expectEqual(1, screen.brightness);
     // A press on REPLAY MISSION FROM LAUNCH's button chooses it, and the screen fades out with it
     // lit, then ends.
-    try std.testing.expectEqual(null, screen.frame(.{ .at = .{ 170, 405 }, .down = true }, &keyboard, 1));
+    try std.testing.expectEqual(null, screen.frame(.{ .at = .{ 170, 405 }, .down = true }, &devices, 1));
     try std.testing.expectEqual(.replay_from_launch, screen.chosen.?);
-    try std.testing.expectEqual(null, screen.frame(.{ .at = .{ 10, 10 } }, &keyboard, 15));
+    try std.testing.expectEqual(null, screen.frame(.{ .at = .{ 10, 10 } }, &devices, 15));
     try std.testing.expectEqual(.replay_from_launch, screen.under.?);
-    try std.testing.expectEqual(.replay_from_launch, screen.frame(.{ .at = .{ 10, 10 } }, &keyboard, 16).?);
+    try std.testing.expectEqual(.replay_from_launch, screen.frame(.{ .at = .{ 10, 10 } }, &devices, 16).?);
     // Its label is not its button: a press there chooses nothing.
     screen = .{};
-    _ = screen.frame(.{ .at = .{ 250, 380 }, .down = true }, &keyboard, 1);
+    _ = screen.frame(.{ .at = .{ 250, 380 }, .down = true }, &devices, 1);
     try std.testing.expectEqual(null, screen.chosen);
+}
+
+test "leaving pause retires its controls and only a new restart choice can run" {
+    var panel: input.menu.Panel = .{ .allocator = std.testing.allocator };
+    defer panel.reset();
+    var devices: input.Devices = .{};
+    const nav = &devices.navigation;
+    nav.config.enabled = true;
+    nav.panel = &panel;
+    var screen: Restart = .{};
+    var pad: input.navigation.Pad = .{ .id = 1, .family = .xbox };
+    nav.update(&devices, .pause, 0, pad, false);
+    pad.buttons = input.navigation.mask(.south);
+    nav.update(&devices, .pause, 10, pad, false);
+    panel.begin("pause", "Paused", "");
+    _ = panel.button("leave", "Leave mission", "");
+    try std.testing.expect(panel.select("leave", .accept, null));
+    nav.leavePage();
+    try std.testing.expect(panel.view(0) == null and !panel.pending and nav.action == null);
+    nav.update(&devices, .menu, 20, pad, false);
+    nav.update(&devices, .menu, 30, pad, false);
+    try std.testing.expectEqual(null, nav.action);
+    try std.testing.expectEqual(null, screen.frame(.{}, &devices, 1));
+    try std.testing.expectEqualStrings("restart", panel.view(0).?.id);
+    try std.testing.expect(!panel.select("leave", .accept, null));
+    for ([_][]const u8{ "briefing", "launch", "main" }, std.enums.values(Choice)) |id, expected| {
+        try std.testing.expect(panel.select(id, .accept, null));
+        try std.testing.expectEqual(expected, screen.frame(.{}, &devices, 1).?);
+        try std.testing.expectEqual(null, screen.frame(.{}, &devices, 1));
+    }
+    try std.testing.expect(panel.select(null, .back, null));
+    try std.testing.expectEqual(Choice.main_menu, screen.frame(.{}, &devices, 1).?);
+    nav.leavePage();
+    try std.testing.expectEqual(null, panel.view(0));
+}
+
+test "native restart uses focus while the cursor rests on another choice" {
+    var devices: input.Devices = .{};
+    const nav = &devices.navigation;
+    nav.config.enabled = true;
+    const pointer: Pointer = .{ .at = .{ 170, 430 } };
+    var screen: Restart = .{};
+    var pad: input.navigation.Pad = .{ .id = 1, .family = .xbox };
+    nav.update(&devices, .menu, 0, pad, false);
+    _ = screen.frame(pointer, &devices, 30);
+    try std.testing.expectEqual(Choice.replay_from_briefing, screen.under.?);
+    pad.buttons = input.navigation.mask(.dpad_down);
+    nav.update(&devices, .menu, 10, pad, false);
+    _ = screen.frame(pointer, &devices, 1);
+    try std.testing.expectEqual(Choice.replay_from_launch, screen.under.?);
+    pad.buttons = 0;
+    devices.keyboard.down[@backingInt(input.Key.enter)] = true;
+    nav.update(&devices, .menu, 20, pad, false);
+    _ = screen.frame(pointer, &devices, 1);
+    try std.testing.expectEqual(Choice.replay_from_launch, screen.frame(pointer, &devices, 31).?);
+    screen = .{};
+    devices.mouse.buttons.left = true;
+    nav.update(&devices, .menu, 30, pad, true);
+    _ = screen.frame(pointer, &devices, 1);
+    try std.testing.expectEqual(Choice.main_menu, screen.chosen.?);
 }
 
 test "Restart.drawPointer" {

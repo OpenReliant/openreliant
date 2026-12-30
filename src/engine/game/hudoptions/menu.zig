@@ -306,6 +306,10 @@ pub const Ui = struct {
     /// drawn with its lit shape and its text in white; the last item under the pointer is
     /// returned, lit shape or not.
     pub fn draw(ui: Ui, items: []const Item, title: String, pointer: ?Pointer) Error!?usize {
+        return ui.drawFocused(items, title, pointer, null);
+    }
+
+    pub fn drawFocused(ui: Ui, items: []const Item, title: String, pointer: ?Pointer, focused: ?usize) Error!?usize {
         const rule_down = ui.down(0.2);
         try ui.write(.large, .{ ui.across(0.5), rule_down - ui.scaled(32) }, title, lit(orange, 1), .centre);
         const ends: [2]hud.Point = .{ .{ @floatFromInt(ui.across(0.1)), @floatFromInt(rule_down) }, .{ @floatFromInt(ui.across(0.9)), @floatFromInt(rule_down) } };
@@ -316,13 +320,13 @@ pub const Ui = struct {
         for (items, 0..) |item, index| {
             const box = ui.boxOf(item, item.boxShape() orelse continue) orelse continue;
             var shape = item.shape.get();
-            if (pointer) |under| if (box.holds(under.at)) {
+            if (focused == index or (pointer != null and box.holds(pointer.?.at))) {
                 found = index;
                 if (item.lit.get()) |shown| {
                     shape = shown;
                     highlighted = index;
                 }
-            };
+            }
             const brightness = brightnessOf(item.style.dimmed);
             if (shape) |drawn| try ui.drawShape(drawn, box.at, .{ brightness, brightness, brightness, 1 });
         }

@@ -93,6 +93,10 @@ pub const Display = struct {
     pub fn drawOverlay(display: *Display) !void {
         if (display.console) |console| if (console.isUp()) return console.draw(display.device, display.screen, display.strings, .mission);
         if (display.network_pause) |menu| {
+            if (display.devices.navigation.panel != null) {
+                if (display.presentation) |scripts| try scripts.draw(.ui, display.device, null);
+                return;
+            }
             const canvas: game.interface.canvas.Canvas = .{
                 .gpa = display.gpa,
                 .target = display.device,
@@ -111,7 +115,8 @@ pub const Display = struct {
             };
             try menu.state.draw(menu.view, canvas, art);
             if (display.presentation) |scripts| try scripts.draw(.ui, display.device, null);
-            return menu.state.drawPointer(canvas, art);
+            if (display.devices.navigation.pointerVisible()) try menu.state.drawPointer(canvas, art);
+            return;
         }
         if (display.pause_menu.isOpen()) {
             const frame = display.pauseFrame();

@@ -211,32 +211,6 @@ pub fn main(init: std.process.Init) !u8 {
     return 0;
 }
 
-/// Opens the controller the game should use, unless it is already open, and loads the input
-/// settings and bindings, which depend on the controller. The original does this once at startup in
-/// `input_init` and `load_key_config`; OpenReliant also does it whenever a controller is connected
-/// or disconnected. `platform.joystick.choose` selects the controller, and the rest of
-/// `JoyConfig`'s setup (`platform.joystick.Setup`) configures a joystick's throttle and twist axes.
-fn connectController(arena: Allocator, devices: *engine.input.Devices, controller: *?platform.joystick.Controller, settings_file: engine.profile.Profile) void {
-    const joystick = platform.joystick;
-    const setup: joystick.Setup = .read(settings_file);
-    const found = joystick.attached(arena) catch &.{};
-    const chosen = joystick.choose(found, setup.preference);
-    if (found.len > 0 and joystick.unmatched(found, setup.preference)) {
-        std.log.warn("no attached controller's name contains '{s}' (Joystick in {s}), so the game uses {s}", .{ setup.preference.?, engine.profile.settings_name, chosen.?.name });
-    }
-    if (controller.*) |*open| {
-        if (chosen != null and chosen.?.id == open.id() and devices.joystick.device != null) return;
-        devices.joystick.close();
-        open.close();
-        controller.* = null;
-    }
-    if (chosen) |which| {
-        controller.* = joystick.Controller.open(which, setup) catch null;
-        if (controller.*) |*open| devices.joystick.open(open.device(), game.interface.deadZone(settings_file));
-    }
-    game.interface.loadKeyConfig(devices, settings_file);
-}
-
 /// Says that `directory` holds no installed copy of the game, and what the engine needs; exit
 /// status 1. Where no folder was named (`searched`), it says where OpenReliant looked
 /// (`install.findGame`).
@@ -437,7 +411,20 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     // The game modes the mods' load and menu scripts register at start-up, which GAME MODES lists.
     var game_modes: scripting.game_modes.Registry = .init(gpa, &storage);
     defer game_modes.deinit();
-    const shared: scripting.runtime.Shared = .{ .storage = &storage, .files = resources, .game = .{ .io = io, .dir = directory }, .option_pages = &option_pages, .bindings_file = settings_file, .modes = &game_modes };
+    // Input works with no scripts. An enabled menu mod can claim the
+    // presentation during registration. Only a claimed panel allocates rows.
+    var menu_bridge: engine.input.menu.Panel = .{ .allocator = gpa };
+    defer menu_bridge.reset();
+    const shared: scripting.runtime.Shared = .{
+        .menu_navigation = options.navigation.enabled,
+        .menu_panel = if (options.original) null else &menu_bridge,
+        .storage = &storage,
+        .files = resources,
+        .game = .{ .io = io, .dir = directory },
+        .option_pages = &option_pages,
+        .bindings_file = settings_file,
+        .modes = &game_modes,
+    };
     try scripting.load.run(gpa, io, mods.list, &records, version.string, shared);
     // The campaign flies its missions in the order the load scripts leave (`records.campaign`), with
     // the settings they leave for each (`records.missions`) and their game's variables
@@ -525,6 +512,8 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         .finer = options.detail_reach.finer(),
     };
     var devices: engine.input.Devices = .{};
+    devices.navigation.config = options.navigation;
+    devices.navigation.panel = menu_bridge.claimed();
     if (presentation) |shown| devices.mod_actions = &shown.runtime.input_actions;
     // As `WinMain` starts, the keys named as the keyboard's layout names them (`key_names_rename`,
     // `0x004A8F82`).
@@ -587,6 +576,16 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     defer disc.close();
     var hangar: game.xtrabits.movie.Hangar = .{};
     var coop_hangar: game.xtrabits.movie.Hangar = .{};
+    // The first intro already accepts Back. All event loops share the
+    // same controller and mappings. Screenshots ignore physical devices.
+    try platform.joystick.init(.game);
+    defer platform.joystick.deinit();
+    _ = platform.joystick.addMappings(try std.Io.Dir.path.joinZ(arena, &.{ game_path, platform.joystick.mappings_name }));
+    var connection: joysticks.Connection = .{ .arena = arena, .settings = settings_file };
+    defer connection.close();
+    const controllers = if (options.screenshot == null) &connection else null;
+    if (controllers) |live| live.refresh(&devices);
+
     // The movies play in a loop of their own, decoded by FFmpeg behind the stand-in for Bink. When
     // the renderer first starts, before its loading screens, `renderer_load` plays the intro; a
     // mission named with `--mission`, or a screenshot run, starts without it.
@@ -596,6 +595,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         .sound = if (output) |open| open.driver() else null,
         .presenter = &presenter,
         .devices = &devices,
+        .controllers = controllers,
         .pacer = &pacer,
         .pacing = &pacing,
         .size = options.movie_size,
@@ -711,15 +711,6 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     objects.bullets.shot_lights = options.shot_lights;
     own.shot_lights = &objects.bullets.shot_lights;
     const player = &kept.player;
-    // The joystick or gamepad the game uses, opened as `input_init` opens a joystick, and again
-    // whenever a controller is connected or disconnected.
-    try platform.joystick.init(.game);
-    defer platform.joystick.deinit();
-    _ = platform.joystick.addMappings(try std.Io.Dir.path.joinZ(arena, &.{ game_path, platform.joystick.mappings_name }));
-    var controller: ?platform.joystick.Controller = null;
-    defer if (controller) |*open| open.close();
-    // A screenshot reads no controls, so that it comes out the same whatever is plugged in.
-    if (options.screenshot == null) connectController(arena, &devices, &controller, settings_file.profile);
 
     try loading.show(game.xtrabits.loading.startup_step);
     // The radio's lines, from the game's speech archive, said through the sound's speech sample,
@@ -1102,7 +1093,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
     // Whether the system's pointer shows over the window, and whether the window holds the mouse.
     var mouse_held = false;
     // As `WinMain` opens the front end, the splash leads into the main menu (`0x004AB6A0`).
-    if (flow.in_front_end and options.screenshot == null) {
+    if (flow.in_front_end and options.screenshot == null and devices.navigation.panel == null) {
         _ = try movies.play(game.xtrabits.movie.splash_to_menu, .over_screen) orelse return;
     }
     var player_launch: PlayerLaunch = .{ .under_way = options.mission != null };
@@ -1164,15 +1155,12 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             storage.flush();
             storage_written_at = platform.window.nanoseconds();
         }
-        if (movies.controllers_changed) {
-            movies.controllers_changed = false;
-            if (options.screenshot == null) connectController(arena, &devices, &controller, settings_file.profile);
-        }
         if (movies.fullscreen_changed) |on| {
             movies.fullscreen_changed = null;
             settings_module.keepFullscreen(settings_file, on);
         }
         // The wheel's notches no screen took last pass are let go.
+        var pointer_moved = false;
         _ = devices.mouse.notches();
         while (window.poll()) |event| switch (event) {
             .quit => return,
@@ -1188,14 +1176,14 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 if (script_frames) |*frames| frames.key(key.scan, key.down);
             },
             .typed => |character| if (options.screenshot == null) typed.push(game.language.fromUnicode(character)),
-            .controllers => if (options.screenshot == null) connectController(arena, &devices, &controller, settings_file.profile),
+            .controllers => if (controllers) |live| live.refresh(&devices),
             .fullscreen => |on| settings_module.keepFullscreen(settings_file, on),
             // **Improvement:** the keys named again as the layout changes, where the game names
             // them once, as it starts.
             .keymap => platform.keyboard.nameKeys(&devices.key_names),
             .active => |active| app.active = active or frames_left != null,
             .pointer => |pointer| if (options.screenshot == null) {
-                devices.mouse.at = pointer.at;
+                if (devices.mouse.track(pointer.at, pointer.moved)) pointer_moved = true;
                 // The movement counts only while the window holds the mouse, as DirectInput's
                 // exclusive mouse moves only for the game.
                 if (mouse_held) devices.mouse.motion = @as(@Vector(2, f32), devices.mouse.motion) + @as(@Vector(2, f32), pointer.moved);
@@ -1254,6 +1242,21 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             session.clearConsoleLines();
         };
         const console_up = if (console) |*shown| shown.isUp() else false;
+
+        if (devices.navigation.config.enabled) {
+            devices.navigation.panel = menu_bridge.claimed();
+            const input_context: engine.input.navigation.Context = if (console_up or !app.active)
+                .suspended
+            else if (network_pilot.flying())
+                (if (network_pilot.menuVisible()) .pause else .flight)
+            else if (flow.in_front_end)
+                .menu
+            else if (pause_menu.isOpen())
+                (if (pause_menu.at == .screen and pause_menu.at.screen != .main) .settings else .pause)
+            else
+                .flight;
+            devices.readNavigation(input_context, platform.window.nanoseconds() / std.time.ns_per_ms, pointer_moved);
+        }
 
         world.mission = if (play.loaded) |loaded| &loaded.bound else null;
         world.events = if (play.loaded) |loaded| &loaded.events else null;
@@ -1451,13 +1454,18 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             const front_outcome = if (console_up or in_arena) null else front.frame(front_context);
             // The movie a menu script asked for (`ui.play_movie`).
             if (presentation) |shown| if (shown.takeMovie()) |name| {
+                // The screen that requested the movie must not keep taking
+                // keys or drawing over it. The next front-end pass resumes it.
+                front.hideScripted(front_context);
                 _ = try movies.play(name, .cleared) orelse return;
+                if (front_outcome == null) continue;
             };
             // What the player set on the mods screen goes to the mod's menu scripts.
             while (option_pages.takeChange()) |change| {
                 if (presentation) |shown| shown.optionChanged(change.mod, change.key, change.value);
             }
             if (front_outcome) |outcome| {
+                if (devices.navigation.panel) |panel| panel.hide();
                 const through = &rooms.?;
                 switch (outcome) {
                     .fly, .campaign, .loaded => try game_scripts.start(),
@@ -1679,10 +1687,10 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         // The movie a screen of the front end plays as it leads to another.
         if (front.movie) |name| {
             front.movie = null;
-            _ = try movies.play(name, .over_screen) orelse return;
+            if (devices.navigation.panel == null) _ = try movies.play(name, .over_screen) orelse return;
         }
         // Take text while a front-end field or the flight chat line is open.
-        window.takeText(console_up or (flow.in_front_end and (front.takesText() or (network_enabled and network_pilot.takesText()))));
+        window.takeText(console_up or (if (devices.navigation.panel) |panel| panel.editing else false) or (flow.in_front_end and (front.takesText() or (network_enabled and network_pilot.takesText()))));
         const orders: game.aigeneric.Context = .{ .world = world, .devices = &game_devices };
         const slot = &objects.slots[objects.player];
         // Whether the drawn frame's view frame runs this pass, with the step the launch is at.
@@ -1934,6 +1942,21 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             // In a game, the scripts read the objects as the frame draws them.
             const game_objects = shown.runtime.objects;
             if (game_objects != null) shown.runtime.objects = drawn_objects orelse game_objects;
+            if (devices.navigation.panel) |panel| {
+                panel.chars.len = 0;
+                if (panel.editing and !console_up) {
+                    while (panel.chars.len < panel.chars.bytes.len) {
+                        const c = typed.pop() orelse break;
+                        if (c >= 32 and c < 127) {
+                            panel.chars.bytes[panel.chars.len] = c;
+                            panel.chars.len += 1;
+                        }
+                    }
+                }
+                if ((!flow.in_front_end or network_frame != null) and !pause_menu.isOpen() and display.network_pause == null) {
+                    panel.hide();
+                }
+            }
             shown.frame(host);
             shown.runtime.objects = game_objects;
             // The copy is drawn with the surface functions the player scripts gave its objects.
@@ -1977,6 +2000,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             // mission starts again for RESTART, and for CONTINUE once it is over, and LEAVE MISSION
             // leaves it, for the front end where the mission came from it.
             if (pause_menu.outcome()) |outcome| {
+                devices.navigation.leavePage();
                 try game.main.pause(pausing, false);
                 switch (outcome) {
                     .continue_mission => if (play.over) try play.again(orders),
@@ -2669,10 +2693,12 @@ const FrontEndDisplay = struct {
 
     fn draw(context: *anyopaque) Allocator.Error!void {
         const shown: *FrontEndDisplay = @ptrCast(@alignCast(context));
-        try shown.front.draw(shown.resources, shown.target, shown.window, shown.strings, shown.settings, version.string);
+        if (shown.settings.devices.navigation.panel == null) try shown.front.draw(shown.resources, shown.target, shown.window, shown.strings, shown.settings, version.string);
         if (shown.presentation) |scripts| try scripts.draw(.ui, shown.target, null);
         // The pointer, over what the scripts draw.
-        try shown.front.drawPointer(shown.resources, shown.target, shown.window, shown.strings);
+        const nav = &shown.settings.devices.navigation;
+        if (nav.panel == null and nav.pointerVisible())
+            try shown.front.drawPointer(shown.resources, shown.target, shown.window, shown.strings);
         if (shown.console) |console| try console.draw(shown.target, shown.window, shown.strings, .menus);
     }
 };

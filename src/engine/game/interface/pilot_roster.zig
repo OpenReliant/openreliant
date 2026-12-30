@@ -226,6 +226,19 @@ pub const DifficultyDialog = struct {
         }
         if (shown.acted) return null;
         shown.acted = true;
+        return activate(under, difficulty);
+    }
+
+    fn navigate(shown: *DifficultyDialog, focus: input.navigation.Focus, difficulty: *collision.Difficulty) ?Answer {
+        if (focus.action == .back) return .back;
+        if (focus.action == .left or focus.action == .right) {
+            return activate(if (focus.action == .left) .easier else .harder, difficulty);
+        }
+        shown.under = focus.choose(Button, shown.under, &.{ .start, .back });
+        return if (focus.action == .accept) activate(shown.under.?, difficulty) else null;
+    }
+
+    fn activate(under: Button, difficulty: *collision.Difficulty) ?Answer {
         switch (under) {
             .start => return .start,
             .back => return .back,
@@ -274,6 +287,7 @@ pub const Choice = enum {
 
 /// What a frame of the roster reads and changes.
 pub const Context = struct {
+    focus: ?input.navigation.Focus = null,
     pointer: Pointer,
     keyboard: *input.Keyboard,
     /// The characters typed, which the call sign takes while it is typed.
@@ -303,6 +317,8 @@ pub const Roster = struct {
     /// Whether the list of call signs is open (`roster_list_open`, `0x005202B8`), and whether the
     /// arrow's press has already turned it.
     list_open: bool = false,
+    navigating: bool = false,
+    list_focus: ?usize = null,
     list_turned: bool = false,
     /// A row picked, the button's release waited for before anything else is chosen.
     picked: bool = false,
@@ -341,20 +357,57 @@ pub const Roster = struct {
         const keyboard = context.keyboard;
         const pointer = context.pointer;
         const pilot = context.pilot;
-        const escaped = keyboard.pressed(input.scan.escape, .none, true);
+        roster.navigating = context.focus != null;
+        const escaped = keyboard.pressed(input.scan.escape, .none, true) or (context.focus != null and context.focus.?.action == .back);
         if (roster.confirm) |*confirm| {
-            const answer = confirm.frame(pointer, escaped) orelse return null;
+            const answer = confirm.respond(pointer, escaped, context.focus) orelse return null;
             roster.confirm = null;
             return if (answer) .quit else null;
         }
         if (roster.difficulty) |*shown| {
-            const answer = shown.frame(pointer, escaped, &pilot.difficulty) orelse return null;
+            const answer = (if (context.focus) |f| shown.navigate(f, &pilot.difficulty) else shown.frame(pointer, escaped, &pilot.difficulty)) orelse return null;
             roster.difficulty = null;
             return switch (answer) {
                 .start => .start_game,
                 .back => null,
             };
         }
+        if (context.focus) |focus| {
+            if (roster.list_open) {
+                if (escaped) {
+                    roster.list_open = false;
+                    return null;
+                }
+                var count: usize = 0;
+                var slots: [list_rows]usize = undefined;
+                for (&roster.list.names, 0..) |*name, at| {
+                    if (name.slice().len == 0) continue;
+                    slots[count] = at;
+                    count += 1;
+                }
+                if (count == 0) {
+                    roster.list_open = false;
+                    return null;
+                }
+                const row = focus.choose(usize, roster.list_focus, slots[0..count]);
+                roster.list_focus = row;
+                if (focus.action == .accept) roster.pick(context, row);
+                return null;
+            }
+            if (escaped) return .main_menu;
+            roster.under = focus.choose(Item, roster.under, &.{ .start_game, .load_game, .male, .female, .call_sign, .list, .main_menu, .quit });
+            if (roster.typing) {
+                if (context.small) |small| hud.typeInto(context.typed, &pilot.call_sign.bytes, &pilot.call_sign.len, .{ .font = small, .max_width = call_sign_width });
+            }
+            if (focus.action != .accept) return null;
+            if (roster.typing and roster.under != .call_sign) {
+                if (pilot.call_sign.len == 0) pilot.call_sign.set("PLAYER");
+                roster.finishTyping(context);
+            }
+            roster.list_turned = false;
+            return roster.activate(context, roster.under.?);
+        }
+        roster.list_focus = null;
         if (escaped) return .main_menu;
         roster.blinked += context.elapsed;
         if (roster.blinked > blink_ticks) {
@@ -370,11 +423,7 @@ pub const Roster = struct {
         if (roster.list_open) {
             if (roster.under == .load_game or roster.under == .start_game) roster.under = null;
             if (rowAt(pointer.at)) |row| if (pointer.down) {
-                pilot.call_sign.set(roster.list.names[row].slice());
-                if (context.pilot_profile) |pilot_profile| pilot_profile.saveWith(pilot.call_sign.slice());
-                roster.list_open = false;
-                roster.list_turned = false;
-                roster.picked = true;
+                roster.pick(context, row);
             };
         }
         defer if (roster.typing) if (context.small) |small| {
@@ -392,6 +441,74 @@ pub const Roster = struct {
             roster.list_turned = false;
             return null;
         }
+        return roster.activate(context, chosen);
+    }
+
+    /// The themed roster exposes difficulty inline. Picking, saving and
+    /// starting a campaign still use the native roster and its outcomes.
+    pub fn presentMenu(roster: *Roster, context: Context, panel: *input.menu.Panel, loading: bool, saves: bool) ?Choice {
+        if (roster.confirm != null) {
+            const answer = panel.quit() orelse return null;
+            roster.confirm = null;
+            return if (answer) .quit else null;
+        }
+        const pilot = context.pilot;
+        if (pilot.call_sign.slice().len == 0) pilot.call_sign.set("PLAYER");
+        if (roster.list_open) {
+            panel.begin("pilots", "Pilot roster", "Choose an existing pilot");
+            for (&roster.list.names, 0..) |*name, i| {
+                if (name.slice().len == 0) continue;
+                var buf: [32]u8 = undefined;
+                const id = std.mem.print(&buf, "name{d}", .{i}) catch unreachable;
+                if (panel.button(id, name.slice(), "Select pilot")) roster.pick(context, i);
+            }
+            if (panel.button("back", "Back", "Return to pilot") or panel.back) roster.list_open = false;
+            return null;
+        }
+        panel.begin(if (loading) "load" else "pilot", if (loading) "Load Game" else "New Game", "Choose a pilot");
+        if (panel.field("name", "Callsign", pilot.call_sign.slice(), "Change player name", pilot.call_sign.bytes.len)) {
+            const name = std.mem.trim(u8, panel.argument.get(), " ");
+            if (name.len > 0 and std.mem.findAny(u8, name, winmain.Typed.file_name_refused) == null) {
+                pilot.call_sign.set(name);
+                roster.finishTyping(context);
+            }
+        }
+        if (panel.button("roster", "Pilot roster", "Choose a saved callsign")) roster.list_open = true;
+        if (!loading) {
+            if (panel.row("pilot", "Pilot", if (pilot.female) "Female" else "Male", "Choose your pilot", .adjust))
+                pilot.female = !pilot.female;
+            const difficulty = switch (pilot.difficulty) {
+                .medium => "Medium",
+                .hard => "Hard",
+                else => "Easy",
+            };
+            if (panel.row("difficulty", "Difficulty", difficulty, "Change mission difficulty", .adjust))
+                _ = DifficultyDialog.activate(if (panel.action == .left) .easier else .harder, &pilot.difficulty);
+            if (panel.button("start", "Start Game", "Begin the campaign")) {
+                roster.finishTyping(context);
+                return .start_game;
+            }
+        }
+        if (saves and panel.button("saves", "Saved games", "Browse save slots")) {
+            roster.finishTyping(context);
+            return .saved_games;
+        }
+        if (panel.button("back", "Main Menu", "Return to the main menu") or panel.back) return .main_menu;
+        if (panel.button("quit", "Exit Game", "Close OpenReliant")) return roster.activate(context, .quit);
+        return null;
+    }
+
+    fn pick(roster: *Roster, context: Context, row: usize) void {
+        context.pilot.call_sign.set(roster.list.names[row].slice());
+        if (context.pilot_profile) |file| file.saveWith(context.pilot.call_sign.slice());
+        roster.list_open = false;
+        roster.list_focus = null;
+        roster.list_turned = false;
+        roster.picked = context.focus == null;
+    }
+
+    fn activate(roster: *Roster, context: Context, chosen: Item) ?Choice {
+        const pilot = context.pilot;
         switch (chosen) {
             .male => pilot.female = false,
             .female => pilot.female = true,
@@ -440,13 +557,22 @@ pub const Roster = struct {
             try surface.text(.small, .{ cursor_at[0] + surface.textWidth(.small, pilot.call_sign.slice()), cursor_at[1] }, cursor, .plain, .left);
         }
         try sheet.paint(surface, source, .full, roster.under);
+        // These three targets have no rollover shape. Mark focus separately
+        // from the permanent highlight on the chosen pilot.
+        if (roster.navigating) if (roster.under) |item| switch (item) {
+            .male, .female, .call_sign => {
+                const box = sheet.get(item).area.?;
+                try surface.text(.small, .{ box.x - 4, box.y + @divTrunc(box.height, 2) }, ">", .notice, .right);
+            },
+            else => {},
+        };
         if (roster.list_open) {
             const text_offset = if (canvas.original_look) row_text_at[1] else try canvas.rowTextOffset(canvas.fonts.small, row_fill_height);
             for (&roster.list.names, 0..) |*name, row| {
                 const area = rowArea(row);
                 surface.box(.{ .x = row_box_at[0], .y = area.y + row_box_at[1], .width = row_box_size[0], .height = row_box_size[1] });
                 surface.fill(.{ .x = area.x, .y = area.y, .width = row_wipe_to[0] - area.x + 1, .height = row_fill_height }, .ground);
-                try surface.text(.small, .{ row_text_at[0], area.y + text_offset }, name.slice(), .bright, .left);
+                try surface.text(.small, .{ row_text_at[0], area.y + text_offset }, name.slice(), if (roster.list_focus == row) .notice else .bright, .left);
             }
         }
         if (roster.difficulty) |shown| try shown.draw(canvas, art, pilot.difficulty);

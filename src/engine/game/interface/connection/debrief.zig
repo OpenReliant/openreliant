@@ -120,6 +120,19 @@ pub fn updateText(debrief: *Debrief, font: *hud.Opened, pointer: canvas_module.P
     }
 }
 
+pub fn navigate(debrief: *Debrief, focus: input.navigation.Focus) ?Action {
+    if (focus.action == .back) return .leave;
+    var order: [std.enums.values(Control).len]Control = undefined;
+    var count: usize = 0;
+    for (std.enums.values(Control)) |control| {
+        if (!debrief.visible(control) or (control == .save and !debrief.can_save)) continue;
+        order[count] = control;
+        count += 1;
+    }
+    debrief.hover = focus.choose(Control, debrief.hover, order[0..count]);
+    return if (focus.action == .accept) debrief.activate(debrief.hover.?) else null;
+}
+
 pub fn frame(debrief: *Debrief, pointer: canvas_module.Pointer, keys: *input.Keyboard, typed: *Typed) ?Action {
     // The original checks Escape before calling multiplayer_chat_panel (0x00429A1C).
     if (keys.pressed(input.scan.escape, .none, true)) return .leave;
@@ -135,7 +148,10 @@ pub fn frame(debrief: *Debrief, pointer: canvas_module.Pointer, keys: *input.Key
         if (debrief.visible(control) and buttons.get(control).hot.holds(pointer.at)) break control;
     } else null;
     if (!pointer.down) return null;
-    const control = debrief.hover orelse return null;
+    return debrief.activate(debrief.hover orelse return null);
+}
+
+fn activate(debrief: *Debrief, control: Control) ?Action {
     const choice: Crew.Choice = switch (control) {
         .leave => return .leave,
         .save => return if (debrief.can_save) .save else null,
