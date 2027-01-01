@@ -3,6 +3,7 @@ name: Switch driver tests
 on:
   push:
     branches: [spike/switch-driver-tests]
+    paths: [.github/workflows/switch-driver-tests.yml]
 
 permissions:
   contents: read

@@ -1,0 +1,83 @@
+name: Switch SDL test
+
+on:
+  push:
+    branches: [spike/switch-driver-tests]
+    paths: [sdl-test/**, .github/workflows/switch-sdl-test.yml]
+
+# The driver comes from an earlier run of switch-driver-tests.yml.
+permissions:
+  contents: read
+  actions: read
+
+env:
+  DRIVER_RUN: 53147993923
+  NXVK_COMMIT: a5841f80f80567a15a27653ded53a50d565d28c9
+  SDL_COMMIT: 07ea26a3ca7b60bac414823f0f45e8738c61c217
+  OPENRELIANT_COMMIT: d86dc79044bb20f05355305cfd44b4e81f0dcb33
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: test
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.OPENRELIANT_COMMIT }}
+          path: openreliant
+          sparse-checkout: src/platform/shaders
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: nx-mod/sdl3-nx
+          ref: ${{ env.SDL_COMMIT }}
+          path: sdl
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: PalindromicBreadLoaf/nxvk
+          ref: ${{ env.NXVK_COMMIT }}
+          path: nxvk
+          sparse-checkout: switch/smoke
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: nxvk-driver
+          path: driver
+          run-id: ${{ env.DRIVER_RUN }}
+          github-token: ${{ github.token }}
+
+      - run: git -C sdl apply ../test/sdl-test/sdl-docking.patch
+      - run: |
+          mkdir -p out
+          test/sdl-test/shaders.sh openreliant/src/platform/shaders > out/shaders.h
+      - run: docker run --rm -v "$PWD:/work" -w /work docker.io/devkitpro/devkita64 bash test/sdl-test/build.sh
+
+      - name: Lay out the SD card folder
+        run: |
+          folder=sdcard/switch/openreliant-sdl-test
+          mkdir -p "$folder"
+          cp out/openreliant-sdl-test.nro "$folder/"
+          {
+            echo "https://github.com/OpenReliant/openreliant at $GITHUB_SHA (branch spike/switch-driver-tests)"
+            echo "https://github.com/OpenReliant/openreliant at $OPENRELIANT_COMMIT (the shaders)"
+            echo "https://github.com/nx-mod/sdl3-nx at $SDL_COMMIT, with sdl-docking.patch"
+            echo "https://github.com/PalindromicBreadLoaf/nxvk at $NXVK_COMMIT, GPL-2.0-or-later"
+          } > "$folder/SOURCE.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: openreliant-sdl-test
+          path: sdcard
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sdl-test-symbols
+          path: |
+            out/sdl-test.elf
+            out/sdl-test.map
+          retention-days: 14
