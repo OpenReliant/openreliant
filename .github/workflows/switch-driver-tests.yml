@@ -30,7 +30,8 @@ jobs:
         run: make image CONTAINER=docker
 
       - name: Build the Vulkan driver
-        run: make driver CONTAINER=docker
+        # The container writes its files as root, and make touches them afterwards.
+        run: sudo make driver CONTAINER=docker
 
       - name: Build the test programs
         run: |
