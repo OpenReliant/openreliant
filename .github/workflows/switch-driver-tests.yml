@@ -1,0 +1,63 @@
+name: Switch driver tests
+
+on:
+  push:
+    branches: [spike/switch-driver-tests]
+
+permissions:
+  contents: read
+
+env:
+  NXVK_COMMIT: a5841f80f80567a15a27653ded53a50d565d28c9
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: PalindromicBreadLoaf/nxvk
+          ref: ${{ env.NXVK_COMMIT }}
+          persist-credentials: false
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Build the toolchain image
+        run: make image CONTAINER=docker
+
+      - name: Build the Vulkan driver
+        run: make driver CONTAINER=docker
+
+      - name: Build the test programs
+        run: |
+          cat > build-tests.sh <<'SCRIPT'
+          set -euo pipefail
+          for source in switch/smoke/nvk_*.c; do
+            app=$(basename "$source" .c)
+            case "$app" in nvk_compat | nvk_chain) continue ;; esac
+            echo "::group::$app"
+            bash switch/build/build-nro.sh "$app"
+            echo "::endgroup::"
+          done
+          SCRIPT
+          docker run --rm -v "$PWD:/work" -w /work nxvk bash build-tests.sh
+
+      - name: Lay out the SD card folder
+        run: |
+          folder=sdcard/switch/nxvk-tests
+          mkdir -p "$folder"
+          cp switch/smoke/out/*.nro "$folder/"
+          printf 'Built from https://github.com/PalindromicBreadLoaf/nxvk at commit %s, unchanged.\nLicence: GPL-2.0-or-later for the files nxvk adds, MIT for Mesa.\n' "$NXVK_COMMIT" > "$folder/SOURCE.txt"
+          ls -la "$folder"
+          (cd "$folder" && sha256sum ./*.nro)
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nxvk-tests
+          path: sdcard
+          if-no-files-found: error
+          retention-days: 14
