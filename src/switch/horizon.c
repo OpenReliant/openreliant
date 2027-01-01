@@ -55,7 +55,16 @@ int nx_open(const char *path, bool read, bool write, bool create, bool truncate,
     if (truncate) flags |= O_TRUNC;
     if (exclusive) flags |= O_EXCL;
     int fd = open(path, flags, 0666);
-    return fd < 0 ? failed() : fd;
+    if (fd < 0) return failed();
+    // io.zig takes 1 and 2 for the terminal, so no file keeps one of the first three.
+    int low[3], taken = 0;
+    while (fd >= 0 && fd < 3) {
+        low[taken++] = fd;
+        fd = open(path, flags & ~(O_CREAT | O_EXCL | O_TRUNC), 0666);
+    }
+    if (fd < 0) fd = failed();
+    while (taken > 0) close(low[--taken]);
+    return fd;
 }
 
 void nx_close(int fd)

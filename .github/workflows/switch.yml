@@ -60,6 +60,10 @@ jobs:
           restore-keys: switch-
 
       - run: git -C switch/sdl apply ../../scripts/switch/sdl-docking.patch
+      - name: Make the icon, which the homebrew menu takes as a JPEG
+        run: |
+          python3 -m venv /tmp/pillow && /tmp/pillow/bin/pip -q install pillow
+          /tmp/pillow/bin/python -c 'from PIL import Image; Image.open("assets/icon/openreliant-256.png").convert("RGB").save("switch/icon.jpg", quality=90)'
       - name: Build
         run: |
           zig_folder=$(dirname "$(readlink -f "$(command -v zig)")")

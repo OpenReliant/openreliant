@@ -43,5 +43,5 @@ if "$nx-nm" openreliant.elf | grep -wE "sysctl(byname)?"; then
 fi
 "$nx-strip" openreliant.elf -o stripped.elf
 /opt/devkitpro/tools/bin/nacptool --create "OpenReliant" "OpenReliant" "$(sed -n 's/.*\.version = "\(.*\)".*/\1/p' "$root/build.zig.zon")" openreliant.nacp
-/opt/devkitpro/tools/bin/elf2nro stripped.elf openreliant.nro --icon="$root/src/switch/icon.jpg" --nacp=openreliant.nacp
+/opt/devkitpro/tools/bin/elf2nro stripped.elf openreliant.nro --icon="$root/switch/icon.jpg" --nacp=openreliant.nacp
 ls -la openreliant.nro
