@@ -515,7 +515,7 @@ pub const Failure = enum {
 };
 
 /// Why a download can't start: no memory, or no thread.
-pub const StartError = Allocator.Error || std.Thread.SpawnError;
+pub const StartError = Allocator.Error || @import("../../thread.zig").Thread.SpawnError;
 
 /// A download of a file from the web into memory: an index, or a thumbnail. A new `Fetch` (`.{}`)
 /// is idle until `start`.

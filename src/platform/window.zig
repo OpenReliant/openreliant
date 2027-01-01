@@ -5,6 +5,8 @@ const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("sdl");
 
+const on_switch = builtin.target.os.tag == .@"switch";
+
 const keyboard = @import("keyboard.zig");
 const macos = @import("macos.zig");
 const sdl = @import("sdl.zig");
@@ -71,7 +73,7 @@ pub const Window = struct {
         capture,
 
         fn flags(mode: Mode) c.SDL_WindowFlags {
-            const common = c.SDL_WINDOW_RESIZABLE | c.SDL_WINDOW_HIGH_PIXEL_DENSITY;
+            const common = c.SDL_WINDOW_RESIZABLE | c.SDL_WINDOW_HIGH_PIXEL_DENSITY | if (on_switch) c.SDL_WINDOW_VULKAN else 0;
             return common | switch (mode) {
                 .windowed => 0,
                 .fullscreen => c.SDL_WINDOW_FULLSCREEN,
@@ -94,7 +96,7 @@ pub const Window = struct {
         // The formats the game's shader comes in: Vulkan's everywhere it runs, Metal's on Apple's
         // systems.
         const formats = c.SDL_GPU_SHADERFORMAT_SPIRV | c.SDL_GPU_SHADERFORMAT_MSL;
-        const gpu = c.SDL_CreateGPUDevice(formats, false, null) orelse return fail("SDL_CreateGPUDevice");
+        const gpu = c.SDL_CreateGPUDevice(formats, false, if (on_switch) "vulkan" else null) orelse return fail("SDL_CreateGPUDevice");
         errdefer c.SDL_DestroyGPUDevice(gpu);
         if (mode != .capture and !c.SDL_ClaimWindowForGPUDevice(gpu, handle)) return fail("SDL_ClaimWindowForGPUDevice");
         return .{ .handle = handle, .gpu = gpu, .mode = mode, .pointer_moved_at = nanoseconds() };

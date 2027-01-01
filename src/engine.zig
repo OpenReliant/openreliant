@@ -29,6 +29,7 @@ pub const sources = @import("engine/sources.zig");
 pub const surrender = @import("engine/surrender.zig");
 pub const ui = @import("engine/ui.zig");
 pub const vm = @import("engine/vm.zig");
+pub const thread = @import("engine/thread.zig");
 pub const web = @import("engine/web.zig");
 
 /// The 32-bit address of a `T` in the payload's address space.

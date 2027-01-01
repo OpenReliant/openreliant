@@ -39,6 +39,11 @@ const log = std.log.scoped(.gpu);
 pub const Error = sdl.Error || Allocator.Error;
 const fail = sdl.fail;
 
+const on_switch = builtin.target.os.tag == .@"switch";
+
+/// Counts the frames drawn on the Switch, and the time spent waiting for the display, for its log.
+extern fn nx_frame(acquired: bool) void;
+
 /// How the frame is drawn beyond what the original did.
 pub const Settings = struct {
     /// 16-bit colour, dithered, as the original's 16-bit display modes drew: into a 16-bit colour
@@ -1764,6 +1769,8 @@ pub const Gpu = struct {
         var opened: Opened = .{ .commands = c.SDL_AcquireGPUCommandBuffer(gpu.handle) orelse return fail("SDL_AcquireGPUCommandBuffer") };
         if (!gpu.capture_only) {
             var texture: ?*c.SDL_GPUTexture = null;
+            if (on_switch) nx_frame(false);
+            defer if (on_switch) nx_frame(true);
             opened.texture = if (c.SDL_WaitAndAcquireGPUSwapchainTexture(opened.commands, gpu.window, &texture, &opened.width, &opened.height))
                 texture
             else

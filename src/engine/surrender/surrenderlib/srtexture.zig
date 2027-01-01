@@ -15,6 +15,7 @@ const math = @import("../math.zig");
 const tcache = @import("../../../formats/tcache.zig");
 const tga = @import("../../../formats/tga.zig");
 const srimage = @import("srimage.zig");
+const Thread = @import("../../thread.zig").Thread;
 pub const mod_pictures = @import("srtexture/mod_pictures.zig");
 pub const copies = @import("srtexture/copies.zig");
 pub const Copy = copies.Copy;
@@ -860,14 +861,14 @@ pub const max_threads = 16;
 /// **Improvement:** the original works on one core; a large mod picture's mipmaps and compression
 /// are shared between them all.
 pub fn shareRows(rows: usize, least: usize, context: anytype, comptime work: fn (@TypeOf(context), usize, usize) void) void {
-    const wanted = @max(@min(std.Thread.getCpuCount() catch 1, max_threads, rows / @max(least, 1)), 1);
+    const wanted = @max(@min(Thread.getCpuCount() catch 1, max_threads, rows / @max(least, 1)), 1);
     const share = @divCeil(rows, wanted);
-    var threads: [max_threads]?std.Thread = @splat(null);
+    var threads: [max_threads]?Thread = @splat(null);
     var first: usize = @min(share, rows);
     for (threads[1..wanted]) |*thread| {
         if (first >= rows) break;
         const count = @min(share, rows - first);
-        thread.* = std.Thread.spawn(.{}, work, .{ context, first, count }) catch blk: {
+        thread.* = Thread.spawn(.{}, work, .{ context, first, count }) catch blk: {
             work(context, first, count);
             break :blk null;
         };

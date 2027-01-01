@@ -35,6 +35,7 @@ const dds = @import("../../../../formats/dds.zig");
 const ktx2 = @import("../../../../formats/ktx2.zig");
 const texels = @import("../../../../formats/texels.zig");
 const srtexture = @import("../srtexture.zig");
+const Thread = @import("../../../thread.zig").Thread;
 const Level = srtexture.Level;
 const Image = srtexture.Image;
 const MapFile = srtexture.MapFile;
@@ -380,10 +381,10 @@ fn decodeAll(gpa: Allocator, read: *const Read, longest: u32) Allocator.Error!?I
         .{ .read = read, .role = .orm, .longest = longest, .gpa = gpa, .size = size },
         .{ .read = read, .role = .emissive, .longest = longest, .gpa = gpa },
     };
-    var threads: [tasks.len]?std.Thread = @splat(null);
+    var threads: [tasks.len]?Thread = @splat(null);
     for (tasks[1..], threads[1..]) |*task, *thread| {
         if (!task.wanted()) continue;
-        thread.* = std.Thread.spawn(.{}, Task.run, .{task}) catch blk: {
+        thread.* = Thread.spawn(.{}, Task.run, .{task}) catch blk: {
             task.run();
             break :blk null;
         };

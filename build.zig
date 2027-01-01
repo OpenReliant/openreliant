@@ -12,6 +12,16 @@ pub fn build(b: *std.Build) void {
     // compiles for the host first.
     const translate_c = b.dependency("translate_c", .{});
 
+    // The Nintendo Switch: the game's Zig code is compiled for it, and its C libraries with
+    // devkitA64, whose programs are in the folder this names (`switch.zig`).
+    const devkita64 = b.option([]const u8, "switch", "devkitA64's bin folder, to build the Switch's objects with the switch step");
+    const switch_target: ?std.Build.ResolvedTarget = if (devkita64 != null) b.resolveTargetQuery(.{
+        .cpu_arch = .aarch64,
+        .os_tag = .@"switch",
+        .cpu_model = .{ .explicit = &std.Target.aarch64.cpu.cortex_a57 },
+    }) else null;
+    const c_target = switch_target orelse target;
+
     // The library: readers for the game's files and the port of the game itself, shared by the
     // game and every tool.
     const lib = b.addModule("openreliant", .{
@@ -28,7 +38,7 @@ pub fn build(b: *std.Build) void {
     // check against.
     lib.addAnonymousImport("mission.d.luau", .{ .root_source_file = b.path("docs/guide/mission.d.luau") });
     lib.addAnonymousImport("mission-reference.md", .{ .root_source_file = b.path("docs/guide/mission-reference.md") });
-    addZlib(b, translate_c, lib, target);
+    addZlib(b, translate_c, lib, target, c_target);
 
     // The game: SDL3 in place of Win32 and DirectX, from the SDL package, which builds SDL from
     // source for the target.
@@ -59,7 +69,7 @@ pub fn build(b: *std.Build) void {
     // built for size: built for speed, the compiler takes gigabytes of memory on glslang's SPIR-V
     // tables (`SPIRV/doc.cpp`), enough to stop a 16 GB Linux runner, and the shaders compile once
     // into the shader cache anyway.
-    const shader_dependency = b.dependency("shader_compiler", .{ .target = target, .optimize = .small });
+    const shader_dependency = b.dependency("shader_compiler", .{ .target = c_target, .optimize = .small });
     const shader_library = shader_dependency.artifact("shader-compiler");
     platform.linkLibrary(shader_library);
     platform.addIncludePath(shader_library.getEmittedIncludeTree());
@@ -71,7 +81,7 @@ pub fn build(b: *std.Build) void {
     }
     // Mods' pictures are compressed for the GPU with bc7enc and rgbcx, built optimized whatever the
     // game's mode, as compressing a large picture is slow otherwise.
-    const texture_dependency = b.dependency("texture_compressor", .{ .target = target, .optimize = .fast });
+    const texture_dependency = b.dependency("texture_compressor", .{ .target = c_target, .optimize = .fast });
     const texture_library = texture_dependency.artifact("texture-compressor");
     platform.linkLibrary(texture_library);
     platform.addIncludePath(texture_library.getEmittedIncludeTree());
@@ -82,18 +92,18 @@ pub fn build(b: *std.Build) void {
     // optimized whatever the game's own mode: its mixer runs in the audio device's callback and has
     // to keep up with it, and unoptimized, HRTF over a burst of gunfire's voices falls behind and
     // the sound stutters.
-    const openal_library = b.dependency("openal_soft", .{ .target = target, .optimize = .fast }).artifact("openal");
+    const openal_library = b.dependency("openal_soft", .{ .target = c_target, .optimize = .fast }).artifact("openal");
     platform.addImport("al", translateHeader(translate_c, b.path("src/platform/openal.h"), openal_library, target, optimize));
     // The movies: FFmpeg's Bink decoders in place of RAD's Bink library, which deps/ffmpeg builds
     // from source for the target. It is built optimized whatever mode the game is built in, as
     // OpenAL Soft is, so that a movie decodes in time in a debug build too.
-    const ffmpeg_library = b.dependency("ffmpeg", .{ .target = target, .optimize = .fast }).artifact("avcodec");
+    const ffmpeg_library = b.dependency("ffmpeg", .{ .target = c_target, .optimize = .fast }).artifact("avcodec");
     platform.addImport("av", translateHeader(translate_c, b.path("src/platform/ffmpeg.h"), ffmpeg_library, target, optimize));
     // The outline fonts, which draw the interface's text at the window's resolution: FreeType,
     // which deps/freetype builds from source for the target. It is built optimized whatever mode
     // the game is built in, as FFmpeg is, so that a font's glyphs are drawn in time in a debug
     // build too.
-    const freetype_library = b.dependency("freetype", .{ .target = target, .optimize = .fast }).artifact("freetype");
+    const freetype_library = b.dependency("freetype", .{ .target = c_target, .optimize = .fast }).artifact("freetype");
     platform.addImport("ft", translateHeader(translate_c, b.path("src/platform/freetype.h"), freetype_library, target, optimize));
     if (macos_sdk) |sdk| {
         // OpenAL Soft reads its configuration through CoreFoundation on a Mac.
@@ -104,7 +114,7 @@ pub fn build(b: *std.Build) void {
     // builds from source for the target. Like FreeType, Luau is always built optimized so that
     // scripts run fast in debug builds too. The game links all of it, and sltool and the build's
     // `build-mission` only its parser (`sourceParser`); the library the tools share doesn't link it.
-    const luau_library = b.dependency("luau", .{ .target = target, .optimize = .fast }).artifact("luau");
+    const luau_library = b.dependency("luau", .{ .target = c_target, .optimize = .fast }).artifact("luau");
     const scripting = b.createModule(.{
         .root_source_file = b.path("src/scripting.zig"),
         .target = target,
@@ -139,7 +149,7 @@ pub fn build(b: *std.Build) void {
     source_parser.addAnonymousImport("missions.md", .{ .root_source_file = b.path("docs/guide/missions.md") });
     // The installer unpacks the game's cabinet with libarchive, which deps/libarchive builds from
     // source for the target.
-    const archive_dependency = b.dependency("libarchive", .{ .target = target, .optimize = optimize });
+    const archive_dependency = b.dependency("libarchive", .{ .target = c_target, .optimize = optimize });
     const archive_library = archive_dependency.artifact("archive");
     b.getInstallStep().dependOn(&b.addInstallFile(archive_dependency.namedLazyPath("LICENSE-libarchive.txt"), "LICENSE-libarchive.txt").step);
     if (macos_sdk) |sdk| addMacosSdk(b, archive_library.root_module, sdk);
@@ -229,7 +239,7 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/root.zig"),
         .target = b.graph.host,
     });
-    addZlib(b, translate_c, host_lib, b.graph.host);
+    addZlib(b, translate_c, host_lib, b.graph.host, b.graph.host);
     const build_mission = b.addExecutable(.{
         .name = "build-mission",
         .root_module = b.createModule(.{
@@ -251,6 +261,8 @@ pub fn build(b: *std.Build) void {
     for ([_][]const u8{ "openreliant-256.png", "openreliant-512.png" }) |icon| {
         openreliant.root_module.addAnonymousImport(icon, .{ .root_source_file = b.path(b.fmt("assets/icon/{s}", .{icon})) });
     }
+
+    if (switch_target) |horizon| @import("switch.zig").add(b, openreliant.root_module, horizon, optimize, devkita64.?);
 
     runStep(b, "play", "Run the game", openreliant);
 
@@ -493,8 +505,8 @@ fn translateHeader(translate_c: *std.Build.Dependency, header: std.Build.LazyPat
 /// inflates with (`src/formats/png.zig`): several times faster than `std.compress.flate`. It is
 /// built optimized whatever mode the rest is built in, as the other C libraries are. libarchive asks
 /// for zlib with the same options, so the game builds and links one copy.
-fn addZlib(b: *std.Build, translate_c: *std.Build.Dependency, module: *std.Build.Module, target: std.Build.ResolvedTarget) void {
-    const zlib = b.dependency("zlib", .{ .target = target, .optimize = .fast }).artifact("z");
+fn addZlib(b: *std.Build, translate_c: *std.Build.Dependency, module: *std.Build.Module, target: std.Build.ResolvedTarget, c_target: std.Build.ResolvedTarget) void {
+    const zlib = b.dependency("zlib", .{ .target = c_target, .optimize = .fast }).artifact("z");
     module.addImport("zlib", translateHeader(translate_c, zlib.getEmittedIncludeTree().path(b, "zlib.h"), zlib, target, .fast));
 }
 

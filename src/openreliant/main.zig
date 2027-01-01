@@ -32,6 +32,7 @@ const srd3d = engine.surrender.srd3d;
 const game = engine.game;
 const save = game.gameflow.save;
 const camera = game.camera;
+const on_switch = @import("builtin").os.tag == .@"switch";
 const network_enabled = @import("network_options").enabled;
 const NetworkPilot = @import("network/graphical.zig");
 const Directory = @import("network/directory.zig");
@@ -144,11 +145,13 @@ const TextureMemory = struct {
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
-    if (args.len > 1 and std.mem.eql(u8, args[1], "install")) return install.main(init.io, arena, args[2..]);
-    if (args.len > 1 and std.mem.eql(u8, args[1], "joysticks")) return joysticks.main(init.io, arena, args[2..]);
-    if (args.len > 1 and std.mem.eql(u8, args[1], "missions")) return missions.main(init.io, arena, args[2..]);
-    if (args.len > 1 and std.mem.eql(u8, args[1], "hooks")) return hooks_command.main(init.io, args[2..]);
-    if (args.len > 1 and std.mem.eql(u8, args[1], "debug")) return debug_command.main(init.io, init.gpa, args[2..]);
+    if (!on_switch) {
+        if (args.len > 1 and std.mem.eql(u8, args[1], "install")) return install.main(init.io, arena, args[2..]);
+        if (args.len > 1 and std.mem.eql(u8, args[1], "joysticks")) return joysticks.main(init.io, arena, args[2..]);
+        if (args.len > 1 and std.mem.eql(u8, args[1], "missions")) return missions.main(init.io, arena, args[2..]);
+        if (args.len > 1 and std.mem.eql(u8, args[1], "hooks")) return hooks_command.main(init.io, args[2..]);
+        if (args.len > 1 and std.mem.eql(u8, args[1], "debug")) return debug_command.main(init.io, init.gpa, args[2..]);
+    }
     const headless = args.len > 1 and std.mem.eql(u8, args[1], "--headless");
     if (headless or (args.len > 1 and std.mem.eql(u8, args[1], "session"))) {
         if ((args.len == 2 and !headless) or (args.len == 3 and

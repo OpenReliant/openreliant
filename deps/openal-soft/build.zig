@@ -13,6 +13,7 @@ pub fn build(b: *std.Build) void {
     const os = target.result.os.tag;
     const arch = target.result.cpu.arch;
     const windows = os == .windows;
+    const horizon = os == .@"switch";
     const x86 = arch.isX86();
 
     const module = b.createModule(.{
@@ -26,15 +27,15 @@ pub fn build(b: *std.Build) void {
         .ALSOFT_FORCE_ALIGN = "",
         .ALSOFT_EMBED_HRTF_DATA = true,
         .HAVE_PROC_PIDPATH = os == .macos,
-        .HAVE_DLFCN_H = !windows,
+        .HAVE_DLFCN_H = !windows and !horizon,
         .HAVE_PTHREAD_NP_H = null,
         .HAVE_CPUID_H = x86 and !windows,
         .HAVE_INTRIN_H = windows,
         .HAVE_GUIDDEF_H = windows,
         .HAVE_GCC_GET_CPUID = x86 and !windows,
         .HAVE_CPUID_INTRINSIC = x86 and windows,
-        .HAVE_PTHREAD_SETSCHEDPARAM = !windows,
-        .HAVE_PTHREAD_SETNAME_NP = !windows,
+        .HAVE_PTHREAD_SETSCHEDPARAM = !windows and !horizon,
+        .HAVE_PTHREAD_SETNAME_NP = !windows and !horizon,
         .HAVE_PTHREAD_SET_NAME_NP = null,
         .ALSOFT_INSTALL_DATADIR = null,
         .HAVE_DLOPEN_NOTES = null,

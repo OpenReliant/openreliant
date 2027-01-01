@@ -25,6 +25,10 @@
 //! **Improvement:** the original never reads the web.
 
 const std = @import("std");
+const builtin = @import("builtin");
+
+const threads = @import("thread.zig");
+const Thread = threads.Thread;
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
@@ -32,7 +36,7 @@ const log = std.log.scoped(.web);
 
 /// What the downloads allocate from: a thread-safe allocator that stays usable after `main`
 /// returns, since a download's thread can outlive it.
-pub const allocator = std.heap.smp_allocator;
+pub const allocator = if (builtin.os.tag == .@"switch") std.heap.c_allocator else std.heap.smp_allocator;
 
 /// The size of the buffers a response is read through.
 pub const chunk_size = std.fmt.parseIntSizeSuffix("64KiB", 10) catch unreachable;
@@ -373,7 +377,7 @@ pub fn Download(comptime Job: type) type {
 
         /// Starts `job` on a thread of its own, within `limits`. The download takes the job, which
         /// is freed with it (`Job.deinit`), even if it can't start. It must be idle.
-        pub fn start(download: *Self, job: Job, limits: Limits) (Allocator.Error || std.Thread.SpawnError)!void {
+        pub fn start(download: *Self, job: Job, limits: Limits) (Allocator.Error || Thread.SpawnError)!void {
             std.debug.assert(download.shared == null);
             var taken = job;
             const shared = allocator.create(Shared) catch |err| {
@@ -381,7 +385,7 @@ pub fn Download(comptime Job: type) type {
                 return err;
             };
             shared.* = .{ .job = taken, .limits = limits };
-            const thread = std.Thread.spawn(.{}, work, .{shared}) catch |err| {
+            const thread = Thread.spawn(.{}, work, .{shared}) catch |err| {
                 if (@hasDecl(Job, "deinit")) shared.job.deinit();
                 allocator.destroy(shared);
                 return err;
@@ -444,7 +448,7 @@ pub fn Download(comptime Job: type) type {
         /// leaves the answer in `shared`.
         fn work(shared: *Shared) void {
             defer shared.letGo();
-            var threaded: Io.Threaded = .init(allocator, .{});
+            var threaded: threads.Threaded = .init(allocator, .{});
             defer threaded.deinit();
             const io = threaded.io();
             var returned: Io.Event = .unset;

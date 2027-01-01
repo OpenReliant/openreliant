@@ -15,6 +15,7 @@ pub fn available(io: std.Io, gpa: std.mem.Allocator) ?u64 {
         .linux => linux(io, gpa),
         .macos => macos(),
         .windows => windows(),
+        .@"switch" => nx_memory_free(),
         else => null,
     };
 }
@@ -78,6 +79,8 @@ const MemoryStatus = extern struct {
     available_virtual: u64 = 0,
     available_extended_virtual: u64 = 0,
 };
+
+extern fn nx_memory_free() u64;
 
 extern "kernel32" fn GlobalMemoryStatusEx(status: *MemoryStatus) callconv(.winapi) c_int;
 

@@ -382,7 +382,7 @@ fn queryTargets(buffer: *[max_targets]net.IpAddress) []const net.IpAddress {
         buffer[count] = .{ .ip4 = .{ .bytes = bytes, .port = 0 } };
         count += 1;
     }
-    if (builtin.os.tag == .windows) return buffer[0..count];
+    if (builtin.os.tag == .windows or builtin.os.tag == .@"switch") return buffer[0..count];
     var list: ?*ifaddrs = null;
     if (getifaddrs(&list) != 0) return buffer[0..count];
     defer if (list) |first| freeifaddrs(first);

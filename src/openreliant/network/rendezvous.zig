@@ -8,7 +8,9 @@
 //! altered them could stop a connection but not stand in for the host.
 const std = @import("std");
 const Io = std.Io;
-const web = @import("openreliant").engine.web;
+const engine = @import("openreliant").engine;
+const web = engine.web;
+const Thread = engine.thread.Thread;
 const net = @import("transport.zig");
 const Rendezvous = @This();
 const log = std.log.scoped(.rendezvous);
@@ -193,7 +195,7 @@ state: std.atomic.Value(State) = .init(.starting),
 stop: std.atomic.Value(bool) = .init(false),
 /// Whether a joining player is connected, and so asks the directory only now and then.
 settled: std.atomic.Value(bool) = .init(false),
-thread: ?std.Thread = null,
+thread: ?Thread = null,
 /// The directory's STUN servers, as the transport takes them, once `state` is `ready`.
 stun_buffer: [256:0]u8 = @splat(0),
 /// A host's token, guarded by `token_lock`, which its registration sets and renews.
@@ -239,7 +241,7 @@ pub fn create(directory: []const u8, role: Role) !*Rendezvous {
     if (trimmed.len == 0 or trimmed.len > rendezvous.origin_buffer.len) return error.InvalidDirectory;
     @memcpy(rendezvous.origin_buffer[0..trimmed.len], trimmed);
     rendezvous.origin_len = trimmed.len;
-    rendezvous.thread = try std.Thread.spawn(.{}, run, .{rendezvous});
+    rendezvous.thread = try Thread.spawn(.{}, run, .{rendezvous});
     lockActive();
     defer unlockActive();
     active = rendezvous;
@@ -449,7 +451,7 @@ fn timed(io: Io, worker: *Worker, comptime round: anytype, args: anytype) !void 
 }
 
 fn run(rendezvous: *Rendezvous) void {
-    var threaded: Io.Threaded = .init(web.allocator, .{});
+    var threaded: engine.thread.Threaded = .init(web.allocator, .{});
     defer threaded.deinit();
     const io = threaded.io();
     const worker = web.allocator.create(Worker) catch return rendezvous.state.store(.failed, .release);
