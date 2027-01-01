@@ -31,7 +31,7 @@ cd "$out"
 "$nx-gcc" $flags -I"$root/switch/sdl/src/video/khronos" -I"$portlibs/include" -I"$libnx/include" -c "$root/src/switch/driver.c"
 "$nx-gcc" $flags -I"$libnx/include" -c "$root/switch/nxvk/switch/smoke/nvk_compat.c"
 "$nx-g++" -specs="$libnx/switch.specs" $arch -L"$portlibs/lib" -L"$libnx/lib" \
-    -o openreliant.elf -Wl,--gc-sections -Wl,-Map,openreliant.map \
+    -o openreliant.elf -Wl,--gc-sections -Wl,--wrap=threadTlsAlloc,--wrap=threadTlsGet,--wrap=threadTlsSet,--wrap=threadTlsFree -Wl,-Map,openreliant.map \
     zig/switch/game.o driver.o nvk_compat.o \
     -Wl,--whole-archive "$root/switch/driver/lib/libnvk.a" -Wl,--no-whole-archive \
     -Wl,--start-group zig/switch/libgame-c.a "$root/switch/sdl-build/libSDL3.a" "$root/switch/driver/lib/libnvk_support.a" \

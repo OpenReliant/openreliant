@@ -59,7 +59,7 @@ jobs:
           key: switch-${{ github.sha }}
           restore-keys: switch-
 
-      - run: git -C switch/sdl apply ../../scripts/switch/sdl-docking.patch
+      - run: git -C switch/sdl apply ../../scripts/switch/sdl-docking.patch ../../scripts/switch/sdl-touch.patch
       - name: Make the icon, which the homebrew menu takes as a JPEG
         run: |
           python3 -m venv /tmp/pillow && /tmp/pillow/bin/pip -q install pillow
@@ -88,7 +88,7 @@ jobs:
           cp switch/out/openreliant.nro "$folder/"
           {
             echo "https://github.com/OpenReliant/openreliant at $GITHUB_SHA (branch spike/switch-game)"
-            echo "https://github.com/nx-mod/sdl3-nx at $SDL_COMMIT, with scripts/switch/sdl-docking.patch"
+            echo "https://github.com/nx-mod/sdl3-nx at $SDL_COMMIT, with the patches in scripts/switch"
             echo "https://github.com/PalindromicBreadLoaf/nxvk at $NXVK_COMMIT, GPL-2.0-or-later"
           } > "$folder/SOURCE.txt"
       - uses: actions/upload-artifact@v7

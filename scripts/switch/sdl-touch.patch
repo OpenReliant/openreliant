@@ -1,0 +1,88 @@
+--- a/src/video/switch/SDL_switchtouch.c	2027-01-01 17:18:08
++++ b/src/video/switch/SDL_switchtouch.c	2027-01-01 17:18:08
+@@ -36,7 +36,6 @@
+ {
+     hidInitializeTouchScreen();
+     SDL_AddTouch(touch_id, SDL_TOUCH_DEVICE_DIRECT, "Switch");
+-    SDL_SetHintWithPriority(SDL_HINT_TOUCH_MOUSE_EVENTS, "0", SDL_HINT_DEFAULT);
+     SDL_memset(&touchState, 0, sizeof(HidTouchScreenState));
+     SDL_memset(&touchStateOld, 0, sizeof(HidTouchScreenState));
+ }
+@@ -61,57 +60,35 @@
+     SDL_memcpy(&touchStateOld, &touchState, sizeof(touchState));
+ 
+     if (hidGetTouchScreenStates(&touchState, 1)) {
+-        /* Finger down */
+-        if (touchStateOld.count < touchState.count) {
+-            for (i = 0; i < touchState.count; i++) {
+-                found = false;
+-
+-                for (j = 0; j < touchStateOld.count; j++) {
+-                    if (touchStateOld.touches[j].finger_id == touchState.touches[i].finger_id) {
+-                        found = false;
+-                        break;
+-                    }
+-                }
+-
+-                if (!found) {
+-                    SDL_SendTouch(timestamp, id,
+-                                  (SDL_FingerID)touchState.touches[i].finger_id + 1,
+-                                  window, false,
+-                                  (float)touchState.touches[i].x / rel_w,
+-                                  (float)touchState.touches[i].y / rel_h, 1);
+-                }
+-            }
+-        }
+-
+-        /* Scan for moves or up */
++        /* Fingers up */
+         for (i = 0; i < touchStateOld.count; i++) {
+             found = false;
+-
+             for (j = 0; j < touchState.count; j++) {
+-                if (touchState.touches[j].finger_id == touchStateOld.touches[i].finger_id) {
+-                    found = false;
+-                    /* Finger moved */
+-                    if (touchState.touches[j].x != touchStateOld.touches[i].x || touchState.touches[j].y != touchStateOld.touches[i].y) {
+-                        SDL_SendTouchMotion(timestamp, id,
+-                                            (SDL_FingerID)touchState.touches[j].finger_id + 1,
+-                                            window,
+-                                            (float)touchState.touches[j].x / rel_w,
+-                                            (float)touchState.touches[j].y / rel_h, 1);
+-                    }
+-                    break;
+-                }
++                found |= touchState.touches[j].finger_id == touchStateOld.touches[i].finger_id;
+             }
+-
+             if (!found) {
+-                /* Finger Up */
+-                SDL_SendTouch(timestamp, id,
+-                              (SDL_FingerID)touchStateOld.touches[i].finger_id + 1,
+-                              window,
+-                              false,
++                SDL_SendTouch(timestamp, id, (SDL_FingerID)touchStateOld.touches[i].finger_id + 1, window,
++                              SDL_EVENT_FINGER_UP,
+                               (float)touchStateOld.touches[i].x / rel_w,
+                               (float)touchStateOld.touches[i].y / rel_h, 1);
+             }
+         }
++
++        /* Fingers down, and moves */
++        for (i = 0; i < touchState.count; i++) {
++            const SDL_FingerID finger = (SDL_FingerID)touchState.touches[i].finger_id + 1;
++            const float x = (float)touchState.touches[i].x / rel_w;
++            const float y = (float)touchState.touches[i].y / rel_h;
++            found = false;
++            for (j = 0; j < touchStateOld.count; j++) {
++                found |= touchStateOld.touches[j].finger_id == touchState.touches[i].finger_id;
++            }
++            if (found) {
++                SDL_SendTouchMotion(timestamp, id, finger, window, x, y, 1);
++            } else {
++                SDL_SendTouch(timestamp, id, finger, window, SDL_EVENT_FINGER_DOWN, x, y, 1);
++            }
++        }
+     }
+ }
+ 

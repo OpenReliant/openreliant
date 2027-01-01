@@ -374,6 +374,65 @@ void nx_frame(bool acquired)
     waited = longest = frames = 0;
 }
 
+// Thread storage by key, in place of libnx's (the linker's --wrap), which has room for 12 keys:
+// SDL and the driver take most of them, and OpenAL needs more. One of libnx's keys is left, whose
+// destructor runs those of all the others.
+enum { MOST_KEYS = 128 };
+
+static _Atomic(void (*)(void *)) key_destructors[MOST_KEYS];
+static atomic_bool key_taken[MOST_KEYS];
+static __thread void *key_values[MOST_KEYS];
+static s32 thread_end_key = -1;
+
+s32 __real_threadTlsAlloc(void (*destructor)(void *));
+void __real_threadTlsSet(s32 key, void *value);
+
+static void end_thread(void *unused)
+{
+    for (bool again = true; again;) {
+        again = false;
+        for (int key = 0; key < MOST_KEYS; key++) {
+            void *value = key_values[key];
+            void (*destructor)(void *) = atomic_load(&key_destructors[key]);
+            if (!value || !destructor) continue;
+            key_values[key] = NULL;
+            destructor(value);
+            again = true;
+        }
+    }
+}
+
+s32 __wrap_threadTlsAlloc(void (*destructor)(void *))
+{
+    static Mutex lock;
+    mutexLock(&lock);
+    if (thread_end_key < 0) thread_end_key = __real_threadTlsAlloc(end_thread);
+    mutexUnlock(&lock);
+    for (int key = 0; key < MOST_KEYS; key++) {
+        if (atomic_exchange(&key_taken[key], true)) continue;
+        atomic_store(&key_destructors[key], destructor);
+        return key;
+    }
+    return -1;
+}
+
+void *__wrap_threadTlsGet(s32 key)
+{
+    return key_values[key];
+}
+
+void __wrap_threadTlsSet(s32 key, void *value)
+{
+    key_values[key] = value;
+    if (value && thread_end_key >= 0) __real_threadTlsSet(thread_end_key, key_values);
+}
+
+void __wrap_threadTlsFree(s32 key)
+{
+    atomic_store(&key_destructors[key], NULL);
+    atomic_store(&key_taken[key], false);
+}
+
 // The memory left to the program.
 uint64_t nx_memory_free(void)
 {

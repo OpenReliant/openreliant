@@ -84,7 +84,9 @@ pub const Movies = struct {
     /// pointer, its buttons and its wheel into the devices, the wheel's notches no screen took
     /// last pass let go, and a controller connected or taken out noted. Null where the window was
     /// closed, which quits the game (`game_exit`).
-    pub fn pump(movies: *Movies) ?Pumped {
+    /// A gamepad works as the window `shows` it: a movie, or a screen of the rooms.
+    pub fn pump(movies: *Movies, shows: platform.menu_pad.Use) ?Pumped {
+        movies.presenter.window.pad.use = shows;
         if (movies.service) |service| if (!service.tick(service.context)) return null;
         const devices = movies.devices;
         var pumped: Pumped = .{};
@@ -119,7 +121,7 @@ pub const Movies = struct {
     fn run(movies: *Movies, player: *movie.Player, name: []const u8) !?movie.End {
         const devices = movies.devices;
         while (true) {
-            const pumped = movies.pump() orelse return null;
+            const pumped = movies.pump(.movie) orelse return null;
             // The message pump pauses the movie while the window is away (`BinkPause`).
             if (pumped.active) |active| player.bink.pause(!active, platform.window.nanoseconds());
             if (movies.timer) |timer| timer.sound.runTimer(timer.clock, platform.window.ticks());

@@ -848,7 +848,7 @@ pub const Driver = struct {
         driver.outlines.startFrame();
         const movies = driver.movies;
         const devices = movies.devices;
-        const pumped = movies.pump() orelse return false;
+        const pumped = movies.pump(.menus) orelse return false;
         if (pumped.active) |active| driver.activate(active);
         devices.keyboard.read();
         const ticks = platform.window.ticks();

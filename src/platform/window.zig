@@ -9,6 +9,7 @@ const on_switch = builtin.target.os.tag == .@"switch";
 
 const keyboard = @import("keyboard.zig");
 const macos = @import("macos.zig");
+const menu_pad = @import("menu_pad.zig");
 const sdl = @import("sdl.zig");
 
 pub const Error = sdl.Error;
@@ -63,6 +64,8 @@ pub const Window = struct {
     /// pointer shows over it (`showPointer`).
     pointer_moved_at: u64 = 0,
     pointer_shown: bool = true,
+    /// What gamepads do in the menus and the movies.
+    pad: menu_pad.MenuPad = .{},
 
     /// The most of one of the system's text events kept, the room SDL gives one.
     const text_room = 32;
@@ -99,6 +102,7 @@ pub const Window = struct {
         const gpu = c.SDL_CreateGPUDevice(formats, false, if (on_switch) "vulkan" else null) orelse return fail("SDL_CreateGPUDevice");
         errdefer c.SDL_DestroyGPUDevice(gpu);
         if (mode != .capture and !c.SDL_ClaimWindowForGPUDevice(gpu, handle)) return fail("SDL_ClaimWindowForGPUDevice");
+        if (mode != .capture and !c.SDL_InitSubSystem(c.SDL_INIT_GAMEPAD)) std.log.scoped(.sdl).warn("no gamepad works in the menus: {s}", .{c.SDL_GetError()});
         return .{ .handle = handle, .gpu = gpu, .mode = mode, .pointer_moved_at = nanoseconds() };
     }
 
@@ -116,6 +120,7 @@ pub const Window = struct {
     }
 
     pub fn close(window: *Window) void {
+        window.pad.close();
         if (window.mode != .capture) c.SDL_ReleaseWindowFromGPUDevice(window.gpu, window.handle);
         c.SDL_DestroyGPUDevice(window.gpu);
         c.SDL_DestroyWindow(window.handle);
@@ -142,14 +147,21 @@ pub const Window = struct {
     /// quit that arrives now waits for `poll`, so the game still hears it.
     pub fn drain(window: *Window) void {
         window.pump();
-        while (window.poll()) |event| {
+        while (window.pollSystem()) |event| {
             if (event == .quit) window.quit_owed = true;
         }
     }
 
-    /// The next event waiting, or null. Alt and Enter, added for OpenReliant, switch between the
-    /// window and the full screen, and reach the game only as the switch (`Event.fullscreen`).
+    /// The next event waiting, from the system or from a gamepad that stands in for the mouse and
+    /// the keyboard (`menu_pad`), or null.
     pub fn poll(window: *Window) ?Event {
+        if (window.pollSystem()) |event| return event;
+        return if (window.mode == .capture) null else window.pad.next(window.size(), nanoseconds());
+    }
+
+    /// The next event waiting from the system, or null. Alt and Enter, added for OpenReliant, switch between the
+    /// window and the full screen, and reach the game only as the switch (`Event.fullscreen`).
+    fn pollSystem(window: *Window) ?Event {
         if (window.quit_owed) {
             window.quit_owed = false;
             return .quit;
@@ -182,17 +194,21 @@ pub const Window = struct {
                     if (window.nextTyped()) |character| return .{ .typed = character };
                 },
                 c.SDL_EVENT_JOYSTICK_ADDED, c.SDL_EVENT_JOYSTICK_REMOVED => return .controllers,
+                c.SDL_EVENT_GAMEPAD_ADDED => window.pad.add(event.gdevice.which),
+                c.SDL_EVENT_GAMEPAD_REMOVED => window.pad.remove(event.gdevice.which),
                 c.SDL_EVENT_KEYMAP_CHANGED => return .keymap,
                 c.SDL_EVENT_WINDOW_FOCUS_GAINED => return .{ .active = true },
                 c.SDL_EVENT_WINDOW_FOCUS_LOST => return .{ .active = false },
                 c.SDL_EVENT_MOUSE_MOTION => {
                     window.pointer_moved_at = nanoseconds();
                     const points = window.size();
+                    const at: [2]f32 = .{
+                        event.motion.x / @as(f32, @floatFromInt(points[0])),
+                        event.motion.y / @as(f32, @floatFromInt(points[1])),
+                    };
+                    window.pad.place(at);
                     return .{ .pointer = .{
-                        .at = .{
-                            event.motion.x / @as(f32, @floatFromInt(points[0])),
-                            event.motion.y / @as(f32, @floatFromInt(points[1])),
-                        },
+                        .at = at,
                         .moved = .{ event.motion.xrel, event.motion.yrel },
                     } };
                 },
@@ -244,8 +260,9 @@ pub const Window = struct {
 
     /// Shows the system's pointer over the window, or hides it: where the game draws its own
     /// (`drawn`), in full screen, and once it has rested over the window (`pointerShows`). It
-    /// shows again as soon as it moves.
+    /// shows again as soon as it moves. A gamepad moves the pointer while the game draws one.
     pub fn showPointer(window: *Window, drawn: bool) void {
+        window.pad.use = if (drawn) .menus else .flight;
         if (window.mode == .capture) return;
         const shown = pointerShows(drawn, window.fillsDisplay(), nanoseconds() -| window.pointer_moved_at);
         if (shown == window.pointer_shown) return;
