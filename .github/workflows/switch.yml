@@ -50,7 +50,7 @@ jobs:
         with:
           version: 0.17.1
           use-cache: false
-      - uses: actions/cache@v5
+      - uses: actions/cache/restore@v5
         with:
           path: |
             .zig-cache
@@ -65,9 +65,18 @@ jobs:
           zig_folder=$(dirname "$(readlink -f "$(command -v zig)")")
           docker run --rm -v "$PWD:/work" -v "$zig_folder:/zig:ro" -w /work \
             -e PATH=/zig:/usr/local/bin:/usr/bin:/bin -e ZIG_GLOBAL_CACHE_DIR=/work/switch/zig-global \
-            docker.io/devkitpro/devkita64 bash scripts/switch/build.sh
+            docker.io/devkitpro/devkita64 bash scripts/switch/build.sh || failed=1
           sudo chown -R "$(id -u):$(id -g)" .
+          exit ${failed:-0}
 
+      - if: always()
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            .zig-cache
+            zig-pkg
+            switch/zig-global
+          key: switch-${{ github.sha }}
       - name: Lay out the SD card folder
         run: |
           folder=sdcard/switch/openreliant
