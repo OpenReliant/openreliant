@@ -7,8 +7,8 @@
         .shader_compiler = .{ .path = "deps/shader-compiler" },
         .texture_compressor = .{ .path = "deps/texture-compressor" },
         .sdl = .{
-            .url = "git+https://github.com/castholm/SDL.git?ref=v0.6.1+3.4.20#ce475292f172d506468218f939ef607d9be5e083",
-            .hash = "sdl-0.6.1+3.4.20-SDL--rskqQH3W9l4AJX-kdZ93M9XuhsqLrUsd2fnUE_X",
+            .url = "git+https://github.com/castholm/SDL.git?ref=v0.6.2+3.4.22#90c9a9dcfa4fb086d5d0f671dfc71d9bf2650352",
+            .hash = "sdl-0.6.2+3.4.22-SDL--knSqQHM1d7ZCdXNMmiDwu60a6WPrVQsdOg7CStx",
         },
         .libarchive = .{
             .path = "deps/libarchive",
