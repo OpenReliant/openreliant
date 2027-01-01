@@ -57,12 +57,31 @@ These layouts ignore the button numbers in `GamepadConfig`.
 | Both triggers | Match target speed | The same |
 | Right stick | Roll and speed | Nothing |
 | Bumpers | Previous and next enemy target | Nothing |
-| D-pad left and right | Turn the missile ring | The same |
+| D-pad left and right | Next and previous missile | The same |
 | D-pad up, down | Radar range, countermeasures | The same |
 | Left stick click | Target what is under the reticle | Nothing. Hold X and press it twice instead |
 | Right stick click | Jump drive | The same |
 | Back | Radio menu: the D-pad and A choose, B closes | The same |
 | A, B and both triggers | Eject | The same |
+
+While you hold X or Y, the display shows a menu of what the buttons do, as on the Dreamcast.
+
+Hold X for targeting. A list on the right shows the ships you can target:
+
+| Control | While you hold X |
+|---|---|
+| D-pad left and right | Change the list: friendlies, enemies, or the subobjects of your target |
+| D-pad up and down | Previous and next name in the list |
+| A, B, Y | Nearest enemy, torpedo bomber, nearest friendly |
+
+Hold Y for the systems of your ship:
+
+| Control | While you hold Y |
+|---|---|
+| D-pad up and down | Order your wing to attack your target, or to help you |
+| D-pad left and right | Previous and next camera |
+| Left and right trigger | Strafe or roll with the left stick |
+| A, B, X | Blind fire, special equipment, next gun mode |
 
 The left stick works like a flight stick: when you push it forward, the nose goes down. To invert this, set `JoystickInvert=0` (see [Settings](#settings)).
 

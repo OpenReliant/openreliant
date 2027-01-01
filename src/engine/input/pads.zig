@@ -67,6 +67,12 @@ pub const Command = union(enum) {
     next_choice,
     previous_choice,
     choose,
+    /// The targeting menu's (`hud.pad_menus.Pages`): its next or previous page, and the next or
+    /// previous name on the page.
+    next_page,
+    previous_page,
+    next_name,
+    previous_name,
 };
 
 pub const Chord = struct {
@@ -98,8 +104,8 @@ fn twice(layer: Layer, button: Button, action: Action) Chord {
 const shared = [_]Chord{
     does(.flying, .south, .fire_lasers),
     does(.flying, .east, .launch_missile),
-    does(.flying, .dpad_left, .rotate_missiles_anticlockwise),
-    does(.flying, .dpad_right, .rotate_missiles_clockwise),
+    does(.flying, .dpad_left, .rotate_missiles_clockwise),
+    does(.flying, .dpad_right, .rotate_missiles_anticlockwise),
     does(.flying, .dpad_up, .radar_ranges),
     does(.flying, .dpad_down, .countermeasures),
     // The Dreamcast has neither button: it jumps by itself, and has no radio menu.
@@ -109,10 +115,10 @@ const shared = [_]Chord{
     does(.targeting, .south, .target_nearest_enemy),
     does(.targeting, .east, .target_torpedo),
     does(.targeting, .north, .target_nearest_friendly),
-    does(.targeting, .dpad_left, .previous_enemy_target),
-    does(.targeting, .dpad_right, .next_enemy_target),
-    does(.targeting, .dpad_up, .previous_subtarget),
-    does(.targeting, .dpad_down, .next_subtarget),
+    .{ .layer = .targeting, .button = .dpad_left, .command = .previous_page },
+    .{ .layer = .targeting, .button = .dpad_right, .command = .next_page },
+    .{ .layer = .targeting, .button = .dpad_up, .command = .previous_name },
+    .{ .layer = .targeting, .button = .dpad_down, .command = .next_name },
 
     does(.systems, .south, .toggle_blindfire),
     does(.systems, .west, .gunnery_window),
@@ -185,6 +191,23 @@ fn matchSpeed(silences: []const Action) Combo {
 /// prototype's `0x000429A4`).
 const double_tap = 300;
 
+/// How long X or Y is held before its menu shows, in milliseconds (the Dreamcast version's
+/// `0x00084D50`).
+const menu_delay = 150;
+
+/// A button held in the targeting menu counts as pressed again after `first_repeat` milliseconds, and
+/// then every `next_repeat` (the Dreamcast version's `0x00042C14`). Before each, it counts as up for
+/// `repeat_gap`, so that a new press is seen.
+const first_repeat = 400;
+const next_repeat = 150;
+const repeat_gap = 50;
+
+/// Whether a button held for `held` milliseconds counts as down, as it repeats.
+fn repeats(held: u64) bool {
+    if (held < first_repeat - repeat_gap) return true;
+    return (held - (first_repeat - repeat_gap)) % next_repeat >= repeat_gap;
+}
+
 /// The views the camera's buttons go round.
 const cameras = [_]Action{ .cockpit_camera, .external_camera, .target_camera, .flyby_camera, .missile_camera };
 
@@ -193,17 +216,23 @@ const strafe_at = 400;
 
 const Actions = std.EnumSet(Action);
 
-/// The radio menu's buttons held, or latched.
-pub const Choices = packed struct {
+/// The menus' buttons held, or latched.
+pub const Choices = struct {
     next: bool = false,
     previous: bool = false,
     choose: bool = false,
+    next_page: bool = false,
+    previous_page: bool = false,
+    next_name: bool = false,
+    previous_name: bool = false,
 };
 
 pub const State = struct {
     /// Whether the radio's menu is open, which takes some of the buttons.
     radio_open: bool = false,
     layer: Layer = .flying,
+    /// When `layer` began.
+    layer_from: u64 = 0,
     /// The time, in milliseconds, which the double taps go by.
     now: u64 = 0,
     /// How each button went down, whose meaning it keeps until it comes up.
@@ -218,7 +247,7 @@ pub const State = struct {
     latched: Latches = .{},
     taken: Latches = .{},
 
-    const Press = struct { layer: Layer, twice: bool };
+    const Press = struct { layer: Layer, twice: bool, at: u64 };
 
     pub const Latches = struct {
         actions: Actions = .empty,
@@ -239,7 +268,9 @@ pub const State = struct {
         read.pov = @splat(JoystickState.centred);
         state.actions = .empty;
         state.choices = .{};
-        state.layer = state.layerNow(read);
+        const layer = state.layerNow(read);
+        if (layer != state.layer) state.layer_from = state.now;
+        state.layer = layer;
         var strafing = false;
         var rolling = false;
         for (&state.presses, read.buttons, 0..) |*press, value, number| {
@@ -264,6 +295,7 @@ pub const State = struct {
                     .next_choice => state.choices.next = true,
                     .previous_choice => state.choices.previous = true,
                     .choose => state.choices.choose = true,
+                    inline .next_page, .previous_page, .next_name, .previous_name => |_, name| @field(state.choices, @tagName(name)) = repeats(state.now -| how.at),
                 }
             }
         }
@@ -294,7 +326,7 @@ pub const State = struct {
         const soon = if (state.pressed_at[number]) |last| state.now -| last < double_tap else false;
         const second = soon and has(scheme, layer, button, true);
         state.pressed_at[number] = if (second) null else state.now;
-        return .{ .layer = layer, .twice = second };
+        return .{ .layer = layer, .twice = second, .at = state.now };
     }
 
     pub fn freeLatches(state: *State) void {
@@ -327,7 +359,22 @@ pub const State = struct {
         return true;
     }
 
-    /// Whether the radio menu's button `which` was pressed, once for each press.
+    /// The layer whose menu shows, once its button has been held for `menu_delay`.
+    pub fn menu(state: *const State) ?Layer {
+        return switch (state.layer) {
+            .flying, .radio => null,
+            .targeting, .systems => |layer| if (state.now -| state.layer_from >= menu_delay) layer else null,
+        };
+    }
+
+    /// Whether the button for `command` in the menu of `layer` is held.
+    pub fn held(state: *const State, scheme: *const Scheme, layer: Layer, command: Command) bool {
+        const button = buttonFor(scheme, layer, command) orelse return false;
+        const press = state.presses[@backingInt(button)] orelse return false;
+        return press.layer == layer;
+    }
+
+    /// Whether a menu's button `which` was pressed, once for each press.
     pub fn chose(state: *State, comptime which: @EnumLiteral()) bool {
         const name = @tagName(which);
         if (!@field(state.choices, name) or @field(state.latched.choices, name) or @field(state.taken.choices, name)) return false;
@@ -342,6 +389,14 @@ fn has(scheme: *const Scheme, layer: Layer, button: Button, double: bool) bool {
         if (chord.layer == layer and chord.button == button and chord.twice == double) return true;
     }
     return false;
+}
+
+/// The button that `command` is on in `layer`.
+pub fn buttonFor(scheme: *const Scheme, layer: Layer, command: Command) ?Button {
+    for (scheme.chords) |chord| {
+        if (chord.layer == layer and std.meta.eql(chord.command, command)) return chord.button;
+    }
+    return null;
 }
 
 fn uses(scheme: *const Scheme, layer: Layer, button: Button, action: Action) bool {
@@ -571,4 +626,29 @@ test "the second stick rolls in the modern layout alone" {
         state.update(case[0], &read);
         try std.testing.expectEqual(case[1], read.rz);
     }
+}
+
+test "the menu of X shows once it is held, and its D-pad turns the pages" {
+    var state: State = .{ .now = 1000 };
+    var read = holding(&.{.west});
+    state.update(&modern, &read);
+    try std.testing.expectEqual(null, state.menu());
+    state.now += menu_delay;
+    read = holding(&.{ .west, .dpad_right });
+    state.update(&modern, &read);
+    try std.testing.expectEqual(Layer.targeting, state.menu());
+    try std.testing.expect(state.held(&modern, .targeting, .next_page) and !state.held(&modern, .targeting, .previous_page));
+    try std.testing.expect(state.chose(.next_page) and !state.chose(.next_page));
+}
+
+test repeats {
+    var presses: usize = 0;
+    var down = false;
+    for (0..701) |held| {
+        const now = repeats(held);
+        if (now and !down) presses += 1;
+        down = now;
+    }
+    // At 0, 400, 550 and 700 milliseconds.
+    try std.testing.expectEqual(4, presses);
 }

@@ -74,6 +74,7 @@ pub const chase = @import("hud/chase.zig");
 pub const damage = @import("hud/damage.zig");
 pub const gunnery = @import("hud/gunnery.zig");
 pub const key_prompt = @import("hud/key_prompt.zig");
+pub const pad_menus = @import("hud/pad_menus.zig");
 pub const missile_display = @import("hud/missile_display.zig");
 const players = @import("players.zig");
 const ship_devices = @import("ship_devices.zig");
@@ -2334,6 +2335,8 @@ pub const Resources = struct {
     /// software one; OpenReliant draws the hardware display. Newtown stands in for it
     /// (`Opened.standIn`).
     font: Opened,
+    /// `font`, drawn in the colour of the text rather than its own (`Opened.monochrome`).
+    plain_font: Opened,
     /// The fonts the target's ranges are written in.
     target_fonts: TargetFonts,
     /// The power ball's tables, and the image it is drawn into.
@@ -2357,6 +2360,9 @@ pub const Resources = struct {
         errdefer art.deinit(gpa);
         var font = try openFont(gpa, archive, font_name, global, outlines);
         errdefer closeFont(&font, gpa);
+        var plain: Opened = .monochrome(font.font);
+        errdefer plain.deinit(gpa);
+        if (outlines) |made| try plain.standIn(made, font_name);
         var small = try openFont(gpa, archive, TargetFonts.small_name, global, null);
         errdefer closeFont(&small, gpa);
         var new = try openFont(gpa, archive, TargetFonts.new_name, global, null);
@@ -2365,7 +2371,7 @@ pub const Resources = struct {
         defer picture.deinit(gpa);
         const ball: *power.Ball = try .create(gpa, picture);
         errdefer ball.destroy(gpa);
-        return .{ .art = art, .arena_archive = archive, .outlines = outlines, .font = font, .target_fonts = .{ .small = small, .new = new }, .ball = ball, .scripts_ball = try .create(gpa, picture) };
+        return .{ .art = art, .arena_archive = archive, .outlines = outlines, .font = font, .plain_font = plain, .target_fonts = .{ .small = small, .new = new }, .ball = ball, .scripts_ball = try .create(gpa, picture) };
     }
 
     /// Frees what `load` made in `gpa`, and the images made of its shapes and its fonts' glyphs.
@@ -2374,6 +2380,7 @@ pub const Resources = struct {
         if (resources.standings_font) |*font| closeFont(font, gpa);
         if (resources.arena_shapes) |*shapes| shapes.deinit(gpa);
         resources.art.deinit(gpa);
+        resources.plain_font.deinit(gpa);
         closeFont(&resources.font, gpa);
         closeFont(&resources.target_fonts.small, gpa);
         closeFont(&resources.target_fonts.new, gpa);
@@ -3006,6 +3013,7 @@ pub fn draw(state: *const State, drawing: *Drawing, resources: *Resources, frame
         null;
     try state.caption.draw(&drawing.caption, placing.pen(pen, .caption), frame.all.mission_number, frame.clock.game_ticks);
     try state.key_prompt.draw(placing.pen(pen, .key_prompt), frame.devices);
+    if (frame.devices) |devices| try state.target_pages.draw(pen, &resources.plain_font, devices, frame.all, .{ .ticks = frame.clock.game_ticks, .multiplayer = frame.multiplayer });
     // Where the lead cursor stands, which the reticle closes on, and whether the enemy lock's
     // light shows.
     var lead: Cursor = .none;
@@ -4161,6 +4169,8 @@ pub const State = struct {
     /// input (`Drawing.aim`).
     aim: Aim = .{},
     lock_tone: missile_lock.Tone = .{},
+    /// The pages of names in a gamepad's targeting menu.
+    target_pages: pad_menus.Pages = .{},
     /// Whether Betty's most recent missile name has a voice to end.
     missile_name_kept: bool = false,
     /// The next tick when Betty can repeat an empty missile warning (`0x00569978`).
@@ -4803,10 +4813,14 @@ pub fn drawFilled(into: device.Device, edges: Clip, colour: [4]f32) void {
     fillQuad(into, .{ .{ edges.left, edges.top }, .{ edges.right, edges.top }, .{ edges.right, edges.bottom }, .{ edges.left, edges.bottom } }, colour);
 }
 
-/// Fills the quad whose corners run round it in order with `colour`, over the frame.
 fn fillQuad(into: device.Device, corners: [4]Point, colour: [4]f32) void {
+    fillConvex(4, into, corners, colour);
+}
+
+/// Fills the convex shape whose corners run round it in order with `colour`, over the frame.
+pub fn fillConvex(comptime count: usize, into: device.Device, corners: [count]Point, colour: [4]f32) void {
     const tint = device.pack(colour);
-    var vertices: [4]device.Vertex = undefined;
+    var vertices: [count]device.Vertex = undefined;
     for (&vertices, corners) |*vertex, at| vertex.* = .{ .x = at[0], .y = at[1], .z = 1, .rhw = 1, .diffuse = tint };
     into.draw(overlayState(null), .fan, &vertices, null);
 }
@@ -4989,7 +5003,9 @@ pub fn targetKeys(state: *State, keys: Keys) void {
         keys.player.menu.run(.{ .world = world, .devices = devices });
     };
 
+    state.target_pages.run(state, keys);
     if (devices.active(.target_torpedo, true)) {
+        state.target_pages.page = .enemies;
         if (ai.playerControlEntry(all)) |entry| {
             beep(keys.world, .done);
             var target = entry.target.resolve(all);
@@ -5003,6 +5019,7 @@ pub fn targetKeys(state: *State, keys: Keys) void {
     const looking = keys.last_view == .cockpit or keys.last_view == .chase;
     for (nearest_keys) |key| {
         if (!devices.active(key.action, true) or !looking or !controlled) continue;
+        state.target_pages.page = if (key.side == .friendly) .friendlies else .enemies;
         if (nearest(all, key.side)) |index| {
             beep(keys.world, .done);
             input.setPlayerTarget(state, all, @intCast(index), -1, keys.multiplayer);
