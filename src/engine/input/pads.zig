@@ -185,9 +185,6 @@ fn matchSpeed(silences: []const Action) Combo {
 /// prototype's `0x000429A4`).
 const double_tap = 300;
 
-/// How long X or Y is held before the display lists its layer's buttons, in milliseconds.
-const listed_after = 250;
-
 /// The views the camera's buttons go round.
 const cameras = [_]Action{ .cockpit_camera, .external_camera, .target_camera, .flyby_camera, .missile_camera };
 
@@ -207,8 +204,6 @@ pub const State = struct {
     /// Whether the radio's menu is open, which takes some of the buttons.
     radio_open: bool = false,
     layer: Layer = .flying,
-    /// When the layer last changed, as `now` has it.
-    layer_since: u64 = 0,
     /// The time, in milliseconds, which the double taps go by.
     now: u64 = 0,
     /// How each button went down, whose meaning it keeps until it comes up.
@@ -244,9 +239,7 @@ pub const State = struct {
         read.pov = @splat(JoystickState.centred);
         state.actions = .empty;
         state.choices = .{};
-        const layer = state.layerNow(read);
-        if (layer != state.layer) state.layer_since = state.now;
-        state.layer = layer;
+        state.layer = state.layerNow(read);
         var strafing = false;
         var rolling = false;
         for (&state.presses, read.buttons, 0..) |*press, value, number| {
@@ -323,15 +316,6 @@ pub const State = struct {
 
     fn startsNow(state: *const State, read: *const JoystickState, button: Button) bool {
         return isDown(read, button) and state.presses[@backingInt(button)] == null;
-    }
-
-    /// The layer whose buttons the display lists, once X or Y has been held for a moment.
-    pub fn listed(state: *const State) ?Layer {
-        if (state.now -| state.layer_since < listed_after) return null;
-        return switch (state.layer) {
-            .targeting, .systems => state.layer,
-            .flying, .radio => null,
-        };
     }
 
     /// Whether `action`'s buttons are down; with `once`, each press counts once.

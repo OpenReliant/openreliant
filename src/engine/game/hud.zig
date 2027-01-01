@@ -74,7 +74,6 @@ pub const chase = @import("hud/chase.zig");
 pub const damage = @import("hud/damage.zig");
 pub const gunnery = @import("hud/gunnery.zig");
 pub const key_prompt = @import("hud/key_prompt.zig");
-pub const pad_list = @import("hud/pad_list.zig");
 pub const missile_display = @import("hud/missile_display.zig");
 const players = @import("players.zig");
 const ship_devices = @import("ship_devices.zig");
@@ -3007,7 +3006,6 @@ pub fn draw(state: *const State, drawing: *Drawing, resources: *Resources, frame
         null;
     try state.caption.draw(&drawing.caption, placing.pen(pen, .caption), frame.all.mission_number, frame.clock.game_ticks);
     try state.key_prompt.draw(placing.pen(pen, .key_prompt), frame.devices);
-    try pad_list.draw(pen, frame.devices);
     // Where the lead cursor stands, which the reticle closes on, and whether the enemy lock's
     // light shows.
     var lead: Cursor = .none;

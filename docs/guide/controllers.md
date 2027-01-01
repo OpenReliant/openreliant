@@ -48,7 +48,7 @@ A gamepad has fewer buttons than the game has actions. Two other layouts give th
 | `modern` | X and Y as on the Dreamcast, with roll and throttle on the right stick. The default on the Switch |
 | `dreamcast` | As on the Dreamcast |
 
-While you hold X or Y, a list shows what the buttons do. These layouts ignore the button numbers in `GamepadConfig`.
+These layouts ignore the button numbers in `GamepadConfig`.
 
 | Control | `modern` | `dreamcast` |
 |---|---|---|
