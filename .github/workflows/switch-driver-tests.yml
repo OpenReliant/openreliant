@@ -31,19 +31,23 @@ jobs:
 
       - name: Build the Vulkan driver
         # The container writes its files as root, and make touches them afterwards.
-        run: sudo make driver CONTAINER=docker
+        run: sudo make package CONTAINER=docker
 
       - name: Build the test programs
         run: |
           cat > build-tests.sh <<'SCRIPT'
-          set -euo pipefail
+          set -uo pipefail
+          bash switch/smoke/shaders/gen-shaders.sh || exit 1
+          failed=()
           for source in switch/smoke/nvk_*.c; do
             app=$(basename "$source" .c)
             case "$app" in nvk_compat | nvk_chain) continue ;; esac
             echo "::group::$app"
-            bash switch/build/build-nro.sh "$app"
+            bash switch/build/build-nro.sh "$app" || failed+=("$app")
             echo "::endgroup::"
           done
+          echo "failed: ${failed[*]:-none}"
+          [ ${#failed[@]} -eq 0 ]
           SCRIPT
           docker run --rm -v "$PWD:/work" -w /work nxvk bash build-tests.sh
 
@@ -61,4 +65,11 @@ jobs:
           name: nxvk-tests
           path: sdcard
           if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: nxvk-driver
+          path: switch/build/pkg
           retention-days: 14
