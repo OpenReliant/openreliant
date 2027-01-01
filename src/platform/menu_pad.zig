@@ -6,8 +6,7 @@
 //!   Start button are Escape, the D-pad is the arrow keys and the right stick is the wheel.
 //! - In a movie, any button is Escape, which ends it.
 //! - In flight, where the game reads the gamepad itself, the Start button is Escape, which opens
-//!   the pause menu, and the D-pad with the Back button held gives keys that a mission needs and
-//!   that the gamepad's bindings have no button left for.
+//!   the pause menu.
 
 const std = @import("std");
 const c = @import("sdl");
@@ -26,10 +25,6 @@ const Output = enum {
     down,
     left,
     right,
-    jump_drive,
-    comms,
-    objectives,
-    next_missile,
 
     fn event(output: Output, down: bool) Event {
         const key: Key = switch (output) {
@@ -39,10 +34,6 @@ const Output = enum {
             .down => .down,
             .left => .left,
             .right => .right,
-            .jump_drive => .j,
-            .comms => .c,
-            .objectives => .b,
-            .next_missile => .period,
         };
         return .{ .key = .{ .scan = key, .down = down } };
     }
@@ -52,7 +43,7 @@ const Outputs = std.EnumSet(Output);
 
 /// A button, by what it is for rather than where it is: a Nintendo gamepad has A and B the other
 /// way round.
-const Button = enum { a, b, start, back, up, down, left, right, other };
+const Button = enum { a, b, start, up, down, left, right, other };
 
 /// What the gamepads read, all of them together: the buttons held, and the sticks from -1 to 1.
 const Reading = struct {
@@ -73,14 +64,7 @@ const Reading = struct {
                 wanted.setPresent(.left, held.contains(.left));
                 wanted.setPresent(.right, held.contains(.right));
             },
-            .flight => {
-                wanted.setPresent(.escape, held.contains(.start));
-                const more = held.contains(.back);
-                wanted.setPresent(.jump_drive, more and held.contains(.up));
-                wanted.setPresent(.objectives, more and held.contains(.down));
-                wanted.setPresent(.comms, more and held.contains(.left));
-                wanted.setPresent(.next_missile, more and held.contains(.right));
-            },
+            .flight => wanted.setPresent(.escape, held.contains(.start)),
         }
         return wanted;
     }
@@ -200,7 +184,6 @@ pub const MenuPad = struct {
                     c.SDL_GAMEPAD_BUTTON_SOUTH => if (nintendo) .b else .a,
                     c.SDL_GAMEPAD_BUTTON_EAST => if (nintendo) .a else .b,
                     c.SDL_GAMEPAD_BUTTON_START => .start,
-                    c.SDL_GAMEPAD_BUTTON_BACK => .back,
                     c.SDL_GAMEPAD_BUTTON_DPAD_UP => .up,
                     c.SDL_GAMEPAD_BUTTON_DPAD_DOWN => .down,
                     c.SDL_GAMEPAD_BUTTON_DPAD_LEFT => .left,
@@ -275,9 +258,9 @@ test "the stick moves the pointer, and A clicks where it is" {
     try std.testing.expectEqual(null, menu.due());
 }
 
-test "in flight, only Start and the D-pad with Back held press keys" {
+test "in flight, only Start presses a key" {
     const plain: Reading = .{ .buttons = .initMany(&.{ .a, .b, .up }), .left = .{ 1, 1 } };
     try std.testing.expectEqual(0, plain.outputs(.flight).count());
-    const more: Reading = .{ .buttons = .initMany(&.{ .back, .up, .start }) };
-    try std.testing.expectEqual(Outputs.initMany(&.{ .escape, .jump_drive }), more.outputs(.flight));
+    const start: Reading = .{ .buttons = .initMany(&.{ .start, .up }) };
+    try std.testing.expectEqual(Outputs.initOne(.escape), start.outputs(.flight));
 }

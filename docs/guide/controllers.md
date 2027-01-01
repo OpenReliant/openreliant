@@ -38,6 +38,32 @@ The face buttons have names by their position, not by their label. For example, 
 
 
 
+### Layouts with layers
+
+A gamepad has fewer buttons than the game has actions. Two other layouts give the buttons more meanings while you hold X or Y, as on the Dreamcast. To choose one, set `GamepadLayout` in the `GamepadConfig` section of `starlancer.ini`:
+
+| `GamepadLayout` | Layout |
+|---|---|
+| `buttons` | One action for each button, as in the table above. The default on computers |
+| `modern` | X and Y as on the Dreamcast, with roll and throttle on the right stick. The default on the Switch |
+| `dreamcast` | As on the Dreamcast |
+
+While you hold X or Y, a list shows what the buttons do. These layouts ignore the button numbers in `GamepadConfig`.
+
+| Control | `modern` | `dreamcast` |
+|---|---|---|
+| A, B | Fire lasers, launch missile | The same |
+| Left and right trigger | Reverse thrust, afterburner | Slow down, speed up. Press twice and hold for reverse thrust or the afterburner |
+| Both triggers | Match target speed | The same |
+| Right stick | Roll and speed | Nothing |
+| Bumpers | Previous and next enemy target | Nothing |
+| D-pad left and right | Turn the missile ring | The same |
+| D-pad up, down | Radar range, countermeasures | The same |
+| Left stick click | Target what is under the reticle | Nothing. Hold X and press it twice instead |
+| Right stick click | Jump drive | The same |
+| Back | Radio menu: the D-pad and A choose, B closes | The same |
+| A, B and both triggers | Eject | The same |
+
 The left stick works like a flight stick: when you push it forward, the nose goes down. To invert this, set `JoystickInvert=0` (see [Settings](#settings)).
 
 ## Rumble

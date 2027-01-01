@@ -93,7 +93,7 @@ pub fn frame(chat: *FlightChat, client: *Client, flight: *FlightFrame, devices: 
         windows.close(.comms);
         return true;
     }
-    if (!menu.choose(keys)) return false;
+    if (!menu.choose(devices)) return false;
     windows.beeps.add(.done);
     switch (menu.page) {
         .multiplayer => chat.showPilots(menu, client),

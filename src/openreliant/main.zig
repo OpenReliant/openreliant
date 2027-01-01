@@ -1310,6 +1310,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             const ticks = platform.window.ticks();
             const elapsed = std.math.cast(i32, ticks -| front_ticks) orelse std.math.maxInt(i32);
             front_ticks = ticks;
+            devices.pad.now = platform.window.nanoseconds() / std.time.ns_per_ms;
             if (network_enabled and network_pilot.flying()) devices.read() else devices.keyboard.read();
             if (!network_pilot.flying()) sound.updateMusic();
             front_context.window = size;
@@ -1700,6 +1701,8 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             game_thread.free = game_running != null and frames_left == null and editor == null and !skipping and !clock.paused;
             // While the communications window is open the keys 1 to 8 are its menu's.
             devices.keyboard.numbers_taken = game_display.commsOpen();
+            devices.pad.radio_open = devices.keyboard.numbers_taken;
+            devices.pad.now = platform.window.nanoseconds() / std.time.ns_per_ms;
             // The presses the game frames took count as taken on the main thread too, once they
             // have run. They free their latches only as they step, so while they don't run, paused
             // or held by the editor, the main thread frees the presses it took up from them itself,

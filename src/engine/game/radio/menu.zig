@@ -170,6 +170,8 @@ pub const Menu = struct {
     count: std.math.IntFittingRange(0, capacity) = 0,
     /// `wingman_addressed` (`0x00529596`): whom the page is about.
     addressed: i16 = picked,
+    /// The item a gamepad's button would take.
+    marked: usize = 0,
 
     /// The items a page has room for (`0x00529540` up to `0x00529590`).
     pub const capacity = 10;
@@ -189,6 +191,7 @@ pub const Menu = struct {
     /// (`frame_controls`, `0x00414707`) or the script does (`cmd_OpenInstrument`, `0x0045D9F0`).
     pub fn start(menu: *Menu, ctx: aigeneric.Context) void {
         menu.page = .top;
+        menu.marked = 0;
         menu.run(ctx);
     }
 
@@ -220,19 +223,31 @@ pub const Menu = struct {
             if (menu.count > 0 or from == .top) break;
         }
         const devices = ctx.devices orelse return;
-        if (menu.choose(&devices.keyboard)) hud.beep(world, .done);
+        if (menu.choose(devices)) hud.beep(world, .done);
     }
 
-    /// Takes the numbered choice shared by the single-player and multiplayer pages.
-    pub fn choose(menu: *Menu, keys: *input.Keyboard) bool {
+    /// Takes the numbered choice shared by the single-player and multiplayer pages. In a layout
+    /// with layers, a gamepad's D-pad marks an item and the A button takes it (`input.pads`).
+    pub fn choose(menu: *Menu, devices: *input.Devices) bool {
+        const taken = menu.mark(devices);
         for (menu.shown(), 0..) |item, index| {
             const key: u8 = @intCast(@backingInt(input.Key.one) + index);
-            if (!keys.pressed(key, .none, true)) continue;
+            if (!devices.keyboard.pressed(key, .none, true) and taken != index) continue;
+            menu.marked = 0;
             menu.page = item.page;
             menu.addressed = item.addressed;
             return true;
         }
         return false;
+    }
+
+    /// Moves the gamepad's mark; the item its button takes, if any.
+    fn mark(menu: *Menu, devices: *input.Devices) ?usize {
+        if (devices.scheme() == null or menu.count == 0) return null;
+        menu.marked = @min(menu.marked, menu.count - 1);
+        if (devices.pad.chose(.next)) menu.marked = (menu.marked + 1) % menu.count;
+        if (devices.pad.chose(.previous)) menu.marked = (menu.marked + menu.count - 1) % menu.count;
+        return if (devices.pad.chose(.choose)) menu.marked else null;
     }
 
     /// The page's work (`0x00455D66`): its items, or what its item says. Whether it did something,
@@ -599,6 +614,8 @@ pub const Shown = struct {
     menu: *const Menu,
     /// `newfont.fnt` (`font_new`, `0x0059549C`), which the items are written in.
     font: *hud.Opened,
+    /// Whether a gamepad marks an item (`Menu.marked`).
+    marks: bool = false,
 };
 
 /// Where the menu stands from the window's place: in the radio's menu's window, 11
@@ -623,7 +640,11 @@ pub fn draw(shown: Shown, canvas: hud.windows.Canvas, menu_at: [2]i32) hud.windo
     try canvas.string(.comms_title, strings.title, menu_at, .left);
     for (shown.menu.shown(), 0..) |item, index| {
         const at = itemAt(menu_at, index);
-        try canvas.printIn(.comms_numbers, shown.font, "{d}.", .{index + 1}, at, .left);
+        if (shown.marks and index == shown.menu.marked) {
+            try canvas.textIn(.comms_numbers, shown.font, ">", at, .left);
+        } else {
+            try canvas.printIn(.comms_numbers, shown.font, "{d}.", .{index + 1}, at, .left);
+        }
         var buffer: [Label.room]u8 = undefined;
         try canvas.textIn(.comms_items, shown.font, item.label.words(canvas.pen.strings, &buffer), .{ at[0] + words_across, at[1] }, .left);
     }

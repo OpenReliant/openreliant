@@ -22,6 +22,8 @@ pub const KeyPrompt = struct {
     /// the name's, then for a modifier a wide cap's and `plus`'s, then the key's cap's, whether or
     /// not an action without a key draws a cap.
     ///
+    /// In a layout with layers, a gamepad's buttons stand in the key's place (`input.pads`).
+    ///
     /// **Fix:** the game takes the word of a modifier past Alt from past the four it holds
     /// (`0x004843BC`); OpenReliant writes none on its cap (`input.ControlBinding.Modifier.word`).
     pub fn draw(prompt: KeyPrompt, pen: Pen, devices: ?*const input.Devices) hud.Error!void {
@@ -35,7 +37,8 @@ pub const KeyPrompt = struct {
         const key = known.key_names.ofBound(binding.key);
         const name_width = width(pen, name);
         const plus_width = width(pen, plus);
-        const modified = binding.modifier != .none;
+        const scheme = known.scheme();
+        const modified = binding.modifier != .none and scheme == null;
         var whole = name_width + Cap.of(key).width;
         if (modified) whole += Cap.wide.width + plus_width;
         // Everything stands from the left end of the prompt, level with the middle of the screen.
@@ -44,6 +47,12 @@ pub const KeyPrompt = struct {
         _ = try pen.partText(.key_prompt_action, pen.moved(origin, .{ 0, -line_up }), name, .left);
         _ = try pen.partText(.key_prompt_press, pen.moved(middle, .{ 0, -press_up }), pen.strings.string(input.press_string) orelse "", .centre);
         var along = name_width;
+        if (scheme) |layout| {
+            var chord_buffer: [line_room]u8 = undefined;
+            const chord = std.mem.print(&chord_buffer, "{f}", .{input.pads.ChordName{ .chord = input.pads.chordOf(layout, action) }}) catch return;
+            _ = try pen.partText(.key_prompt_key, pen.moved(origin, .{ along + button_gap, -line_up }), chord, .left);
+            return;
+        }
         if (binding.key == 0) {
             const button = binding.button orelse return;
             var joy_buffer: [line_room]u8 = undefined;

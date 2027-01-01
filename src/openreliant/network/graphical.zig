@@ -572,6 +572,7 @@ fn controlFlight(pilot: *Graphical, front: *engine.genilib.interf.Interface, cli
         }
     }
     devices.keyboard.numbers_taken = flight.drawn.display.windows.up(.comms);
+    devices.pad.radio_open = devices.keyboard.numbers_taken;
     defer devices.keyboard.numbers_taken = false;
     if (reads_controls and !consumed and devices.active(.display_kills, false)) {
         pilot.showStandings(client, flight, controls);

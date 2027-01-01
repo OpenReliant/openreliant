@@ -792,6 +792,9 @@ pub const Settings = struct {
     /// Added by OpenReliant: `DeadZone` in the `JoyConfig` section, the joystick's dead zone in
     /// hundredths of a percent.
     dead_zone: u16 = default_dead_zone,
+    /// Added by OpenReliant: `GamepadLayout` in the `GamepadConfig` section, what a gamepad's
+    /// buttons do in flight.
+    gamepad_layout: pads.Layout = .default,
 };
 
 /// `control_bindings` (`0x004E2380`): each action's key, modifier and joystick button, starting
@@ -799,6 +802,7 @@ pub const Settings = struct {
 pub const Bindings = std.EnumArray(controls.Action, controls.Binding);
 
 pub const actions = @import("input/actions.zig");
+pub const pads = @import("input/pads.zig");
 
 /// The executable's bindings for a controller of `kind`, which `default.txt` changes
 /// (`game.interface.keyConfigDefaults`): the game's own table for a joystick, and for a gamepad
@@ -967,6 +971,7 @@ pub const Reading = struct {
     buttons: Mouse.Buttons = .{},
     bindings: Bindings = defaultBindings(.joystick),
     settings: Settings = .{},
+    pad: pads.State = .{},
 };
 
 /// The input state the game keeps in globals: the keyboard, joystick and mouse states, the
@@ -978,6 +983,8 @@ pub const Devices = struct {
     mouse: Mouse = .{},
     bindings: Bindings = defaultBindings(.joystick),
     settings: Settings = .{},
+    /// What a gamepad's buttons do, in a layout with layers (`scheme`).
+    pad: pads.State = .{},
     /// `default.txt` from the game folder, or a mod's replacement for it, which the bindings start
     /// from (`game.interface.keyConfigDefaults`); null if the folder doesn't have one, which leaves
     /// the executable's built-in bindings.
@@ -1005,11 +1012,29 @@ pub const Devices = struct {
         return devices.settings.twist_enabled or devices.joystick.kind == .gamepad;
     }
 
+    /// The layout a gamepad flies with, where that has layers; null otherwise.
+    pub fn scheme(devices: *const Devices) ?*const pads.Scheme {
+        if (devices.joystick.kind != .gamepad or !devices.joystick.attached()) return null;
+        return devices.settings.gamepad_layout.scheme();
+    }
+
+    /// Reads the joystick, and what a gamepad's layout makes of it, which the game frames
+    /// have from the main thread.
+    fn readJoystick(devices: *Devices) void {
+        devices.joystick.read();
+        if (devices.joystick.handed == null) {
+            if (devices.scheme()) |found| {
+                devices.pad.update(found, &devices.joystick.state);
+            } else devices.pad = .{};
+        }
+        devices.pad.freeLatches();
+    }
+
     /// Reads the keyboard, the joystick and the mouse, as `simulation_step` does at the start of
     /// each step.
     pub fn read(devices: *Devices) void {
         devices.keyboard.read();
-        devices.joystick.read();
+        devices.readJoystick();
         devices.mouse.read();
     }
 
@@ -1024,7 +1049,8 @@ pub const Devices = struct {
     /// press up to three ticks sooner.
     pub fn handOver(devices: *Devices, reading: *Reading) void {
         devices.keyboard.read();
-        devices.joystick.read();
+        devices.readJoystick();
+        reading.pad = devices.pad;
         reading.keyboard = devices.keyboard;
         reading.joystick = devices.joystick;
         reading.joystick.device = null;
@@ -1050,6 +1076,10 @@ pub const Devices = struct {
         devices.joystick.state = own.state;
         devices.joystick.latched = own.latched;
         devices.joystick.taken = reading.joystick.latched;
+        const latched = devices.pad.latched;
+        devices.pad = reading.pad;
+        devices.pad.taken = reading.pad.latched;
+        devices.pad.latched = latched;
         devices.mouse.motion = @as(@Vector(2, f32), devices.mouse.motion) + reading.motion;
         reading.motion = .{ 0, 0 };
         devices.mouse.buttons = reading.buttons;
@@ -1063,6 +1093,7 @@ pub const Devices = struct {
     pub fn takePresses(devices: *Devices, other: *const Devices) void {
         devices.keyboard.taken = other.keyboard.latches();
         devices.joystick.taken = other.joystick.latched;
+        devices.pad.taken = other.pad.latched;
     }
 
     /// `control_active` (`0x00412630`): whether `action` is active because its joystick button is
@@ -1070,9 +1101,14 @@ pub const Devices = struct {
     /// nor Ctrl held). With `once`, each press counts only once: a button counts while it isn't
     /// latched, nor taken by the other side (`Joystick.taken`), and is then latched, and a key is
     /// checked with `key_pressed`. While the keyboard's `numbers_taken` is set, the keys 1 to 8 are
-    /// ignored.
+    /// ignored. In a layout with layers, a gamepad's buttons are `pads`'s instead.
     pub fn active(devices: *Devices, action: controls.Action, once: bool) bool {
-        return devices.bindingActive(devices.bindings.get(action), once);
+        var binding = devices.bindings.get(action);
+        if (devices.scheme() != null) {
+            if (devices.pad.active(action, once)) return true;
+            binding.button = null;
+        }
+        return devices.bindingActive(binding, once);
     }
 
     /// Shared activation semantics for original and mod bindings.

@@ -116,7 +116,8 @@ pub const defaults_name = "default.txt";
 /// bindings `default.txt` gives (`input.Devices.defaults_file`), each action's by its name
 /// (`defaultBinding`). Every button is cleared first, so that an action has a button only where
 /// the file gives it one, and an action the file doesn't name keeps the executable's key
-/// (`input.defaultBindings`). A gamepad's buttons are its own. The dead zone stays as it is.
+/// (`input.defaultBindings`). A gamepad's buttons are its own. The dead zone and
+/// the gamepad's layout stay as they are.
 ///
 /// **Fix:** the game chooses the joystick only where one is attached, and the keyboard where not
 /// (`0x0042CAF2`), which its controls screen then writes, so that a game started without the
@@ -130,7 +131,7 @@ pub const defaults_name = "default.txt";
 /// **Improvement:** where the game's folder has no `default.txt`, OpenReliant keeps the
 /// executable's bindings, buttons and all, where the game leaves every action without a button.
 pub fn keyConfigDefaults(devices: *input.Devices) void {
-    devices.settings = .{ .dead_zone = devices.settings.dead_zone };
+    devices.settings = .{ .dead_zone = devices.settings.dead_zone, .gamepad_layout = devices.settings.gamepad_layout };
     devices.bindings = input.defaultBindings(devices.joystick.kind);
     const file = devices.defaults_file orelse return;
     for (&devices.bindings.values) |*binding| defaultBinding(binding, file, devices.joystick.kind);
@@ -230,6 +231,7 @@ pub fn loadKeyConfig(devices: *input.Devices, settings_file: Profile) void {
     const held = &devices.settings;
     for (std.enums.values(Setting)) |setting| setting.set(held, settings_file.int(key_section, setting.key(), setting.of(held.*)));
     held.dead_zone = deadZone(settings_file);
+    held.gamepad_layout = gamepadLayout(settings_file);
     for (&devices.bindings.values) |*binding| switch (devices.joystick.kind) {
         .joystick => loadBinding(binding, settings_file),
         .gamepad => loadPadBinding(binding, settings_file),
@@ -390,6 +392,18 @@ pub fn deadZone(settings_file: Profile) u16 {
     return percent * dead_zone_unit;
 }
 
+const layout_key = "GamepadLayout";
+
+/// What a gamepad's buttons do in flight, `GamepadLayout` in `GamepadConfig`: a name of
+/// `input.pads.Layout` in any case. Added by OpenReliant.
+fn gamepadLayout(settings_file: Profile) input.pads.Layout {
+    const value = settings_file.value(gamepad_section, layout_key) orelse return .default;
+    for (std.enums.values(input.pads.Layout)) |layout| {
+        if (std.ascii.eqlIgnoreCase(value, @tagName(layout))) return layout;
+    }
+    return .default;
+}
+
 /// `save_key_config` (`0x0042C630`): writes the input settings to the `KeyConfig` section of
 /// `starlancer.ini`, then each action's key there, by the action's name, after the modifier's name
 /// (`keyValue`), and its button to `JoyConfig`, `JOY BUTTON ` and the button's number, or nothing for
@@ -403,6 +417,7 @@ pub fn saveKeyConfig(devices: *const input.Devices, settings_file: *profile.File
     const held = devices.settings;
     for (std.enums.values(Setting)) |setting| try saveSetting(held, settings_file, setting);
     try settings_file.writeInt(joy_section, "DeadZone", held.dead_zone / dead_zone_unit);
+    try settings_file.write(gamepad_section, layout_key, @tagName(held.gamepad_layout));
     const buttons = buttonSection(devices.joystick.kind);
     for (devices.bindings.values) |binding| {
         var key_buffer: [32]u8 = undefined;
@@ -705,6 +720,11 @@ test "the defaults come from default.txt" {
     try std.testing.expectEqual(0x1B, bindings.get(.full_throttle).key);
     try std.testing.expectEqual(input.defaultBindings(.gamepad).get(.countermeasures).button, bindings.get(.countermeasures).button);
     try std.testing.expectEqual(null, bindings.get(.help_me).button);
+}
+
+test gamepadLayout {
+    try std.testing.expectEqual(input.pads.Layout.dreamcast, gamepadLayout(.{ .text = "[GamepadConfig]\nGamepadLayout=Dreamcast\n" }));
+    try std.testing.expectEqual(input.pads.Layout.default, gamepadLayout(.{ .text = "" }));
 }
 
 test deadZone {

@@ -941,9 +941,20 @@ fn startChaseCam(call: Call) u32 {
 fn waitForKey(call: Call) u32 {
     const game = call.machine.game orelse return run_on;
     const action = std.enums.fromInt(input.controls.Action, call.args[0]) orelse return run_on;
-    const held = if (game.devices) |devices| bindingHeld(devices, devices.bindings.get(action)) else false;
+    const held = if (game.devices) |devices| actionHeld(devices, action) else false;
     if (game.world.display) |display| display.key_prompt.action = if (held) null else action;
     return if (held) run_on else call.again(wait_back);
+}
+
+/// Whether the player holds down `action`'s key or buttons. In a layout with layers, a
+/// gamepad's buttons are the layout's (`input.pads`).
+fn actionHeld(devices: *const input.Devices, action: input.controls.Action) bool {
+    var binding = devices.bindings.get(action);
+    if (devices.scheme()) |scheme| {
+        if (input.pads.heldFor(&devices.pad, scheme, action)) return true;
+        binding.button = null;
+    }
+    return bindingHeld(devices, binding);
 }
 
 /// Whether the player holds down `binding` as `WaitForKey` asks: its key with its modifier, or its
