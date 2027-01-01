@@ -31,7 +31,7 @@ jobs:
 
       - name: Build the Vulkan driver
         # The container writes its files as root, and make touches them afterwards.
-        run: sudo make package CONTAINER=docker
+        run: sudo make driver CONTAINER=docker
 
       - name: Build the test programs
         run: |
@@ -67,9 +67,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      # In the container, where devkitA64's archiver is.
+      - name: Package the driver
+        run: docker run --rm -v "$PWD:/work" -w /work nxvk make package CONTAINER=
+
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
         with:
           name: nxvk-driver
           path: switch/build/pkg
+          if-no-files-found: error
           retention-days: 14
