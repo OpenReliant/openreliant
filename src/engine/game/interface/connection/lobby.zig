@@ -121,7 +121,6 @@ preview: scenarios.Scenario = .asteroid_field,
 first_pilot: usize = 0,
 page_under: ?ui.page.Step = null,
 selected: ?Admission = null,
-pointer_held: bool = false,
 description_y: i32 = 0,
 description_for: ?scenarios.Scenario = null,
 description_hover: ?canvas_module.Arrow = null,
@@ -567,10 +566,7 @@ fn scrollPlayers(lobby: *Lobby, pointer: canvas_module.Pointer) void {
     lobby.first_pilot = list.first;
 }
 
-pub fn frame(lobby: *Lobby, mouse: canvas_module.Pointer, keys: *input.Keyboard, typed: *Typed, _: [2]u32) ?Action {
-    var pointer = mouse;
-    pointer.down = mouse.down and !lobby.pointer_held;
-    lobby.pointer_held = mouse.down;
+pub fn frame(lobby: *Lobby, pointer: canvas_module.Pointer, keys: *input.Keyboard, typed: *Typed, _: [2]u32) ?Action {
     const escape = keys.pressed(input.scan.escape, .none, true);
     if (lobby.mode_open) {
         typed.clear();
@@ -918,16 +914,16 @@ test "the retail roster fits all stock slots and scrolls within its frame" {
 }
 
 test "each click requests readiness once even while the mouse is held" {
-    var lobby: Lobby = .{ .role = .guest, .roster = &.{}, .local_slot = 1, .mission = 1 };
+    const Connection = @import("../connection.zig");
+    var screen: Connection = .{ .lobby = .{ .role = .guest, .roster = &.{}, .local_slot = 1, .mission = 1 } };
     var keys: input.Keyboard = .{};
     var typed: Typed = .{};
-    const click: canvas_module.Pointer = .{ .at = coop_start.box.middle(), .down = true };
+    const at = coop_start.box.middle();
     const window = canvas_module.size;
-    try std.testing.expect(lobby.frame(click, &keys, &typed, window).?.ready);
-    lobby.ready.set(1);
-    try std.testing.expectEqual(null, lobby.frame(click, &keys, &typed, window));
-    try std.testing.expectEqual(null, lobby.frame(.{}, &keys, &typed, window));
-    try std.testing.expect(!lobby.frame(click, &keys, &typed, window).?.ready);
+    try std.testing.expect(Connection.testing.click(&screen, at, &keys, &typed, window).?.lobby_ready);
+    screen.lobby.?.ready.set(1);
+    try std.testing.expectEqual(null, screen.frame(.{ .at = at, .down = true }, &keys, &typed, window));
+    try std.testing.expect(!Connection.testing.click(&screen, at, &keys, &typed, window).?.lobby_ready);
 }
 
 test "a guest in slot zero of a dedicated host starts out not ready" {

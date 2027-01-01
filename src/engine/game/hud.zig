@@ -831,9 +831,10 @@ pub const Interference = struct {
         faded_at: i32 = 0,
 
         /// `hud_interference_fade` (`0x004948F0`), once a frame at `frame_start`: `fade_per_tick`
-        /// less for each tick since it last faded, to nothing.
+        /// less for each tick since it last faded, to nothing. A network game's clock can go back
+        /// to the host's, which fades nothing.
         pub fn fade(shown: *Shown, frame_start: i32) void {
-            const ticks: f32 = @floatFromInt(frame_start - shown.faded_at);
+            const ticks: f32 = @floatFromInt(@max(frame_start - shown.faded_at, 0));
             shown.level = @max(shown.level - ticks * fade_per_tick, 0);
             shown.faded_at = frame_start;
         }
@@ -7435,6 +7436,10 @@ test Interference {
     shown.faded_at = 100;
     shown.fade(120);
     try std.testing.expectApproxEqAbs(Interference.hit_level - 20 * Interference.fade_per_tick, shown.level, 1e-6);
+    // A clock set back to the host's doesn't brighten it.
+    const level = shown.level;
+    shown.fade(60);
+    try std.testing.expectEqual(level, shown.level);
     shown.fade(1000);
     try std.testing.expectEqual(0, shown.level);
     // A mission's start puts it out, and a hit after the start sets it going again.

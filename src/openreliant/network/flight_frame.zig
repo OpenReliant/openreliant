@@ -89,6 +89,8 @@ owed_us: f32 = 0,
 /// How far the mission clock is ahead of the host's when its snapshots arrive, in ticks, held
 /// near its lows so a late snapshot does not pull the clock back.
 lead: ?f32 = null,
+/// Whether the host has paused the game. No ticks run until it goes on.
+paused: bool = false,
 /// The real time of the last frame, in microseconds.
 frame_us: i64 = 0,
 /// The host's mission objects, as its messages brought them (`mirror.Replica`).
@@ -230,7 +232,7 @@ pub fn startEnding(frame: *FlightFrame, result: wire.MissionView, types: game.cr
     clock.timer_at = now;
     clock.ran_to = clock.game_ticks;
     frame.ending_scene = .{ .landing = carrier != null, .jump_only = kind == .jump_out, .expires = now + EndingScene.most_ticks };
-    frame.stepEnding(types, now, false);
+    frame.stepEnding(types, now);
 }
 
 /// Makes the jump effects the flight draws.
@@ -248,11 +250,11 @@ pub fn skipEnding(frame: *FlightFrame) void {
     frame.ending_scene = .{ .landing = false, .expires = 0, .finished = true };
 }
 
-pub fn stepEnding(frame: *FlightFrame, types: game.create.Types, now: u64, paused: bool) void {
+pub fn stepEnding(frame: *FlightFrame, types: game.create.Types, now: u64) void {
     const ending = &frame.ending_scene.?;
     if (ending.finished) return;
     const clock = &frame.drawn.clock;
-    if (paused) {
+    if (frame.paused) {
         ending.expires += now -| clock.timer_at;
         clock.skipTo(now);
         return;
@@ -1172,7 +1174,9 @@ fn presentDarkReign(frame: *FlightFrame, scene: game.gameobj.World, view: wire.D
 /// what has run by the share of the step and the tick the frame catches it at, whatever the
 /// display's refresh rate, and each snapshot corrects what the simulation could not know
 /// (`apply`), as the original's mission loop ran on every player's machine (`frame_controls`,
-/// `0x00414060`). The simulation decides nothing (`World.presentation_only`).
+/// `0x00414060`). The simulation decides nothing (`World.presentation_only`). While the game is
+/// paused, the time that passes is taken off the clock's skew, so the flight stands still and goes
+/// on from there.
 pub fn present(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: wire.Admission, local: *game.create.Objects, types: game.create.Types, now: i64) !void {
     if (frame.tick == null or snapshot.tick != frame.tick.?)
         try frame.apply(snapshot, admission, local, types);
@@ -1195,8 +1199,10 @@ pub fn present(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: w
         frame.running = true;
         return;
     }
-    const most = @as(f32, @floatFromInt(@max(now - frame.frame_us, 0))) * skew_rate;
+    const elapsed = @max(now - frame.frame_us, 0);
     frame.frame_us = now;
+    if (frame.paused) frame.skew_us -= elapsed;
+    const most = if (frame.paused) 0 else @as(f32, @floatFromInt(elapsed)) * skew_rate;
     const slew = std.math.clamp(frame.owed_us, -most, most);
     frame.owed_us -= slew;
     frame.skew_us += @intFromFloat(slew);
@@ -2038,6 +2044,38 @@ test "the target panel opens and closes as flight snapshots advance" {
         }
     }
     try std.testing.expect(shut);
+}
+
+test "a paused flight stands still, and goes on from where it stood" {
+    const gpa = std.testing.allocator;
+    var random: engine.random.Random = .{};
+    const local = try game.create.Objects.create(gpa, &random);
+    defer local.destroy();
+    const tables = game.create.testing.tables();
+    const frame = try create(gpa, local, &tables);
+    defer frame.destroy();
+    const no_models = game.create.testing.no_models;
+    const admission: wire.Admission = .{ .slot = 0, .generation = 1 };
+    var snapshot: wire.Snapshot = .{ .tick = 1, .ships = @splat(null) };
+    snapshot.ships[0] = .{ .generation = 1, .position = @splat(0) };
+    const step = 5 * tick_us;
+    var now: i64 = step;
+    try frame.present(&snapshot, admission, local, no_models, now);
+    now += step + tick_us / 2;
+    try frame.present(&snapshot, admission, local, no_models, now);
+    const clock = &frame.drawn.clock;
+    const stood = clock.*;
+    frame.paused = true;
+    for (0..1000) |_| {
+        now += step;
+        try frame.present(&snapshot, admission, local, no_models, now);
+    }
+    try std.testing.expectEqual(stood.mission_ticks, clock.mission_ticks);
+    try std.testing.expectEqual(stood.past_tick, clock.past_tick);
+    frame.paused = false;
+    now += step;
+    try frame.present(&snapshot, admission, local, no_models, now);
+    try std.testing.expectEqual(stood.mission_ticks + 5, clock.mission_ticks);
 }
 
 test "the pilot's own ship flies the held command and takes up the host's state without a jump" {

@@ -1,5 +1,6 @@
 // The transport owns sockets. Zig owns admission, input validation and the simulation.
 #include "gns_common.h"
+#include <cstdio>
 #include <steam/steamnetworkingcustomsignaling.h>
 #if defined(_WIN32)
 #include <conio.h>
@@ -10,6 +11,9 @@
 
 enum class Status : int { incoming, authenticated, closed, unverified, lost, dropped };
 extern "C" void session_status(uint32_t conn, Status status, const char *identity);
+enum class LogLevel : int { err, warn, info };
+// Logs what the transport says. It can come from the transport's own thread.
+extern "C" void session_log(LogLevel level, const char *message);
 extern "C" bool OpenReliant_SetTransportRoot(const char *key, size_t size);
 extern "C" void OpenReliant_ClearTransportRoot();
 extern "C" bool OpenReliant_SetTransportCertificate(const void *certificate, int size);
@@ -19,6 +23,18 @@ extern "C" void OpenReliant_SetDatagramHandler(DatagramHandler handler);
 constexpr int dropped_for_lag = k_ESteamNetConnectionEnd_App_Min + 1;
 constexpr int queued_messages = 32;
 constexpr int queued_bytes = 4096;
+
+static void report(ESteamNetworkingSocketsDebugOutputType type, const char *message) {
+    session_log(type <= k_ESteamNetworkingSocketsDebugOutputType_Error ? LogLevel::err : LogLevel::warn, message);
+}
+
+static void log_end(const SteamNetConnectionInfo_t &info) {
+    char message[k_cchSteamNetworkingMaxConnectionCloseReason + 64];
+    snprintf(message, sizeof message, "connection %s, reason %d: %s",
+             info.m_eState == k_ESteamNetworkingConnectionState_ClosedByPeer ? "closed by the other side" : "lost",
+             info.m_eEndReason, info.m_szEndDebug);
+    session_log(LogLevel::info, message);
+}
 
 static void changed(SteamNetConnectionStatusChangedCallback_t *event) {
     auto conn = event->m_hConn;
@@ -39,9 +55,11 @@ static void changed(SteamNetConnectionStatusChangedCallback_t *event) {
             break;
         }
         case k_ESteamNetworkingConnectionState_ClosedByPeer:
+            log_end(info);
             session_status(conn, info.m_eEndReason == dropped_for_lag ? Status::dropped : Status::closed, nullptr);
             break;
         case k_ESteamNetworkingConnectionState_ProblemDetectedLocally:
+            log_end(info);
             session_status(conn, Status::lost, nullptr);
             break;
         default:
@@ -58,6 +76,7 @@ extern "C" bool session_init(const char *root, size_t root_size,
     SteamNetworkingErrMsg error{};
     if (!GameNetworkingSockets_Init(nullptr, error)) return false;
     auto *utils = SteamNetworkingUtils();
+    utils->SetDebugOutputFunction(k_ESteamNetworkingSocketsDebugOutputType_Warning, report);
     const bool configured =
         (root ? OpenReliant_SetTransportRoot(root, root_size) : !certificate) &&
         openreliant::gns::require_encryption(utils) &&

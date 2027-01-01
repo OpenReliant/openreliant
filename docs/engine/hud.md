@@ -183,7 +183,8 @@ stands in a capital ship's engine exhaust and the flash shows white instead
 
 OpenReliant's game frame plays the sound and counts the hit (`hud.State.startInterference`).
 Drawing keeps the level: it sets it to 0.3 as it takes the hit up, and fades it once the flash has
-drawn it (`hud.Interference.Shown`).
+drawn it (`hud.Interference.Shown`). In a network game the clock can go back to the host's, which
+fades nothing.
 
 While it is above 0, the display draws much of what it shows through `hud_blit` (`0x0048C6E0`)
 rather than `VFX_shape_draw`: under the hardware renderers each row of the shape moves right by a

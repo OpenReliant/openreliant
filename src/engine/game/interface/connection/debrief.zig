@@ -256,3 +256,27 @@ fn drawCrew(debrief: *const Debrief, panel: ui.draw.Surface, source: ui.text.Sou
         if (state.len != 0) try roster.text(.small, .{ 379, y }, state, .plain, .right);
     }
 }
+
+test "READY is sent once while the mouse is held" {
+    const Connection = @import("../connection.zig");
+    const pilots: [Crew.size]?Pilot = @splat(null);
+    const notices: History = .{};
+    var screen: Connection = .{ .debrief = .{
+        .crew = .{ .present = .{ .mask = 0b11 } },
+        .local_slot = 1,
+        .number = 1,
+        .ending = .playing,
+        .objectives_met = true,
+        .record = .{},
+        .overall_kills = 0,
+        .pilots = &pilots,
+        .notices = &notices,
+    } };
+    var keys: input.Keyboard = .{};
+    var typed: Typed = .{};
+    const at = buttons.get(.ready).hot.middle();
+    const window = canvas_module.size;
+    try std.testing.expectEqual(.ready, Connection.testing.click(&screen, at, &keys, &typed, window).?.debrief_choice);
+    // The host's word that the pilot is ready hasn't come back yet.
+    try std.testing.expectEqual(null, screen.frame(.{ .at = at, .down = true }, &keys, &typed, window));
+}

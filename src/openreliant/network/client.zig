@@ -302,7 +302,16 @@ pub fn sendFlown(client: *Client, now: i64, tick: i32, command: flight.Command, 
     try client.sendInput(now, command, tick);
 }
 
+/// Sends the step's input with the presses and the weapon order that wait. If the transport has too
+/// much queued to take them, they count as lost on the way: the next input carries the steps again,
+/// and the presses and the order go with it. A lost connection is reported by `status`.
 fn sendInput(client: *Client, now: i64, command: flight.Command, tick: ?i32) !void {
+    client.trySendInput(command, tick) catch |err| if (err != error.SendFailed) return err;
+    client.sequence +%= 1;
+    client.next_input = now + wire.step_us;
+}
+
+fn trySendInput(client: *Client, command: flight.Command, tick: ?i32) !void {
     var input: wire.Input = .{
         .sequence = client.sequence,
         .arena_floor = client.roster.arena_floor,
@@ -338,8 +347,6 @@ fn sendInput(client: *Client, now: i64, command: flight.Command, tick: ?i32) !vo
             pending.cockpit = .{};
         }
     }
-    client.sequence +%= 1;
-    client.next_input = now + wire.step_us;
 }
 
 pub fn setFlight(client: *Client, command: flight.Command) void {
@@ -460,8 +467,6 @@ pub fn poll(client: *Client, io: Io) !Event {
     return if (event == .idle) .taken else event;
 }
 
-/// Takes one message from the host, and says what it leaves the caller to do: `idle` for one
-/// that only updates what the client holds, or that it passes over.
 /// Keeps `page`, a page of what a mission shows, in `kept` when it is newer than the one there. A
 /// page that comes before the flight's view, or after the pilot leaves, is dropped.
 fn keepMissionPage(client: *Client, kept: anytype, page: @typeInfo(@TypeOf(kept.*)).optional.child) Event {
@@ -471,6 +476,8 @@ fn keepMissionPage(client: *Client, kept: anytype, page: @typeInfo(@TypeOf(kept.
     return .mission_page;
 }
 
+/// Takes one message from the host, and says what it leaves the caller to do: `idle` for one
+/// that only updates what the client holds, or that it passes over.
 fn take(client: *Client, message: wire.Message, now: i64) !Event {
     switch (message) {
         .set_player => |entry| {

@@ -111,7 +111,7 @@ pub const State = struct {
             state.pointer.at = .{ hud.round(x), hud.round(y) };
         }
         var pointer = state.pointer;
-        pointer.down = state.press.pressed(pointer.down) and !was_down;
+        pointer.down = state.press.began(pointer.down);
         const keys = &controls.devices.keyboard;
         const escape = keys.pressed(input.scan.escape, .none, true);
         switch (view) {

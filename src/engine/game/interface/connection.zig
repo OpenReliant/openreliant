@@ -172,6 +172,8 @@ first: usize = 0,
 editing: bool = true,
 hover: ?Layout.Control = null,
 quit_prompt: ?dialog.Confirm = null,
+/// The pointer's button, whose every press acts once.
+press: input.FreshPress = .{},
 help: tooltips.Tooltips = .{},
 shown_help: ?tooltips.Tooltip = null,
 protocol: ?u16 = null,
@@ -283,7 +285,11 @@ fn fighterField(layout: Layout) Area {
     return .{ .x = bottom.x + 218, .y = bottom.y, .width = 140, .height = 20 };
 }
 
-pub fn frame(screen: *Connection, mouse: canvas_module.Pointer, keys: *input.Keyboard, typed: *winmain.Typed, window: [2]u32) ?Action {
+/// A pass of the screen, or of the lobby, the debriefing or the dialog open on it. A click acts
+/// once, as the button goes down.
+pub fn frame(screen: *Connection, pointer: canvas_module.Pointer, keys: *input.Keyboard, typed: *winmain.Typed, window: [2]u32) ?Action {
+    var mouse = pointer;
+    mouse.down = screen.press.began(pointer.down);
     if (screen.quit_prompt) |*prompt| {
         typed.clear();
         const confirmed = prompt.frame(mouse, keys.pressed(input.scan.escape, .none, true)) orelse return null;
@@ -598,21 +604,41 @@ test "a server with a different protocol cannot be joined from the list" {
 test "the browser only offers hosting when the transport is available" {
     const size = [2]u32{ 640, 480 };
     const layout = Layout.init(size);
-    const click: canvas_module.Pointer = .{ .at = layout.control(.host).middle(), .down = true };
+    const host = layout.control(.host).middle();
     var screen: Connection = .{};
     var keys: input.Keyboard = .{};
     var typed: winmain.Typed = .{};
-    try std.testing.expectEqual(null, screen.frame(click, &keys, &typed, size));
+    try std.testing.expectEqual(null, testing.click(&screen, host, &keys, &typed, size));
 
     screen.host_available = true;
-    try std.testing.expectEqual(null, screen.frame(click, &keys, &typed, size));
+    try std.testing.expectEqual(null, testing.click(&screen, host, &keys, &typed, size));
     try std.testing.expect(screen.host_choice != null);
     keys.down[@backingInt(input.Key.enter)] = true;
     keys.read();
     try std.testing.expect(screen.frame(.{}, &keys, &typed, size).? == .host_lan);
     try std.testing.expectEqual(null, screen.host_choice);
     screen.busy = true;
-    try std.testing.expectEqual(null, screen.frame(click, &keys, &typed, size));
+    try std.testing.expectEqual(null, testing.click(&screen, host, &keys, &typed, size));
+}
+
+pub const testing = struct {
+    /// A frame of `screen` with the button up, then one with it down at `at`.
+    pub fn click(screen: *Connection, at: [2]i32, keys: *input.Keyboard, typed: *winmain.Typed, window: [2]u32) ?Action {
+        _ = screen.frame(.{ .at = at }, keys, typed, window);
+        return screen.frame(.{ .at = at, .down = true }, keys, typed, window);
+    }
+};
+
+test "a press held as the browser comes up doesn't open SHIP" {
+    const size = [2]u32{ 640, 480 };
+    const ship = fighterField(.init(size)).middle();
+    var screen: Connection = .{};
+    var keys: input.Keyboard = .{};
+    var typed: winmain.Typed = .{};
+    _ = screen.frame(.{ .at = ship, .down = true }, &keys, &typed, size);
+    try std.testing.expectEqual(null, screen.ship_picker);
+    _ = testing.click(&screen, ship, &keys, &typed, size);
+    try std.testing.expect(screen.ship_picker != null);
 }
 
 test "a LAN game of another protocol revision can't be joined, as on the Internet list" {
@@ -663,12 +689,12 @@ test "browser selection and direct entry submit independent targets" {
     screen.address.set("[::1]:27021");
     var keys: input.Keyboard = .{};
     var typed: winmain.Typed = .{};
-    _ = screen.frame(.{ .at = .{ layout.list.x + Layout.inset, layout.rowTop(0) + 4 }, .down = true }, &keys, &typed, size);
-    const join = screen.frame(.{ .at = layout.control(.selected).middle(), .down = true }, &keys, &typed, size).?;
+    _ = testing.click(&screen, .{ layout.list.x + Layout.inset, layout.rowTop(0) + 4 }, &keys, &typed, size);
+    const join = testing.click(&screen, layout.control(.selected).middle(), &keys, &typed, size).?;
     try std.testing.expectEqualStrings(server.target, join.join);
-    _ = screen.frame(.{ .at = layout.control(.lan).middle(), .down = true }, &keys, &typed, size);
+    _ = testing.click(&screen, layout.control(.lan).middle(), &keys, &typed, size);
     try std.testing.expect(!screen.enabled(.selected));
-    _ = screen.frame(.{ .at = layout.field.middle(), .down = true }, &keys, &typed, size);
+    _ = testing.click(&screen, layout.field.middle(), &keys, &typed, size);
     typed.push(8);
     typed.push('0');
     keys.down[@backingInt(input.Key.enter)] = true;

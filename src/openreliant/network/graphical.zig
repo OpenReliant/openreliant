@@ -943,9 +943,10 @@ fn applyFrame(pilot: *Graphical, flight: *FlightFrame, local: *game.create.Objec
     defer pilot.campaign_line_count = 0;
     const struck = pilot.feedback[0..pilot.feedback_count];
     defer pilot.feedback_count = 0;
+    flight.paused = pilot.sharedPaused();
     if (flight.ending_scene != null) {
         flight.presentRadio(lines);
-        flight.stepEnding(types, now, pilot.sharedPaused());
+        flight.stepEnding(types, now);
         return;
     }
     if (client.own_flight) |own| {
