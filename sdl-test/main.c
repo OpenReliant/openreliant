@@ -824,11 +824,14 @@ static bool start(void)
     if (mode) say("display %dx%d at %.1f Hz", mode->w, mode->h, mode->refresh_rate);
 #ifdef __SWITCH__
     const int width = mode ? mode->w : 1280, height = mode ? mode->h : 720;
+    // SDL opens a window without this flag for OpenGL on the Switch.
+    const SDL_WindowFlags graphics = SDL_WINDOW_VULKAN;
 #else
     const int width = 1280, height = 720;
+    const SDL_WindowFlags graphics = 0;
 #endif
     say("opening the window");
-    window = SDL_CreateWindow("OpenReliant SDL test", width, height, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    window = SDL_CreateWindow("OpenReliant SDL test", width, height, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | graphics);
     if (!check(window != NULL, "SDL_CreateWindow")) return false;
     say("opening the gpu");
 #ifdef __SWITCH__
@@ -927,6 +930,11 @@ int main(int argc, char **argv)
     log_file = fopen(FOLDER "log.txt", "w");
     SDL_SetMainReady();
     SDL_SetLogOutputFunction(sdlLog, NULL);
+    SDL_SetLogPriorities(SDL_LOG_PRIORITY_DEBUG);
+#ifdef __SWITCH__
+    // The driver writes its messages to stderr.
+    if (freopen(FOLDER "driver.txt", "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
+#endif
     // With an argument, it stops after the measurements.
     const bool short_run = argc > 1;
     bool running = start();
