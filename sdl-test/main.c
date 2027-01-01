@@ -11,7 +11,9 @@
 #include "shaders.h"
 
 #ifdef __SWITCH__
+#include <stdlib.h>
 #include <switch.h>
+#include <unistd.h>
 #define FOLDER "sdmc:/switch/openreliant-sdl-test/"
 #else
 #define FOLDER "./"
@@ -31,6 +33,9 @@ static void say(const char *format, ...)
     if (log_file) {
         fprintf(log_file, "%s\n", line);
         fflush(log_file);
+#ifdef __SWITCH__
+        fsync(fileno(log_file));
+#endif
     }
     printf("%s\n", line);
 }
@@ -772,6 +777,7 @@ static bool frame(int cubes, int lights, SDL_GPUSampleCount samples, bool contro
 // limit, and reports its speed. False to stop.
 static bool measure(const char *name, int cubes, int lights, SDL_GPUSampleCount samples, int seconds)
 {
+    say("measuring: %s", name);
     for (int i = 0; i < 10; i++) {
         if (!events()) return false;
         if (!frame(cubes, lights, samples, false, true)) return check(false, name);
@@ -797,14 +803,22 @@ static bool measure(const char *name, int cubes, int lights, SDL_GPUSampleCount 
 static bool start(void)
 {
     say("OpenReliant's SDL test, SDL %d.%d.%d on %s", SDL_VERSIONNUM_MAJOR(SDL_GetVersion()), SDL_VERSIONNUM_MINOR(SDL_GetVersion()), SDL_VERSIONNUM_MICRO(SDL_GetVersion()), SDL_GetPlatform());
+    say("asking for the processors and memory");
     say("processors %d, memory %d MiB", SDL_GetNumLogicalCPUCores(), SDL_GetSystemRAM());
 #ifdef __SWITCH__
     u64 memory = 0;
     svcGetInfo(&memory, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
     say("applet type %d, memory for the program %llu MiB, docked %d", (int)appletGetAppletType(), (unsigned long long)memory >> 20, appletGetOperationMode() == AppletOperationMode_Console);
 #endif
+#ifdef __SWITCH__
+    // NVK refuses to open a GPU it isn't certified for without this.
+    setenv("NVK_I_WANT_A_BROKEN_VULKAN_DRIVER", "1", 1);
+#endif
+    say("starting video");
     if (!check(SDL_Init(SDL_INIT_VIDEO), "SDL_Init video")) return false;
+    say("starting audio");
     check(SDL_InitSubSystem(SDL_INIT_AUDIO), "SDL_Init audio");
+    say("starting controllers");
     check(SDL_InitSubSystem(SDL_INIT_GAMEPAD), "SDL_Init gamepad");
     const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
     if (mode) say("display %dx%d at %.1f Hz", mode->w, mode->h, mode->refresh_rate);
@@ -813,13 +827,20 @@ static bool start(void)
 #else
     const int width = 1280, height = 720;
 #endif
+    say("opening the window");
     window = SDL_CreateWindow("OpenReliant SDL test", width, height, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!check(window != NULL, "SDL_CreateWindow")) return false;
+    say("opening the gpu");
+#ifdef __SWITCH__
+    gpu = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, false, "vulkan");
+#else
     gpu = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL, false, NULL);
+#endif
     if (!check(gpu != NULL, "SDL_CreateGPUDevice")) return false;
     const SDL_PropertiesID properties = SDL_GetGPUDeviceProperties(gpu);
     say("gpu: driver %s, %s, %s", SDL_GetGPUDeviceDriver(gpu), SDL_GetStringProperty(properties, SDL_PROP_GPU_DEVICE_NAME_STRING, "?"), SDL_GetStringProperty(properties, SDL_PROP_GPU_DEVICE_DRIVER_INFO_STRING, "?"));
     spirv = (SDL_GetGPUShaderFormats(gpu) & SDL_GPU_SHADERFORMAT_SPIRV) != 0;
+    say("claiming the window");
     if (!check(SDL_ClaimWindowForGPUDevice(gpu, window), "SDL_ClaimWindowForGPUDevice")) return false;
 
     const SDL_GPUTextureUsageFlags read = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
@@ -834,11 +855,13 @@ static bool start(void)
     }
     say("present modes: immediate %d, mailbox %d", SDL_WindowSupportsGPUPresentMode(gpu, window, SDL_GPU_PRESENTMODE_IMMEDIATE), SDL_WindowSupportsGPUPresentMode(gpu, window, SDL_GPU_PRESENTMODE_MAILBOX));
 
+    say("loading the shaders");
     device_vertex = SHADER(SDL_GPU_SHADERSTAGE_VERTEX, device_vert, 0, 1);
     device_fragment = SHADER(SDL_GPU_SHADERSTAGE_FRAGMENT, device_frag, 7, 4);
     screen_vertex = SHADER(SDL_GPU_SHADERSTAGE_VERTEX, bloom_vert, 0, 0);
     screen_fragment = SHADER(SDL_GPU_SHADERSTAGE_FRAGMENT, bloom_frag, 2, 1);
     if (!check(device_vertex && device_fragment && screen_vertex && screen_fragment, "the game's shaders")) return false;
+    say("building the pipelines");
     Uint64 begun = SDL_GetTicks();
     scene_pipelines[0] = devicePipeline(SCENE_FORMAT, SDL_GPU_SAMPLECOUNT_1, true);
     say("the game's main pipeline took %llu ms", (unsigned long long)(SDL_GetTicks() - begun));
@@ -852,10 +875,12 @@ static bool start(void)
     window_pipeline = screenPipeline(SDL_GetGPUSwapchainTextureFormat(gpu, window));
     say("the three screen pipelines took %llu ms", (unsigned long long)(SDL_GetTicks() - begun));
     if (!check(scene_pipelines[0] && scene_pipelines[1] && overlay_pipeline && bloom_pipeline && finish_pipeline && window_pipeline, "the game's pipelines")) return false;
+    say("making textures");
     if (!check(makeResources() && makeChecker(), "textures, samplers and buffers")) return false;
     testCompressed();
 
     const SDL_AudioSpec spec = { SDL_AUDIO_F32, 2, 48000 };
+    say("opening the sound device");
     sound = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
     check(sound && SDL_ResumeAudioStreamDevice(sound), "sound device");
     say("audio driver %s", SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "none");

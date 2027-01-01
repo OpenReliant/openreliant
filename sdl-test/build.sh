@@ -11,9 +11,11 @@ mkdir -p "$out"
 
 ls "$portlibs/lib/libEGL.a" "$portlibs/include/EGL/egl.h" "$libnx/lib/libdeko3d.a" "$portlibs/lib/libexpat.a" || true
 
+# libnx passes sysctlbyname to its network service, and waits for ever when that isn't started.
 cmake -S /work/sdl -B /work/sdl-build -G "Unix Makefiles" \
     -DCMAKE_TOOLCHAIN_FILE=/opt/devkitpro/cmake/Switch.cmake -DCMAKE_BUILD_TYPE=Release \
     -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_TEST_LIBRARY=OFF \
+    -DHAVE_SYSCTLBYNAME=OFF \
     -DSDL_INSTALL=OFF -DSDL_VULKAN=ON -DSDL_RENDER=OFF -DSDL_CAMERA=OFF
 grep -E "SDL_(GPU|VIDEO|AUDIO_DRIVER|JOYSTICK)_[A-Z0-9_]+ 1" -r /work/sdl-build/include* | sed 's/.*define //' | sort -u
 cmake --build /work/sdl-build -j"$(nproc)"
@@ -30,6 +32,10 @@ cd "$out"
     -Wl,--start-group "$(find /work/sdl-build -name libSDL3.a)" /work/driver/lib/libnvk_support.a \
     -lz -lexpat -ldeko3d -lnx -lc -lm -lstdc++ -pthread -Wl,--end-group
 
+if "$nx-nm" sdl-test.elf | grep -wE "sysctl(byname)?"; then
+    echo "sysctl is still linked in" >&2
+    exit 1
+fi
 "$nx-strip" sdl-test.elf -o stripped.elf
 /opt/devkitpro/tools/bin/nacptool --create "OpenReliant SDL test" "OpenReliant" "0.1.0" sdl-test.nacp
 /opt/devkitpro/tools/bin/elf2nro stripped.elf openreliant-sdl-test.nro --icon="$libnx/default_icon.jpg" --nacp=sdl-test.nacp
