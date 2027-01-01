@@ -254,9 +254,10 @@ test "any button ends a movie" {
     try std.testing.expectEqual(Key.escape, press.scan);
     try std.testing.expect(press.down);
     try std.testing.expectEqual(null, menu.due());
-    // The button held as the menus follow lets Escape go and presses nothing there.
+    // The button held as the menus follow shows the pointer, lets Escape go and presses nothing.
     menu.use = .menus;
     menu.take(.{ .buttons = .initOne(.other) }, .{ 800, 600 }, 0.01);
+    try std.testing.expectEqual([2]f32{ 0.5, 0.5 }, menu.due().?.pointer.at);
     try std.testing.expect(!menu.due().?.key.down);
     try std.testing.expectEqual(null, menu.due());
 }
