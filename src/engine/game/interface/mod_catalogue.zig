@@ -280,7 +280,6 @@ pub const ModCatalogue = struct {
     list: ui.list.Held = skin.list(0, shown_rows, 0),
     /// The item under the pointer, highlighted while the button is up.
     lit: ?Item = null,
-    /// The pointer's button, whose press chooses one item, or scrolls the list while it is held.
     press: input.FreshPress = .ready,
     /// The download of the mod being installed, and the mod's index in the catalogue. The
     /// catalogue can't be reloaded while it runs, so the index stays valid.

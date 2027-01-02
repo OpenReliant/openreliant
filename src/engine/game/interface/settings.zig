@@ -491,7 +491,7 @@ pub const Settings = struct {
     lit_mod: ?u8 = null,
     /// The button under the pointer, lit (`0x0051DB44`).
     lit: ?Button = null,
-    /// The pointer's button, whose press chooses one item (`0x0042BB37`).
+    /// `0x0042BB37`.
     press: input.FreshPress = .ready,
     /// Escape's question, while it is up.
     question: ?dialog.Confirm = null,

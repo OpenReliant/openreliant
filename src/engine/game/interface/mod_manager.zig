@@ -559,7 +559,6 @@ pub const ModManager = struct {
     list: ui.list.Held = skin.list(0, shown_rows, 0),
     /// The item under the pointer, lit while its button is up.
     lit: ?Item = null,
-    /// The pointer's button, whose press chooses one item, or scrolls the list while it is held.
     press: input.FreshPress = .ready,
     /// Whether the chosen mod's scripts offer a page of options, which OPTIONS opens; kept up to date
     /// as each pass begins.

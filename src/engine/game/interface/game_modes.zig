@@ -151,7 +151,6 @@ pub const GameModes = struct {
     list: ui.list.Held = skin.list(0, mod_manager.shown_rows, 0),
     /// The item under the pointer, lit while its button is up.
     lit: ?Item = null,
-    /// The pointer's button, whose press chooses one item, or scrolls the list while it is held.
     press: input.FreshPress = .ready,
 
     /// Opens the screen, the first mode chosen.

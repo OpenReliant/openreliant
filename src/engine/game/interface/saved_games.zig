@@ -315,9 +315,8 @@ pub const SavedGames = struct {
     under: ?Under = null,
     arrow: ?Arrow = null,
     ok_under: bool = false,
-    /// The pointer's button, whose press acts once, or scrolls while it is held on an arrow; and
-    /// the pointer as the last pass left it, which OK goes by (`0x00431BFC`).
     press: input.FreshPress = .ready,
+    /// The pointer as the last pass left it, which OK goes by (`0x00431BFC`).
     last: Pointer = .{},
     /// NEW SAVE GAME, once pressed on this visit.
     new_save: ?NewSave = null,

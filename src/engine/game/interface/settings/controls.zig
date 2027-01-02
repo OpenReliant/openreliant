@@ -401,7 +401,6 @@ pub const Controls = struct {
     /// The list: the 80 rows of `controls_list`, 12 shown from the first (`0x00520234`) at full
     /// size.
     list: ui.list.Held = skin.list(controls.list.len, rows, 0),
-    /// The pointer's button, whose press chooses one row, or scrolls the list while it is held.
     press: input.FreshPress = .ready,
     /// The row waiting for a key or a button (`0x0051D528`).
     waiting: ?Waiting = null,

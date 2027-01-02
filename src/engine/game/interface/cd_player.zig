@@ -290,7 +290,7 @@ pub const CdPlayer = struct {
     /// The pointer as the pass read it, and what lies under it.
     pointer: canvas_module.Pointer = .{},
     under: ?Hotspot = null,
-    /// The left button (`0x0051DB40`), whose press counts on the pass it goes down.
+    /// `0x0051DB40`.
     press: input.FreshPress = .ready,
     /// Set by LEAVE CD PLAYER, which closes it on the next pass (`0x0043864B`).
     leaving: bool = false,
