@@ -435,7 +435,7 @@ const headers = [4]Label{
 fn cells(surface: ui.draw.Surface, layout: Layout, y: i32, words: [4][]const u8, colour: ui.draw.Colour, text_offset: ?i32) !void {
     const list = layout.list;
     var columns: [5]i32 = undefined;
-    for (&columns, [_]i32{ 0, 46, 68, 88, 100 }) |*column, percent| column.* = @divTrunc(list.width * percent, 100);
+    for (&columns, [_]i32{ 0, 40, 68, 88, 100 }) |*column, percent| column.* = @divTrunc(list.width * percent, 100);
     for (words, columns[0..4], columns[1..], 0..) |word, left, right, i| {
         const cell: Area = .{ .x = list.x + left + Layout.inset, .y = y, .width = right - left - 2 * Layout.inset, .height = Layout.row_height };
         const alignment: ui.draw.Align = if (i == 3) .right else if (i == 2) .centre else .left;
