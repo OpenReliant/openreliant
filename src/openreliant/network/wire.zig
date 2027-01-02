@@ -497,6 +497,9 @@ pub const Ship = struct {
     /// It flies as its `t_` twin, as the player's wing does from mission 14 on
     /// (`gameobj.GameType.twin`).
     twin: bool = false,
+    /// The side its mission puts it on. A Kamov the crew flies is on theirs, though its type is the
+    /// enemy's.
+    side: engine.game.gameobj.Side(u2) = .friendly,
     engine_waiting: bool = false,
     afterburner: bool = false,
     reverse_thrust: bool = false,
@@ -660,7 +663,8 @@ const ShipState = packed struct(u8) {
     cloaked: bool,
     jumping: bool,
     twin: bool,
-    unused: u5 = 0,
+    side: engine.game.gameobj.Side(u2),
+    unused: u3 = 0,
 };
 
 // A spawn lasts at most 300 ticks. Share the existing timer word with the targeting flag.
@@ -765,7 +769,7 @@ fn writeShips(w: *std.Io.Writer, ships: []const ?Ship, mode: Mode) !void {
                 for (spin.turn) |angle| try w.writeInt(i16, angle, .little);
             }
         }
-        if (mode.hasOrdnance()) try w.writeByte(@bitCast(ShipState{ .cloaked = ship.cloaked, .jumping = ship.jumping, .twin = ship.twin }));
+        if (mode.hasOrdnance()) try w.writeByte(@bitCast(ShipState{ .cloaked = ship.cloaked, .jumping = ship.jumping, .twin = ship.twin, .side = ship.side }));
     }
 }
 
@@ -823,6 +827,10 @@ fn readShips(r: *std.Io.Reader, ships: []?Ship, mode: Mode) !void {
             ship.cloaked = state.cloaked;
             ship.jumping = state.jumping;
             ship.twin = state.twin;
+            ship.side = switch (state.side) {
+                .friendly, .hostile, .neutral => |side| side,
+                _ => return error.InvalidSnapshot,
+            };
         }
         const motion = engine.game.motion;
         if (ship.throttle < motion.reverse_throttle or ship.throttle > motion.afterburner_throttle or ship.fuel < 0)
@@ -2005,7 +2013,7 @@ test "the split campaign leg and in-flight movie use reliable phase records" {
 
     var view: Snapshot = .{ .tick = 284, .ships = @splat(null), .mission = .{ .number = 25, .pilot_slots = 2, .lead = 0, .second_part = true, .rescues = 2 } };
     view.ships[0] = .{ .generation = 9, .position = @splat(0), .kamov = true };
-    view.ships[1] = .{ .generation = 10, .position = @splat(0), .fighter = .tempest, .twin = true };
+    view.ships[1] = .{ .generation = 10, .position = @splat(0), .fighter = .tempest, .twin = true, .side = .neutral };
     try std.testing.expectEqual(engine.game.gameobj.Type.of(.t_tempest), view.ships[1].?.kind());
     const snapshot: Message = .{ .view = view };
     try std.testing.expectEqualDeep(view, (try Message.decode(try snapshot.encode(&buffer))).view);

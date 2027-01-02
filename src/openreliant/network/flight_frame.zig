@@ -1706,6 +1706,8 @@ pub fn apply(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: wir
             all.loadout_racks[index] = @splat(.of(.none));
             _ = try game.create.createObject(all, &frame.tables, types, index, ship.kind(), 0, ship.position, &frame.random);
             if (snapshot.hasOrdnance()) all.slots[index].object.countermeasures = 0;
+            // What the host says of this ship names it by the host's count of the slot.
+            all.reuses[index] = ship.reuse;
             all.player_states[index] = .{ .membership = .{ .joined = .{
                 .generation = ship.generation,
                 .ship = .of(all, index),
@@ -1730,6 +1732,7 @@ pub fn apply(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: wir
                 .offset = engine.surrender.math.xAxis(ship.orientationMatrix()) * @as(engine.surrender.math.Vector, @splat(game.camera.eject_reach)),
             };
         }
+        if (snapshot.mission != null) slot.object.side = @fromBackingInt(@backingInt(ship.side));
         slot.object.flags.ejected = ship.pod;
         slot.object.flags.jumping = ship.jumping;
         slot.object.flags.hidden = ship.pod_clear and index != admission.slot;
@@ -1929,6 +1932,7 @@ test "the flight view follows host admissions and objective carriers" {
 
     snapshot.tick += 1;
     snapshot.ships[0].?.generation = 3;
+    snapshot.ships[0].?.reuse += 1;
     snapshot.ships[1].?.reuse = 8;
     snapshot.objectives.six_beacons[0] = .{ .loose = .{ 8, 0, 1 } };
     try frame.apply(&snapshot, admission, local, no_models);
@@ -2519,6 +2523,27 @@ test "the host's echoed commands carry another pilot's ship and its correction n
     try std.testing.expect(engine.surrender.math.length(frame.offsets[1].position) > 15);
     // The drawn ship holds its place: the whole difference went to the fading offset.
     try std.testing.expect(engine.surrender.math.length(remote.drawn.position - drawn_before) < 1);
+}
+
+test "a crew ship is on the side the host has it on, and the host's references find it" {
+    const gpa = std.testing.allocator;
+    var random: engine.random.Random = .{};
+    const local = try game.create.Objects.create(gpa, &random);
+    defer local.destroy();
+    var tables = game.create.testing.tables();
+    tables.combat[@backingInt(game.gameobj.GameType.kamov)].side = .hostile;
+    const frame = try create(gpa, local, &tables);
+    defer frame.destroy();
+    const host_count = 7;
+    var snapshot: wire.Snapshot = .{ .tick = 1, .ships = @splat(null), .mission = .{ .number = 25, .pilot_slots = 2, .lead = 0 } };
+    snapshot.ships[0] = .{ .generation = 1, .position = @splat(0), .kamov = true };
+    snapshot.ships[1] = .{ .generation = 2, .reuse = host_count, .position = .{ 0, 0, 500 }, .kamov = true };
+    try frame.apply(&snapshot, .{ .slot = 0, .generation = 1 }, local, game.create.testing.no_models);
+
+    const all = frame.drawn.objects;
+    for (all.slots[0..2]) |*slot| try std.testing.expectEqual(.friendly, slot.object.side);
+    try std.testing.expectEqual(1, (game.gameobj.ObjectRef{ .slot = 1, .reuse = host_count }).resolve(all));
+    try std.testing.expect(all.playerBinding(1) != null);
 }
 
 test "a ship the host holds still isn't flown on ahead of the host" {
