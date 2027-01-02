@@ -2916,7 +2916,7 @@ pub const Riders = enum {
 /// angles that turn it to `next`.
 fn between(now: Model.Local, next: Model.Local, fraction: f32) Model.Local {
     const position = math.lerp(now.position, next.position, fraction);
-    const angles = math.angles(math.product(math.transpose(now.orientation), next.orientation)) * @as(Vector, @splat(fraction));
+    const angles = math.angles(math.turnBetween(now.orientation, next.orientation)) * @as(Vector, @splat(fraction));
     return .{ .position = position, .orientation = math.product(now.orientation, math.fromAngleVector(angles)) };
 }
 

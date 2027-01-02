@@ -87,7 +87,7 @@ fn applyMissile(shown: *Projectiles, world: game.gameobj.World, index: usize, ai
     const place: math.Place = .{ .position = pose.position, .orientation = wire.unpackFacing(pose.angles) };
     game.objects.setPlace(&slot.object, &slot.drawn, place);
     slot.object.throttle = @as(f32, @floatFromInt(pose.flight.burn)) / std.math.maxInt(u6);
-    if (slot.model) |*model| model.place(slot.drawn.position, slot.drawn.orientation);
+    slot.placeModel();
     if (spawned and pose.flight.launched and !pose.flight.jettisoned) game.missiles.playLaunchSound(world, local, false);
     if (missile.trail == null and !pose.flight.jettisoned) {
         shown.trail_number +%= 1;

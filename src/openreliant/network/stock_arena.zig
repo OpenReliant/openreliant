@@ -45,7 +45,7 @@ pub const RockSlots = struct {
             slot.object.flags.disabled = facing == null;
             const angles = facing orelse continue;
             game.objects.setPlace(&slot.object, &slot.drawn, .{ .position = slot.drawn.position, .orientation = wire.unpackFacing(angles) });
-            if (slot.model) |*model| model.place(slot.drawn.position, slot.drawn.orientation);
+            slot.placeModel();
         }
     }
 };

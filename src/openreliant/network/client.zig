@@ -242,7 +242,7 @@ pub const Event = union(enum) {
 };
 
 pub fn sendChat(client: *Client, request: wire.ChatRequest) void {
-    if (client.joined == null or client.leaving or wire.chat.trim(request.text.slice()).len == 0) return;
+    if (!client.staying() or wire.chat.trim(request.text.slice()).len == 0) return;
     net.send(client.conn, .{ .chat_request = request }) catch return;
 }
 
@@ -255,18 +255,22 @@ pub const PilotAsk = struct {
     pub const Kind = enum { attack_my_target, back_off, help_me_out };
 };
 
+fn inPlay(client: *const Client) bool {
+    return !client.leaving and client.result_tick == null and !client.roster.paused and client.movie_tick == null;
+}
+
 /// Sends a COMMS choice for the host to do for this pilot's ship (`wire.CommsChoice`).
 pub fn sendCommsChoice(client: *Client, page: game.radio.menu.Page, addressed: i16) void {
     const admission = client.joined orelse return;
     const view = &(client.latest orelse return);
     const ship = view.ships[admission.slot] orelse return;
-    if (client.leaving or client.result_tick != null or client.roster.paused or client.movie_tick != null) return;
+    if (!client.inPlay()) return;
     net.send(client.conn, .{ .comms_choice = .{ .page = page, .addressed = addressed, .reuse = ship.reuse } }) catch return;
 }
 
 /// Sends a request to another pilot, or to all of them, for the host to pass on.
 pub fn sendPilotRequest(client: *Client, kind: PilotAsk.Kind, request: wire.PilotRequest) void {
-    if (client.joined == null or client.latest == null or client.leaving or client.result_tick != null or client.roster.paused) return;
+    if (client.joined == null or client.latest == null or !client.inPlay()) return;
     const message: wire.Message = switch (kind) {
         inline else => |tag| @unionInit(wire.Message, @tagName(tag), request),
     };
@@ -284,7 +288,7 @@ pub fn requestCrewAction(client: *Client, action: enum { jump, land, eject }) vo
     const view = &(client.latest orelse return);
     const mission = view.mission orelse return;
     const ship = view.ships[admission.slot] orelse return;
-    if (client.leaving or client.result_tick != null or client.roster.paused or client.movie_tick != null) return;
+    if (!client.inPlay()) return;
     if (action != .eject and mission.lead != admission.slot) return;
     const request: wire.CrewRequest = .{ .view_tick = view.tick, .reuse = ship.reuse };
     const message: wire.Message = switch (action) {
@@ -297,7 +301,7 @@ pub fn requestCrewAction(client: *Client, action: enum { jump, land, eject }) vo
 
 /// Sends the command the client's own step flew to the tick it reached, right after the step.
 pub fn sendFlown(client: *Client, now: i64, tick: i32, command: flight.Command, step: flight_input.Step) !void {
-    if (client.joined == null or client.leaving) return;
+    if (!client.staying()) return;
     client.flown_tick = tick;
     client.flown_step = step;
     client.flight_command = command;
@@ -338,7 +342,7 @@ fn trySendInput(client: *Client, command: flight.Command, tick: ?i32) !void {
         input.earlier_count = @intCast(earlier.len);
         for (earlier) |flown| fires = fires or flown.step.fire;
     }
-    if (fires) if (client.latest) |view| if (view.ships[client.joined.?.slot]) |ship| {
+    if (fires) if (client.latest) |*view| if (view.ships[client.joined.?.slot]) |*ship| {
         input.fire_for = ship.reuse;
     };
     try net.send(client.conn, .{ .input = input });
@@ -347,11 +351,10 @@ fn trySendInput(client: *Client, command: flight.Command, tick: ?i32) !void {
         client.presses = .{};
     }
     if (client.weapons) |*pending| {
-        if (pending.presses.any() or pending.cockpit.any() or !std.meta.eql(client.sent_aim, @as(?wire.ordnance.Aim, pending.aim))) {
+        if (pending.pressed() or !std.meta.eql(client.sent_aim, @as(?wire.ordnance.Aim, pending.aim))) {
             try net.send(client.conn, .{ .weapon_order = pending.* });
             client.sent_aim = pending.aim;
-            pending.presses = .{};
-            pending.cockpit = .{};
+            pending.clearPresses();
         }
     }
 }
@@ -370,10 +373,7 @@ pub fn releaseFlight(client: *Client) void {
     client.own_flight = null;
     client.presses = .{};
     client.fire_primary = false;
-    if (client.weapons) |*pending| {
-        pending.presses = .{};
-        pending.cockpit = .{};
-    }
+    if (client.weapons) |*pending| pending.clearPresses();
 }
 
 pub fn setWeapons(client: *Client, order: wire.ordnance.Order) void {
@@ -387,7 +387,7 @@ pub fn selectShip(client: *Client, ship: wire.Fighter) !void {
 }
 
 pub fn selectTeam(client: *Client, team: wire.Team) void {
-    if (client.joined == null or client.leaving or client.roster.lobby == null or !client.roster.teams) return;
+    if (!client.staying() or client.roster.lobby == null or !client.roster.teams) return;
     net.send(client.conn, .{ .set_team_colour = team }) catch return;
 }
 
@@ -419,7 +419,7 @@ fn clearFlightView(client: *Client) void {
     client.gates = null;
     client.jumps = null;
     client.scenery = null;
-    client.music.count = 0;
+    client.music.clear();
     client.releaseFlight();
     client.flight_command = .{};
     client.weapons = null;
@@ -466,7 +466,7 @@ pub fn poll(client: *Client, io: Io) !Event {
         try net.send(client.conn, .{ .send_player_ship = client.fighter });
         client.sent_join = true;
     }
-    if (client.joined != null and !client.leaving and now >= client.next_input)
+    if (client.staying() and now >= client.next_input)
         try client.sendInput(now, client.flight_command, client.flown_tick);
     if (!reachable) return .idle;
     var buffer: [wire.capacity]u8 = undefined;
@@ -481,8 +481,28 @@ pub fn poll(client: *Client, io: Io) !Event {
 fn keepMissionPage(client: *Client, kept: anytype, page: @typeInfo(@TypeOf(kept.*)).optional.child) Event {
     const view = &(client.latest orelse return .idle);
     if (client.leaving or view.mission == null or page.tick <= client.campaign_floor) return .idle;
-    if (kept.* == null or page.tick > kept.*.?.tick) kept.* = page;
+    keepNewer(kept, page);
     return .mission_page;
+}
+
+fn keepNewer(kept: anytype, page: @typeInfo(@TypeOf(kept.*)).optional.child) void {
+    if (kept.*) |held| if (page.tick <= held.tick) return;
+    kept.* = page;
+}
+
+test keepNewer {
+    const Page = struct { tick: u32, value: u8 = 0 };
+    var kept: ?Page = null;
+    keepNewer(&kept, .{ .tick = 4, .value = 1 });
+    keepNewer(&kept, .{ .tick = 4, .value = 2 });
+    keepNewer(&kept, .{ .tick = 3, .value = 3 });
+    try std.testing.expectEqual(1, kept.?.value);
+    keepNewer(&kept, .{ .tick = 5, .value = 4 });
+    try std.testing.expectEqual(4, kept.?.value);
+}
+
+fn staying(client: *const Client) bool {
+    return client.joined != null and !client.leaving;
 }
 
 fn take(client: *Client, message: wire.Message, now: i64) !Event {
@@ -521,32 +541,25 @@ fn take(client: *Client, message: wire.Message, now: i64) !Event {
             if (client.latest == null and !client.second_part and (roster.lobby != null or roster.mission != null)) return .lobby;
             return .idle;
         },
-        .tag_bomb_notice => |notice| return if (client.joined != null and !client.leaving) .{ .tag_bomb_notice = notice } else .idle,
-        .shadow_notice => |notice| return if (client.joined != null and !client.leaving) .{ .shadow_notice = notice } else .idle,
-        .uber_kill => |notice| return if (client.joined != null and !client.leaving) .{ .uber_kill = notice } else .idle,
-        .vampires_notice => |notice| return if (client.joined != null and !client.leaving) .{ .vampires_notice = notice } else .idle,
-        .beacon_notice => |notice| return if (client.joined != null and !client.leaving) .{ .beacon_notice = notice } else .idle,
+        inline .tag_bomb_notice, .shadow_notice, .uber_kill, .vampires_notice, .beacon_notice, .chat_line, .wreck => |notice, tag| return if (client.staying()) @unionInit(Event, @tagName(tag), notice) else .idle,
         .pilot_notice => |notice| {
-            if (client.joined == null or client.leaving) return .idle;
+            if (!client.staying()) return .idle;
             const entry = &client.roster.pilots[notice.pilot.slot];
             if (notice.kind != .joined_flight and entry.* != null and entry.*.?.generation == notice.pilot.generation)
                 entry.* = null;
             return .{ .pilot_notice = notice };
         },
-        .chat_line => |line| return if (client.joined != null and !client.leaving) .{ .chat_line = line } else .idle,
         inline .attack_my_target, .back_off, .help_me_out => |request, tag| {
             const own = client.joined orelse return .idle;
             const asking = request.pilot orelse return error.UnexpectedMessage;
             if (client.leaving or client.latest == null or client.result_tick != null or asking.slot == own.slot) return .idle;
             return .{ .pilot_request = .{ .kind = @field(PilotAsk.Kind, @tagName(tag)), .request = request } };
         },
-        .wreck => |wreck| return if (client.joined != null and !client.leaving) .{ .wreck = wreck } else .idle,
         .combat => |effects| return if (client.latest != null and !client.leaving and effects.arena_floor == client.roster.arena_floor) .{ .combat = effects } else .idle,
         .projectiles => |page| {
             const view = client.latest orelse return .idle;
             if (client.leaving or !view.hasOrdnance() or page.tick <= client.roster.arena_floor or page.tick > view.tick +| wire.ordnance.Page.max_age) return .idle;
-            const entry = &client.projectiles[page.index()];
-            if (entry.* == null or page.tick > entry.*.?.tick) entry.* = page;
+            keepNewer(&client.projectiles[page.index()], page);
             return .projectiles;
         },
         .mirror => |bytes| {
@@ -559,11 +572,11 @@ fn take(client: *Client, message: wire.Message, now: i64) !Event {
         .gates_page => |page| return client.keepMissionPage(&client.gates, page),
         .jump_page => |page| return client.keepMissionPage(&client.jumps, page),
         .scenery => |scenery| {
-            if (client.joined == null or client.leaving or scenery.tick <= client.roster.arena_floor) return .idle;
+            if (!client.staying() or scenery.tick <= client.roster.arena_floor) return .idle;
             if (client.latest) |view| {
                 if (view.scenario != scenery.scenario or scenery.tick > view.tick +| wire.ordnance.Page.max_age) return .idle;
             }
-            if (client.scenery == null or scenery.tick > client.scenery.?.tick) client.scenery = scenery;
+            keepNewer(&client.scenery, scenery);
             return .scenery;
         },
         .hit_feedback => |feedback| return if (client.latest != null and client.result_tick == null and !client.leaving) .{ .hit_feedback = feedback } else .idle,
@@ -575,15 +588,14 @@ fn take(client: *Client, message: wire.Message, now: i64) !Event {
             return .{ .campaign_line = line };
         },
         .mission_music => |cue| {
-            if (client.joined == null or client.leaving or client.result_tick != null) return .idle;
-            client.music.add(cue);
+            if (!client.staying() or client.result_tick != null) return .idle;
+            client.music.addNewest(cue);
             return .{ .mission_music = cue };
         },
         .pilot_page => |page| {
-            if (client.joined == null or client.leaving or page.number > wire.max_pilot_pages) return .idle;
+            if (!client.staying() or page.number > wire.max_pilot_pages) return .idle;
             if (client.latest) |*latest| if (page.tick <= latest.tick) return .idle;
-            const entry = &client.pilot_pages[page.number - 1];
-            if (entry.* == null or page.tick > entry.*.?.tick) entry.* = page;
+            keepNewer(&client.pilot_pages[page.number - 1], page);
             return client.acceptView(now);
         },
         .debrief => |state| {
@@ -629,16 +641,14 @@ fn take(client: *Client, message: wire.Message, now: i64) !Event {
             return .campaign_retired;
         },
         .own_flight => |own| {
-            if (client.joined == null or client.leaving or client.result_tick != null) return .idle;
+            if (!client.staying() or client.result_tick != null) return .idle;
             if (client.acked == null or own.received -% client.acked.? > 0) client.acked = own.received;
-            if (client.own_flight) |held| if (own.tick -% held.tick <= 0) return .idle;
-            client.own_flight = own;
+            keepNewer(&client.own_flight, own);
             return .idle;
         },
         .commands => |commands| {
-            if (client.joined == null or client.leaving or client.result_tick != null) return .idle;
-            if (client.commands) |held| if (commands.tick -% held.tick <= 0) return .idle;
-            client.commands = commands;
+            if (!client.staying() or client.result_tick != null) return .idle;
+            keepNewer(&client.commands, commands);
             return .idle;
         },
         .view, .finished, .campaign_result => |view| {
@@ -838,7 +848,7 @@ pub fn drive(client: *Client, io: Io, controls: Controls, leave_after: ?u32) !vo
     var ready_floor: ?u32 = null;
     var jumps_seen: wire.JumpPage = .{ .tick = 0 };
     while (true) {
-        if (controls == .keyboard and client.joined != null and !client.leaving) switch (net.session_key()) {
+        if (controls == .keyboard and client.staying()) switch (net.session_key()) {
             'a', 'A' => steering = .left,
             's', 'S' => steering = .straight,
             'd', 'D' => steering = .right,

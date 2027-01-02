@@ -55,13 +55,12 @@ pub const Channel = struct {
     traffic: ?*Traffic = null,
 
     pub fn send(channel: Channel, conn: Connection, message: wire.Message) !void {
+        try channel.sendAs(conn, message, message.reliable());
+    }
+
+    pub fn sendAs(channel: Channel, conn: Connection, message: wire.Message, reliable: bool) !void {
         var buf: [wire.capacity]u8 = undefined;
-        const bytes = try message.encode(&buf);
-        const reliable = switch (message) {
-            .input, .view, .combat, .projectiles, .mirror, .gates_page, .jump_page, .pilot_page, .own_flight => false,
-            else => true,
-        };
-        try channel.sendBytes(conn, bytes, reliable);
+        try channel.sendBytes(conn, try message.encode(&buf), reliable);
     }
 
     pub fn sendBytes(channel: Channel, conn: Connection, bytes: []const u8, reliable: bool) error{SendFailed}!void {

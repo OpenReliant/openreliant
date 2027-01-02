@@ -11,6 +11,7 @@
 //! wing, and the states the host chose for that client, the nearest and the longest waiting
 //! objects first (`Sender.page`).
 const std = @import("std");
+const Kept = @import("kept.zig").Kept;
 const assert = std.debug.assert;
 const engine = @import("openreliant").engine;
 const wire = @import("wire.zig");
@@ -919,6 +920,19 @@ pub const Sender = struct {
             return count;
         }
 
+        /// Whether the newest state of `slot` has still to go to the client at `tick`.
+        fn owed(peer: *const Peer, history: *const History, slot: usize, tick: u32) bool {
+            const newest = history.newestTick();
+            if (newest == 0 or peer.held[slot].tick == newest or peer.sent_at[slot] == tick) return false;
+            // A state on its way goes again only once the client should have said it holds it.
+            if (peer.sent_ticks[slot][history_length - 1] == newest and tick -% peer.sent_at[slot] <= peer.round_trip) return false;
+            const live = history.reuses[history.newest] != 0;
+            if (peer.held[slot].tick == 0) return live;
+            // An object that changes every view on a slow link waits for the client to say it
+            // holds one of the states on their way, so the client keeps one to take changes from.
+            return peer.inFlight(slot) < most_in_flight;
+        }
+
         fn noteSent(peer: *Peer, slot: usize, tick: u32) void {
             const ticks = &peer.sent_ticks[slot];
             std.mem.copyForwards(u32, ticks[0 .. history_length - 1], ticks[1..]);
@@ -1085,17 +1099,8 @@ pub const Sender = struct {
         var waiting: usize = 0;
         const from: ?engine.surrender.math.Vector = if (index < all.count and all.slots[index].object.created) all.slots[index].object.nextPosition() else null;
         for (&sender.history, 0..) |*history, slot| {
-            const newest = history.newestTick();
-            // A slot the host never had needs nothing, and nor does one the client holds as the
-            // host last took it. A state on its way goes again only once the client should have
-            // said it holds it.
-            if (newest == 0 or peer.held[slot].tick == newest or peer.sent_at[slot] == tick) continue;
-            if (peer.sent_ticks[slot][history_length - 1] == newest and tick -% peer.sent_at[slot] <= peer.round_trip) continue;
-            // An object that changes every view on a slow link waits for the client to say it
-            // holds one of the states on their way, so the client keeps one to take changes from.
-            if (peer.held[slot].tick != 0 and peer.inFlight(slot) >= most_in_flight) continue;
+            if (!peer.owed(history, slot, tick)) continue;
             const live = history.reuses[history.newest] != 0;
-            if (!live and peer.held[slot].tick == 0) continue;
             peer.waited[slot] += if (live) weight(from, history.poses[history.newest].position) else nearest_weight;
             order[waiting] = @intCast(slot);
             waiting += 1;
@@ -1119,27 +1124,8 @@ pub const Sender = struct {
         try header.write(&w);
         const memory = &peer.pages[serial % Peer.page_memory];
         memory.* = .{ .serial = serial, .tick = tick };
-        // Each moment, oldest first, while there is room, with a bit kept for the moments' end and
-        // one for the entries' end.
         if (moments_owed) {
-            var at = first_moment;
-            while (at <= sender.moment_serial) : (at += 1) {
-                const mark = w.bit;
-                (struct {
-                    fn put(into: *Writer, noted: *const Noted, head: *const Header) error{NoSpaceLeft}!void {
-                        try into.flag(true);
-                        try noted.write(into, head);
-                    }
-                }).put(&w, &sender.moments[at % moment_memory], &header) catch {
-                    w.bit = mark;
-                    break;
-                };
-                if (w.bit + 2 > buffer.len * 8) {
-                    w.bit = mark;
-                    break;
-                }
-                memory.moments_upto = at;
-            }
+            memory.moments_upto = sender.writeMoments(&w, &header, first_moment);
             if (memory.moments_upto != 0) {
                 peer.moments_sent = @max(peer.moments_sent, memory.moments_upto);
                 peer.moments_sent_at = tick;
@@ -1175,6 +1161,27 @@ pub const Sender = struct {
         try entries.flag(false);
         peer.next_serial = if (serial == std.math.maxInt(u16)) 1 else serial + 1;
         return entries.written();
+    }
+
+    /// Writes the moments from serial `first` on, oldest first, while there is room, with a bit
+    /// kept for the moments' end and one for the entries' end. Returns the serial of the last, or 0.
+    fn writeMoments(sender: *const Sender, w: *Writer, header: *const Header, first: u32) u32 {
+        var last: u32 = 0;
+        for (first..sender.moment_serial + 1) |serial| {
+            const mark = w.bit;
+            const fits = if (writeMoment(w, &sender.moments[serial % moment_memory], header)) w.bit + 2 <= w.bytes.len * 8 else |_| false;
+            if (!fits) {
+                w.bit = mark;
+                break;
+            }
+            last = @intCast(serial);
+        }
+        return last;
+    }
+
+    fn writeMoment(w: *Writer, noted: *const Noted, header: *const Header) error{NoSpaceLeft}!void {
+        try w.flag(true);
+        try noted.write(w, header);
     }
 
     /// An entry: the slot, how long before the message the state was taken, and whether the slot
@@ -1227,10 +1234,9 @@ pub const Replica = struct {
     /// epoch comes.
     lost: ?u8,
     blank: Record,
-    /// The moments taken and not shown yet, oldest first (`Noted`), and the serial of the newest
-    /// taken, so that each is taken once.
-    moments: [moment_memory]Noted,
-    moment_count: usize,
+    /// The moments taken and not shown yet, oldest first, and the serial of the newest taken, so
+    /// that each is taken once.
+    moments: Kept(Noted, moment_memory),
     moments_seen: u32,
 
     const Wings = struct { tick: u32, wing: Wing };
@@ -1247,30 +1253,69 @@ pub const Replica = struct {
         replica.serials = @splat(0);
         replica.wings = @splat(.{ .tick = 0, .wing = @splat(null) });
         replica.lost = null;
-        replica.moment_count = 0;
+        replica.moments.clear();
         replica.moments_seen = 0;
-    }
-
-    /// The moments taken and not shown yet, oldest first.
-    pub fn pendingMoments(replica: *const Replica) []const Noted {
-        return replica.moments[0..replica.moment_count];
-    }
-
-    /// Lets the moment at `at` among the pending ones go, shown or too old to show.
-    pub fn dropMoment(replica: *Replica, place: usize) void {
-        std.mem.copyForwards(Noted, replica.moments[place .. replica.moment_count - 1], replica.moments[place + 1 .. replica.moment_count]);
-        replica.moment_count -= 1;
     }
 
     fn takeMoment(replica: *Replica, noted: Noted) void {
         if (noted.serial <= replica.moments_seen) return;
         replica.moments_seen = noted.serial;
-        if (replica.moment_count == moment_memory) {
-            std.log.warn("the moment {d} of object {d} is not shown: too many wait", .{ replica.moments[0].serial, replica.moments[0].body.slot });
-            replica.dropMoment(0);
+        if (replica.moments.count == moment_memory) {
+            const oldest = &replica.moments.items()[0];
+            std.log.warn("the moment {d} of object {d} is not shown: too many wait", .{ oldest.serial, oldest.body.slot });
         }
-        replica.moments[replica.moment_count] = noted;
-        replica.moment_count += 1;
+        replica.moments.addNewest(noted);
+    }
+
+    /// Reads one slot's state. False when the change is from a state this client no longer has, so
+    /// the rest of the message can't be read and the client asks the host to start over.
+    fn takeState(replica: *Replica, r: *Reader, header: *const Header) Error!bool {
+        const slot: usize = @intCast(try r.bits(slot_bits));
+        if (slot >= max_objects) return error.InvalidMirror;
+        const before_message = try r.number();
+        if (before_message >= header.tick) return error.InvalidMirror;
+        const taken = header.tick - before_message;
+        const clock = header.clock -% @as(i32, @bitCast(try r.number()));
+        const history = &replica.history[slot];
+        const fresh = history.newestTick() < taken;
+        if (!try r.flag()) {
+            if (fresh) _ = history.push(taken, clock, 0);
+            return true;
+        }
+        var reuse: u32 = undefined;
+        var before: ?usize = null;
+        if (try r.flag()) {
+            const since = try r.number();
+            if (since == 0 or since >= taken) return error.InvalidMirror;
+            const held = taken - since;
+            // The host takes the change from the reuse the client holds.
+            for (history.ticks, history.reuses, 0..) |kept_tick, kept_reuse, place| {
+                if (kept_tick == held and kept_reuse != 0) {
+                    before = place;
+                    reuse = kept_reuse;
+                }
+            }
+            if (before == null) {
+                replica.lost = header.epoch;
+                replica.serials = @splat(0);
+                return false;
+            }
+        } else {
+            reuse = @intCast(try r.bits(32));
+            if (reuse == 0) return error.InvalidMirror;
+        }
+        const from_record = if (before) |place| &history.records[place] else &replica.blank;
+        const from_pose = if (before) |place| &history.poses[place] else &Pose.still;
+        var record: Record = from_record.*;
+        try Codec(Record).decode(r, &record, from_record);
+        var pose: Pose = from_pose.*;
+        try Codec(Pose).decode(r, &pose, from_pose);
+        if (!pose.finite()) return error.InvalidMirror;
+        if (!fresh) return true;
+        const place = history.push(taken, clock, reuse);
+        history.records[place] = record;
+        history.poses[place] = pose;
+        return true;
     }
 
     /// Takes a message's states into the history, and notes its serial to send back.
@@ -1287,55 +1332,7 @@ pub const Replica = struct {
         }
         replica.wings[oldest] = .{ .tick = header.tick, .wing = header.wing };
         while (try r.flag()) replica.takeMoment(try Noted.read(&r, &header));
-        while (try r.flag()) {
-            const slot: usize = @intCast(try r.bits(slot_bits));
-            if (slot >= max_objects) return error.InvalidMirror;
-            const before_message = try r.number();
-            if (before_message >= header.tick) return error.InvalidMirror;
-            const taken = header.tick - before_message;
-            const clock = header.clock -% @as(i32, @bitCast(try r.number()));
-            const history = &replica.history[slot];
-            const fresh = history.newestTick() < taken;
-            if (!try r.flag()) {
-                if (fresh) _ = history.push(taken, clock, 0);
-                continue;
-            }
-            var reuse: u32 = undefined;
-            var before: ?usize = null;
-            if (try r.flag()) {
-                const since = try r.number();
-                if (since == 0 or since >= taken) return error.InvalidMirror;
-                const held = taken - since;
-                // The host takes the change from the reuse the client holds.
-                for (history.ticks, history.reuses, 0..) |kept_tick, kept_reuse, place| {
-                    if (kept_tick == held and kept_reuse != 0) {
-                        before = place;
-                        reuse = kept_reuse;
-                    }
-                }
-                if (before == null) {
-                    // The change is from a state this client no longer has, so what follows
-                    // can't be read: the client asks the host to start over.
-                    replica.lost = header.epoch;
-                    replica.serials = @splat(0);
-                    return;
-                }
-            } else {
-                reuse = @intCast(try r.bits(32));
-                if (reuse == 0) return error.InvalidMirror;
-            }
-            const from_record = if (before) |place| &history.records[place] else &replica.blank;
-            const from_pose = if (before) |place| &history.poses[place] else &Pose.still;
-            var record: Record = from_record.*;
-            try Codec(Record).decode(&r, &record, from_record);
-            var pose: Pose = from_pose.*;
-            try Codec(Pose).decode(&r, &pose, from_pose);
-            if (!pose.finite()) return error.InvalidMirror;
-            if (!fresh) continue;
-            const place = history.push(taken, clock, reuse);
-            history.records[place] = record;
-            history.poses[place] = pose;
-        }
+        while (try r.flag()) if (!try replica.takeState(&r, &header)) return;
         std.mem.copyBackwards(u16, replica.serials[1..], replica.serials[0 .. acks - 1]);
         replica.serials[0] = header.serial;
     }
@@ -1577,8 +1574,8 @@ test "a client takes each of the host's moments once, until it says it holds the
     sender.take(all, null, 11, 110);
     const first = (try sender.page(all, 0, 11, 110, &buffer)).?;
     try replica.receive(first);
-    try std.testing.expectEqual(1, replica.pendingMoments().len);
-    const noted = replica.pendingMoments()[0];
+    try std.testing.expectEqual(1, replica.moments.items().len);
+    const noted = replica.moments.items()[0];
     try std.testing.expectEqual(105, noted.due);
     try std.testing.expectEqual(enemy, noted.body.slot);
     try std.testing.expectEqual(all.reuses[enemy], noted.body.made[0].?.reuse);
@@ -1591,8 +1588,8 @@ test "a client takes each of the host's moments once, until it says it holds the
     try std.testing.expectEqual(null, try sender.page(all, 0, 12, 120, &buffer));
     const again = (try sender.page(all, 0, 14, 140, &buffer)).?;
     try replica.receive(again);
-    try std.testing.expectEqual(1, replica.pendingMoments().len);
-    replica.dropMoment(0);
+    try std.testing.expectEqual(1, replica.moments.items().len);
+    _ = replica.moments.takeOldest();
 
     // Once the client holds it, it goes no more.
     sender.ack(0, replica.serials[0], 14);
@@ -1604,7 +1601,7 @@ test "a client takes each of the host's moments once, until it says it holds the
     replica.reset();
     sender.take(all, null, 21, 210);
     try replica.receive((try sender.page(all, 0, 21, 210, &buffer)).?);
-    try std.testing.expectEqual(0, replica.pendingMoments().len);
+    try std.testing.expectEqual(0, replica.moments.items().len);
 }
 
 test "every moment reaches a client once and in order through lost messages and a changing ping" {
@@ -1667,10 +1664,10 @@ test "every moment reaches a client once and in order through lost messages and 
             };
         }
         // The client shows its moments in the order the host noted them.
-        while (replica.pendingMoments().len > 0) {
+        while (replica.moments.items().len > 0) {
             taken += 1;
-            try std.testing.expectEqual(taken, replica.pendingMoments()[0].asMoment().state.explode.end);
-            replica.dropMoment(0);
+            try std.testing.expectEqual(taken, replica.moments.items()[0].asMoment().state.explode.end);
+            _ = replica.moments.takeOldest();
         }
         place = 0;
         while (place < to_host_count) {

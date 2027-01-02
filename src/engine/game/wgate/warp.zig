@@ -455,7 +455,7 @@ pub fn frame(slot: *create.Slot, record: ?*const wgate.Record) void {
     if (held.progress <= spin_rise_end or held.progress >= stretch_end) return;
     const length = ease.in(1, stretch_length, (held.progress - spin_rise_end) / (stretch_end - spin_rise_end));
     slot.drawn.orientation = math.product(slot.object.root.orientation, math.scaling(.{ 1, 1, length }));
-    if (slot.model) |*model| model.place(slot.drawn.position, slot.drawn.orientation);
+    slot.placeModel();
 }
 
 /// `order_warp_in` (`0x0041F260`): opens the arrival tunnel, reveals the ship during its

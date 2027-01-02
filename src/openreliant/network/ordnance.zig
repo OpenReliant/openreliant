@@ -27,6 +27,15 @@ pub const Order = struct {
         pending.presses.merge(next.presses);
         pending.cockpit.merge(next.cockpit);
     }
+
+    pub fn pressed(pending: Order) bool {
+        return pending.presses.any() or pending.cockpit.any();
+    }
+
+    pub fn clearPresses(pending: *Order) void {
+        pending.presses = .{};
+        pending.cockpit = .{};
+    }
 };
 
 test "a target change drops the old launch but preserves the pilot's countermeasure press" {
