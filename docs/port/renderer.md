@@ -378,7 +378,10 @@ both, inserted where the line `// mod_functions` stands. `variants.Template` cut
 and where it includes `color.glsl`, so the parts need no copying. A function comes as its file and
 the files it includes, cut into parts where it includes them (`scripting/glsl.zig`), at most 16
 (`variants.max_function_parts`). Without either definition the shader is OpenReliant's own, which
-`make shaders` compiles as before.
+`make shaders` compiles as before. The helpers just above that line, `surfaceTexture`,
+`surfaceTexel` and `surfaceTextureSize`, are there for the functions to read the texture away from
+their own pixel. OpenReliant's own shader never calls them, so the optimiser leaves them out of its
+SPIR-V.
 
 - Each variant has an id, and each pipeline carries the variant it draws with in its key
   (`PipelineKey.variant`), 0 for OpenReliant's own. A draw takes its object's surface function

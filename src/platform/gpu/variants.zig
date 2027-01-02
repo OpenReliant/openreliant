@@ -228,6 +228,27 @@ test "a surface function reads the sun and its object's frame, and sets the sunl
     }
 }
 
+test "a surface function reads its texture away from its own pixel" {
+    const gpa = std.testing.allocator;
+    // A screen that keeps its pictures in one texture: the left half of the glass shows the
+    // texture's top left 64 by 64 texels, the right half a blurred copy of the middle.
+    const surface: Part = .{ .name = "screen/glass.glsl", .source =
+        \\void surface(inout Surface s, vec4 parameters, float time) {
+        \\    ivec2 size = surfaceTextureSize();
+        \\    if (size.x == 0) return;
+        \\    vec4 picked = s.uv.x < 0.5 ? surfaceTexel(ivec2(s.uv * 128.0)) : surfaceTexture(vec2(0.5) + 0.1 * s.uv);
+        \\    s.color = picked.rgb;
+        \\    s.alpha = picked.a;
+        \\}
+        \\
+    };
+    var buffer: [max_parts]Part = undefined;
+    const compiled = try shader_compiler.compileParts(gpa, .openreliant, .fragment, Template.builtin().parts(null, &.{surface}, &buffer), preamble(false, true));
+    defer compiled.deinit(gpa);
+    if (compiled == .diagnostic) std.debug.print("{s}\n", .{compiled.diagnostic});
+    try std.testing.expect(compiled == .compiled);
+}
+
 test "a draw takes its object's function, its texture's, every lit draw's, or the base" {
     var variants: Variants = .{};
     defer variants.shaders.deinit(std.testing.allocator);

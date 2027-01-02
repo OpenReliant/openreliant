@@ -849,6 +849,28 @@ vec3 keptPastWhite(vec3 c, vec3 light) {
     return max(c, encodedPastWhite(min(light, vec3(brightestHighlight))));
 }
 
+// For mods' surface functions: the texture of the surface being drawn, read anywhere, not only at
+// the pixel's `uv`. A screen in a cockpit can keep its pictures in one texture and pick a part of
+// it for each pixel. Colours come encoded, as `Surface.color` holds them. A surface without a
+// texture reads white and a size of 0.
+ivec2 surfaceTextureSize() {
+    return image < 0 ? ivec2(0) : textureSize(images, 0).xy;
+}
+
+// The texel at `at`, counted from the texel at uv (0, 0), clamped to the texture.
+vec4 surfaceTexel(ivec2 at) {
+    if (image < 0) return vec4(1.0);
+    vec4 texel = texelFetch(images, ivec3(clamp(at, ivec2(0), surfaceTextureSize() - 1), image), 0);
+    return frame.settings.w > 0.0 ? vec4(encoded(texel.rgb), texel.a) : texel;
+}
+
+// The texture at the texture coordinates `at`, filtered as the GPU samples it.
+vec4 surfaceTexture(vec2 at) {
+    if (image < 0) return vec4(1.0);
+    vec4 texel = texture(images, vec3(at, image));
+    return frame.settings.w > 0.0 ? vec4(encoded(texel.rgb), texel.a) : texel;
+}
+
 // mod_functions
 
 #ifdef MOD_SURFACE

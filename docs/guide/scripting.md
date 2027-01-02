@@ -2853,6 +2853,13 @@ float lighting(float cosine, vec4 parameters) {
   like a light. It counts where the surface is drawn solid or added over what lies behind it, not
   where it blends by its alpha, and only while BLOOM is on. A bright thing behind the surface still
   blooms in full.
+- A surface function can read its own texture anywhere, not only at `s.uv`.
+  `surfaceTexture(uv)` samples it at other texture coordinates, filtered as the GPU samples it.
+  `surfaceTexel(ivec2)` reads one texel, counted from the texel at uv (0, 0) and clamped to the
+  texture, and `surfaceTextureSize()` gives its width and height in texels. Colours come encoded,
+  as `s.color` holds them. A surface without a texture reads white and has a size of 0. A screen
+  in a cockpit can keep its pictures, digits and icons in one texture and pick what each pixel
+  shows.
 - The functions can call the shader's own helpers, such as `encoded` and `decoded`, which turn a
   colour into and out of linear light.
 - If the function sets roughness or metalness on a surface without material maps, the surface is lit
