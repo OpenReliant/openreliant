@@ -496,6 +496,33 @@ test unlitRows {
     try std.testing.expectEqual(38, unlitRows(0, 38));
 }
 
+/// The part a window's frame is drawn as, which the mods' displays can move, scale or hide
+/// (`hud.parts`). Windows that only a mission's script opens have none.
+///
+/// **Improvement:** OpenReliant's, for the mods' displays.
+pub fn framePart(window: Window) ?hud.parts.Part {
+    return switch (window) {
+        .radio => .radio_frame,
+        .comms, .other_comms => .comms_frame,
+        .gunnery => .gunnery_frame,
+        .missiles => .missiles_frame,
+        .damage => .damage_frame,
+        .power => .power_frame,
+        .big_target => .big_target_display_frame,
+        .objectives => .objectives_frame,
+        .wing_status => .wing_status_frame,
+        .target, ._unknown_5, ._unknown_6, ._unknown_9, ._unknown_12 => null,
+    };
+}
+
+test framePart {
+    // Every window that has both an instrument and a frame has a frame part, and no other does.
+    for (std.enums.values(Window)) |window| {
+        const framed = layouts.get(window).frame.len > 0 and hud.Instrument.ofWindow(window) != null;
+        try std.testing.expectEqual(framed, framePart(window) != null);
+    }
+}
+
 /// `hud_window_draw` (`0x00486830`): in the view ahead (`ahead`), each piece of the window's frame,
 /// from where its place stands, then what the window shows; the radio's window, which follows its
 /// line in every view, whatever the view.
@@ -505,7 +532,10 @@ fn drawWindow(windows: *const Windows, pen: hud.Pen, window: Window, shown: Show
     const clip: ?hud.Clip = if (shown.buffered) bufferClip(window, at, size) else null;
     const canvas: Canvas = .{ .pen = pen.sized(size), .at = at, .clip = clip };
     if (ahead) for (layouts.get(window).frame) |piece| {
-        try canvas.shapeWith(piece.shape, piece.offset, .{ .mirror = piece.mirror, .clip = clip, .shake = pen.shake });
+        const how: hud.Draw = .{ .mirror = piece.mirror, .clip = clip, .shake = pen.shake };
+        if (framePart(window)) |part| {
+            try canvas.pen.partShapeWith(part, piece.shape, canvas.place(piece.offset), how);
+        } else try canvas.shapeWith(piece.shape, piece.offset, how);
     };
     if (window == .radio) {
         if (contents.radio) |radio| try hud.radio.frame(radio, windows, canvas, ahead);

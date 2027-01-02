@@ -2061,7 +2061,8 @@ radar's place, with the guns and missiles beside it.
 #### The instruments' parts
 
 A display can also place the parts of an instrument on their own, without standing in for it: the
-text each instrument writes, the face in the radio's window, and the power ball.
+text each instrument writes, the face in the radio's window, the power ball, and the windows'
+frames.
 
 ```lua
 hud.register_display("comms", {
@@ -2114,6 +2115,12 @@ hud.register_display("comms", {
 | `objectives_title`, `objectives_heading`, `objectives_name` | The objectives window's title, the objective's heading, and its name |
 | `comms_title`, `comms_numbers`, `comms_items` | The radio's menu, in either window that shows it: its title, the items' numbers, and the items |
 | `wing_status_title`, `wing_status_numbers` | The wing status window's title, and the wingmen's numbers |
+| `radio_frame` | The red grid around the face in the radio's window (a picture) |
+| `comms_frame` | The red grid around the radio's menu, in either window that shows it (a picture) |
+| `gunnery_frame`, `missiles_frame`, `damage_frame`, `power_frame`, `big_target_display_frame`, `objectives_frame`, `wing_status_frame` | The frames of the other windows (pictures) |
+
+A frame can be hidden to show a window's contents alone. For example, a cockpit screen can hide
+`radio_frame` and show only the speaker's face and name.
 
 In multiplayer, `chat_input`, `beacon_counter`, `arena_power_up`, `dark_reign_relay` and
 `standings` are HUD instruments. They work with the same layout, replacement and bounds
