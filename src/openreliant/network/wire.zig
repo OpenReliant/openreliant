@@ -2009,6 +2009,16 @@ test "a pilot brings its kills from the briefing, with or without a loadout" {
         const sent: Message = .{ .briefed = .{ .kills = 17, .loadout = loadout } };
         try std.testing.expectEqualDeep(sent, try Message.decode(try sent.encode(&buffer)));
     }
+    const tables = engine.interface.loadout.tables;
+    for (std.enums.values(Fighter)) |ship| for (std.enums.values(tables.Missile)) |missile| {
+        var racks: engine.game.create.Racks = @splat(.of(.none));
+        racks[0] = missile.missileType();
+        const later: Message = .{ .briefed = .{ .loadout = .{ .ship = ship, .racks = racks } } };
+        if (missile.offeredAt(engine.game.gameflow.last_tier))
+            try std.testing.expectEqualDeep(later, try Message.decode(try later.encode(&buffer)))
+        else
+            try std.testing.expectError(error.InvalidCampaignLoadout, Message.decode(try later.encode(&buffer)));
+    };
     const less: Message = .{ .briefed = .{ .kills = -1 } };
     try std.testing.expectError(error.InvalidKills, Message.decode(try less.encode(&buffer)));
 }
