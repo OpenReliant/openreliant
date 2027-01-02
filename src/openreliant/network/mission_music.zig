@@ -63,26 +63,7 @@ pub fn read(reader: *std.Io.Reader) !Cue {
     return .{ .track = track, .loops = loops, .level = playback.level, .now = playback.now };
 }
 
-/// Keep a short sequence of requests until the next send or presentation pass.
-pub const Queue = struct {
-    const capacity = 8;
-    entries: [capacity]Cue = undefined,
-    count: usize = 0,
-
-    pub fn add(queue: *Queue, cue: Cue) void {
-        if (queue.count == capacity) {
-            std.mem.copyForwards(Cue, queue.entries[0 .. capacity - 1], queue.entries[1..]);
-            queue.count -= 1;
-        }
-        queue.entries[queue.count] = cue;
-        queue.count += 1;
-    }
-
-    pub fn take(queue: *Queue) []const Cue {
-        defer queue.count = 0;
-        return queue.entries[0..queue.count];
-    }
-};
+pub const Queue = @import("kept.zig").Kept(Cue, 8);
 
 test "mission music names a local track and anchors a fade to the viewer's clock" {
     const cue = Cue.capture(.{ .piece = .of("music\\new_searching mission 09.wav", 0, 80), .when = .{ .after_fade = 1230 } }).?;

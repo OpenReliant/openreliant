@@ -79,7 +79,25 @@ pub const Briefed = struct {
     /// Over the campaign so far (`net_send_my_index`, `0x004B9BC0`).
     kills: i32 = 0,
     loadout: ?CampaignLoadout = null,
+
+    pub fn write(briefed: Briefed, w: *std.Io.Writer) !void {
+        try w.writeInt(i32, briefed.kills, .little);
+        const fit = briefed.loadout orelse return;
+        try w.writeByte(@backingInt(fit.ship));
+        for (fit.racks) |rack| try w.writeInt(i16, @backingInt(rack), .little);
+    }
+
+    pub fn read(r: *std.Io.Reader) !Briefed {
+        const kills = try r.takeInt(i32, .little);
+        if (kills < 0) return error.InvalidKills;
+        if (r.bufferedLen() == 0) return .{ .kills = kills };
+        var fit: CampaignLoadout = .{ .ship = try r.takeEnum(Fighter, .little), .racks = undefined };
+        for (&fit.racks) |*rack| rack.* = @fromBackingInt(try r.takeInt(i16, .little));
+        if (!fit.valid()) return error.InvalidCampaignLoadout;
+        return .{ .kills = kills, .loadout = fit };
+    }
 };
+
 const ObjectivesDisplay = engine.game.hud.Objectives;
 pub const MissionView = struct {
     pub const capacity = @sizeOf(u16) + 9 * @sizeOf(u8) + 5 * @sizeOf(f32) + (ObjectivesDisplay.per_mission + 1) * @sizeOf(i16) + @sizeOf(Facing) + Guide.capacity;
@@ -168,11 +186,7 @@ pub const MissionView = struct {
             guide.escort = try readObjectRef(r);
             guide.nav = try readObjectRef(r);
             guide.primary = try readObjectRef(r);
-            guide.escort_place = switch (try r.takeByte()) {
-                0 => null,
-                1 => try wire.readPlace(r),
-                else => return error.InvalidMissionView,
-            };
+            guide.escort_place = if (try wire.readFlag(r)) try wire.readPlace(r) else null;
             guide.scanner_target = try readObjectRef(r);
             guide.scanner_command = try r.takeInt(u32, .little);
             if (try readObjectRef(r)) |carrier| guide.landing = .{
@@ -194,6 +208,14 @@ pub const MissionView = struct {
         }
     };
 
+    const Flags = packed struct(u8) {
+        landed: bool,
+        objectives_met: bool,
+        reliant_alive: bool,
+        second_part: bool,
+        reserved: u4 = 0,
+    };
+
     pub fn write(mission: *const MissionView, w: *std.Io.Writer) !void {
         try w.writeInt(u16, mission.number, .little);
         try w.writeByte(mission.pilot_slots);
@@ -206,11 +228,13 @@ pub const MissionView = struct {
         try w.writeByte(@backingInt(mission.ending_scene));
         try w.writeInt(u16, mission.kills, .little);
         try w.writeByte(mission.rescues);
-        const landed: u8 = @intFromBool(mission.landed);
-        const met: u8 = @intFromBool(mission.objectives_met);
-        const reliant: u8 = @intFromBool(mission.reliant_alive);
-        const second: u8 = @intFromBool(mission.second_part);
-        try w.writeByte(landed | (met << 1) | (reliant << 2) | (second << 3));
+        const flags: Flags = .{
+            .landed = mission.landed,
+            .objectives_met = mission.objectives_met,
+            .reliant_alive = mission.reliant_alive,
+            .second_part = mission.second_part,
+        };
+        try w.writeByte(@bitCast(flags));
         try w.writeByte(mission.nebula);
         try w.writeByte(@intFromBool(mission.director != null));
         if (mission.director) |director| {
@@ -238,24 +262,18 @@ pub const MissionView = struct {
         mission.kills = try r.takeInt(u16, .little);
         mission.rescues = try r.takeByte();
         if (mission.rescues > engine.game.gameflow.allowed_rescues + 1) return error.InvalidMissionView;
-        const flags = try r.takeByte();
-        if (flags > 0b1111) return error.InvalidMissionView;
-        mission.landed = flags & 1 != 0;
-        mission.objectives_met = flags & 2 != 0;
-        mission.reliant_alive = flags & 4 != 0;
-        mission.second_part = flags & 8 != 0;
+        const flags: Flags = @bitCast(try r.takeByte());
+        if (flags.reserved != 0) return error.InvalidMissionView;
+        mission.landed = flags.landed;
+        mission.objectives_met = flags.objectives_met;
+        mission.reliant_alive = flags.reliant_alive;
+        mission.second_part = flags.second_part;
         mission.nebula = try r.takeByte();
         if (mission.nebula >= engine.game.nebula.nebulae.len) return error.InvalidMissionView;
-        switch (try r.takeByte()) {
-            0 => {},
-            1 => {
-                const position = try wire.readPosition(r);
-                const angles = try wire.readFacing(r);
-                const bars = try wire.readFloat(r);
-                if (bars < 0 or bars > engine.game.camera.letterbox) return error.InvalidMissionView;
-                mission.director = .{ .position = position, .angles = angles, .bars = bars };
-            },
-            else => return error.InvalidMissionView,
+        if (try wire.readFlag(r)) {
+            const director: Director = .{ .position = try wire.readPosition(r), .angles = try wire.readFacing(r), .bars = try wire.readFloat(r) };
+            if (director.bars < 0 or director.bars > engine.game.camera.letterbox) return error.InvalidMissionView;
+            mission.director = director;
         }
         return mission;
     }
@@ -392,7 +410,19 @@ pub const CampaignLine = struct {
     }
 };
 
-pub const CrewRequest = struct { view_tick: u32, reuse: u32 };
+pub const CrewRequest = struct {
+    view_tick: u32,
+    reuse: u32,
+
+    pub fn write(request: CrewRequest, w: *std.Io.Writer) !void {
+        try w.writeInt(u32, request.view_tick, .little);
+        try w.writeInt(u32, request.reuse, .little);
+    }
+
+    pub fn read(r: *std.Io.Reader) !CrewRequest {
+        return .{ .view_tick = try r.takeInt(u32, .little), .reuse = try r.takeInt(u32, .little) };
+    }
+};
 
 pub fn campaignNumber(number: u16) bool {
     return number >= engine.game.gameflow.first_mission and number <= engine.game.gameflow.last_mission;
@@ -433,8 +463,35 @@ pub const Debrief = struct {
     }
 };
 
-pub const DebriefChoice = struct { tick: u32, action: Crew.Choice };
-pub const NextMission = struct { after: u32, number: u16, second_part: bool = false };
+pub const DebriefChoice = struct {
+    tick: u32,
+    action: Crew.Choice,
+
+    pub fn write(choice: DebriefChoice, w: *std.Io.Writer) !void {
+        try w.writeInt(u32, choice.tick, .little);
+        try w.writeByte(@backingInt(choice.action));
+    }
+
+    pub fn read(r: *std.Io.Reader) !DebriefChoice {
+        return .{ .tick = try r.takeInt(u32, .little), .action = try r.takeEnum(Crew.Choice, .little) };
+    }
+};
+
+pub const NextMission = struct {
+    after: u32,
+    number: u16,
+    second_part: bool = false,
+
+    pub fn write(next: NextMission, w: *std.Io.Writer) !void {
+        try w.writeInt(u32, next.after, .little);
+        try w.writeInt(u16, next.number, .little);
+        try w.writeByte(@intFromBool(next.second_part));
+    }
+
+    pub fn read(r: *std.Io.Reader) !NextMission {
+        return .{ .after = try r.takeInt(u32, .little), .number = try readMissionNumber(r), .second_part = try wire.readFlag(r) };
+    }
+};
 
 pub fn readMissionNumber(r: *std.Io.Reader) !u16 {
     const number = try r.takeInt(u16, .little);
@@ -495,15 +552,15 @@ pub const Feedback = struct {
             .impact => .{ .impact = .{
                 .struck = try quadrant(r),
                 .kind = std.enums.fromInt(engine.game.collision.Kind, try r.takeInt(i32, .little)) orelse return error.InvalidFeedback,
-                .value = try finite(r),
-                .shielded = try flag(r),
+                .value = try wire.readFloat(r),
+                .shielded = try wire.readFlag(r),
             } },
             .armour_hit => .{ .armour_hit = try quadrant(r) },
-            .hull_impact => .{ .hull_impact = .{ try finite(r), try finite(r), try finite(r) } },
+            .hull_impact => .{ .hull_impact = .{ try wire.readFloat(r), try wire.readFloat(r), try wire.readFloat(r) } },
             .radio_line => .{ .radio_line = (try CampaignLine.read(r)).line },
             .kill_remarks => remarks: {
                 var remarks: radio.KillRemarks = .{
-                    .idle_only = try flag(r),
+                    .idle_only = try wire.readFlag(r),
                     .channels = std.enums.fromInt(radio.KillChannels, try r.takeByte()) orelse return error.InvalidFeedback,
                 };
                 const count = try r.takeByte();
@@ -511,26 +568,13 @@ pub const Feedback = struct {
                 for (remarks.lines[0..count]) |*held| held.* = (try CampaignLine.read(r)).line;
                 break :remarks .{ .kill_remarks = remarks };
             },
-            .shockwave => .{ .shockwave = try finite(r) },
+            .shockwave => .{ .shockwave = try wire.readFloat(r) },
         };
         return .{ .tick = tick, .ship = ship, .effect = effect };
     }
 
     fn quadrant(r: *std.Io.Reader) !engine.game.collision.Quadrant {
         return std.enums.fromInt(engine.game.collision.Quadrant, try r.takeByte()) orelse error.InvalidFeedback;
-    }
-
-    fn flag(r: *std.Io.Reader) !bool {
-        return switch (try r.takeByte()) {
-            0 => false,
-            1 => true,
-            else => error.InvalidFeedback,
-        };
-    }
-
-    fn finite(r: *std.Io.Reader) !f32 {
-        const value: f32 = @bitCast(try r.takeInt(u32, .little));
-        return if (std.math.isFinite(value)) value else error.InvalidFeedback;
     }
 };
 
@@ -565,5 +609,5 @@ test "feedback for a pilot keeps every effect across the wire" {
     var w = std.Io.Writer.fixed(&buffer);
     try (Feedback{ .tick = 1, .ship = 1, .effect = .{ .shockwave = std.math.nan(f32) } }).write(&w);
     var r = std.Io.Reader.fixed(w.buffered());
-    try std.testing.expectError(error.InvalidFeedback, Feedback.read(&r));
+    try std.testing.expectError(error.InvalidNumber, Feedback.read(&r));
 }

@@ -7,6 +7,7 @@ const flight_input = @import("flight_input.zig");
 const wire = @import("wire.zig");
 const stock = @import("stock_arena.zig");
 const Projectiles = @import("projectiles.zig");
+const Kept = @import("kept.zig").Kept;
 const FlightFrame = @This();
 
 /// One predict-and-correct lane per object slot: pilots' ships, an arena's rocks and a mission's
@@ -70,12 +71,7 @@ own_trigger: bool = false,
 pending: flight_input.Step = .{},
 /// The client's own predicted bolts, oldest first, each given up when the host's shot for it
 /// arrives: `index` the local bullets pool slot, `fired_at` the client tick it left at.
-own_muzzles: struct {
-    const depth = 16;
-    entries: [depth]struct { index: u8, fired_at: i32 } = undefined,
-    count: u8 = 0,
-    next: u8 = 0,
-} = .{},
+own_muzzles: Kept(struct { index: u8, fired_at: i32 }, 16) = .{},
 /// The host's margin of the pilot's inputs, in ticks, while the clock takes in its last
 /// correction (`reconcile`).
 margin: ?f32 = null,
@@ -790,8 +786,8 @@ fn showMoments(frame: *FlightFrame, scene: game.gameobj.World, forced: ?u16) voi
     const now = frame.drawn.clock.mission_ticks;
     var waiting: std.StaticBitSet(lanes) = .empty;
     var at: usize = 0;
-    while (at < replica.pendingMoments().len) {
-        const noted = replica.pendingMoments()[at];
+    while (at < replica.moments.items().len) {
+        const noted = replica.moments.items()[at];
         const body = &noted.body;
         const holds = frame.mirror_reuses[body.slot] == body.reuse;
         if (forced) |slot| {
@@ -806,7 +802,7 @@ fn showMoments(frame: *FlightFrame, scene: game.gameobj.World, forced: ?u16) voi
         } else if (!holds or !frame.holdsMade(body)) {
             if (now -% noted.due > moment_wait) {
                 if (holds) frame.showMoment(scene, &noted);
-                replica.dropMoment(at);
+                _ = replica.moments.remove(at);
                 continue;
             }
             waiting.set(body.slot);
@@ -814,7 +810,7 @@ fn showMoments(frame: *FlightFrame, scene: game.gameobj.World, forced: ?u16) voi
             continue;
         }
         frame.showMoment(scene, &noted);
-        replica.dropMoment(at);
+        _ = replica.moments.remove(at);
     }
 }
 
@@ -868,7 +864,7 @@ fn showMirrored(frame: *FlightFrame, scene: game.gameobj.World, index: u16, held
     if (made or held.record.seat != null) {
         frame.offsets[index] = .{};
         slot.drawn = .{ .position = slot.object.root.next_position.vector(), .orientation = slot.object.root.next_orientation };
-        if (slot.model) |*model| model.place(slot.drawn.position, slot.drawn.orientation);
+        slot.placeModel();
     }
 }
 
@@ -916,8 +912,7 @@ fn presentRocks(frame: *FlightFrame, rocks: *const wire.Rocks, tick: i32) !void 
         const facing = entry orelse {
             frame.rock_seen[at] = null;
             frame.rock_spin[at] = null;
-            frame.tracks[index] = .{};
-            frame.easing[index] = .{};
+            frame.startTrack(index);
             continue;
         };
         const angles = math.angles(wire.unpackFacing(facing));
@@ -925,9 +920,8 @@ fn presentRocks(frame: *FlightFrame, rocks: *const wire.Rocks, tick: i32) !void 
         frame.rock_seen[at] = .{ .tick = tick, .angles = angles };
         if (prior == null or !slot.object.created) {
             game.objects.setPlace(&slot.object, &slot.drawn, .{ .position = slot.drawn.position, .orientation = wire.unpackFacing(facing) });
-            if (slot.model) |*model| model.place(slot.drawn.position, slot.drawn.orientation);
-            frame.tracks[index] = .{};
-            frame.easing[index] = .{};
+            slot.placeModel();
+            frame.startTrack(index);
             continue;
         }
         frame.spinRock(at, index, prior.?, tick, angles);
@@ -968,13 +962,12 @@ fn correctRock(frame: *FlightFrame, index: u16, facing: wire.Facing, tick: i32) 
     const all = frame.drawn.objects;
     const track = &frame.tracks[index];
     const entry = track.byTick(tick) orelse track.byTick(tick - game.gameobj.ticks_per_step) orelse return;
-    const turn = math.angles(math.product(math.transpose(entry.orientation), wire.unpackFacing(facing)));
+    const turn = math.angles(math.turnBetween(entry.orientation, wire.unpackFacing(facing)));
     if (@reduce(.Max, @abs(turn)) > std.math.pi * 0.5) {
         const slot = &all.slots[index];
         game.objects.setPlace(&slot.object, &slot.drawn, .{ .position = slot.drawn.position, .orientation = wire.unpackFacing(facing) });
-        if (slot.model) |*model| model.place(slot.drawn.position, slot.drawn.orientation);
-        frame.tracks[index] = .{};
-        frame.easing[index] = .{};
+        slot.placeModel();
+        frame.startTrack(index);
         return;
     }
     frame.easing[index] = .{ .angles = turn };
@@ -1049,7 +1042,7 @@ fn presentMines(frame: *FlightFrame, mines: *const [powerups.mine_count]?wire.Mi
             known.* = mine.reuse;
         }
         game.objects.setPlace(&slot.object, &slot.drawn, .{ .position = mine.position, .orientation = wire.unpackFacing(mine.angles) });
-        if (slot.model) |*model| model.place(slot.drawn.position, slot.drawn.orientation);
+        slot.placeModel();
     }
 }
 
@@ -1127,23 +1120,13 @@ fn noteOwnShot(context: *anyopaque, effect: game.guns.FlightEffect) void {
         else => return,
     };
     if (shot.owner != frame.drawn.objects.player) return;
-    const queue = &frame.own_muzzles;
-    if (queue.count == queue.entries.len) {
-        queue.next = @intCast((queue.next + 1) % queue.entries.len);
-        queue.count -= 1;
-    }
-    queue.entries[(queue.next + queue.count) % queue.entries.len] = .{ .index = shot.index, .fired_at = shot.fired_at };
-    queue.count += 1;
+    frame.own_muzzles.addNewest(.{ .index = shot.index, .fired_at = shot.fired_at });
 }
 
 /// Ends the oldest predicted own bolt still flying, which the client's lead over the host makes
 /// the one the arriving shot speaks for; false when nothing was predicted for it.
 fn endPredictedShot(frame: *FlightFrame) bool {
-    const queue = &frame.own_muzzles;
-    if (queue.count == 0) return false;
-    const entry = queue.entries[queue.next];
-    queue.next = @intCast((queue.next + 1) % queue.entries.len);
-    queue.count -= 1;
+    const entry = frame.own_muzzles.takeOldest() orelse return false;
     game.guns.endReplica(frame.world(), entry.index, entry.fired_at);
     return true;
 }
@@ -1217,7 +1200,7 @@ fn presentPickup(all: *game.create.Objects, index: u16, value: wire.Beacon) void
     slot.object.flags.disabled = value != .loose;
     if (value == .loose) {
         game.objects.setPosition(&slot.object, &slot.drawn, value.loose);
-        if (slot.model) |*model| model.place(slot.drawn.position, slot.drawn.orientation);
+        slot.placeModel();
     }
 }
 
@@ -1386,7 +1369,6 @@ const Track = struct {
     const Entry = struct {
         /// `mission_ticks` of the step.
         tick: i32,
-        /// The input the step flew the pilot's own ship by.
         position: Vector,
         orientation: engine.surrender.math.Matrix,
         velocity: Vector,
@@ -1504,7 +1486,7 @@ fn keepClock(frame: *FlightFrame, snapshot: *const wire.Snapshot) void {
         frame.running = false;
         return;
     }
-    const kept = if (frame.lead) |held| if (lead < held) lead else held + (lead - held) * 0.02 else lead;
+    const kept = keptLow(frame.lead, lead);
     frame.lead = kept;
     // The host's margin of the inputs steers the clock once it flows; without a fresh report
     // for a while the measured lead takes over again, so a lost stream never strands the clock.
@@ -1548,6 +1530,12 @@ const Seen = struct {
     clock: i32,
 };
 
+/// Forgets the steps recorded of the object in slot `index`, and the correction measured by them.
+fn startTrack(frame: *FlightFrame, index: usize) void {
+    frame.tracks[index] = .{};
+    frame.easing[index] = .{};
+}
+
 /// Matches where the host had the object in slot `index` against where the client's simulation
 /// carried it at the same step, and leaves the difference to `ease` over the steps that follow.
 /// A difference larger than the object travels in `reach_steps` moves it at once, as a ship put
@@ -1563,7 +1551,7 @@ fn correctLane(frame: *FlightFrame, index: u16, seen: Seen) void {
         if (math.dot(apart, apart) <= reach * reach) {
             frame.easing[index] = .{
                 .position = apart,
-                .angles = math.angles(math.product(math.transpose(entry.orientation), seen.orientation)),
+                .angles = math.angles(math.turnBetween(entry.orientation, seen.orientation)),
                 .velocity = seen.velocity - entry.velocity,
             };
             return;
@@ -1573,8 +1561,7 @@ fn correctLane(frame: *FlightFrame, index: u16, seen: Seen) void {
     const steps: f32 = @floatFromInt(@divTrunc((clock.mission_ticks - @as(i32, @intCast(clock.simulation_counter))) -% seen.clock, game.gameobj.ticks_per_step));
     game.objects.setPlace(&slot.object, &slot.drawn, .{ .position = seen.position + seen.velocity * @as(Vector, @splat(steps)), .orientation = seen.orientation });
     slot.object.velocity = .of(seen.velocity);
-    track.* = .{};
-    frame.easing[index] = .{};
+    frame.startTrack(index);
 }
 
 /// Rewinds another pilot's ship to the host's state at the snapshot's tick and flies it to the
@@ -1592,6 +1579,16 @@ fn resimulate(frame: *FlightFrame, index: u16, ship: wire.Ship, snapshot: *const
     frame.flyToNow(index, before, drawn, snapshot.clock, true);
 }
 
+/// Gives the drawn offset what the simulated object moved from `before`, so that it is still
+/// drawn where it was.
+fn keepDrawn(frame: *FlightFrame, index: u16, before: motion.Kinematics) void {
+    const math = engine.surrender.math;
+    const root = &frame.drawn.objects.slots[index].object.root;
+    const offset = &frame.offsets[index];
+    offset.position += before.position - root.next_position.vector();
+    offset.turn = math.turnBetween(root.next_orientation, math.product(before.orientation, offset.turn));
+}
+
 /// Flies the object in slot `index`, which holds the host's state at `clock`, through the steps
 /// since, by the code every ship flies with (`engine.input.stepShip`): another pilot's ship by the
 /// host's echo of its commands when `commanded`, any other object by the inputs it holds (Rocket
@@ -1604,23 +1601,19 @@ fn flyToNow(frame: *FlightFrame, index: u16, before: motion.Kinematics, drawn: g
     const math = engine.surrender.math;
     const slot = &frame.drawn.objects.slots[index];
     const now = frame.drawn.clock.mission_ticks;
-    const seen = math.product(before.orientation, frame.offsets[index].turn);
     const scene = frame.world();
     var tick = clock + game.gameobj.ticks_per_step;
     while (now -% tick >= 0) : (tick += game.gameobj.ticks_per_step) {
         engine.input.stepShip(scene, index, if (commanded) frame.commands.held(index, tick) else null, game.gameobj.ticks_per_step);
     }
-    const after = &slot.object.root;
+    frame.keepDrawn(index, before);
     const offset = &frame.offsets[index];
-    offset.position += before.position - after.next_position.vector();
-    offset.turn = math.product(math.transpose(after.next_orientation), seen);
     const ahead: f32 = @floatFromInt(@divTrunc(now -% clock, game.gameobj.ticks_per_step));
     const speed = @max(math.length(slot.object.velocity.vector()), math.length(@as(Vector, before.velocity)));
     const reach = speed * (ahead + reach_steps) + reach_slack;
     if (math.length(offset.position) > reach) offset.* = .{};
     slot.drawn = drawn;
-    frame.tracks[index] = .{};
-    frame.easing[index] = .{};
+    frame.startTrack(index);
 }
 
 /// How long before its step the pilot's newest input should reach the host, in ticks of real
@@ -1628,10 +1621,22 @@ fn flyToNow(frame: *FlightFrame, index: u16, before: motion.Kinematics, drawn: g
 /// loss push the average up, as Overwatch (GDC 2017) grows its buffer while packets are lost.
 /// A whole step would add its 20 ms to every input.
 const target_margin: f32 = game.gameobj.ticks_per_step / 2;
-/// The share of the way back up the kept margin goes with each report, 25 a second: a low
-/// margin is taken at once and forgotten over about two seconds, so a link that loses packets
-/// now and then keeps the larger buffer its losses ask for, and a clean one a small one.
-const margin_recovery = 0.02;
+/// The share of the way back up a kept low goes with each report, 25 a second: about two seconds
+/// to forget one, so that a link that loses packets now and then keeps the larger buffer it needs.
+const low_recovery = 0.02;
+
+/// `held` after a report of `value`: a lower one is taken at once, a higher one a little at a time.
+fn keptLow(held: ?f32, value: f32) f32 {
+    const low = held orelse return value;
+    return if (value < low) value else low + (value - low) * low_recovery;
+}
+
+test keptLow {
+    try std.testing.expectEqual(4, keptLow(null, 4));
+    try std.testing.expectEqual(1, keptLow(4, 1));
+    try std.testing.expectApproxEqAbs(1.06, keptLow(1, 4), 1e-6);
+}
+
 /// The time the drawn offset of the pilot's own ship takes to fall to about a third.
 const offset_fade_s = 0.1;
 
@@ -1642,7 +1647,6 @@ const offset_fade_s = 0.1;
 /// to the drawn offset (`own_offset`), and the host's margin of the inputs steers the clock.
 pub fn reconcile(frame: *FlightFrame, own: wire.OwnFlight, replay: []const wire.Flown, index: u16) void {
     if (!frame.running) return;
-    const math = engine.surrender.math;
     const all = frame.drawn.objects;
     const slot = &all.slots[index];
     const clock = &frame.drawn.clock;
@@ -1651,7 +1655,6 @@ pub fn reconcile(frame: *FlightFrame, own: wire.OwnFlight, replay: []const wire.
     // A state from ahead of the simulation is taken up once the clock reaches it.
     if (now -% own.tick < 0) return;
     const before = motion.Kinematics.of(&slot.object);
-    const seen = math.product(before.orientation, frame.offsets[index].turn);
     own.kinematics.put(&slot.object);
     all.player_states[index].controls = own.controls;
     const scene = frame.world();
@@ -1668,13 +1671,10 @@ pub fn reconcile(frame: *FlightFrame, own: wire.OwnFlight, replay: []const wire.
         engine.input.stepShip(scene, index, if (command) |held| pressed.command(held) else null, game.gameobj.ticks_per_step);
         if (pressed.match_speed) _ = engine.input.switchMatchSpeed(all, index, &all.player_states[index].controls, scene.view());
     }
-    const after = &slot.object.root;
-    frame.offsets[index].position += before.position - after.next_position.vector();
-    frame.offsets[index].turn = math.product(math.transpose(after.next_orientation), seen);
-    frame.tracks[index] = .{};
-    frame.easing[index] = .{};
+    frame.keepDrawn(index, before);
+    frame.startTrack(index);
     const margin: f32 = @floatFromInt(own.margin);
-    const kept = if (frame.margin) |held| if (margin < held) margin else held + (margin - held) * margin_recovery else margin;
+    const kept = keptLow(frame.margin, margin);
     frame.margin = kept;
     frame.margin_tick = own.tick;
     frame.owed_us = (target_margin - kept) * @as(f32, @floatFromInt(tick_us));
@@ -1692,7 +1692,7 @@ fn drawOffsets(frame: *FlightFrame, seconds: f32) void {
         }
         slot.drawn.position += offset.position;
         slot.drawn.orientation = math.product(slot.drawn.orientation, offset.turn);
-        if (slot.model) |*model| model.place(slot.drawn.position, slot.drawn.orientation);
+        slot.placeModel();
         const keep = @exp(-seconds / offset_fade_s);
         offset.position *= @splat(keep);
         offset.turn = math.fromAngleVector(math.angles(offset.turn) * @as(Vector, @splat(keep)));
@@ -1724,35 +1724,98 @@ fn ease(frame: *FlightFrame) void {
     }
 }
 
+fn applyMission(frame: *FlightFrame, mission: *const wire.MissionView, own: u8) void {
+    const all = frame.drawn.objects;
+    all.players = mission.pilot_slots;
+    all.mission_number = mission.number;
+    all.mission25_second_part = mission.second_part;
+    frame.environment.requested = mission.nebula;
+    frame.director = mission.director;
+    var objectives = &frame.drawn.display.objectives;
+    if (frame.tick == null) objectives.reset(mission.number, mission.second_part, null);
+    // Only a newly current objective changes the pilot's selected page.
+    for (mission.objectives, 0..) |state, index| {
+        if (objectives.states[index] != state) _ = objectives.set(@intCast(index), state);
+    }
+    if (frame.drawn.variables == null) frame.drawn.variables = .{};
+    const ready = &frame.drawn.variables.?.ready;
+    const leads = mission.lead == own;
+    if (!leads or !mission.travel.jump) ready.jump = .no else if (ready.jump == .no) {
+        ready.jump = .newly;
+    }
+    if (!leads or !mission.travel.warp) ready.warp = .no else if (ready.warp == .no) {
+        ready.warp = .newly;
+    }
+    frame.drawn.display.readyPrompt(ready);
+}
+
+fn chooseView(frame: *FlightFrame, own: u8) void {
+    const viewing = &frame.drawn.player.viewing;
+    viewing.last = viewing.view;
+    // What the flight shows takes the view: the director's shot, the respawn, the pilot's end, the
+    // spectator's view or the ejection. Otherwise the view is the pilot's own choice, such as a
+    // side view or the chase view, and stays. Once a taken view ends, the cockpit's comes back.
+    const taken: ?game.camera.View = if (frame.director != null)
+        .director
+    else if (frame.respawns.running(own, frame.drawn.clock.mission_ticks))
+        game.camera.deathmatch_respawn_view
+    else if (frame.death_view) |death|
+        (if (death.watching_from == null) .pull_back else .watch)
+    else if (frame.spectating and frame.watched != null)
+        .spectator
+    else if (frame.eject_view != null)
+        .eject
+    else
+        null;
+    if (taken) |view| viewing.view = view else if (frame.view_taken) viewing.view = .cockpit;
+    frame.view_taken = taken != null;
+    // The ship the camera sits in is not drawn, as `camera_set_view` sets its flag for the views
+    // from the cockpit (`camera.Viewing.inside`). Its pod, and the ship in the chase mode, are.
+    const own_ship = &frame.drawn.objects.slots[own].object;
+    if (own_ship.created) own_ship.flags.hidden = frame.out or game.camera.inCockpit(viewing.view, viewing.cockpit_mode);
+}
+
+fn presentObjectives(frame: *FlightFrame, scene: game.gameobj.World, objectives: wire.Objectives) !void {
+    const all = scene.objects;
+    frame.drawn.tag_bomb = switch (objectives) {
+        .tag_bomb => |active| if (active) |bomb| .{
+            .carrier = if (all.playerBinding(bomb.carrier)) |pilot| pilot.participant else null,
+            .remaining = bomb.remaining,
+        } else .{},
+        else => null,
+    };
+    frame.drawn.shadow = if (objectives == .hunt_the_shadow)
+        if (objectives.hunt_the_shadow) |owner|
+            if (all.playerBinding(owner)) |pilot| pilot.participant else null
+        else
+            null
+    else
+        null;
+    frame.drawn.vampire_roles = if (objectives == .vampires) objectives.vampires else null;
+    frame.drawn.beacon_snapshot = switch (objectives) {
+        .none, .tag_bomb, .hunt_the_shadow, .vampires => null,
+        .dark_reign => |mode| view: {
+            try frame.presentDarkReign(scene, mode);
+            break :view null;
+        },
+        .six_beacons => |beacons| view: {
+            var captured: game.deathmatch.six_beacons.HudSnapshot = .{};
+            for (&captured.carriers, beacons, frame.beacon_slots) |*carrier, value, marker| {
+                if (value == .carried) carrier.* = all.playerBinding(value.carried);
+                if (marker) |index| presentPickup(all, index, value);
+            }
+            break :view captured;
+        },
+    };
+}
+
 pub fn apply(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: wire.Admission, local: *game.create.Objects, types: game.create.Types) !void {
     if (frame.tick == snapshot.tick) return;
     frame.keepClock(snapshot);
     frame.applied_clock = snapshot.clock;
     const all = frame.drawn.objects;
     all.player = admission.slot;
-    if (snapshot.mission) |mission| {
-        all.players = mission.pilot_slots;
-        all.mission_number = mission.number;
-        all.mission25_second_part = mission.second_part;
-        frame.environment.requested = mission.nebula;
-        frame.director = mission.director;
-        var objectives = &frame.drawn.display.objectives;
-        if (frame.tick == null) objectives.reset(mission.number, mission.second_part, null);
-        // Only a newly current objective changes the pilot's selected page.
-        for (mission.objectives, 0..) |state, index| {
-            if (objectives.states[index] != state) _ = objectives.set(@intCast(index), state);
-        }
-        if (frame.drawn.variables == null) frame.drawn.variables = .{};
-        const ready = &frame.drawn.variables.?.ready;
-        const leads = mission.lead == admission.slot;
-        if (!leads or !mission.travel.jump) ready.jump = .no else if (ready.jump == .no) {
-            ready.jump = .newly;
-        }
-        if (!leads or !mission.travel.warp) ready.warp = .no else if (ready.warp == .no) {
-            ready.warp = .newly;
-        }
-        frame.drawn.display.readyPrompt(ready);
-    }
+    if (snapshot.mission) |*mission| frame.applyMission(mission, admission.slot);
     const scene = frame.world();
     if (snapshot.scenario != null) try frame.presentPickups(snapshot.pickups);
     for (snapshot.ships, 0..) |entry, offset| {
@@ -1811,8 +1874,7 @@ pub fn apply(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: wir
             const orientation = ship.orientationMatrix();
             game.objects.setPlace(&slot.object, &slot.drawn, .{ .position = ship.position, .orientation = orientation });
             slot.object.velocity = .of(ship.velocity);
-            frame.tracks[index] = .{};
-            frame.easing[index] = .{};
+            frame.startTrack(index);
         }
         // order_eject breaks off the cockpit and plays EJECT01 from the abandoned fighter (0x00415808).
         if (ejected and !made) game.aieject.playSeparation(scene, index);
@@ -1881,74 +1943,28 @@ pub fn apply(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: wir
     const sounding = if (local_ship) |ship| !frame.out and !ship.pod and !ship.dying and !ship.engine_waiting else false;
     frame.setEngineShip(scene, if (sounding) .of(all, admission.slot) else null);
     frame.spectate(admission.slot);
-    const viewing = &frame.drawn.player.viewing;
-    viewing.last = viewing.view;
-    // What the flight shows takes the view: the director's shot, the respawn, the pilot's end, the
-    // spectator's view or the ejection. Otherwise the view is the pilot's own choice, such as a
-    // side view or the chase view, and stays. Once a taken view ends, the cockpit's comes back.
-    const taken: ?game.camera.View = if (frame.director != null)
-        .director
-    else if (frame.respawns.running(admission.slot, frame.drawn.clock.mission_ticks))
-        game.camera.deathmatch_respawn_view
-    else if (frame.death_view) |death|
-        (if (death.watching_from == null) .pull_back else .watch)
-    else if (frame.spectating and frame.watched != null)
-        .spectator
-    else if (frame.eject_view != null)
-        .eject
-    else
-        null;
-    if (taken) |view| viewing.view = view else if (frame.view_taken) viewing.view = .cockpit;
-    frame.view_taken = taken != null;
-    // The ship the camera sits in is not drawn, as `camera_set_view` sets its flag for the views
-    // from the cockpit (`camera.Viewing.inside`). Its pod, and the ship in the chase mode, are.
-    const own_ship = &all.slots[admission.slot].object;
-    if (own_ship.created) own_ship.flags.hidden = frame.out or game.camera.inCockpit(viewing.view, viewing.cockpit_mode);
+    frame.chooseView(admission.slot);
     if (snapshot.blast) |blast| frame.presentBlast(scene, blast);
     if (snapshot.hasOrdnance()) frame.presentWeapons(snapshot.weapons);
     if (snapshot.scenario != null) frame.presentPower(snapshot.power);
     // Reserve the identities used during the session in the local mission's slot counters.
     for (local.reuses[0..wire.slots], all.reuses[0..wire.slots]) |*reuse, received| reuse.* = received +% 1;
-    frame.drawn.tag_bomb = switch (snapshot.objectives) {
-        .tag_bomb => |active| if (active) |bomb| .{
-            .carrier = if (all.playerBinding(bomb.carrier)) |pilot| pilot.participant else null,
-            .remaining = bomb.remaining,
-        } else .{},
-        else => null,
-    };
-    frame.drawn.shadow = if (snapshot.objectives == .hunt_the_shadow)
-        if (snapshot.objectives.hunt_the_shadow) |owner|
-            if (all.playerBinding(owner)) |pilot| pilot.participant else null
-        else
-            null
-    else
-        null;
-    frame.drawn.vampire_roles = if (snapshot.objectives == .vampires) snapshot.objectives.vampires else null;
-    frame.drawn.beacon_snapshot = switch (snapshot.objectives) {
-        .none, .tag_bomb, .hunt_the_shadow, .vampires => null,
-        .dark_reign => |mode| view: {
-            try frame.presentDarkReign(scene, mode);
-            break :view null;
-        },
-        .six_beacons => |beacons| view: {
-            var captured: game.deathmatch.six_beacons.HudSnapshot = .{};
-            for (&captured.carriers, beacons, frame.beacon_slots) |*carrier, value, marker| {
-                if (value == .carried) carrier.* = all.playerBinding(value.carried);
-                if (marker) |index| presentPickup(all, index, value);
-            }
-            break :view captured;
-        },
-    };
+    try frame.presentObjectives(scene, snapshot.objectives);
     frame.tick = snapshot.tick;
+}
+
+fn testFlight(gpa: std.mem.Allocator) !struct { *game.create.Objects, *FlightFrame } {
+    var random: engine.random.Random = .{};
+    const local = try game.create.Objects.create(gpa, &random);
+    errdefer local.destroy();
+    const tables = game.create.testing.tables();
+    return .{ local, try create(gpa, local, &tables) };
 }
 
 test "the flight view follows host admissions and objective carriers" {
     const gpa = std.testing.allocator;
-    var random: engine.random.Random = .{};
-    const local = try game.create.Objects.create(gpa, &random);
+    const local, const frame = try testFlight(gpa);
     defer local.destroy();
-    const tables = game.create.testing.tables();
-    const frame = try create(gpa, local, &tables);
     defer frame.destroy();
     const no_models = game.create.testing.no_models;
     const admission: wire.Admission = .{ .slot = 1, .generation = 2 };
@@ -2024,11 +2040,8 @@ test "the mixer follows the local fighter across launch, burn, ejection and repl
     const engine_voice = &sound.voices_3d[sound.engine_voice.?];
     const burner = &sound.voices_3d[sound.burner_voice.?];
 
-    var random: engine.random.Random = .{};
-    const local = try game.create.Objects.create(gpa, &random);
+    const local, const frame = try testFlight(gpa);
     defer local.destroy();
-    const tables = game.create.testing.tables();
-    const frame = try create(gpa, local, &tables);
     defer frame.destroy();
     frame.beginAudio(.{ .commands = &speaker.asked, .sound = sound });
 
@@ -2074,11 +2087,8 @@ test "the mixer follows the local fighter across launch, burn, ejection and repl
 
 test "the target panel opens and closes as flight snapshots advance" {
     const gpa = std.testing.allocator;
-    var random: engine.random.Random = .{};
-    const local = try game.create.Objects.create(gpa, &random);
+    const local, const frame = try testFlight(gpa);
     defer local.destroy();
-    const tables = game.create.testing.tables();
-    const frame = try create(gpa, local, &tables);
     defer frame.destroy();
     const all = frame.drawn.objects;
     const display = &frame.drawn.display;
@@ -2127,11 +2137,8 @@ test "the target panel opens and closes as flight snapshots advance" {
 
 test "a paused flight stands still, and goes on from where it stood" {
     const gpa = std.testing.allocator;
-    var random: engine.random.Random = .{};
-    const local = try game.create.Objects.create(gpa, &random);
+    const local, const frame = try testFlight(gpa);
     defer local.destroy();
-    const tables = game.create.testing.tables();
-    const frame = try create(gpa, local, &tables);
     defer frame.destroy();
     const no_models = game.create.testing.no_models;
     const admission: wire.Admission = .{ .slot = 0, .generation = 1 };
@@ -2159,11 +2166,8 @@ test "a paused flight stands still, and goes on from where it stood" {
 
 test "the pilot's own ship flies the held command and takes up the host's state without a jump" {
     const gpa = std.testing.allocator;
-    var random: engine.random.Random = .{};
-    const local = try game.create.Objects.create(gpa, &random);
+    const local, const frame = try testFlight(gpa);
     defer local.destroy();
-    const tables = game.create.testing.tables();
-    const frame = try create(gpa, local, &tables);
     defer frame.destroy();
     const all = frame.drawn.objects;
     const no_models = game.create.testing.no_models;
@@ -2227,11 +2231,8 @@ test "the pilot's own ship flies the held command and takes up the host's state 
 
 test "a planet the host's objects bring is set up as a mission's script sets it up" {
     const gpa = std.testing.allocator;
-    var random: engine.random.Random = .{};
-    const local = try game.create.Objects.create(gpa, &random);
+    const local, const frame = try testFlight(gpa);
     defer local.destroy();
-    const tables = game.create.testing.tables();
-    const frame = try create(gpa, local, &tables);
     defer frame.destroy();
     const no_models = game.create.testing.no_models;
     var snapshot: wire.Snapshot = .{ .tick = 1, .ships = @splat(null) };
@@ -2273,11 +2274,8 @@ test "a planet the host's objects bring is set up as a mission's script sets it 
 test "a mission's object moves every step between the host's messages and takes up the next without a jump" {
     const gpa = std.testing.allocator;
     const math = engine.surrender.math;
-    var random: engine.random.Random = .{};
-    const local = try game.create.Objects.create(gpa, &random);
+    const local, const frame = try testFlight(gpa);
     defer local.destroy();
-    const tables = game.create.testing.tables();
-    const frame = try create(gpa, local, &tables);
     defer frame.destroy();
     const all = frame.drawn.objects;
     const no_models = game.create.testing.no_models;
@@ -2362,11 +2360,8 @@ test "a mission's object moves every step between the host's messages and takes 
 
 test "a remote ship sweeps smoothly under the client's own simulation" {
     const gpa = std.testing.allocator;
-    var random: engine.random.Random = .{};
-    const local = try game.create.Objects.create(gpa, &random);
+    const local, const frame = try testFlight(gpa);
     defer local.destroy();
-    const tables = game.create.testing.tables();
-    const frame = try create(gpa, local, &tables);
     defer frame.destroy();
     const no_models = game.create.testing.no_models;
     const admission: wire.Admission = .{ .slot = 0, .generation = 1 };
@@ -2417,11 +2412,8 @@ test "a remote ship sweeps smoothly under the client's own simulation" {
 
 test "a rock the host carries turns by the rate two sceneries measure" {
     const gpa = std.testing.allocator;
-    var random: engine.random.Random = .{};
-    const local = try game.create.Objects.create(gpa, &random);
+    const local, const frame = try testFlight(gpa);
     defer local.destroy();
-    const tables = game.create.testing.tables();
-    const frame = try create(gpa, local, &tables);
     defer frame.destroy();
     const no_models = game.create.testing.no_models;
     const admission: wire.Admission = .{ .slot = 0, .generation = 1 };
@@ -2485,11 +2477,8 @@ test "a rock the host carries turns by the rate two sceneries measure" {
 
 test "the host's own shot takes the place of the bolt the client spoke for it" {
     const gpa = std.testing.allocator;
-    var random: engine.random.Random = .{};
-    const local = try game.create.Objects.create(gpa, &random);
+    const local, const frame = try testFlight(gpa);
     defer local.destroy();
-    const tables = game.create.testing.tables();
-    const frame = try create(gpa, local, &tables);
     defer frame.destroy();
     const no_models = game.create.testing.no_models;
     const admission: wire.Admission = .{ .slot = 0, .generation = 1 };
@@ -2518,7 +2507,7 @@ test "the host's own shot takes the place of the bolt the client spoke for it" {
         .origin = @splat(0),
         .velocity = @splat(1),
     } });
-    try std.testing.expectEqual(@as(u8, 2), frame.own_muzzles.count);
+    try std.testing.expectEqual(2, frame.own_muzzles.count);
     frame.presentCombat(&.{.{ .shot = .{
         .index = 30,
         .owner = 0,
@@ -2528,7 +2517,7 @@ test "the host's own shot takes the place of the bolt the client spoke for it" {
         .origin = @splat(0),
         .velocity = @splat(1),
     } }});
-    try std.testing.expectEqual(@as(u8, 1), frame.own_muzzles.count);
+    try std.testing.expectEqual(1, frame.own_muzzles.count);
     // Another pilot's shot takes none of the client's predicted bolts.
     frame.presentCombat(&.{.{ .shot = .{
         .index = 31,
@@ -2539,16 +2528,13 @@ test "the host's own shot takes the place of the bolt the client spoke for it" {
         .origin = @splat(0),
         .velocity = @splat(1),
     } }});
-    try std.testing.expectEqual(@as(u8, 1), frame.own_muzzles.count);
+    try std.testing.expectEqual(1, frame.own_muzzles.count);
 }
 
 test "the host's echoed commands carry another pilot's ship and its correction never jumps" {
     const gpa = std.testing.allocator;
-    var random: engine.random.Random = .{};
-    const local = try game.create.Objects.create(gpa, &random);
+    const local, const frame = try testFlight(gpa);
     defer local.destroy();
-    const tables = game.create.testing.tables();
-    const frame = try create(gpa, local, &tables);
     defer frame.destroy();
     const no_models = game.create.testing.no_models;
     const admission: wire.Admission = .{ .slot = 0, .generation = 1 };
@@ -2617,11 +2603,8 @@ test "a crew ship is on the side the host has it on, and the host's references f
 test "a ship the host holds still isn't flown on ahead of the host" {
     const gpa = std.testing.allocator;
     const length = engine.surrender.math.length;
-    var random: engine.random.Random = .{};
-    const local = try game.create.Objects.create(gpa, &random);
+    const local, const frame = try testFlight(gpa);
     defer local.destroy();
-    const tables = game.create.testing.tables();
-    const frame = try create(gpa, local, &tables);
     defer frame.destroy();
     const no_models = game.create.testing.no_models;
     const admission: wire.Admission = .{ .slot = 0, .generation = 1 };
@@ -2654,11 +2637,8 @@ test "a ship the host holds still isn't flown on ahead of the host" {
 
 test "the time played is the host's, after a late join and after a stall" {
     const gpa = std.testing.allocator;
-    var random: engine.random.Random = .{};
-    const local = try game.create.Objects.create(gpa, &random);
+    const local, const frame = try testFlight(gpa);
     defer local.destroy();
-    const tables = game.create.testing.tables();
-    const frame = try create(gpa, local, &tables);
     defer frame.destroy();
     const no_models = game.create.testing.no_models;
     const admission: wire.Admission = .{ .slot = 0, .generation = 1 };
@@ -2678,11 +2658,8 @@ test "the time played is the host's, after a late join and after a stall" {
 
 test "a pilot out of the game watches the others in turn" {
     const gpa = std.testing.allocator;
-    var random: engine.random.Random = .{};
-    const local = try game.create.Objects.create(gpa, &random);
+    const local, const frame = try testFlight(gpa);
     defer local.destroy();
-    const tables = game.create.testing.tables();
-    const frame = try create(gpa, local, &tables);
     defer frame.destroy();
     const no_models = game.create.testing.no_models;
     const admission: wire.Admission = .{ .slot = 1, .generation = 2 };
@@ -2771,10 +2748,8 @@ test "a shot at the pod of a pilot who isn't picked up bursts it, which ends the
 test "a pilot whose ending scene is over watches the crew" {
     const gpa = std.testing.allocator;
     var random: engine.random.Random = .{};
-    const local = try game.create.Objects.create(gpa, &random);
+    const local, const frame = try testFlight(gpa);
     defer local.destroy();
-    const tables = game.create.testing.tables();
-    const frame = try create(gpa, local, &tables);
     defer frame.destroy();
     const textures = try engine.surrender.surrenderlib.srtexture.testing.Textures.init(gpa, &.{"laser2"});
     defer textures.deinit(gpa);
@@ -2846,11 +2821,8 @@ test "a pilot whose ending scene is over watches the crew" {
 
 test "a client follows a damaged ship's smoke from the armour and shields the host sends" {
     const gpa = std.testing.allocator;
-    var random: engine.random.Random = .{};
-    const local = try game.create.Objects.create(gpa, &random);
+    const local, const frame = try testFlight(gpa);
     defer local.destroy();
-    const tables = game.create.testing.tables();
-    const frame = try create(gpa, local, &tables);
     defer frame.destroy();
     const no_models = game.create.testing.no_models;
     const admission: wire.Admission = .{ .slot = 1, .generation = 2 };
@@ -2868,11 +2840,8 @@ test "a client follows a damaged ship's smoke from the armour and shields the ho
 
 test "a flight asks drawing for its nebula and backdrop once, and again for another nebula" {
     const gpa = std.testing.allocator;
-    var random: engine.random.Random = .{};
-    const local = try game.create.Objects.create(gpa, &random);
+    const local, const frame = try testFlight(gpa);
     defer local.destroy();
-    const tables = game.create.testing.tables();
-    const frame = try create(gpa, local, &tables);
     defer frame.destroy();
     // A new flight starts drawing as a mission's start does.
     try std.testing.expect(frame.cues.list.items[0] == .mission_started);
@@ -2889,23 +2858,18 @@ test "a flight asks drawing for its nebula and backdrop once, and again for anot
 test "another pilot's ship never jumps, however far the client's clock runs ahead of the host" {
     const gpa = std.testing.allocator;
     const math = engine.surrender.math;
-    const tables = game.create.testing.tables();
     const no_models = game.create.testing.no_models;
     const admission: wire.Admission = .{ .slot = 0, .generation = 1 };
     const step = game.gameobj.ticks_per_step;
     // The client's lead over the host's snapshots in ticks: a LAN, a 120 ms link, a 250 ms link.
     for ([_]i32{ 4, 20, 30 }) |lead| {
-        var random: engine.random.Random = .{};
-        const local = try game.create.Objects.create(gpa, &random);
+        const local, const frame = try testFlight(gpa);
         defer local.destroy();
-        const frame = try create(gpa, local, &tables);
         defer frame.destroy();
         // A second flight stands in for the host: it flies the other pilot's ship by a script,
         // through the code every ship flies with.
-        var host_random: engine.random.Random = .{};
-        const host_local = try game.create.Objects.create(gpa, &host_random);
+        const host_local, const host = try testFlight(gpa);
         defer host_local.destroy();
-        const host = try create(gpa, host_local, &tables);
         defer host.destroy();
         var snapshot: wire.Snapshot = .{ .tick = 1, .ships = @splat(null) };
         snapshot.ships[0] = .{ .generation = 1, .position = @splat(0) };
@@ -3006,11 +2970,8 @@ fn flyOverLink(gpa: std.mem.Allocator, link: TestLink, seed: u64) !LinkRun {
     const admission: wire.Admission = .{ .slot = 0, .generation = 1 };
     const step = game.gameobj.ticks_per_step;
     const index = wire.slots + 2;
-    var random: engine.random.Random = .{};
-    const local = try game.create.Objects.create(gpa, &random);
+    const local, const frame = try testFlight(gpa);
     defer local.destroy();
-    const tables = game.create.testing.tables();
-    const frame = try create(gpa, local, &tables);
     defer frame.destroy();
     var snapshot: wire.Snapshot = .{ .tick = 1, .ships = @splat(null) };
     snapshot.ships[0] = .{ .generation = 1, .position = @splat(0) };

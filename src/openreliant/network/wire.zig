@@ -23,7 +23,7 @@ pub const Debrief = campaign.Debrief;
 pub const DebriefChoice = campaign.DebriefChoice;
 pub const NextMission = campaign.NextMission;
 pub const CampaignCheckpoint = campaign.Checkpoint;
-pub const revision: u16 = 53;
+pub const revision: u16 = 54;
 pub const Team = engine.game.players.ArenaTeam;
 
 fn readTeam(reader: *std.Io.Reader) !Team {
@@ -107,6 +107,50 @@ pub const Input = struct {
         const accepted = previous orelse return true;
         return @as(i32, @bitCast(input.sequence -% accepted)) > 0;
     }
+
+    fn write(input: *const Input, w: *std.Io.Writer) !void {
+        try w.writeInt(u32, input.sequence, .little);
+        try w.writeInt(u32, input.arena_floor, .little);
+        try w.writeByte(@intFromBool(input.tick != null));
+        if (input.tick) |tick| try w.writeInt(i32, tick, .little);
+        if (input.earlier_count > Input.max_earlier) return error.InvalidInput;
+        try w.writeByte(input.earlier_count);
+        for (input.earlier[0..input.earlier_count]) |flown| {
+            try w.writeInt(i32, flown.tick, .little);
+            try flight_input.write(w, flown.command);
+            try w.writeByte(@bitCast(flown.step));
+        }
+        try flight_input.write(w, input.command);
+        try w.writeByte(@bitCast(input.step));
+        for (input.mirror_acks) |serial| try w.writeInt(u16, serial, .little);
+        try w.writeByte(@intFromBool(input.mirror_lost != null));
+        if (input.mirror_lost) |epoch| try w.writeByte(epoch);
+        if (input.fire_for) |reuse| try w.writeInt(u32, reuse, .little);
+    }
+
+    fn read(r: *std.Io.Reader) !Input {
+        var input: Input = .{
+            .sequence = try r.takeInt(u32, .little),
+            .arena_floor = try r.takeInt(u32, .little),
+            .tick = if (try readFlag(r)) try r.takeInt(i32, .little) else null,
+            .command = undefined,
+        };
+        input.earlier_count = try r.takeByte();
+        if (input.earlier_count > Input.max_earlier) return error.InvalidInput;
+        for (input.earlier[0..input.earlier_count]) |*flown| flown.* = .{
+            .tick = try r.takeInt(i32, .little),
+            .command = try flight_input.read(r),
+            .step = try readStep(r),
+        };
+        input.command = try flight_input.read(r);
+        input.step = try readStep(r);
+        // Only an input with a tick can be told from its repeat, so only it may carry presses.
+        if (input.tick == null and input.step.pressed()) return error.InvalidInput;
+        for (&input.mirror_acks) |*serial| serial.* = try r.takeInt(u16, .little);
+        input.mirror_lost = if (try readFlag(r)) try r.takeByte() else null;
+        input.fire_for = if (r.bufferedLen() == 0) null else try r.takeInt(u32, .little);
+        return input;
+    }
 };
 /// A step the client flew: the mission tick it reached, the command it held, and its presses and
 /// trigger.
@@ -126,6 +170,19 @@ pub const Commands = struct {
     /// among them, keeps its snapshot echo.
     carried: u8 = 0,
     held: [slots]flight.Command = @splat(.{}),
+
+    fn write(commands: *const Commands, w: *std.Io.Writer) !void {
+        try w.writeInt(i32, commands.tick, .little);
+        try w.writeByte(commands.carried);
+        for (commands.held) |command| try flight_input.write(w, command);
+    }
+
+    fn read(r: *std.Io.Reader) !Commands {
+        var commands: Commands = .{ .tick = try r.takeInt(i32, .little) };
+        commands.carried = try r.takeByte();
+        for (&commands.held) |*command| command.* = try flight_input.read(r);
+        return commands;
+    }
 };
 
 /// The host's exact state of a pilot's own ship at the end of the step reaching `tick`, which
@@ -141,39 +198,170 @@ pub const OwnFlight = struct {
     received: i32 = 0,
     kinematics: engine.game.motion.Kinematics,
     controls: flight.State,
+
+    const Drive = packed struct(u8) {
+        afterburner: bool,
+        reverse_thrust: bool,
+        matching_speed: bool,
+        afterburner_toggled: bool,
+        reserved: u4 = 0,
+    };
+
+    fn write(own: *const OwnFlight, w: *std.Io.Writer) !void {
+        const k = own.kinematics;
+        try w.writeInt(i32, own.tick, .little);
+        try w.writeInt(i8, own.margin, .little);
+        try w.writeInt(i32, own.received, .little);
+        for (k.position ++ k.orientation ++ k.velocity ++ [_]f32{k.speed} ++ k.rates ++ k.inputs ++
+            [_]f32{ k.lateral_input, k.throttle, k.last_throttle, k.speed_factor, own.controls.throttle, own.controls.throttle_before_match }) |value|
+            try w.writeInt(u32, @bitCast(value), .little);
+        try w.writeInt(i32, k.afterburner_fuel, .little);
+        const drive: Drive = .{
+            .afterburner = k.afterburner,
+            .reverse_thrust = k.reverse_thrust,
+            .matching_speed = own.controls.matching_speed,
+            .afterburner_toggled = own.controls.afterburner_toggled,
+        };
+        try w.writeByte(@bitCast(drive));
+    }
+
+    fn read(r: *std.Io.Reader) !OwnFlight {
+        const tick = try r.takeInt(i32, .little);
+        const margin = try r.takeInt(i8, .little);
+        const received = try r.takeInt(i32, .little);
+        var values: [3 + 9 + 3 + 1 + 3 + 3 + 6]f32 = undefined;
+        // The pilot's simulation takes this state as it is, so it gets the checks a snapshot's ship
+        // does: finite values, a facing whose parts a rotation can hold, and a throttle and fuel
+        // the flight model can reach.
+        for (&values) |*value| {
+            value.* = @bitCast(try r.takeInt(u32, .little));
+            if (!std.math.isFinite(value.*)) return error.InvalidOwnFlight;
+        }
+        for (values[3..12]) |part| if (@abs(part) > 1.01) return error.InvalidOwnFlight;
+        const motion = engine.game.motion;
+        for (values[23..25]) |throttle| {
+            if (throttle < motion.reverse_throttle or throttle > motion.afterburner_throttle) return error.InvalidOwnFlight;
+        }
+        const fuel = try r.takeInt(i32, .little);
+        const drive: Drive = @bitCast(try r.takeByte());
+        if (drive.reserved != 0 or fuel < 0) return error.InvalidOwnFlight;
+        return .{
+            .tick = tick,
+            .margin = margin,
+            .received = received,
+            .kinematics = .{
+                .position = values[0..3].*,
+                .orientation = values[3..12].*,
+                .velocity = values[12..15].*,
+                .speed = values[15],
+                .rates = values[16..19].*,
+                .inputs = values[19..22].*,
+                .lateral_input = values[22],
+                .throttle = values[23],
+                .last_throttle = values[24],
+                .speed_factor = values[25],
+                .afterburner_fuel = fuel,
+                .afterburner = drive.afterburner,
+                .reverse_thrust = drive.reverse_thrust,
+            },
+            .controls = .{
+                .throttle = values[26],
+                .throttle_before_match = values[27],
+                .matching_speed = drive.matching_speed,
+                .afterburner_toggled = drive.afterburner_toggled,
+            },
+        };
+    }
 };
-pub const Admission = struct { slot: u8, generation: u64 };
+
+pub const Admission = struct {
+    slot: u8,
+    generation: u64,
+
+    fn write(admission: Admission, w: *std.Io.Writer) !void {
+        try w.writeByte(admission.slot);
+        try w.writeInt(u64, admission.generation, .little);
+    }
+
+    fn read(r: *std.Io.Reader) !Admission {
+        const slot = try r.takeByte();
+        const generation = try r.takeInt(u64, .little);
+        if (slot >= slots or generation == 0) return error.InvalidAdmission;
+        return .{ .slot = slot, .generation = generation };
+    }
+};
+
 pub const Joined = struct {
     admission: Admission,
     /// A late join needs the round clock before its first snapshot arrives.
     arena_floor: u32 = 0,
+
+    fn write(joined: Joined, w: *std.Io.Writer) !void {
+        try joined.admission.write(w);
+        try w.writeInt(u32, joined.arena_floor, .little);
+    }
+
+    fn read(r: *std.Io.Reader) !Joined {
+        return .{ .admission = try .read(r), .arena_floor = try r.takeInt(u32, .little) };
+    }
 };
 
-fn writeAdmission(writer: *std.Io.Writer, admission: Admission) !void {
-    try writer.writeByte(admission.slot);
-    try writer.writeInt(u64, admission.generation, .little);
+pub fn readFlag(r: *std.Io.Reader) !bool {
+    return switch (try r.takeByte()) {
+        0 => false,
+        1 => true,
+        else => error.InvalidFlag,
+    };
 }
 
-fn readAdmission(reader: *std.Io.Reader) !Admission {
-    const slot = try reader.takeByte();
-    const generation = try reader.takeInt(u64, .little);
-    if (slot >= slots or generation == 0) return error.InvalidAdmission;
-    return .{ .slot = slot, .generation = generation };
-}
 pub const chat = engine.game.chat;
 pub const ChatScope = enum(u8) { lobby, flight, private };
 pub const ChatRequest = struct {
     to: union(ChatScope) { lobby, flight, private: Admission },
     text: chat.Line,
+
+    fn write(request: *const ChatRequest, w: *std.Io.Writer) !void {
+        try w.writeByte(@backingInt(std.meta.activeTag(request.to)));
+        if (request.to == .private) try request.to.private.write(w);
+        try writeChat(w, &request.text);
+    }
+
+    fn read(r: *std.Io.Reader) !ChatRequest {
+        return .{
+            .to = switch (try r.takeEnum(ChatScope, .little)) {
+                .lobby => .lobby,
+                .flight => .flight,
+                .private => .{ .private = try .read(r) },
+            },
+            .text = try readChat(r),
+        };
+    }
 };
+
 /// A pilot's choice in the flight's COMMS window that the host does for the pilot's ship
 /// (`radio.menu.act`): a taunt, a wingmen's command, What's your status?, a remark or Request
 /// backup, about the ship that `addressed` names, or `radio.menu.picked` for the wingman the host
 /// picks. `reuse` is the pilot's ship when the pilot chose.
 pub const CommsChoice = struct {
-    page: engine.game.radio.menu.Page,
+    page: menu.Page,
     addressed: i16,
     reuse: u32,
+
+    const menu = engine.game.radio.menu;
+
+    fn write(choice: CommsChoice, w: *std.Io.Writer) !void {
+        if (!menu.forHost(choice.page) or choice.addressed < menu.picked) return error.InvalidCommsChoice;
+        try w.writeInt(i16, @backingInt(choice.page), .little);
+        try w.writeInt(i16, choice.addressed, .little);
+        try w.writeInt(u32, choice.reuse, .little);
+    }
+
+    fn read(r: *std.Io.Reader) !CommsChoice {
+        const page = std.enums.fromInt(menu.Page, try r.takeInt(i16, .little)) orelse return error.InvalidCommsChoice;
+        const addressed = try r.takeInt(i16, .little);
+        if (!menu.forHost(page) or addressed < menu.picked or addressed >= engine.game.gameobj.max_objects) return error.InvalidCommsChoice;
+        return .{ .page = page, .addressed = addressed, .reuse = try r.takeInt(u32, .little) };
+    }
 };
 
 /// A request from one pilot to another, or to all of them: Attack my target, Back off or Help me
@@ -186,22 +374,15 @@ pub const PilotRequest = struct {
 
     fn write(request: PilotRequest, w: *std.Io.Writer) !void {
         try w.writeByte(@intFromBool(request.pilot != null));
-        if (request.pilot) |pilot| try writeAdmission(w, pilot);
+        if (request.pilot) |pilot| try pilot.write(w);
         try w.writeByte(@intFromBool(request.target != null));
         if (request.target) |target| try writeObject(w, target);
     }
 
     fn read(r: *std.Io.Reader) !PilotRequest {
-        var request: PilotRequest = .{};
-        request.pilot = switch (try r.takeByte()) {
-            0 => null,
-            1 => try readAdmission(r),
-            else => return error.InvalidPilotRequest,
-        };
-        request.target = switch (try r.takeByte()) {
-            0 => null,
-            1 => try readObject(r),
-            else => return error.InvalidPilotRequest,
+        const request: PilotRequest = .{
+            .pilot = if (try readFlag(r)) try .read(r) else null,
+            .target = if (try readFlag(r)) try readObject(r) else null,
         };
         if (request.target) |target| if (target.slot >= engine.game.gameobj.max_objects) return error.InvalidPilotRequest;
         return request;
@@ -213,6 +394,20 @@ pub const ChatLine = struct {
     sender: u8,
     name: CallSign,
     text: chat.Line,
+
+    fn write(line: *const ChatLine, w: *std.Io.Writer) !void {
+        try w.writeByte(@backingInt(line.scope));
+        try w.writeByte(line.sender);
+        try writeCallSign(w, &line.name);
+        try writeChat(w, &line.text);
+    }
+
+    fn read(r: *std.Io.Reader) !ChatLine {
+        const scope = try r.takeEnum(ChatScope, .little);
+        const sender = try r.takeByte();
+        if (sender >= slots) return error.InvalidChat;
+        return .{ .scope = scope, .sender = sender, .name = try readCallSign(r), .text = try readChat(r) };
+    }
 };
 
 fn readChat(reader: *std.Io.Reader) !chat.Line {
@@ -257,17 +452,108 @@ pub const Roster = struct {
         if (roster.loading) return .loading;
         return if (roster.paused) .paused else .running;
     }
+
+    const Flags = packed struct(u8) {
+        teams: bool,
+        ai_turrets: bool,
+        no_player_targeting: bool,
+        dedicated: bool,
+        reserved: u4 = 0,
+    };
+
+    fn write(roster: *const Roster, w: *std.Io.Writer) !void {
+        try writeMode(w, roster.lobby, roster.mission != null);
+        if (roster.mission) |number| try w.writeInt(u16, number, .little);
+        try w.writeByte(@backingInt(roster.phase()));
+        if (roster.phase() == .loading) try w.writeByte(roster.loaded.mask);
+        try w.writeByte(roster.limit);
+        try w.writeByte(roster.ready.mask);
+        try w.writeInt(u32, roster.arena_floor, .little);
+        const flags: Flags = .{
+            .teams = roster.teams,
+            .ai_turrets = roster.options.ai_turrets,
+            .no_player_targeting = !roster.options.target_players,
+            .dedicated = roster.dedicated,
+        };
+        try w.writeByte(@bitCast(flags));
+        for (roster.pilots) |entry| {
+            try w.writeInt(u64, if (entry) |pilot| pilot.generation else 0, .little);
+            if (entry) |pilot| {
+                try writeCallSign(w, &pilot.name);
+                if (roster.teams) try w.writeByte(@backingInt(pilot.team));
+            }
+        }
+    }
+
+    fn read(r: *std.Io.Reader) !Roster {
+        const mode = try readMode(r);
+        var view: Roster = .{ .lobby = mode.scenario, .mission = if (mode.mission) try campaign.readMissionNumber(r) else null };
+        switch (@as(Phase, @fromBackingInt(try r.takeByte()))) {
+            .running => {},
+            .paused => view.paused = true,
+            .briefing => view.briefing = true,
+            .loading => {
+                view.loading = true;
+                view.loaded.mask = try r.takeByte();
+            },
+            _ => return error.InvalidRoster,
+        }
+        if ((view.paused or view.loading) and (view.lobby != null or view.mission != null)) return error.InvalidRoster;
+        if (view.briefing and view.mission == null) return error.InvalidRoster;
+        view.limit = try r.takeByte();
+        const limit: u8 = if (view.mission != null) cooperative_slots else slots;
+        if (view.limit < 2 or view.limit > limit) return error.InvalidRoster;
+        const ready = try r.takeByte();
+        if (ready >= @as(u16, 1) << @as(u4, @intCast(@min(view.limit, cooperative_slots))) or
+            (ready != 0 and view.mission == null)) return error.InvalidRoster;
+        view.ready.mask = @intCast(ready);
+        view.arena_floor = try r.takeInt(u32, .little);
+        const flags: Flags = @bitCast(try r.takeByte());
+        if (flags.reserved != 0 or (view.mission != null and (flags.ai_turrets or flags.no_player_targeting))) return error.InvalidRoster;
+        view.dedicated = flags.dedicated;
+        view.teams = flags.teams;
+        view.options = .{ .ai_turrets = flags.ai_turrets, .target_players = !flags.no_player_targeting };
+        if (view.teams and (view.mission != null or (view.lobby != null and view.lobby.?.record().teams == .none))) return error.InvalidRoster;
+        for (&view.pilots, 0..) |*entry, slot| {
+            const generation = try r.takeInt(u64, .little);
+            if (generation == 0) {
+                if (slot < cooperative_slots and view.ready.isSet(slot)) return error.InvalidRoster;
+                continue;
+            }
+            if (slot >= view.limit) return error.InvalidRoster;
+            entry.* = .{
+                .generation = generation,
+                .name = try readCallSign(r),
+                .team = if (view.teams) try readTeam(r) else .first,
+            };
+        }
+        if (view.paused and view.pilots[0] == null) return error.InvalidRoster;
+        return view;
+    }
 };
 
-const RosterFlags = packed struct(u8) {
-    teams: bool,
-    ai_turrets: bool,
-    no_player_targeting: bool,
-    dedicated: bool,
-    reserved: u4 = 0,
+pub const BeaconNotice = struct {
+    event: engine.game.deathmatch.six_beacons.Notice,
+    name: CallSign,
+
+    fn write(notice: BeaconNotice, w: *std.Io.Writer) !void {
+        try writeParticipant(w, notice.event.pilot);
+        try w.writeInt(i32, notice.event.tick, .little);
+        try w.writeInt(u16, @backingInt(notice.event.kind), .little);
+        try writeCallSign(w, &notice.name);
+    }
+
+    fn read(r: *std.Io.Reader) !BeaconNotice {
+        const pilot = try readParticipant(r);
+        const tick = try r.takeInt(i32, .little);
+        if (tick < 0) return error.InvalidBeaconNotice;
+        return .{
+            .event = .{ .pilot = pilot, .tick = tick, .kind = try r.takeEnum(engine.game.deathmatch.six_beacons.Notice.Kind, .little) },
+            .name = try readCallSign(r),
+        };
+    }
 };
 
-pub const BeaconNotice = struct { event: engine.game.deathmatch.six_beacons.Notice, name: CallSign };
 const ParticipantRef = engine.game.players.ParticipantRef;
 
 fn writeParticipant(w: *std.Io.Writer, pilot: ParticipantRef) !void {
@@ -300,10 +586,10 @@ pub const UberKillNotice = struct {
         const owner = try readParticipant(r);
         const victim = try readParticipant(r);
         const tick = try r.takeInt(i32, .little);
-        const award = try r.takeByte();
-        if (tick < 0 or award > 1) return error.InvalidBlastNotice;
+        const awarded = try readFlag(r);
+        if (tick < 0) return error.InvalidBlastNotice;
         return .{
-            .event = .{ .owner = owner, .victim = victim, .tick = tick, .awarded = award != 0 },
+            .event = .{ .owner = owner, .victim = victim, .tick = tick, .awarded = awarded },
             .owner_name = try readCallSign(r),
             .victim_name = try readCallSign(r),
         };
@@ -328,12 +614,12 @@ pub const TagBombNotice = struct {
     fn read(r: *std.Io.Reader) !TagBombNotice {
         const kind = try r.takeEnum(engine.game.deathmatch.tag_bomb.Notice.Kind, .little);
         const tick = try r.takeInt(i32, .little);
-        const award = try r.takeByte();
-        if (tick < 0 or award > 1 or (kind == .passed and award != 0)) return error.InvalidTagBombNotice;
+        const awarded = try readFlag(r);
+        if (tick < 0 or (kind == .passed and awarded)) return error.InvalidTagBombNotice;
         const pilot = try readParticipant(r);
         const other = try readParticipant(r);
         return .{
-            .event = .{ .kind = kind, .tick = tick, .awarded = award != 0, .pilot = pilot, .other = other },
+            .event = .{ .kind = kind, .tick = tick, .awarded = awarded, .pilot = pilot, .other = other },
             .name = try readCallSign(r),
             .other_name = try readCallSign(r),
         };
@@ -401,6 +687,29 @@ pub const VampiresNotice = struct {
 };
 
 pub const Wreck = engine.game.deathmatch.Wreck;
+
+fn writeWreck(w: *std.Io.Writer, wreck: *const Wreck) !void {
+    try writeParticipant(w, wreck.pilot.participant);
+    try w.writeInt(u32, wreck.pilot.ship.reuse, .little);
+    try w.writeByte(@backingInt(wreck.fighter));
+    try w.writeInt(i32, wreck.tick, .little);
+    try writePlace(w, wreck.motion.place);
+    try writePosition(w, wreck.motion.velocity);
+}
+
+fn readWreck(r: *std.Io.Reader) !Wreck {
+    const participant = try readParticipant(r);
+    const wreck: Wreck = .{
+        .pilot = .{ .participant = participant, .ship = .{ .slot = participant.slot, .reuse = try r.takeInt(u32, .little) } },
+        .fighter = try r.takeEnum(Fighter, .little),
+        .tick = try r.takeInt(i32, .little),
+        .motion = .{ .place = try readPlace(r), .velocity = try readPosition(r) },
+    };
+    if (wreck.tick < 0 or !std.math.isFinite(math.lengthSquared(wreck.motion.place.position)) or
+        !std.math.isFinite(math.lengthSquared(wreck.motion.velocity))) return error.InvalidWreck;
+    return wreck;
+}
+
 /// A late effect is useful while original debris could still be present.
 pub const wreck_window = 500;
 pub const PilotNotice = struct {
@@ -410,6 +719,20 @@ pub const PilotNotice = struct {
     kind: Kind,
 
     pub const Kind = enum(u8) { joined_flight, left_flight, left_lobby };
+
+    fn write(notice: PilotNotice, w: *std.Io.Writer) !void {
+        try notice.pilot.write(w);
+        try w.writeInt(i32, notice.tick, .little);
+        try w.writeByte(@backingInt(notice.kind));
+        try writeCallSign(w, &notice.name);
+    }
+
+    fn read(r: *std.Io.Reader) !PilotNotice {
+        const pilot: Admission = try .read(r);
+        const tick = try r.takeInt(i32, .little);
+        if (tick < 0) return error.InvalidPilotNotice;
+        return .{ .pilot = pilot, .tick = tick, .kind = try r.takeEnum(Kind, .little), .name = try readCallSign(r) };
+    }
 };
 
 fn validCallSignByte(byte: u8) bool {
@@ -454,7 +777,25 @@ pub const Version = struct {
     pub fn compatible(peer: Version) bool {
         return peer.protocol == revision;
     }
+
+    fn write(peer: *const Version, w: *std.Io.Writer) !void {
+        if (peer.release.len == 0 or peer.release.len > max_release) return error.InvalidVersion;
+        try w.writeInt(u16, peer.protocol, .little);
+        try w.writeByte(@intCast(peer.release.len));
+        try w.writeAll(peer.release);
+        if (peer.session) |session| try w.writeAll(&session);
+    }
+
+    fn read(r: *std.Io.Reader) !Version {
+        const protocol = try r.takeInt(u16, .little);
+        const length = try r.takeByte();
+        if (length == 0 or length > max_release) return error.InvalidVersion;
+        const release = try r.take(length);
+        for (release) |byte| if (!std.ascii.isPrint(byte)) return error.InvalidVersion;
+        return .{ .protocol = protocol, .release = release, .session = if (r.bufferedLen() != 0) (try r.takeArray(16)).* else null };
+    }
 };
+
 pub const Ship = struct {
     generation: u64,
     reuse: u32 = 0,
@@ -536,6 +877,45 @@ pub const Objectives = union(enum(u8)) {
     tag_bomb: ?ActiveBomb,
     hunt_the_shadow: ?u8,
     vampires: vampires.Roles,
+
+    fn write(objectives: *const Objectives, w: *std.Io.Writer) !void {
+        try w.writeByte(@backingInt(std.meta.activeTag(objectives.*)));
+        switch (objectives.*) {
+            .none => {},
+            .six_beacons => |beacons| for (beacons) |beacon| try writeBeacon(w, beacon),
+            .dark_reign => |dark| try dark.write(w),
+            .tag_bomb => |active| {
+                try w.writeByte(if (active) |bomb| bomb.carrier else slots);
+                if (active) |bomb| try w.writeInt(u16, bomb.remaining, .little);
+            },
+            .hunt_the_shadow => |shadow| try w.writeByte(shadow orelse slots),
+            .vampires => |roles| try w.writeByte(roles.mask),
+        }
+    }
+
+    fn read(r: *std.Io.Reader) !Objectives {
+        return switch (try r.takeEnum(std.meta.Tag(Objectives), .little)) {
+            .none => .none,
+            .six_beacons => beacons: {
+                var beacons: [beacon_count]Beacon = undefined;
+                for (&beacons) |*beacon| beacon.* = try readBeacon(r);
+                break :beacons .{ .six_beacons = beacons };
+            },
+            .dark_reign => .{ .dark_reign = try .read(r) },
+            .tag_bomb => bomb: {
+                const slot = try r.takeByte();
+                if (slot == slots) break :bomb .{ .tag_bomb = null };
+                const remaining = try r.takeInt(u16, .little);
+                if (remaining > engine.game.deathmatch.tag_bomb.fuse) return error.InvalidSnapshot;
+                break :bomb .{ .tag_bomb = .{ .carrier = slot, .remaining = remaining } };
+            },
+            .hunt_the_shadow => shadow: {
+                const slot = try r.takeByte();
+                break :shadow .{ .hunt_the_shadow = if (slot == slots) null else slot };
+            },
+            .vampires => .{ .vampires = .{ .mask = try r.takeByte() } },
+        };
+    }
 };
 
 fn acceptsObjectives(scenario: ?Scenario, tag: std.meta.Tag(Objectives)) bool {
@@ -558,6 +938,26 @@ pub const DarkReign = struct {
     shot: ?engine.game.aiioncan.Shot = null,
 
     const encoded_size = 1 + 3 * @sizeOf(f32) + @sizeOf(i16) + 1 + 1 + @sizeOf(u16);
+
+    fn write(dark: DarkReign, w: *std.Io.Writer) !void {
+        try writeBeacon(w, dark.relay);
+        try w.writeInt(i16, dark.yaw, .little);
+        const shot = dark.shot orelse return w.writeByte(slots);
+        try w.writeByte(@intCast(shot.target));
+        try w.writeByte(@intCast(@backingInt(shot.step)));
+        try w.writeInt(u16, shot.elapsed, .little);
+    }
+
+    fn read(r: *std.Io.Reader) !DarkReign {
+        var dark: DarkReign = .{ .relay = try readBeacon(r), .yaw = try r.takeInt(i16, .little) };
+        const target = try r.takeByte();
+        if (target == slots) return dark;
+        if (dark.relay == .carried and dark.relay.carried == target) return error.InvalidSnapshot;
+        const step = try r.takeByte();
+        if (step > @backingInt(engine.game.aiioncan.Step.destroy)) return error.InvalidSnapshot;
+        dark.shot = .{ .target = target, .step = @fromBackingInt(@intCast(step)), .elapsed = try r.takeInt(u16, .little) };
+        return dark;
+    }
 };
 pub const Facing = [3]i16;
 const math = engine.surrender.math;
@@ -626,11 +1026,7 @@ pub const Rocks = struct {
                 }
                 entry.* = facing;
             } else {
-                entry.* = switch (try r.takeByte()) {
-                    0 => null,
-                    1 => try readFacing(r),
-                    else => return error.InvalidSnapshot,
-                };
+                entry.* = if (try readFlag(r)) try readFacing(r) else null;
             }
         }
         return rocks;
@@ -949,6 +1345,61 @@ pub const Snapshot = struct {
             },
         }
     }
+
+    /// The last view of a campaign mission, `result`, carries its checkpoint besides.
+    fn write(view: *const Snapshot, w: *std.Io.Writer, result: bool) !void {
+        if (result and view.mission == null) return error.InvalidDebrief;
+        try w.writeInt(u32, view.tick, .little);
+        try w.writeInt(i32, view.clock, .little);
+        try writeMode(w, view.scenario, view.mission != null);
+        try w.writeByte(view.pilot_pages);
+        try writeShips(w, view.ships[0..inline_pilots], view.mode());
+        if (view.scenario != null) try writeTeams(w, view.teams);
+        if (!acceptsObjectives(view.scenario, std.meta.activeTag(view.objectives))) return error.InvalidSnapshot;
+        try view.objectives.write(w);
+        if (view.scenario != null) try writePower(w, view);
+        if (view.scenario == .nuclear_threat) try Blast.write(view.blast, w);
+        if (view.mission) |*mission| {
+            if (view.objectives != .none) return error.InvalidMissionView;
+            try mission.write(w);
+        }
+        try w.writeByte(@intFromBool(view.weapons != null));
+        if (view.weapons) |*status| try status.write(w);
+        if (result) {
+            const checkpoint = view.campaign_checkpoint orelse return error.InvalidDebrief;
+            try checkpoint.write(w);
+        }
+    }
+
+    fn read(r: *std.Io.Reader, result: bool) !Snapshot {
+        const tick = try r.takeInt(u32, .little);
+        const clock = try r.takeInt(i32, .little);
+        const session = try readMode(r);
+        var view: Snapshot = .{ .tick = tick, .clock = clock, .scenario = session.scenario, .ships = @splat(null) };
+        view.pilot_pages = try r.takeByte();
+        if (view.pilot_pages > max_pilot_pages or (session.mission and view.pilot_pages != 0)) return error.InvalidSnapshot;
+        try readShips(r, view.ships[0..inline_pilots], session);
+        if (view.scenario) |scenario| view.teams = try readTeams(r, scenario);
+        view.objectives = try .read(r);
+        if (!acceptsObjectives(view.scenario, std.meta.activeTag(view.objectives))) return error.InvalidSnapshot;
+        try view.checkObjectivePilots(false);
+        if (view.scenario != null) try readPower(r, &view);
+        if (view.scenario == .nuclear_threat) view.blast = try Blast.read(r, view.tick);
+        if (session.mission) {
+            if (view.objectives != .none) return error.InvalidMissionView;
+            view.mission = try .read(r);
+            if (view.mission.?.lead) |lead| if (view.ships[lead] == null) return error.InvalidMissionView;
+            for (view.ships[view.mission.?.pilot_slots..]) |ship| {
+                if (ship != null) return error.InvalidMissionView;
+            }
+        }
+        if (try readFlag(r)) view.weapons = try .read(r);
+        if (result) {
+            if (view.mission == null) return error.InvalidDebrief;
+            view.campaign_checkpoint = try .read(r);
+        }
+        return view;
+    }
 };
 
 pub const Teams = std.EnumArray(Team, engine.game.deathmatch.TeamScore);
@@ -1166,7 +1617,7 @@ pub fn writeFloat(writer: *std.Io.Writer, value: f32) !void {
 
 pub fn readFloat(reader: *std.Io.Reader) !f32 {
     const value: f32 = @bitCast(try reader.takeInt(u32, .little));
-    if (!std.math.isFinite(value)) return error.InvalidSnapshot;
+    if (!std.math.isFinite(value)) return error.InvalidNumber;
     return value;
 }
 
@@ -1273,11 +1724,7 @@ fn readCombat(r: *std.Io.Reader) !Combat {
                 if (length < 0.99 or length > 1.01) return error.InvalidCombat;
                 const started = try r.takeInt(i32, .little);
                 if (started < 0) return error.InvalidCombat;
-                const flare = switch (try r.takeByte()) {
-                    0 => false,
-                    1 => true,
-                    else => return error.InvalidCombat,
-                };
+                const flare = try readFlag(r);
                 const index = try r.takeByte();
                 if (index > guns.max_bullets) return error.InvalidCombat;
                 const shot: ?engine.game.deathmatch.Boundary.Impact.Shot = if (index == guns.max_bullets) null else .{
@@ -1436,206 +1883,36 @@ pub const Message = union(enum(u8)) {
     /// What the ships' jumps show (`JumpPage`).
     jump_page: JumpPage,
 
+    /// Whether the transport sends it again until it arrives. The others are out of date by then:
+    /// a later one brings the same news.
+    pub fn reliable(message: Message) bool {
+        return switch (message) {
+            .input, .view, .combat, .commands, .projectiles, .scenery, .mirror, .gates_page, .jump_page, .pilot_page, .own_flight => false,
+            else => true,
+        };
+    }
+
     pub fn encode(message: Message, buffer: []u8) ![]const u8 {
         var w = std.Io.Writer.fixed(buffer);
         try w.writeByte(@backingInt(std.meta.activeTag(message)));
         switch (message) {
-            .req_game_index, .wrong_protocol => |peer| {
-                if (peer.release.len == 0 or peer.release.len > max_release) return error.InvalidVersion;
-                try w.writeInt(u16, peer.protocol, .little);
-                try w.writeByte(@intCast(peer.release.len));
-                try w.writeAll(peer.release);
-                if (message == .req_game_index) if (peer.session) |session| try w.writeAll(&session);
-            },
-            .set_player => |entry| {
-                try writeAdmission(&w, entry.admission);
-                try w.writeInt(u32, entry.arena_floor, .little);
-            },
-            .campaign_seat => |id| try writeAdmission(&w, id),
-            .input => |input| {
-                try w.writeInt(u32, input.sequence, .little);
-                try w.writeInt(u32, input.arena_floor, .little);
-                try w.writeByte(@intFromBool(input.tick != null));
-                if (input.tick) |tick| try w.writeInt(i32, tick, .little);
-                if (input.earlier_count > Input.max_earlier) return error.InvalidInput;
-                try w.writeByte(input.earlier_count);
-                for (input.earlier[0..input.earlier_count]) |flown| {
-                    try w.writeInt(i32, flown.tick, .little);
-                    try flight_input.write(&w, flown.command);
-                    try w.writeByte(@bitCast(flown.step));
-                }
-                try flight_input.write(&w, input.command);
-                try w.writeByte(@bitCast(input.step));
-                for (input.mirror_acks) |serial| try w.writeInt(u16, serial, .little);
-                try w.writeByte(@intFromBool(input.mirror_lost != null));
-                if (input.mirror_lost) |epoch| try w.writeByte(epoch);
-                if (input.fire_for) |reuse| try w.writeInt(u32, reuse, .little);
-            },
-            .view, .finished, .campaign_result => |view| {
-                if (message == .campaign_result and view.mission == null) return error.InvalidDebrief;
-                try w.writeInt(u32, view.tick, .little);
-                try w.writeInt(i32, view.clock, .little);
-                try writeMode(&w, view.scenario, view.mission != null);
-                try w.writeByte(view.pilot_pages);
-                try writeShips(&w, view.ships[0..inline_pilots], view.mode());
-                if (view.scenario != null) try writeTeams(&w, view.teams);
-                if (!acceptsObjectives(view.scenario, std.meta.activeTag(view.objectives))) return error.InvalidSnapshot;
-                try w.writeByte(@backingInt(std.meta.activeTag(view.objectives)));
-                switch (view.objectives) {
-                    .none => {},
-                    .six_beacons => |beacons| for (beacons) |beacon| try writeBeacon(&w, beacon),
-                    .dark_reign => |mode| {
-                        try writeBeacon(&w, mode.relay);
-                        try w.writeInt(i16, mode.yaw, .little);
-                        try w.writeByte(if (mode.shot) |shot| @intCast(shot.target) else slots);
-                        if (mode.shot) |shot| {
-                            try w.writeByte(@intCast(@backingInt(shot.step)));
-                            try w.writeInt(u16, shot.elapsed, .little);
-                        }
-                    },
-                    .tag_bomb => |active| {
-                        try w.writeByte(if (active) |bomb| bomb.carrier else slots);
-                        if (active) |bomb| try w.writeInt(u16, bomb.remaining, .little);
-                    },
-                    .hunt_the_shadow => |shadow| {
-                        try w.writeByte(shadow orelse slots);
-                    },
-                    .vampires => |roles| {
-                        try w.writeByte(roles.mask);
-                    },
-                }
-                if (view.scenario != null) try writePower(&w, &view);
-                if (view.scenario == .nuclear_threat) try Blast.write(view.blast, &w);
-                if (view.mission) |*mission| {
-                    if (view.objectives != .none) return error.InvalidMissionView;
-                    try mission.write(&w);
-                }
-                try w.writeByte(@intFromBool(view.weapons != null));
-                if (view.weapons) |*status| try status.write(&w);
-                if (message == .campaign_result) {
-                    const checkpoint = view.campaign_checkpoint orelse return error.InvalidDebrief;
-                    try checkpoint.write(&w);
-                }
-            },
             .leave => {},
+            .view, .finished => |*view| try view.write(&w, false),
+            .campaign_result => |*view| try view.write(&w, true),
             .received_final, .campaign_end, .i_am_dead, .campaign_movie, .campaign_movie_done, .flight_ready => |tick| try w.writeInt(u32, tick, .little),
-            .own_flight => |own| try writeOwnFlight(&w, own),
-            .commands => |commands| {
-                try w.writeInt(i32, commands.tick, .little);
-                try w.writeByte(commands.carried);
-                for (commands.held) |command| try flight_input.write(&w, command);
-            },
             .flight_press => |presses| try w.writeByte(@bitCast(presses)),
-            .roster => |roster| {
-                try writeMode(&w, roster.lobby, roster.mission != null);
-                if (roster.mission) |number| try w.writeInt(u16, number, .little);
-                try w.writeByte(@backingInt(roster.phase()));
-                if (roster.phase() == .loading) try w.writeByte(roster.loaded.mask);
-                try w.writeByte(roster.limit);
-                try w.writeByte(roster.ready.mask);
-                try w.writeInt(u32, roster.arena_floor, .little);
-                const flags: RosterFlags = .{
-                    .teams = roster.teams,
-                    .ai_turrets = roster.options.ai_turrets,
-                    .no_player_targeting = !roster.options.target_players,
-                    .dedicated = roster.dedicated,
-                };
-                try w.writeByte(@bitCast(flags));
-                for (roster.pilots) |entry| {
-                    try w.writeInt(u64, if (entry) |pilot| pilot.generation else 0, .little);
-                    if (entry) |pilot| {
-                        try writeCallSign(&w, &pilot.name);
-                        if (roster.teams) try w.writeByte(@backingInt(pilot.team));
-                    }
-                }
-            },
-            .call_sign => |name| try writeCallSign(&w, &name),
+            .call_sign => |*name| try writeCallSign(&w, name),
             .ready_to_start => |ready| try w.writeByte(@intFromBool(ready)),
             .send_player_ship => |fighter| try w.writeByte(@backingInt(fighter)),
             .set_team_colour => |team| try w.writeByte(@backingInt(team)),
-            .scenery => |scenery| try scenery.write(&w),
-            .pilot_page => |page| try page.write(&w),
-            .debrief => |state| try state.write(&w),
-            .debrief_choice => |choice| {
-                try w.writeInt(u32, choice.tick, .little);
-                try w.writeByte(@backingInt(choice.action));
-            },
-            .campaign_next => |next| {
-                try w.writeInt(u32, next.after, .little);
-                try w.writeInt(u16, next.number, .little);
-                try w.writeByte(@intFromBool(next.second_part));
-            },
-            .campaign_line => |line| try line.write(&w),
-            .hit_feedback => |*feedback| try feedback.write(&w),
-            .gates_page => |*page| try page.write(&w),
-            .jump_page => |*page| try page.write(&w),
-            .mission_music => |cue| try cue.write(&w),
-            .briefed => |briefed| {
-                try w.writeInt(i32, briefed.kills, .little);
-                if (briefed.loadout) |fit| {
-                    try w.writeByte(@backingInt(fit.ship));
-                    for (fit.racks) |rack| try w.writeInt(i16, @backingInt(rack), .little);
-                }
-            },
-            .beacon_notice => |notice| {
-                try w.writeByte(@intCast(notice.event.pilot.slot));
-                try w.writeInt(u64, notice.event.pilot.generation, .little);
-                try w.writeInt(i32, notice.event.tick, .little);
-                try w.writeInt(u16, @backingInt(notice.event.kind), .little);
-                try writeCallSign(&w, &notice.name);
-            },
-            .tag_bomb_notice => |notice| try notice.write(&w),
-            .shadow_notice => |notice| try notice.write(&w),
-            .uber_kill => |notice| try notice.write(&w),
-            .vampires_notice => |notice| try notice.write(&w),
-            .combat => |combat| try writeCombat(&w, &combat),
+            .combat => |*combat| try writeCombat(&w, combat),
             .weapon_order => |order| try ordnance.writeOrder(&w, order),
-            .projectiles => |page| try page.write(&w),
+            .wreck => |*wreck| try writeWreck(&w, wreck),
             .mirror => |bytes| {
                 if (bytes.len > mirror.capacity) return error.InvalidMirror;
                 try w.writeAll(bytes);
             },
-            .jump_out_req, .landing, .player_ejected => |request| {
-                try w.writeInt(u32, request.view_tick, .little);
-                try w.writeInt(u32, request.reuse, .little);
-            },
-            .pilot_notice => |notice| {
-                try w.writeByte(notice.pilot.slot);
-                try w.writeInt(u64, notice.pilot.generation, .little);
-                try w.writeInt(i32, notice.tick, .little);
-                try w.writeByte(@backingInt(notice.kind));
-                try writeCallSign(&w, &notice.name);
-            },
-            .chat_request => |request| {
-                try w.writeByte(@backingInt(std.meta.activeTag(request.to)));
-                if (request.to == .private) {
-                    try w.writeByte(request.to.private.slot);
-                    try w.writeInt(u64, request.to.private.generation, .little);
-                }
-                try writeChat(&w, &request.text);
-            },
-            .comms_choice => |choice| {
-                if (!engine.game.radio.menu.forHost(choice.page) or choice.addressed < engine.game.radio.menu.picked) return error.InvalidCommsChoice;
-                try w.writeInt(i16, @backingInt(choice.page), .little);
-                try w.writeInt(i16, choice.addressed, .little);
-                try w.writeInt(u32, choice.reuse, .little);
-            },
-            .attack_my_target, .back_off, .help_me_out => |request| try request.write(&w),
-            .chat_line => |line| {
-                try w.writeByte(@backingInt(line.scope));
-                try w.writeByte(line.sender);
-                try writeCallSign(&w, &line.name);
-                try writeChat(&w, &line.text);
-            },
-            .wreck => |wreck| {
-                try w.writeByte(@intCast(wreck.pilot.participant.slot));
-                try w.writeInt(u64, wreck.pilot.participant.generation, .little);
-                try w.writeInt(u32, wreck.pilot.ship.reuse, .little);
-                try w.writeByte(@backingInt(wreck.fighter));
-                try w.writeInt(i32, wreck.tick, .little);
-                try writePlace(&w, wreck.motion.place);
-                try writePosition(&w, wreck.motion.velocity);
-            },
+            inline else => |*body| try body.write(&w),
         }
         return w.buffered();
     }
@@ -1666,300 +1943,23 @@ pub const Message = union(enum(u8)) {
         var r = std.Io.Reader.fixed(bytes);
         const tag = try r.takeEnum(std.meta.Tag(Message), .little);
         const message: Message = switch (tag) {
-            .req_game_index, .wrong_protocol => pair: {
-                const protocol = try r.takeInt(u16, .little);
-                const length = try r.takeByte();
-                if (length == 0 or length > max_release) return error.InvalidVersion;
-                const release = try r.take(length);
-                for (release) |byte| if (!std.ascii.isPrint(byte)) return error.InvalidVersion;
-                const session: ?[16]u8 = if (tag == .req_game_index and r.bufferedLen() != 0) (try r.take(16))[0..16].* else null;
-                const peer: Version = .{ .protocol = protocol, .release = release, .session = session };
-                break :pair if (tag == .req_game_index) .{ .req_game_index = peer } else .{ .wrong_protocol = peer };
-            },
-            .set_player => .{ .set_player = .{ .admission = try readAdmission(&r), .arena_floor = try r.takeInt(u32, .little) } },
-            .campaign_seat => .{ .campaign_seat = try readAdmission(&r) },
-            .input => input: {
-                var input: Input = .{
-                    .sequence = try r.takeInt(u32, .little),
-                    .arena_floor = try r.takeInt(u32, .little),
-                    .tick = switch (try r.takeByte()) {
-                        0 => null,
-                        1 => try r.takeInt(i32, .little),
-                        else => return error.InvalidInput,
-                    },
-                    .command = undefined,
-                };
-                input.earlier_count = try r.takeByte();
-                if (input.earlier_count > Input.max_earlier) return error.InvalidInput;
-                for (input.earlier[0..input.earlier_count]) |*flown| flown.* = .{
-                    .tick = try r.takeInt(i32, .little),
-                    .command = try flight_input.read(&r),
-                    .step = try readStep(&r),
-                };
-                input.command = try flight_input.read(&r);
-                input.step = try readStep(&r);
-                // Only an input with a tick can be told from its repeat, so only it may carry presses.
-                if (input.tick == null and input.step.pressed()) return error.InvalidInput;
-                for (&input.mirror_acks) |*serial| serial.* = try r.takeInt(u16, .little);
-                input.mirror_lost = switch (try r.takeByte()) {
-                    0 => null,
-                    1 => try r.takeByte(),
-                    else => return error.InvalidInput,
-                };
-                input.fire_for = if (r.bufferedLen() == 0) null else try r.takeInt(u32, .little);
-                break :input .{ .input = input };
-            },
-            .view, .finished, .campaign_result => snapshot: {
-                const tick = try r.takeInt(u32, .little);
-                const clock = try r.takeInt(i32, .little);
-                const session_mode = try readMode(&r);
-                var view: Snapshot = .{ .tick = tick, .clock = clock, .scenario = session_mode.scenario, .ships = @splat(null) };
-                view.pilot_pages = try r.takeByte();
-                if (view.pilot_pages > max_pilot_pages or (session_mode.mission and view.pilot_pages != 0))
-                    return error.InvalidSnapshot;
-                try readShips(&r, view.ships[0..inline_pilots], session_mode);
-                if (view.scenario) |scenario| view.teams = try readTeams(&r, scenario);
-                const objectives = try r.takeEnum(std.meta.Tag(Objectives), .little);
-                if (!acceptsObjectives(view.scenario, objectives)) return error.InvalidSnapshot;
-                view.objectives = switch (objectives) {
-                    .none => .none,
-                    .six_beacons => objectives: {
-                        var beacons: [beacon_count]Beacon = undefined;
-                        for (&beacons) |*beacon| beacon.* = try readBeacon(&r);
-                        break :objectives .{ .six_beacons = beacons };
-                    },
-                    .dark_reign => objectives: {
-                        var mode: DarkReign = .{ .relay = try readBeacon(&r), .yaw = try r.takeInt(i16, .little) };
-                        const target = try r.takeByte();
-                        if (target != slots) {
-                            if (mode.relay == .carried and mode.relay.carried == target) return error.InvalidSnapshot;
-                            const step = try r.takeByte();
-                            if (step > @backingInt(engine.game.aiioncan.Step.destroy)) return error.InvalidSnapshot;
-                            mode.shot = .{ .target = target, .step = @fromBackingInt(@intCast(step)), .elapsed = try r.takeInt(u16, .little) };
-                        }
-                        break :objectives .{ .dark_reign = mode };
-                    },
-                    .tag_bomb => objectives: {
-                        const slot = try r.takeByte();
-                        if (slot == slots) break :objectives .{ .tag_bomb = null };
-                        const remaining = try r.takeInt(u16, .little);
-                        if (remaining > engine.game.deathmatch.tag_bomb.fuse)
-                            return error.InvalidSnapshot;
-                        break :objectives .{ .tag_bomb = .{ .carrier = slot, .remaining = remaining } };
-                    },
-                    .hunt_the_shadow => shadow: {
-                        const slot = try r.takeByte();
-                        if (slot == slots) break :shadow .{ .hunt_the_shadow = null };
-                        break :shadow .{ .hunt_the_shadow = slot };
-                    },
-                    .vampires => .{ .vampires = .{ .mask = try r.takeByte() } },
-                };
-                try view.checkObjectivePilots(false);
-                if (view.scenario != null) try readPower(&r, &view);
-                if (view.scenario == .nuclear_threat) view.blast = try Blast.read(&r, view.tick);
-                if (session_mode.mission) {
-                    if (view.objectives != .none) return error.InvalidMissionView;
-                    view.mission = try .read(&r);
-                    if (view.mission.?.lead) |lead| if (view.ships[lead] == null) return error.InvalidMissionView;
-                    for (view.ships[view.mission.?.pilot_slots..]) |ship| {
-                        if (ship != null) return error.InvalidMissionView;
-                    }
-                }
-                view.weapons = switch (try r.takeByte()) {
-                    0 => null,
-                    1 => try ordnance.Status.read(&r),
-                    else => return error.InvalidSnapshot,
-                };
-                break :snapshot switch (tag) {
-                    .view => .{ .view = view },
-                    .finished => .{ .finished = view },
-                    .campaign_result => result: {
-                        if (view.mission == null) return error.InvalidDebrief;
-                        view.campaign_checkpoint = try .read(&r);
-                        break :result .{ .campaign_result = view };
-                    },
-                    else => unreachable,
-                };
-            },
             .leave => .leave,
-            .received_final => .{ .received_final = try r.takeInt(u32, .little) },
-            .campaign_end => .{ .campaign_end = try r.takeInt(u32, .little) },
-            .i_am_dead => .{ .i_am_dead = try r.takeInt(u32, .little) },
-            .campaign_movie => .{ .campaign_movie = try r.takeInt(u32, .little) },
-            .campaign_movie_done => .{ .campaign_movie_done = try r.takeInt(u32, .little) },
-            .flight_ready => .{ .flight_ready = try r.takeInt(u32, .little) },
-            .own_flight => .{ .own_flight = try readOwnFlight(&r) },
-            .commands => .{ .commands = try readCommands(&r) },
+            inline .view, .finished, .campaign_result => |known| @unionInit(Message, @tagName(known), try .read(&r, known == .campaign_result)),
+            inline .received_final, .campaign_end, .i_am_dead, .campaign_movie, .campaign_movie_done, .flight_ready => |known| @unionInit(Message, @tagName(known), try r.takeInt(u32, .little)),
             .flight_press => presses: {
                 const value: flight_input.Presses = @bitCast(try r.takeByte());
                 if (value.reserved != 0 or !value.any()) return error.InvalidFlightInput;
                 break :presses .{ .flight_press = value };
             },
-            .roster => roster: {
-                const mode = try readMode(&r);
-                var view: Roster = .{ .lobby = mode.scenario, .mission = if (mode.mission) try campaign.readMissionNumber(&r) else null };
-                switch (@as(Roster.Phase, @fromBackingInt(try r.takeByte()))) {
-                    .running => {},
-                    .paused => view.paused = true,
-                    .briefing => view.briefing = true,
-                    .loading => {
-                        view.loading = true;
-                        view.loaded.mask = try r.takeByte();
-                    },
-                    _ => return error.InvalidRoster,
-                }
-                if ((view.paused or view.loading) and (view.lobby != null or view.mission != null)) return error.InvalidRoster;
-                if (view.briefing and view.mission == null) return error.InvalidRoster;
-                view.limit = try r.takeByte();
-                const limit: u8 = if (view.mission != null) cooperative_slots else slots;
-                if (view.limit < 2 or view.limit > limit) return error.InvalidRoster;
-                const ready = try r.takeByte();
-                if (ready >= @as(u16, 1) << @as(u4, @intCast(@min(view.limit, cooperative_slots))) or
-                    (ready != 0 and view.mission == null)) return error.InvalidRoster;
-                view.ready.mask = @intCast(ready);
-                view.arena_floor = try r.takeInt(u32, .little);
-                const flags: RosterFlags = @bitCast(try r.takeByte());
-                if (flags.reserved != 0 or (view.mission != null and (flags.ai_turrets or flags.no_player_targeting))) return error.InvalidRoster;
-                view.dedicated = flags.dedicated;
-                view.teams = flags.teams;
-                view.options = .{ .ai_turrets = flags.ai_turrets, .target_players = !flags.no_player_targeting };
-                if (view.teams and (view.mission != null or (view.lobby != null and view.lobby.?.record().teams == .none))) return error.InvalidRoster;
-                for (&view.pilots, 0..) |*entry, slot| {
-                    const generation = try r.takeInt(u64, .little);
-                    if (generation == 0) {
-                        if (slot < cooperative_slots and view.ready.isSet(slot)) return error.InvalidRoster;
-                        continue;
-                    }
-                    if (slot >= view.limit) return error.InvalidRoster;
-                    entry.* = .{
-                        .generation = generation,
-                        .name = try readCallSign(&r),
-                        .team = if (view.teams) try readTeam(&r) else .first,
-                    };
-                }
-                if (view.paused and view.pilots[0] == null) return error.InvalidRoster;
-                break :roster .{ .roster = view };
-            },
             .call_sign => .{ .call_sign = try readCallSign(&r) },
-            .ready_to_start => .{ .ready_to_start = switch (try r.takeByte()) {
-                0 => false,
-                1 => true,
-                else => return error.InvalidRoster,
-            } },
+            .ready_to_start => .{ .ready_to_start = try readFlag(&r) },
             .send_player_ship => .{ .send_player_ship = try r.takeEnum(Fighter, .little) },
             .set_team_colour => .{ .set_team_colour = try readTeam(&r) },
-            .scenery => .{ .scenery = try .read(&r) },
-            .pilot_page => .{ .pilot_page = try .read(&r) },
-            .debrief => .{ .debrief = try .read(&r) },
-            .debrief_choice => .{ .debrief_choice = .{
-                .tick = try r.takeInt(u32, .little),
-                .action = try r.takeEnum(campaign.Crew.Choice, .little),
-            } },
-            .campaign_next => .{ .campaign_next = .{
-                .after = try r.takeInt(u32, .little),
-                .number = try campaign.readMissionNumber(&r),
-                .second_part = switch (try r.takeByte()) {
-                    0 => false,
-                    1 => true,
-                    else => return error.InvalidMissionView,
-                },
-            } },
-            .campaign_line => .{ .campaign_line = try .read(&r) },
-            .hit_feedback => .{ .hit_feedback = try .read(&r) },
-            .gates_page => .{ .gates_page = try GatesPage.read(&r) },
-            .jump_page => .{ .jump_page = try JumpPage.read(&r) },
-            .mission_music => .{ .mission_music = try .read(&r) },
-            .briefed => ready: {
-                const kills = try r.takeInt(i32, .little);
-                if (kills < 0) return error.InvalidKills;
-                if (r.bufferedLen() == 0) break :ready .{ .briefed = .{ .kills = kills } };
-                var fit: CampaignLoadout = .{ .ship = try r.takeEnum(Fighter, .little), .racks = undefined };
-                for (&fit.racks) |*rack| rack.* = @fromBackingInt(try r.takeInt(i16, .little));
-                if (!fit.valid()) return error.InvalidCampaignLoadout;
-                break :ready .{ .briefed = .{ .kills = kills, .loadout = fit } };
-            },
-            .beacon_notice => notice: {
-                const slot = try r.takeByte();
-                const generation = try r.takeInt(u64, .little);
-                const tick = try r.takeInt(i32, .little);
-                const kind = try r.takeEnum(engine.game.deathmatch.six_beacons.Notice.Kind, .little);
-                if (slot >= slots or generation == 0 or tick < 0) return error.InvalidBeaconNotice;
-                break :notice .{ .beacon_notice = .{ .event = .{ .pilot = .{ .slot = slot, .generation = generation }, .tick = tick, .kind = kind }, .name = try readCallSign(&r) } };
-            },
-            .tag_bomb_notice => .{ .tag_bomb_notice = try .read(&r) },
-            .shadow_notice => .{ .shadow_notice = try .read(&r) },
-            .uber_kill => .{ .uber_kill = try .read(&r) },
-            .vampires_notice => .{ .vampires_notice = try .read(&r) },
             .combat => .{ .combat = try readCombat(&r) },
             .weapon_order => .{ .weapon_order = try ordnance.readOrder(&r, engine.game.gameobj.max_objects) },
-            .projectiles => .{ .projectiles = try ordnance.Page.read(&r) },
+            .wreck => .{ .wreck = try readWreck(&r) },
             .mirror => .{ .mirror = try r.take(r.bufferedLen()) },
-            .jump_out_req => .{ .jump_out_req = .{ .view_tick = try r.takeInt(u32, .little), .reuse = try r.takeInt(u32, .little) } },
-            .landing => .{ .landing = .{ .view_tick = try r.takeInt(u32, .little), .reuse = try r.takeInt(u32, .little) } },
-            .player_ejected => .{ .player_ejected = .{ .view_tick = try r.takeInt(u32, .little), .reuse = try r.takeInt(u32, .little) } },
-            .pilot_notice => notice: {
-                const slot = try r.takeByte();
-                const generation = try r.takeInt(u64, .little);
-                const tick = try r.takeInt(i32, .little);
-                if (slot >= slots or generation == 0 or tick < 0) return error.InvalidPilotNotice;
-                break :notice .{ .pilot_notice = .{
-                    .pilot = .{ .slot = slot, .generation = generation },
-                    .tick = tick,
-                    .kind = try r.takeEnum(PilotNotice.Kind, .little),
-                    .name = try readCallSign(&r),
-                } };
-            },
-            .chat_request => request: {
-                const scope = try r.takeEnum(ChatScope, .little);
-                const to: @FieldType(ChatRequest, "to") = switch (scope) {
-                    .lobby => .lobby,
-                    .flight => .flight,
-                    .private => private: {
-                        const slot = try r.takeByte();
-                        const generation = try r.takeInt(u64, .little);
-                        if (slot >= slots or generation == 0) return error.InvalidChat;
-                        break :private .{ .private = .{ .slot = slot, .generation = generation } };
-                    },
-                };
-                break :request .{ .chat_request = .{ .to = to, .text = try readChat(&r) } };
-            },
-            .comms_choice => choice: {
-                const page = std.enums.fromInt(engine.game.radio.menu.Page, try r.takeInt(i16, .little)) orelse return error.InvalidCommsChoice;
-                const addressed = try r.takeInt(i16, .little);
-                if (!engine.game.radio.menu.forHost(page) or addressed < engine.game.radio.menu.picked or addressed >= engine.game.gameobj.max_objects) return error.InvalidCommsChoice;
-                break :choice .{ .comms_choice = .{ .page = page, .addressed = addressed, .reuse = try r.takeInt(u32, .little) } };
-            },
-            .attack_my_target => .{ .attack_my_target = try PilotRequest.read(&r) },
-            .back_off => .{ .back_off = try PilotRequest.read(&r) },
-            .help_me_out => .{ .help_me_out = try PilotRequest.read(&r) },
-            .chat_line => line: {
-                const scope = try r.takeEnum(ChatScope, .little);
-                const sender = try r.takeByte();
-                if (sender >= slots) return error.InvalidChat;
-                break :line .{ .chat_line = .{
-                    .scope = scope,
-                    .sender = sender,
-                    .name = try readCallSign(&r),
-                    .text = try readChat(&r),
-                } };
-            },
-            .wreck => wreck: {
-                const slot = try r.takeByte();
-                const generation = try r.takeInt(u64, .little);
-                const reuse = try r.takeInt(u32, .little);
-                const fighter = try r.takeEnum(Fighter, .little);
-                const tick = try r.takeInt(i32, .little);
-                const place = try readPlace(&r);
-                const velocity = try readPosition(&r);
-                if (slot >= slots or generation == 0 or tick < 0 or !std.math.isFinite(math.lengthSquared(place.position)) or
-                    !std.math.isFinite(math.lengthSquared(velocity))) return error.InvalidWreck;
-                break :wreck .{ .wreck = .{
-                    .pilot = .{ .participant = .{ .slot = slot, .generation = generation }, .ship = .{ .slot = slot, .reuse = reuse } },
-                    .fighter = fighter,
-                    .tick = tick,
-                    .motion = .{ .place = place, .velocity = velocity },
-                } };
-            },
+            inline else => |known| @unionInit(Message, @tagName(known), try .read(&r)),
         };
         if (r.bufferedLen() != 0) return error.TrailingData;
         return message;
@@ -2090,7 +2090,7 @@ test "a fighter breakup retains the destroyed ship even after a slot is reused" 
     const decoded = (try Message.decode(bytes)).wreck;
     try std.testing.expectEqualDeep(expected, decoded);
     buffer[1] = slots;
-    try std.testing.expectError(error.InvalidWreck, Message.decode(bytes));
+    try std.testing.expectError(error.InvalidParticipant, Message.decode(bytes));
 }
 
 test "pilot notices retain the callsign of the admission that left" {
@@ -2417,7 +2417,7 @@ test "COMMS choices and the requests between pilots round-trip and refuse the re
     for (requests) |request| try std.testing.expectEqualDeep(request, try Message.decode(try request.encode(&buffer)));
     const sent = try requests[1].encode(&buffer);
     buffer[2] = 2;
-    try std.testing.expectError(error.InvalidPilotRequest, Message.decode(sent));
+    try std.testing.expectError(error.InvalidFlag, Message.decode(sent));
     buffer[2] = 1;
     std.mem.writeInt(u16, buffer[3..5], engine.game.gameobj.max_objects, .little);
     try std.testing.expectError(error.InvalidPilotRequest, Message.decode(sent));
@@ -2466,7 +2466,7 @@ test "chat requests carry a destination and bounded text without a sender field"
     try std.testing.expectEqualStrings("caf\xe9", decoded.text.slice());
     try std.testing.expectError(error.TrailingData, Message.decode(buffer[0 .. encoded.len + 1]));
     buffer[2] = slots;
-    try std.testing.expectError(error.InvalidChat, Message.decode(encoded));
+    try std.testing.expectError(error.InvalidAdmission, Message.decode(encoded));
 
     const tag = @backingInt(std.meta.Tag(Message).chat_request);
     const lobby = @backingInt(ChatScope.lobby);
@@ -2671,10 +2671,10 @@ test "a snapshot carries a ship's motion state at the message's scales" {
     try std.testing.expectError(error.InvalidSnapshot, Message.decode(try (Message{ .view = view }).encode(&buffer)));
     view.ships[1].?.lateral = 0;
     view.ships[1].?.rates[0] = std.math.inf(f32);
-    try std.testing.expectError(error.InvalidSnapshot, Message.decode(try (Message{ .view = view }).encode(&buffer)));
+    try std.testing.expectError(error.InvalidNumber, Message.decode(try (Message{ .view = view }).encode(&buffer)));
     view.ships[1].?.rates[0] = 0;
     view.ships[1].?.velocity[2] = std.math.nan(f32);
-    try std.testing.expectError(error.InvalidSnapshot, Message.decode(try (Message{ .view = view }).encode(&buffer)));
+    try std.testing.expectError(error.InvalidNumber, Message.decode(try (Message{ .view = view }).encode(&buffer)));
     view.ships[1].?.velocity[2] = 0;
     view.ships[1].?.inputs[1] = 32;
     try std.testing.expectError(error.InvalidSnapshot, Message.decode(try (Message{ .view = view }).encode(&buffer)));
@@ -2693,74 +2693,6 @@ fn readStep(r: *std.Io.Reader) !flight_input.Step {
     const step: flight_input.Step = @bitCast(try r.takeByte());
     if (step.reserved != 0) return error.InvalidInput;
     return step;
-}
-
-fn writeOwnFlight(w: *std.Io.Writer, own: OwnFlight) !void {
-    const k = own.kinematics;
-    try w.writeInt(i32, own.tick, .little);
-    try w.writeInt(i8, own.margin, .little);
-    try w.writeInt(i32, own.received, .little);
-    for (k.position ++ k.orientation ++ k.velocity ++ [_]f32{k.speed} ++ k.rates ++ k.inputs ++
-        [_]f32{ k.lateral_input, k.throttle, k.last_throttle, k.speed_factor, own.controls.throttle, own.controls.throttle_before_match }) |value|
-        try w.writeInt(u32, @bitCast(value), .little);
-    try w.writeInt(i32, k.afterburner_fuel, .little);
-    try w.writeByte(@as(u8, @intFromBool(k.afterburner)) | @as(u8, @intFromBool(k.reverse_thrust)) << 1 |
-        @as(u8, @intFromBool(own.controls.matching_speed)) << 2 | @as(u8, @intFromBool(own.controls.afterburner_toggled)) << 3);
-}
-
-fn readOwnFlight(r: *std.Io.Reader) !OwnFlight {
-    const tick = try r.takeInt(i32, .little);
-    const margin = try r.takeInt(i8, .little);
-    const received = try r.takeInt(i32, .little);
-    var values: [3 + 9 + 3 + 1 + 3 + 3 + 6]f32 = undefined;
-    // The pilot's simulation takes this state as it is, so it gets the checks a snapshot's ship
-    // does: finite values, a facing whose parts a rotation can hold, and a throttle and fuel
-    // the flight model can reach.
-    for (&values) |*value| {
-        value.* = @bitCast(try r.takeInt(u32, .little));
-        if (!std.math.isFinite(value.*)) return error.InvalidOwnFlight;
-    }
-    for (values[3..12]) |part| if (@abs(part) > 1.01) return error.InvalidOwnFlight;
-    const motion = engine.game.motion;
-    for (values[23..25]) |throttle| {
-        if (throttle < motion.reverse_throttle or throttle > motion.afterburner_throttle) return error.InvalidOwnFlight;
-    }
-    const fuel = try r.takeInt(i32, .little);
-    const flags = try r.takeByte();
-    if (flags >> 4 != 0 or fuel < 0) return error.InvalidOwnFlight;
-    return .{
-        .tick = tick,
-        .margin = margin,
-        .received = received,
-        .kinematics = .{
-            .position = values[0..3].*,
-            .orientation = values[3..12].*,
-            .velocity = values[12..15].*,
-            .speed = values[15],
-            .rates = values[16..19].*,
-            .inputs = values[19..22].*,
-            .lateral_input = values[22],
-            .throttle = values[23],
-            .last_throttle = values[24],
-            .speed_factor = values[25],
-            .afterburner_fuel = fuel,
-            .afterburner = flags & 1 != 0,
-            .reverse_thrust = flags & 2 != 0,
-        },
-        .controls = .{
-            .throttle = values[26],
-            .throttle_before_match = values[27],
-            .matching_speed = flags & 4 != 0,
-            .afterburner_toggled = flags & 8 != 0,
-        },
-    };
-}
-
-fn readCommands(r: *std.Io.Reader) !Commands {
-    var commands: Commands = .{ .tick = try r.takeInt(i32, .little) };
-    commands.carried = try r.takeByte();
-    for (&commands.held) |*command| command.* = try flight_input.read(r);
-    return commands;
 }
 
 test "an own flight state crosses the wire exactly" {

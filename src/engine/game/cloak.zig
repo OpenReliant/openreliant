@@ -241,7 +241,7 @@ pub fn wobble(slot: *create.Slot, now: i32) void {
     turn = math.product(turn, .{ 1, shears[1], 0, 0, 1, 0, 0, 0, 1 });
     turn = math.product(turn, .{ 1, 0, shears[2], 0, 1, 0, 0, 0, 1 });
     slot.drawn.orientation = turn;
-    if (slot.model) |*model| model.place(slot.drawn.position, slot.drawn.orientation);
+    slot.placeModel();
 }
 
 /// How far round the point struck a hit shows a cloaked hull, and how sharply its showing falls

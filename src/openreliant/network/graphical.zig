@@ -15,6 +15,7 @@ const stock = @import("stock_arena.zig");
 const FlightChat = @import("flight_chat.zig");
 const FlightFrame = @import("flight_frame.zig");
 const ChatBudget = @import("chat_budget.zig");
+const Kept = @import("kept.zig").Kept;
 const Graphical = @This();
 const Connection = game.interface.Connection;
 const combat_messages_per_frame = 8;
@@ -52,8 +53,7 @@ flight: ?*FlightFrame = null,
 /// The ship type whose cockpit the local cockpit model was loaded for.
 cockpit_kind: ?engine.game.gameobj.Type = null,
 ending_pending: bool = false,
-notices: [game.hud.Messages.capacity]FlightNotice = undefined,
-notice_count: usize = 0,
+notices: Kept(FlightNotice, game.hud.Messages.capacity) = .{},
 lobby_notices: Connection.Lobby.History = .{},
 lobby_notice_budget: ChatBudget = .{},
 debrief_notices: Connection.Debrief.History = .{},
@@ -65,16 +65,12 @@ session_lost: ?Connection.Label = null,
 pause_players: [wire.slots]?MultiplayerMenu.Player = @splat(null),
 pause_name: [64]u8 = undefined,
 last_camera: ?game.camera.Place = null,
-wrecks: [2 * wire.slots]wire.Wreck = undefined,
-wreck_count: usize = 0,
-combat: [combat_messages_per_frame * wire.Combat.max]game.guns.FlightEffect = undefined,
-combat_count: usize = 0,
-campaign_lines: [game.radio.queue_size + game.radio.report_count]wire.CampaignLine = undefined,
-campaign_line_count: usize = 0,
+wrecks: Kept(wire.Wreck, 2 * wire.slots) = .{},
+combat: Kept(game.guns.FlightEffect, combat_messages_per_frame * wire.Combat.max) = .{},
+campaign_lines: Kept(wire.CampaignLine, game.radio.queue_size + game.radio.report_count) = .{},
 /// What the host said happened to the pilot's own ship since the last frame, for the flight to
 /// show (`FlightFrame.presentFeedback`).
-feedback: [32]wire.Feedback = undefined,
-feedback_count: usize = 0,
+feedback: Kept(wire.Feedback, 32) = .{},
 campaign_result: ?wire.MissionView = null,
 finishing_campaign: bool = false,
 coop_rank: game.gameflow.Rank = 0,
@@ -174,7 +170,7 @@ pub fn hostLan(pilot: *Graphical, io: std.Io, gpa: std.mem.Allocator, directory:
     const call_sign = wire.lobbyName(name.slice());
     const mission: ?u16 = if (kind == .cooperative) game.gameflow.first_mission else null;
     pilot.hosted = session.LocalGame.start(io, gpa, directory, &pilot.client.?, session.default_port, call_sign, mission, directories) catch |err| {
-        std.log.warn("could not host a LAN game: {s}", .{@errorName(err)});
+        log.warn("could not host a LAN game: {s}", .{@errorName(err)});
         pilot.client = null;
         screen.message = switch (err) {
             error.ListenFailed => Connection.named.port_taken,
@@ -206,7 +202,7 @@ pub fn launch(pilot: *Graphical, screen: *Connection) void {
     hosted.host.campaign_difficulty = lobby.difficulty;
     if (lobby.mission == null) hosted.host.selectScenario(lobby.scenario);
     hosted.launch() catch |err| {
-        std.log.warn("could not load the multiplayer mission: {s}", .{@errorName(err)});
+        log.warn("could not load the multiplayer mission: {s}", .{@errorName(err)});
         pilot.returnToBrowser(screen, null, Connection.named.no_mission);
     };
 }
@@ -317,10 +313,10 @@ fn stopFlight(pilot: *Graphical, presentation: ?*Presentation) void {
     pilot.menu_open = false;
     pilot.chat = .{};
     pilot.last_camera = null;
-    pilot.campaign_line_count = 0;
-    pilot.combat_count = 0;
-    pilot.wreck_count = 0;
-    pilot.notice_count = 0;
+    pilot.campaign_lines.clear();
+    pilot.combat.clear();
+    pilot.wrecks.clear();
+    pilot.notices.clear();
     pilot.flight_history = .{};
 }
 
@@ -388,7 +384,7 @@ fn menuAction(pilot: *Graphical, action: MultiplayerMenu.Action, screen: *Connec
         .leave_match => {
             if (pilot.hosted) |hosted| if (hosted.host.arena.mode.scenario() != null) {
                 hosted.host.returnToArenaLobby() catch |err| {
-                    std.log.warn("could not return to the deathmatch lobby: {s}", .{@errorName(err)});
+                    log.warn("could not return to the deathmatch lobby: {s}", .{@errorName(err)});
                     return;
                 };
                 return;
@@ -415,27 +411,7 @@ fn showSessionLoss(pilot: *Graphical, screen: *Connection, presentation: ?*Prese
 }
 
 pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Interface, controls: MultiplayerMenu.ControlFrame, presentation: ?*Presentation, strings: game.language.Language, chat_font: *const game.hud.Opened, reads_controls: bool) void {
-    if (pilot.resolving.busy()) {
-        if (front.screen != .connection) {
-            pilot.resolving.abandon();
-            front.connection.busy = false;
-            return;
-        }
-        if (pilot.resolving.take()) |answer| {
-            const address = answer catch {
-                front.connection.busy = false;
-                front.connection.message = no_address;
-                return;
-            };
-            var buffer: [identity.Invite.max_address]u8 = undefined;
-            const target = std.fmt.bufPrint(&buffer, "{f}", .{address}) catch {
-                front.connection.busy = false;
-                front.connection.message = could_not_connect;
-                return;
-            };
-            pilot.connectTarget(io, target, &front.connection, pilot.pending_call_sign);
-        }
-    }
+    if (pilot.resolving.busy() and !pilot.takeAddress(io, front)) return;
     if (pilot.client == null and pilot.hosted == null and pilot.session_lost == null) return;
     const coop_saves = front.screen == .saved_games and front.save_source.cooperative();
     if (front.screen != .connection and !coop_saves) {
@@ -458,7 +434,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
     if (pilot.hosted) |hosted| {
         if (front.connection.lobby) |lobby| if (lobby.mission == null) hosted.host.selectScenario(lobby.scenario);
         const result = hosted.host.pumpDue() catch |err| {
-            std.log.warn("LAN game ended: {s}", .{@errorName(err)});
+            log.warn("LAN game ended: {s}", .{@errorName(err)});
             pilot.showSessionLoss(&front.connection, presentation, host_left);
             return;
         };
@@ -492,130 +468,8 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
         if (reads_controls) scene.controls = controls.devices.*;
         client.releaseFlight();
     } else if (pilot.flight) |flight| {
-        const devices = controls.devices;
-        const typed = controls.typed;
-        var consumed = pilot.menuVisible();
-        if (consumed) {
-            if (reads_controls) if (pilot.pause_menu.frame(pilot.menuView(strings).?, controls)) |action| {
-                pilot.menuAction(action, &front.connection, presentation);
-                if (pilot.client == null) return;
-            };
-        } else {
-            // COMMS and its active draft get Escape before the match menu.
-            consumed = pilot.chat.frame(client, flight, devices, typed, chat_font, reads_controls);
-            if (reads_controls and !consumed and devices.keyboard.pressed(engine.input.scan.escape, .none, true)) {
-                pilot.menu_open = true;
-                pilot.pause_menu = .{};
-                typed.clear();
-                if (pilot.hosted) |hosted| hosted.host.setPaused(true);
-                consumed = true;
-            }
-        }
-        devices.keyboard.numbers_taken = flight.drawn.display.windows.up(.comms);
-        defer devices.keyboard.numbers_taken = false;
-        if (reads_controls and !consumed and devices.active(.display_kills, false)) {
-            const standings = game.hud.standings;
-            var count: usize = 0;
-            for (client.roster.pilots) |entry| if (entry != null) {
-                count += 1;
-            };
-            const teams: standings.TeamBoard = .collect(flight.drawn.objects);
-            const shown = standings.visibleTeamRows(controls.window, controls.scale.of(controls.window) * controls.standings_scale, teams);
-            var scroll = standings.scrollWindow(if (pilot.standings) |open| open.first else 0, count, shown);
-            if (count > shown) {
-                standings.scrollWheel(&scroll, devices.mouse.notches());
-                if (devices.keyboard.pressed(@backingInt(engine.input.Key.page_up), .none, true)) standings.scrollPage(&scroll, .up);
-                if (devices.keyboard.pressed(@backingInt(engine.input.Key.page_down), .none, true)) standings.scrollPage(&scroll, .down);
-            }
-            pilot.standings = .{ .first = scroll.first, .arena = client.latest.?.mission == null };
-        } else {
-            pilot.standings = null;
-        }
-        if (reads_controls and !consumed) {
-            const scene = flight.world();
-            const all = scene.objects;
-            const display = &flight.drawn.display;
-            const multiplayer_ordnance = client.latest.?.hasOrdnance();
-            const cooperative = client.latest.?.mission != null;
-            flight.feedback(&devices.joystick, devices.settings.force_feedback);
-            var cockpit: game.players.CockpitCommand = .{};
-            var asked: game.ship_devices.Requests = .empty;
-            // MATCH SPEED is read ahead of the targeting keys, as the simulation's pass reads
-            // it before `hud_target_keys` runs: a key both use is the pilot's to match with.
-            const match_pressed = devices.active(.match_speed, true);
-            // The camera's keys, which `frame_controls` runs ahead of the targeting keys in the
-            // single player loop (`controlsFrame`): a multiplayer client cycles its views the
-            // same way, its presentation being its own.
-            const viewing = &scene.player.viewing;
-            const orbited: ?f32 = switch (viewing.view) {
-                .target => if (display.target) |aimed| all.slots[aimed.slot].object.radius else null,
-                .external => all.slots[all.player].object.radius,
-                else => null,
-            };
-            if (devices.active(.cockpit_camera, false) and flight.spectating) {
-                if (devices.active(.cockpit_camera, true)) flight.watchNext(all.player);
-            } else if (viewing.frameControls(devices, scene.clock.frameTicks(), orbited)) |chosen| {
-                _ = game.camera.switchView(scene, chosen, all.player, false, false);
-            }
-            game.hud.targetKeys(display, .{
-                .devices = devices,
-                .player = scene.player,
-                .all = all,
-                .last_view = scene.player.viewing.last,
-                .multiplayer = true,
-                .multiplayer_ordnance = multiplayer_ordnance,
-                .world = scene,
-            });
-            if (cooperative and devices.active(.permission_to_land, true)) client.requestCrewAction(.land);
-            if (cooperative and devices.active(.eject, true)) client.requestCrewAction(.eject);
-            engine.input.frameKeys(.{
-                .display = display,
-                .charges = &all.player_states[all.player].charges,
-                .player = scene.player,
-                .devices = devices,
-                .slot = &all.slots[all.player],
-                .view = scene.view(),
-                .game_ticks = scene.clock.game_ticks,
-                .multiplayer = true,
-                .cooperative = cooperative,
-                .submitted = &cockpit,
-                .asked = &asked,
-                .world = scene,
-                .all = all,
-            });
-            // CLOAK SHIP, which the simulation's pass reads in single player (`playerWeapons`):
-            // the host cloaks the ship, and its views bring the cloak back.
-            if (cooperative and devices.active(.cloak_ship, true) and scene.view() != .director and
-                game.cloak.canCloak(&all.slots[all.player]))
-            {
-                asked.insert(.cloak);
-                game.hud.beep(scene, if (all.slots[all.player].object.flags.cloaked) .off else .on);
-            }
-            if (cooperative and devices.active(.jump_drive, true)) client.requestCrewAction(.jump);
-            const held = engine.input.sampleFlight(scene.player, devices, &pilot.stick, scene.player.viewing.view);
-            client.setFlight(held);
-            client.fire_primary = engine.input.primaryHeld(devices);
-            // The local simulation flies the presses at its next step and sends them with the
-            // step's tick, so the host flies them at the same step.
-            if (pilot.flight) |shown| {
-                shown.command = client.flight_command;
-                var pressed: flight_input.Step = .{ .fire = client.fire_primary, .match_speed = multiplayer_ordnance and match_pressed };
-                pressed.zero = client.presses.zero;
-                pressed.full = client.presses.full;
-                pressed.toggle = client.presses.toggle;
-                shown.pending.merge(pressed);
-                client.presses = .{};
-            }
-            if (multiplayer_ordnance) {
-                const weapons = engine.input.sampleOrdnance(scene.player, devices);
-                if (weapons.rotate_missiles != null and display.windows.open(.missiles, false))
-                    display.windows.status.getPtr(.missiles).held = true;
-                client.setWeapons(.{ .aim = flight.weaponAim(), .presses = wire.ordnance.Presses.from(weapons).asking(asked), .cockpit = cockpit });
-            }
-        } else {
-            client.releaseFlight();
-            if (pilot.flight) |shown| shown.command = client.flight_command;
-        }
+        pilot.controlFlight(front, client, flight, controls, presentation, strings, chat_font, reads_controls);
+        if (pilot.client == null) return;
     }
     const shared_before = pilot.sharedPaused();
     // Catch up after a slow render without letting a busy connection hold the frame. A message
@@ -626,168 +480,14 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
     var quiet: usize = 0;
     while (events < messages_per_frame and quiet < quiet_messages_per_frame) {
         const event = client.poll(io) catch |err| {
-            const message: Connection.Label = switch (err) {
-                error.IncompatibleProtocol => wrong_protocol,
-                error.UnverifiedServer => Connection.named.wrong_identity,
-                error.DroppedForLag => dropped,
-                error.MissionUnderWay => Connection.named.mission_under_way,
-                error.SessionFull => Connection.named.session_full,
-                error.Disconnected => if (client.joined != null) host_left else could_not_connect,
-                error.TransportLost, error.SessionTimedOut => if (client.joined != null) connection_lost else could_not_connect,
-                else => unexpected: {
-                    std.log.warn("the session failed: {t}", .{err});
-                    break :unexpected if (pilot.flight != null) connection_lost else could_not_connect;
-                },
-            };
-            pilot.showSessionLoss(&front.connection, presentation, message);
+            pilot.showSessionLoss(&front.connection, presentation, lossMessage(err, client.joined != null));
             return;
         };
         if (event == .taken) quiet += 1 else events += 1;
-        switch (event) {
-            .idle => break,
-            .taken, .projectiles, .mission_page, .scenery, .campaign_movie, .mission_music => {},
-            .campaign_result => {
-                const mission = client.latest.?.mission.?;
-                const seen = if (pilot.flight) |flight| flight.out else false;
-                if (mission.ending_scene != .none and !seen) {
-                    pilot.ending_pending = true;
-                    break;
-                }
-                pilot.showCampaignResult(front, client, presentation, strings);
-                break;
-            },
-            .debrief => pilot.showDebriefCrew(&front.connection, client, strings),
-            .campaign_next => {
-                if (client.second_part) pilot.stopFlight(presentation);
-                front.connection.debrief = null;
-                front.connection.message = if (client.second_part) .none else Connection.named.waiting_for_briefing;
-            },
-            .campaign_end => {
-                if (pilot.hosted != null) return;
-                pilot.returnToBrowser(&front.connection, presentation, Connection.named.campaign_complete);
-                return;
-            },
-            .campaign_retired => {
-                if (!pilot.ending_pending) pilot.retirePilot(&front.connection, client, presentation);
-                return;
-            },
-            .hit_feedback => |feedback| {
-                if (pilot.feedback_count < pilot.feedback.len) {
-                    pilot.feedback[pilot.feedback_count] = feedback;
-                    pilot.feedback_count += 1;
-                }
-            },
-            .campaign_line => |line| {
-                if (pilot.campaign_line_count < pilot.campaign_lines.len) {
-                    pilot.campaign_lines[pilot.campaign_line_count] = line;
-                    pilot.campaign_line_count += 1;
-                }
-            },
-            .snapshot => {
-                front.connection.lobby = null;
-                front.connection.ship_picker = null;
-            },
-            .lobby, .arena_returned => {
-                if (event == .arena_returned) {
-                    pilot.stopFlight(presentation);
-                    pilot.pause_menu = .{};
-                    pilot.standings = null;
-                    pilot.lobby_notices = .{};
-                    front.connection.lobby = null;
-                    front.connection.ship_picker = null;
-                    front.connection.message = .none;
-                    controls.typed.clear();
-                }
-                if (client.result_tick == null and !client.roster.briefing) {
-                    if (front.connection.lobby) |lobby| {
-                        if (lobby.mission != null) {
-                            const now = std.Io.Clock.awake.now(io).toMicroseconds();
-                            pilot.showLobbyReadiness(lobby.ready, &client.roster, strings, now);
-                        }
-                    }
-                }
-                pilot.roster = client.roster.pilots;
-                if (client.result_tick != null) continue;
-                if (front.connection.lobby == null) front.connection.lobby = .{
-                    .role = if (pilot.hosted != null) .{ .host = .{ .port = session.default_port } } else .guest,
-                    .roster = pilot.roster[0..client.roster.limit],
-                    .notices = &pilot.lobby_notices,
-                    .local_slot = client.joined.?.slot,
-                    .dedicated = client.roster.dedicated,
-                    .mission = client.roster.mission,
-                    .scenario = client.roster.lobby orelse .asteroid_field,
-                    .ship = client.fighter,
-                };
-                if (front.connection.lobby.?.role == .guest) {
-                    front.connection.lobby.?.local_slot = client.joined.?.slot;
-                    if (client.roster.lobby) |scenario| front.connection.lobby.?.scenario = scenario;
-                }
-                front.connection.lobby.?.dedicated = client.roster.dedicated;
-                front.connection.lobby.?.mission = client.roster.mission;
-                front.connection.lobby.?.ready = client.roster.ready;
-                front.connection.lobby.?.briefing = client.roster.briefing;
-                front.connection.lobby.?.teams = client.roster.teams;
-                front.connection.lobby.?.options = client.roster.options;
-            },
-            .uber_kill => |notice| pilot.queueNotice(.{ .uber_kill = notice }),
-            .beacon_notice => |notice| pilot.queueNotice(.{ .beacon = notice }),
-            .tag_bomb_notice => |notice| pilot.queueNotice(.{ .tag_bomb = notice }),
-            .shadow_notice => |notice| pilot.queueNotice(.{ .shadow = notice }),
-            .vampires_notice => |notice| pilot.queueNotice(.{ .vampires = notice }),
-            .pilot_notice => |notice| {
-                if (notice.kind == .left_lobby) {
-                    pilot.roster[notice.pilot.slot] = client.roster.pilots[notice.pilot.slot];
-                    if (client.result_tick != null) {
-                        presentPilotNotice(&pilot.debrief_notices, strings, notice);
-                    } else presentPilotNotice(&pilot.lobby_notices, strings, notice);
-                } else {
-                    presentPilotNotice(&pilot.flight_history, strings, notice);
-                    pilot.queueNotice(.{ .pilot = notice });
-                }
-            },
-            .chat_line => |line| switch (line.scope) {
-                .lobby => if (client.result_tick != null) {
-                    presentChat(&pilot.debrief_notices, strings, line, 0);
-                } else if (client.latest == null) presentChat(&pilot.lobby_notices, strings, line, 0),
-                .flight, .private => {
-                    presentChat(&pilot.flight_history, strings, line, 0);
-                    pilot.queueNotice(.{ .chat = line });
-                },
-            },
-            .pilot_request => |asked| pilot.chat.receive(asked),
-            .wreck => |wreck| {
-                if (pilot.wreck_count < pilot.wrecks.len) {
-                    pilot.wrecks[pilot.wreck_count] = wreck;
-                    pilot.wreck_count += 1;
-                }
-            },
-            .combat => |effects| {
-                const count = @min(pilot.combat.len - pilot.combat_count, effects.count);
-                @memcpy(pilot.combat[pilot.combat_count..][0..count], effects.items()[0..count]);
-                pilot.combat_count += count;
-            },
-            .admitted => if (pilot.hosted == null) {
-                front.connection.message = Connection.named.waiting;
-            },
-            .finished => {
-                front.connection.message = finalMessage(client.latest);
-                pilot.campaign_result = client.latest.?.mission;
-                if (presentation) |shown| {
-                    if (client.latest.?.mission) |mission|
-                        shown.missionEnded(.{ .ending = mission.ending, .rating = mission.rating });
-                }
-            },
-            .closed => {
-                if (pilot.finishing_campaign) {
-                    pilot.retirePilot(&front.connection, client, presentation);
-                    front.connection.message = Connection.named.campaign_complete;
-                    return;
-                }
-                // The local transport can acknowledge the final view before remote pilots get it.
-                if (pilot.hosted) |hosted| if (hosted.host.final_tick != null) return;
-                pilot.returnToBrowser(&front.connection, presentation, front.connection.message);
-                return;
-            },
+        switch (pilot.showEvent(event, io, front, client, controls, presentation, strings)) {
+            .more => {},
+            .enough => break,
+            .left => return,
         }
     }
     // A landing film can pump the next briefing before the next menu frame.
@@ -803,6 +503,311 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
         pilot.pause_menu = .{};
         controls.typed.clear();
     }
+}
+
+fn lossMessage(err: anyerror, joined: bool) Connection.Label {
+    return switch (err) {
+        error.IncompatibleProtocol => wrong_protocol,
+        error.UnverifiedServer => Connection.named.wrong_identity,
+        error.DroppedForLag => dropped,
+        error.MissionUnderWay => Connection.named.mission_under_way,
+        error.SessionFull => Connection.named.session_full,
+        error.Disconnected => if (joined) host_left else could_not_connect,
+        error.TransportLost, error.SessionTimedOut => if (joined) connection_lost else could_not_connect,
+        else => unexpected: {
+            log.warn("the session failed: {t}", .{err});
+            break :unexpected if (joined) connection_lost else could_not_connect;
+        },
+    };
+}
+
+test lossMessage {
+    try std.testing.expectEqualDeep(host_left, lossMessage(error.Disconnected, true));
+    try std.testing.expectEqualDeep(could_not_connect, lossMessage(error.Disconnected, false));
+    try std.testing.expectEqualDeep(connection_lost, lossMessage(error.TransportLost, true));
+}
+
+/// Connects to the address a lookup found. Returns whether the session goes on this frame.
+fn takeAddress(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Interface) bool {
+    if (front.screen != .connection) {
+        pilot.resolving.abandon();
+        front.connection.busy = false;
+        return false;
+    }
+    if (pilot.resolving.take()) |answer| {
+        const address = answer catch {
+            front.connection.busy = false;
+            front.connection.message = no_address;
+            return false;
+        };
+        var buffer: [identity.Invite.max_address]u8 = undefined;
+        const target = std.fmt.bufPrint(&buffer, "{f}", .{address}) catch {
+            front.connection.busy = false;
+            front.connection.message = could_not_connect;
+            return false;
+        };
+        pilot.connectTarget(io, target, &front.connection, pilot.pending_call_sign);
+    }
+    return true;
+}
+
+fn controlFlight(pilot: *Graphical, front: *engine.genilib.interf.Interface, client: *session.Client, flight: *FlightFrame, controls: MultiplayerMenu.ControlFrame, presentation: ?*Presentation, strings: game.language.Language, chat_font: *const game.hud.Opened, reads_controls: bool) void {
+    const devices = controls.devices;
+    const typed = controls.typed;
+    var consumed = pilot.menuVisible();
+    if (consumed) {
+        if (reads_controls) if (pilot.pause_menu.frame(pilot.menuView(strings).?, controls)) |action| {
+            pilot.menuAction(action, &front.connection, presentation);
+            if (pilot.client == null) return;
+        };
+    } else {
+        // COMMS and its active draft get Escape before the match menu.
+        consumed = pilot.chat.frame(client, flight, devices, typed, chat_font, reads_controls);
+        if (reads_controls and !consumed and devices.keyboard.pressed(engine.input.scan.escape, .none, true)) {
+            pilot.menu_open = true;
+            pilot.pause_menu = .{};
+            typed.clear();
+            if (pilot.hosted) |hosted| hosted.host.setPaused(true);
+            consumed = true;
+        }
+    }
+    devices.keyboard.numbers_taken = flight.drawn.display.windows.up(.comms);
+    defer devices.keyboard.numbers_taken = false;
+    if (reads_controls and !consumed and devices.active(.display_kills, false)) {
+        pilot.showStandings(client, flight, controls);
+    } else {
+        pilot.standings = null;
+    }
+    if (reads_controls and !consumed) {
+        const scene = flight.world();
+        const all = scene.objects;
+        const display = &flight.drawn.display;
+        const multiplayer_ordnance = client.latest.?.hasOrdnance();
+        const cooperative = client.latest.?.mission != null;
+        flight.feedback(&devices.joystick, devices.settings.force_feedback);
+        var cockpit: game.players.CockpitCommand = .{};
+        var asked: game.ship_devices.Requests = .empty;
+        // MATCH SPEED is read ahead of the targeting keys, as the simulation's pass reads
+        // it before `hud_target_keys` runs: a key both use is the pilot's to match with.
+        const match_pressed = devices.active(.match_speed, true);
+        // The camera's keys, which `frame_controls` runs ahead of the targeting keys in the
+        // single player loop (`controlsFrame`): a multiplayer client cycles its views the
+        // same way, its presentation being its own.
+        const viewing = &scene.player.viewing;
+        const orbited: ?f32 = switch (viewing.view) {
+            .target => if (display.target) |aimed| all.slots[aimed.slot].object.radius else null,
+            .external => all.slots[all.player].object.radius,
+            else => null,
+        };
+        if (devices.active(.cockpit_camera, false) and flight.spectating) {
+            if (devices.active(.cockpit_camera, true)) flight.watchNext(all.player);
+        } else if (viewing.frameControls(devices, scene.clock.frameTicks(), orbited)) |chosen| {
+            _ = game.camera.switchView(scene, chosen, all.player, false, false);
+        }
+        game.hud.targetKeys(display, .{
+            .devices = devices,
+            .player = scene.player,
+            .all = all,
+            .last_view = scene.player.viewing.last,
+            .multiplayer = true,
+            .multiplayer_ordnance = multiplayer_ordnance,
+            .world = scene,
+        });
+        if (cooperative and devices.active(.permission_to_land, true)) client.requestCrewAction(.land);
+        if (cooperative and devices.active(.eject, true)) client.requestCrewAction(.eject);
+        engine.input.frameKeys(.{
+            .display = display,
+            .charges = &all.player_states[all.player].charges,
+            .player = scene.player,
+            .devices = devices,
+            .slot = &all.slots[all.player],
+            .view = scene.view(),
+            .game_ticks = scene.clock.game_ticks,
+            .multiplayer = true,
+            .cooperative = cooperative,
+            .submitted = &cockpit,
+            .asked = &asked,
+            .world = scene,
+            .all = all,
+        });
+        // CLOAK SHIP, which the simulation's pass reads in single player (`playerWeapons`):
+        // the host cloaks the ship, and its views bring the cloak back.
+        if (cooperative and devices.active(.cloak_ship, true) and scene.view() != .director and
+            game.cloak.canCloak(&all.slots[all.player]))
+        {
+            asked.insert(.cloak);
+            game.hud.beep(scene, if (all.slots[all.player].object.flags.cloaked) .off else .on);
+        }
+        if (cooperative and devices.active(.jump_drive, true)) client.requestCrewAction(.jump);
+        const held = engine.input.sampleFlight(scene.player, devices, &pilot.stick, scene.player.viewing.view);
+        client.setFlight(held);
+        client.fire_primary = engine.input.primaryHeld(devices);
+        // The local simulation flies the presses at its next step and sends them with the
+        // step's tick, so the host flies them at the same step.
+        flight.command = client.flight_command;
+        flight.pending.merge(.{
+            .fire = client.fire_primary,
+            .match_speed = multiplayer_ordnance and match_pressed,
+            .zero = client.presses.zero,
+            .full = client.presses.full,
+            .toggle = client.presses.toggle,
+        });
+        client.presses = .{};
+        if (multiplayer_ordnance) {
+            const weapons = engine.input.sampleOrdnance(scene.player, devices);
+            if (weapons.rotate_missiles != null and display.windows.open(.missiles, false))
+                display.windows.status.getPtr(.missiles).held = true;
+            client.setWeapons(.{ .aim = flight.weaponAim(), .presses = wire.ordnance.Presses.from(weapons).asking(asked), .cockpit = cockpit });
+        }
+    } else {
+        client.releaseFlight();
+        flight.command = client.flight_command;
+    }
+}
+
+fn showStandings(pilot: *Graphical, client: *const session.Client, flight: *FlightFrame, controls: MultiplayerMenu.ControlFrame) void {
+    const devices = controls.devices;
+    const standings = game.hud.standings;
+    var count: usize = 0;
+    for (client.roster.pilots) |entry| if (entry != null) {
+        count += 1;
+    };
+    const teams: standings.TeamBoard = .collect(flight.drawn.objects);
+    const shown = standings.visibleTeamRows(controls.window, controls.scale.of(controls.window) * controls.standings_scale, teams);
+    var scroll = standings.scrollWindow(if (pilot.standings) |open| open.first else 0, count, shown);
+    if (count > shown) {
+        standings.scrollWheel(&scroll, devices.mouse.notches());
+        if (devices.keyboard.pressed(@backingInt(engine.input.Key.page_up), .none, true)) standings.scrollPage(&scroll, .up);
+        if (devices.keyboard.pressed(@backingInt(engine.input.Key.page_down), .none, true)) standings.scrollPage(&scroll, .down);
+    }
+    pilot.standings = .{ .first = scroll.first, .arena = client.latest.?.mission == null };
+}
+
+fn showEvent(pilot: *Graphical, event: session.Client.Event, io: std.Io, front: *engine.genilib.interf.Interface, client: *session.Client, controls: MultiplayerMenu.ControlFrame, presentation: ?*Presentation, strings: game.language.Language) enum { more, enough, left } {
+    switch (event) {
+        .idle => return .enough,
+        .taken, .projectiles, .mission_page, .scenery, .campaign_movie, .mission_music => {},
+        .campaign_result => {
+            const mission = client.latest.?.mission.?;
+            const seen = if (pilot.flight) |flight| flight.out else false;
+            if (mission.ending_scene != .none and !seen) {
+                pilot.ending_pending = true;
+                return .enough;
+            }
+            pilot.showCampaignResult(front, client, presentation, strings);
+            return .enough;
+        },
+        .debrief => pilot.showDebriefCrew(&front.connection, client, strings),
+        .campaign_next => {
+            if (client.second_part) pilot.stopFlight(presentation);
+            front.connection.debrief = null;
+            front.connection.message = if (client.second_part) .none else Connection.named.waiting_for_briefing;
+        },
+        .campaign_end => {
+            if (pilot.hosted != null) return .left;
+            pilot.returnToBrowser(&front.connection, presentation, Connection.named.campaign_complete);
+            return .left;
+        },
+        .campaign_retired => {
+            if (!pilot.ending_pending) pilot.retirePilot(&front.connection, client, presentation);
+            return .left;
+        },
+        .hit_feedback => |feedback| _ = pilot.feedback.add(feedback),
+        .campaign_line => |line| _ = pilot.campaign_lines.add(line),
+        .snapshot => {
+            front.connection.lobby = null;
+            front.connection.ship_picker = null;
+        },
+        .lobby => pilot.showLobby(io, &front.connection, client, strings),
+        .arena_returned => {
+            pilot.stopFlight(presentation);
+            pilot.pause_menu = .{};
+            pilot.standings = null;
+            pilot.lobby_notices = .{};
+            front.connection.lobby = null;
+            front.connection.ship_picker = null;
+            front.connection.message = .none;
+            controls.typed.clear();
+            pilot.showLobby(io, &front.connection, client, strings);
+        },
+        .uber_kill => |notice| pilot.notices.addNewest(.{ .uber_kill = notice }),
+        .beacon_notice => |notice| pilot.notices.addNewest(.{ .beacon = notice }),
+        .tag_bomb_notice => |notice| pilot.notices.addNewest(.{ .tag_bomb = notice }),
+        .shadow_notice => |notice| pilot.notices.addNewest(.{ .shadow = notice }),
+        .vampires_notice => |notice| pilot.notices.addNewest(.{ .vampires = notice }),
+        .pilot_notice => |notice| {
+            if (notice.kind == .left_lobby) {
+                pilot.roster[notice.pilot.slot] = client.roster.pilots[notice.pilot.slot];
+                if (client.result_tick != null) {
+                    presentPilotNotice(&pilot.debrief_notices, strings, notice);
+                } else presentPilotNotice(&pilot.lobby_notices, strings, notice);
+            } else {
+                presentPilotNotice(&pilot.flight_history, strings, notice);
+                pilot.notices.addNewest(.{ .pilot = notice });
+            }
+        },
+        .chat_line => |line| switch (line.scope) {
+            .lobby => if (client.result_tick != null) {
+                presentChat(&pilot.debrief_notices, strings, line, 0);
+            } else if (client.latest == null) presentChat(&pilot.lobby_notices, strings, line, 0),
+            .flight, .private => {
+                presentChat(&pilot.flight_history, strings, line, 0);
+                pilot.notices.addNewest(.{ .chat = line });
+            },
+        },
+        .pilot_request => |asked| pilot.chat.receive(asked),
+        .wreck => |wreck| _ = pilot.wrecks.add(wreck),
+        .combat => |effects| pilot.combat.addAll(effects.items()),
+        .admitted => if (pilot.hosted == null) {
+            front.connection.message = Connection.named.waiting;
+        },
+        .finished => {
+            front.connection.message = finalMessage(client.latest);
+            pilot.campaign_result = client.latest.?.mission;
+            if (presentation) |shown| {
+                if (client.latest.?.mission) |mission|
+                    shown.missionEnded(.{ .ending = mission.ending, .rating = mission.rating });
+            }
+        },
+        .closed => {
+            if (pilot.finishing_campaign) {
+                pilot.retirePilot(&front.connection, client, presentation);
+                front.connection.message = Connection.named.campaign_complete;
+                return .left;
+            }
+            // The local transport can acknowledge the final view before remote pilots get it.
+            if (pilot.hosted) |hosted| if (hosted.host.final_tick != null) return .left;
+            pilot.returnToBrowser(&front.connection, presentation, front.connection.message);
+            return .left;
+        },
+    }
+    return .more;
+}
+
+fn showLobby(pilot: *Graphical, io: std.Io, screen: *Connection, client: *session.Client, strings: game.language.Language) void {
+    if (client.result_tick == null and !client.roster.briefing) if (screen.lobby) |lobby| if (lobby.mission != null)
+        pilot.showLobbyReadiness(lobby.ready, &client.roster, strings, std.Io.Clock.awake.now(io).toMicroseconds());
+    pilot.roster = client.roster.pilots;
+    if (client.result_tick != null) return;
+    if (screen.lobby == null) screen.lobby = .{
+        .role = if (pilot.hosted != null) .{ .host = .{ .port = session.default_port } } else .guest,
+        .roster = pilot.roster[0..client.roster.limit],
+        .notices = &pilot.lobby_notices,
+        .local_slot = client.joined.?.slot,
+        .scenario = client.roster.lobby orelse .asteroid_field,
+        .ship = client.fighter,
+    };
+    const lobby = &screen.lobby.?;
+    if (lobby.role == .guest) {
+        lobby.local_slot = client.joined.?.slot;
+        if (client.roster.lobby) |scenario| lobby.scenario = scenario;
+    }
+    lobby.dedicated = client.roster.dedicated;
+    lobby.mission = client.roster.mission;
+    lobby.ready = client.roster.ready;
+    lobby.briefing = client.roster.briefing;
+    lobby.teams = client.roster.teams;
+    lobby.options = client.roster.options;
 }
 
 fn retirePilot(pilot: *Graphical, screen: *Connection, client: *session.Client, presentation: ?*Presentation) void {
@@ -977,12 +982,8 @@ fn applyFrame(pilot: *Graphical, flight: *FlightFrame, local: *game.create.Objec
     const now: u64 = @intCast(@max(0, @divTrunc(micros, std.time.us_per_s / game.main.ticks_per_second)));
     // The radio keeps the first step's lines until every pilot can hear them.
     const held = client.roster.loading;
-    const lines = pilot.campaign_lines[0..if (held) 0 else pilot.campaign_line_count];
-    defer if (!held) {
-        pilot.campaign_line_count = 0;
-    };
-    const struck = pilot.feedback[0..pilot.feedback_count];
-    defer pilot.feedback_count = 0;
+    const lines = if (held) &.{} else pilot.campaign_lines.take();
+    const struck = pilot.feedback.take();
     flight.drawn.clock.paused = held or pilot.sharedPaused();
     if (flight.ending_scene != null) {
         // The host's objects are then at hand when the scene ends.
@@ -991,8 +992,8 @@ fn applyFrame(pilot: *Graphical, flight: *FlightFrame, local: *game.create.Objec
         flight.stepEnding(types, now);
         if (!pilot.ending_pending) flight.rejoinCrew(&client.latest.?);
         if (flight.ending_scene != null) return;
-        pilot.combat_count = 0;
-        pilot.wreck_count = 0;
+        pilot.combat.clear();
+        pilot.wrecks.clear();
     }
     if (client.own_flight) |own| {
         client.own_flight = null;
@@ -1043,32 +1044,17 @@ fn applyFrame(pilot: *Graphical, flight: *FlightFrame, local: *game.create.Objec
     try pilot.presentCombat(flight, types);
     pilot.presentNotices(flight, strings, client.joined.?);
     if (client.latest.?.mission) |mission| flight.startEnding(mission, types, combat_assets.textures, now) catch |err| {
-        std.log.warn("could not play the local co-op ending: {s}", .{@errorName(err)});
+        log.warn("could not play the local co-op ending: {s}", .{@errorName(err)});
     };
 }
 
 fn presentCombat(pilot: *Graphical, flight: *FlightFrame, types: game.create.Types) !void {
-    flight.presentCombat(pilot.combat[0..pilot.combat_count]);
-    pilot.combat_count = 0;
-    var kept: usize = 0;
-    for (pilot.wrecks[0..pilot.wreck_count]) |wreck| {
-        if (wreck.tick > flight.drawn.clock.frame_start) {
-            pilot.wrecks[kept] = wreck;
-            kept += 1;
-        } else {
-            try flight.presentWreck(wreck, types);
-        }
+    flight.presentCombat(pilot.combat.take());
+    const wrecks = pilot.wrecks;
+    pilot.wrecks.clear();
+    for (wrecks.entries[0..wrecks.count]) |wreck| {
+        if (wreck.tick > flight.drawn.clock.frame_start) _ = pilot.wrecks.add(wreck) else try flight.presentWreck(wreck, types);
     }
-    pilot.wreck_count = kept;
-}
-
-fn queueNotice(pilot: *Graphical, notice: FlightNotice) void {
-    if (pilot.notice_count == pilot.notices.len) {
-        @memmove(pilot.notices[0 .. pilot.notices.len - 1], pilot.notices[1..]);
-        pilot.notice_count -= 1;
-    }
-    pilot.notices[pilot.notice_count] = notice;
-    pilot.notice_count += 1;
 }
 
 fn pilotName(fallback: *[64]u8, strings: game.language.Language, name: *const wire.CallSign, slot: u16) []const u8 {
@@ -1112,7 +1098,7 @@ fn presentNotices(pilot: *Graphical, flight: *FlightFrame, strings: game.languag
     const viewer: game.players.ParticipantRef = .{ .slot = admission.slot, .generation = admission.generation };
     const messages = &flight.drawn.display.messages;
     var shadow_announced = false;
-    for (pilot.notices[0..pilot.notice_count]) |*entry| switch (entry.*) {
+    for (pilot.notices.items()) |*entry| switch (entry.*) {
         .beacon => |*notice| {
             var fallback: [64]u8 = undefined;
             notice.event.present(messages, strings, viewer, pilotName(&fallback, strings, &notice.name, notice.event.pilot.slot));
@@ -1169,7 +1155,7 @@ fn presentNotices(pilot: *Graphical, flight: *FlightFrame, strings: game.languag
             game.deathmatch.vampires.announceEmpty(messages, strings, flight.drawn.clock.frame_start);
         flight.vampires_started = true;
     }
-    pilot.notice_count = 0;
+    pilot.notices.clear();
 }
 
 /// Where the frame is seen from: single player's view frame (`main.viewFrame`), which runs the

@@ -146,10 +146,8 @@ const Config = struct {
 
 fn optionalSwitch(profile: Profile, key: []const u8, default: bool) !bool {
     const value = profile.value("Server", key) orelse return default;
-    return switch (std.fmt.parseInt(u1, value, 10) catch return error.InvalidServerSwitch) {
-        0 => false,
-        1 => true,
-    };
+    const on = std.fmt.parseInt(u1, value, 10) catch return error.InvalidServerSwitch;
+    return on != 0;
 }
 
 pub fn run(io: std.Io, gpa: std.mem.Allocator, args: []const [:0]const u8) !void {

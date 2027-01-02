@@ -236,6 +236,17 @@ pub fn inverse(m: Matrix) ?Matrix {
     return out;
 }
 
+/// The turn that takes the orientation `from` to `to`: `product(from, turn)` is `to`.
+pub fn turnBetween(from: Matrix, to: Matrix) Matrix {
+    return product(transpose(from), to);
+}
+
+test turnBetween {
+    const from = rotation(.y, 0.5);
+    const to = rotation(.x, 0.25);
+    for (product(from, turnBetween(from, to)), to) |got, wanted| try std.testing.expectApproxEqAbs(wanted, got, 1e-6);
+}
+
 pub fn transpose(m: Matrix) Matrix {
     return .{ m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8] };
 }

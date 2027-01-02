@@ -638,6 +638,10 @@ pub const Slot = struct {
     /// (`extra.Extra`, which the game hangs on the part's frame).
     extra: ?*extra.Extra = null,
 
+    pub fn placeModel(slot: *Slot) void {
+        if (slot.model) |*model| model.place(slot.drawn.position, slot.drawn.orientation);
+    }
+
     /// Records the original attacker in native state and in the binary slot field.
     pub fn setAttacker(slot: *Slot, by: ?gameobj.DamageSource) void {
         slot.last_attacker = if (by) |source| source.object else null;

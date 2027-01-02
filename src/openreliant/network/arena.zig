@@ -5,6 +5,7 @@ const game = engine.game;
 const simulation = @import("arena_simulation");
 const stock = @import("stock_arena.zig");
 const wire = @import("wire.zig");
+const Kept = @import("kept.zig").Kept;
 const Arena = @This();
 
 const Campaign = struct {
@@ -12,8 +13,7 @@ const Campaign = struct {
     /// The Rippers' cargo and beams. The host draws no beam, so they have no look.
     rippers: game.airipper.Rippers,
     radio: game.radio.Radio,
-    lines: [game.radio.queue_size + game.radio.report_count]wire.CampaignLine = undefined,
-    line_count: usize = 0,
+    lines: Kept(wire.CampaignLine, game.radio.queue_size + game.radio.report_count) = .{},
     display: game.hud.State = .{},
     environment: game.environfx.Environment = .{},
     cues: game.main.cues.Cues,
@@ -28,9 +28,7 @@ const Campaign = struct {
 
     fn say(context: *anyopaque, tick: i32, line: game.radio.RoutedLine) void {
         const campaign: *Campaign = @ptrCast(@alignCast(context));
-        if (campaign.line_count == campaign.lines.len) return;
-        campaign.lines[campaign.line_count] = .{ .tick = tick, .line = line };
-        campaign.line_count += 1;
+        _ = campaign.lines.add(.{ .tick = tick, .line = line });
     }
 };
 
@@ -82,6 +80,7 @@ const Notice = union(enum) {
     shadow: game.deathmatch.hunt_the_shadow.Notice,
     vampires: game.deathmatch.vampires.Notice,
 };
+pub const Combat = Kept(game.guns.FlightEffect, 2 * game.guns.max_bullets + wire.slots);
 // A gate delivery can announce the strike and a kill for each other pilot in the same step.
 const notice_capacity = 2 * wire.slots + 2;
 
@@ -99,20 +98,17 @@ unspawnable: [wire.slots]bool = @splat(false),
 assets: ?*stock.Assets = null,
 loaded: ?*game.mission.Loaded = null,
 rocks: stock.RockSlots = .{},
-notices: [notice_capacity]Notice = undefined,
-notice_count: usize = 0,
+notices: Kept(Notice, notice_capacity) = .{},
 /// What happened to each pilot's ship this step that the pilot alone sees, hears or feels, in
 /// the order it happened (`collision.HitFeedback`). The host sends each to its pilot.
-feedback: [feedback_capacity]game.collision.HitFeedback.Addressed = undefined,
-feedback_count: usize = 0,
+feedback: Kept(game.collision.HitFeedback.Addressed, feedback_capacity) = .{},
 /// Whether this round has logged that an objective is gone (`missingObjective`).
 objective_missing: bool = false,
 wrecks: [wire.slots]?wire.Wreck = @splat(null),
 /// Each pilot's latest COMMS choice, which the next step does after the pilots' commands, so
 /// that the host knows the target the pilot chose it with (`commsChoice`).
 comms: [wire.slots]?wire.CommsChoice = @splat(null),
-combat: [2 * game.guns.max_bullets + wire.slots]game.guns.FlightEffect = undefined,
-combat_count: usize = 0,
+combat: Combat = .{},
 decoys: ?game.cloak.Countermeasures = null,
 waves: ?game.shockwave.Shockwaves = null,
 cannons: ?game.aiioncan.Cannons = null,
@@ -121,10 +117,9 @@ music: wire.MissionMusic.Queue = .{},
 last_music: ?wire.MissionMusic = null,
 options: game.deathmatch.Options = .{},
 /// Where a co-op host's objects note the moments their clients show (`game.moments`), and the
-/// moments noted since the mirror last took them (`takeMoments`).
+/// moments noted since the mirror last took them.
 recorder: game.moments.Recorder = undefined,
-moments: [moment_capacity]Moment = undefined,
-moment_count: usize = 0,
+moments: Kept(Moment, moment_capacity) = .{},
 
 /// A moment noted, due at the host's mission clock it was noted at, as a queued order is due at a
 /// tick (`aigeneric.Queued.due`).
@@ -154,13 +149,13 @@ fn init(arena: *Arena, gpa: std.mem.Allocator, mode: Mode, options: game.deathma
     arena.assets = null;
     arena.loaded = null;
     arena.rocks = .{};
-    arena.notice_count = 0;
-    arena.feedback_count = 0;
+    arena.notices.clear();
+    arena.feedback.clear();
     arena.objective_missing = false;
     arena.wrecks = @splat(null);
-    arena.combat_count = 0;
+    arena.combat.clear();
     arena.recorder = .{ .sink = .{ .context = arena, .send = noteMoment } };
-    arena.moment_count = 0;
+    arena.moments.clear();
     arena.decoys = null;
     arena.waves = null;
     arena.cannons = null;
@@ -390,11 +385,11 @@ fn world(arena: *Arena) game.gameobj.World {
         scene.moments = &arena.recorder;
     }
     if (arena.loaded) |loaded| scene = stock.withMission(scene, loaded);
-    scene.uber_kills = .{ .context = arena, .send = noteUberKill };
-    scene.beacon_notices = .{ .context = arena, .send = noteBeacon };
-    scene.tag_bomb_notices = .{ .context = arena, .send = noteBomb };
-    scene.shadow_notices = .{ .context = arena, .send = noteShadow };
-    scene.vampires_notices = .{ .context = arena, .send = noteVampires };
+    scene.uber_kills = .{ .context = arena, .send = noting(.uber_kill) };
+    scene.beacon_notices = .{ .context = arena, .send = noting(.beacon) };
+    scene.tag_bomb_notices = .{ .context = arena, .send = noting(.tag_bomb) };
+    scene.shadow_notices = .{ .context = arena, .send = noting(.shadow) };
+    scene.vampires_notices = .{ .context = arena, .send = noting(.vampires) };
     if (arena.assets != null) {
         scene.music_output = .{ .context = arena, .send = noteMusic };
         scene.gun_effects = .{ .context = arena, .send = noteCombat };
@@ -423,32 +418,20 @@ const feedback_capacity = 64;
 
 fn noteFeedback(context: *anyopaque, notice: game.collision.HitFeedback.Addressed) void {
     const arena: *Arena = @ptrCast(@alignCast(context));
-    if (arena.feedback_count == arena.feedback.len) return;
-    arena.feedback[arena.feedback_count] = notice;
-    arena.feedback_count += 1;
+    _ = arena.feedback.add(notice);
 }
 
 fn noteMusic(context: *anyopaque, command: game.hog_snd.commands.Music) void {
     const arena: *Arena = @ptrCast(@alignCast(context));
     const cue = wire.MissionMusic.capture(command) orelse return;
-    arena.music.add(cue);
+    arena.music.addNewest(cue);
     arena.last_music = cue;
 }
 
 fn noteMoment(context: *anyopaque, index: u16, moment: game.moments.Moment) void {
     const arena: *Arena = @ptrCast(@alignCast(context));
-    if (arena.moment_count == arena.moments.len) {
+    if (!arena.moments.add(.{ .body = .of(arena.mission.objects, index, &moment), .due = arena.mission.clock.mission_ticks }))
         std.log.warn("a moment of object {d} is lost: too many in one view", .{index});
-        return;
-    }
-    arena.moments[arena.moment_count] = .{ .body = .of(arena.mission.objects, index, &moment), .due = arena.mission.clock.mission_ticks };
-    arena.moment_count += 1;
-}
-
-/// The moments noted since the last call, which the mirror sends (`mirror.Sender.note`).
-pub fn takeMoments(arena: *Arena) []const Moment {
-    defer arena.moment_count = 0;
-    return arena.moments[0..arena.moment_count];
 }
 
 fn noteWreck(context: *anyopaque, wreck: wire.Wreck) void {
@@ -467,34 +450,16 @@ fn noteCombat(context: *anyopaque, effect: game.guns.FlightEffect) void {
         .knock => |knock| if (knock.target.slot >= wire.slots) return,
         .impact, .wall => {},
     }
-    if (arena.combat_count == arena.combat.len) return;
-    arena.combat[arena.combat_count] = effect;
-    arena.combat_count += 1;
+    _ = arena.combat.add(effect);
 }
 
-fn noteBeacon(context: *anyopaque, notice: game.deathmatch.six_beacons.Notice) void {
-    const arena: *Arena = @ptrCast(@alignCast(context));
-    arena.note(.{ .beacon = notice });
-}
-
-fn noteUberKill(context: *anyopaque, notice: game.deathmatch.UberKill) void {
-    const arena: *Arena = @ptrCast(@alignCast(context));
-    arena.note(.{ .uber_kill = notice });
-}
-
-fn noteBomb(context: *anyopaque, notice: game.deathmatch.tag_bomb.Notice) void {
-    const arena: *Arena = @ptrCast(@alignCast(context));
-    arena.note(.{ .tag_bomb = notice });
-}
-
-fn noteShadow(context: *anyopaque, notice: game.deathmatch.hunt_the_shadow.Notice) void {
-    const arena: *Arena = @ptrCast(@alignCast(context));
-    arena.note(.{ .shadow = notice });
-}
-
-fn noteVampires(context: *anyopaque, notice: game.deathmatch.vampires.Notice) void {
-    const arena: *Arena = @ptrCast(@alignCast(context));
-    arena.note(.{ .vampires = notice });
+fn noting(comptime kind: std.meta.Tag(Notice)) *const fn (*anyopaque, @FieldType(Notice, @tagName(kind))) void {
+    return struct {
+        fn send(context: *anyopaque, notice: @FieldType(Notice, @tagName(kind))) void {
+            const arena: *Arena = @ptrCast(@alignCast(context));
+            _ = arena.notices.add(@unionInit(Notice, @tagName(kind), notice));
+        }
+    }.send;
 }
 
 /// Logs, once a round, that an objective of the arena is gone, which leaves it out of the views
@@ -503,12 +468,6 @@ fn missingObjective(arena: *Arena, err: anyerror) void {
     if (arena.objective_missing) return;
     arena.objective_missing = true;
     std.log.scoped(.network_host).warn("the arena's objective is gone, so the views leave it out: {s}", .{@errorName(err)});
-}
-
-fn note(arena: *Arena, notice: Notice) void {
-    if (arena.notice_count == arena.notices.len) return;
-    arena.notices[arena.notice_count] = notice;
-    arena.notice_count += 1;
 }
 
 fn createShip(arena: *Arena, slot: u8, fighter: wire.Fighter) !void {
@@ -571,19 +530,9 @@ pub fn input(arena: *Arena, slot: u8, command: engine.input.flight.Command, fire
             if (weapons.aim.script_aim == all.player_states[slot].script_aim) {
                 const target = arena.weaponTarget(slot, weapons.aim);
                 const ship = &all.slots[slot];
-                // The pilot's blind-fire claim arrives on the order, as the original's display
-                // set the aim itself (`hud.blind_fire_reach`'s box, `0x0046` by `0x0032`, of
-                // the middle). The host asks the same of the lead point against the ship's
-                // nose, wide enough that no honest shot is refused.
                 const fitted = if (game.main.fittedShip(all, slot, ship.object.type)) |definition| definition.blind_fire else false;
                 const display: game.hud.State = .{ .blind_fire_fitted = fitted, .blind_fire = weapons.aim.blind_fire };
-                const allowed = if (target) |aim| allowed: {
-                    const valid = game.ai.ValidTarget.of(all, aim.resolve(all).?, .{}) orelse break :allowed false;
-                    const lead = game.ai.leadAim(all, slot, valid, 1) orelse break :allowed false;
-                    const direction = lead - ship.drawn.position;
-                    const nose = engine.surrender.math.forward(ship.drawn.orientation);
-                    break :allowed engine.surrender.math.cosineOff(direction, nose) >= 0.984807753012208;
-                } else false;
+                const allowed = if (target) |aim| blindFireReaches(all, slot, aim) else false;
                 ship.object.blind_fire_aim = @intFromBool(weapons.aim.blind_fire and allowed and game.hud.blindFire(&display, ship) == .on);
                 if (game.ai.controlEntry(all, slot)) |entry| {
                     // The pilot's selection follows what the aim names even where the weapons
@@ -609,6 +558,18 @@ pub fn input(arena: *Arena, slot: u8, command: engine.input.flight.Command, fire
     return all.submitPlayerCommand(pilot, submitted);
 }
 
+/// How far off a ship's nose the lead point of a blind-fire shot may be. The original's display
+/// set the aim itself, within `hud.blind_fire_reach` of the middle of the screen. This is wider,
+/// so the host refuses no honest shot.
+const blind_fire_reach = std.math.degreesToRadians(10.0);
+
+fn blindFireReaches(all: *const game.create.Objects, slot: u8, aim: game.players.Target) bool {
+    const target = game.ai.ValidTarget.of(all, aim.resolve(all).?, .{}) orelse return false;
+    const lead = game.ai.leadAim(all, slot, target, 1) orelse return false;
+    const drawn = &all.slots[slot].drawn;
+    return engine.surrender.math.cosineOff(lead - drawn.position, engine.surrender.math.forward(drawn.orientation)) >= @cos(blind_fire_reach);
+}
+
 fn weaponTarget(arena: *const Arena, source: u16, order: wire.ordnance.Aim) ?game.players.Target {
     const all = arena.mission.objects;
     const ref = order.target orelse return null;
@@ -620,27 +581,12 @@ fn weaponTarget(arena: *const Arena, source: u16, order: wire.ordnance.Aim) ?gam
 
 pub fn step(arena: *Arena, tick: u32) !wire.Snapshot {
     arena.wrecks = @splat(null);
-    arena.combat_count = 0;
+    arena.combat.clear();
     arena.mission.clock.advanceTimer(game.gameobj.ticks_per_step);
     if (game.main.gameFrames(&arena.mission.clock, &arena.devices, null, arena.world(), .in_turn, arena.loaded) != .played) {
         if (arena.campaign) |campaign| campaign.finished = true else return error.ArenaEnded;
     }
-    if (arena.assets != null and arena.campaign == null) {
-        for (&arena.pilots) |*entry| {
-            const pilot = entry.* orelse continue;
-            if (arena.mission.objects.playerBinding(pilot.participant.slot) != null) continue;
-            arena.spawnPilot(pilot, pilot.first_spawn) catch |err| switch (err) {
-                error.NoFreeSpawn => continue,
-                // One pilot's ship is no reason to stop the round: the host lets them go.
-                else => {
-                    std.log.scoped(.network_host).warn("could not make a ship for the pilot in slot {d}: {t}", .{ pilot.participant.slot, err });
-                    arena.unspawnable[pilot.participant.slot] = true;
-                    continue;
-                },
-            };
-            entry.*.?.first_spawn = false;
-        }
-    }
+    if (arena.assets != null and arena.campaign == null) arena.spawnWaiting();
     arena.doCommsChoices();
     if (arena.campaign) |campaign| {
         arena.campaignPresentation(campaign);
@@ -656,6 +602,24 @@ pub fn step(arena: *Arena, tick: u32) !wire.Snapshot {
         if (entry.*) |*pilot| pilot.last_ship = ship;
     }
     return view;
+}
+
+/// Gives each pilot without a ship one, where a marker is free.
+fn spawnWaiting(arena: *Arena) void {
+    for (&arena.pilots) |*entry| {
+        const pilot = entry.* orelse continue;
+        if (arena.mission.objects.playerBinding(pilot.participant.slot) != null) continue;
+        arena.spawnPilot(pilot, pilot.first_spawn) catch |err| switch (err) {
+            error.NoFreeSpawn => continue,
+            // One pilot's ship is no reason to stop the round: the host lets them go.
+            else => {
+                std.log.scoped(.network_host).warn("could not make a ship for the pilot in slot {d}: {t}", .{ pilot.participant.slot, err });
+                arena.unspawnable[pilot.participant.slot] = true;
+                continue;
+            },
+        };
+        entry.*.?.first_spawn = false;
+    }
 }
 
 fn campaignPresentation(arena: *Arena, campaign: *Campaign) void {
@@ -678,30 +642,129 @@ fn campaignPresentation(arena: *Arena, campaign: *Campaign) void {
     });
 }
 
+fn missionView(arena: *Arena, campaign: *const Campaign) wire.MissionView {
+    const all = arena.mission.objects;
+    return .{
+        .number = all.mission_number,
+        .second_part = all.mission25_second_part,
+        .pilot_slots = @intCast(all.players),
+        .lead = if (engine.input.missionLead(all)) |lead| @intCast(lead.participant.slot) else null,
+        .travel = campaign.travel,
+        .objectives = campaign.display.objectives.states,
+        .rating = arena.loaded.?.script.variables.mission_success,
+        .objectives_met = arena.loaded.?.script.variables.objectives_met != 0,
+        .reliant_alive = arena.loaded.?.script.variables.reliant_alive != 0,
+        .nebula = campaign.nebula,
+        .director = if (arena.mission.player.viewing.view == .director) .{
+            .position = campaign.camera.place.position,
+            .angles = wire.packFacing(campaign.camera.place.orientation),
+            .bars = campaign.camera.bars,
+        } else null,
+    };
+}
+
+fn shipView(arena: *const Arena, pilot: Pilot, index: u16) wire.Ship {
+    const all = arena.mission.objects;
+    const slot = &all.slots[index];
+    const object = &slot.object;
+    const score = all.player_states[index].membership.joined;
+    const pod = arena.campaign != null and object.flags.ejected and slot.running(.eject) != null;
+    var ship: wire.Ship = .{
+        .generation = pilot.participant.generation,
+        .reuse = all.reuses[index],
+        .fighter = pilot.fighter,
+        .position = object.nextPosition(),
+        .speed = object.speed,
+        .throttle = object.last_throttle,
+        .velocity = object.velocity.vector(),
+        .rates = .{ object.pitch_rate, object.yaw_rate, object.roll_rate },
+        .inputs = .{
+            wire.quantizeInput(object.pitch_input),
+            wire.quantizeInput(object.yaw_input),
+            wire.quantizeInput(object.roll_input),
+        },
+        .lateral = wire.quantizeLateral(object.lateral_input),
+        .speed_factor = wire.quantizeShare(object.speed_factor),
+        .engines = wire.quantizeShare(object.engines_intact),
+        .fuel = object.afterburner_fuel,
+        .shields = object.shields,
+        .armor = object.armor,
+        .kills = score.kills.count,
+        .deaths = score.deaths,
+        .cloaked = if (slot.cloak) |cloak| !cloak.going else false,
+        .jumping = object.flags.jumping,
+        .targetable = arena.mode.scenario() == null or object.flags.targetable,
+        .respawn = game.deathmatch.respawn.remaining(slot, arena.mission.clock.frame_start),
+        .at_wall = if (all.arena_boundary) |*boundary| boundary.outside(object.nextPosition()) else false,
+        .dying = object.flags.exploding,
+        .spin = if (object.flags.exploding) game.aiexplode.spinning(slot, arena.mission.clock.frame_start) else null,
+        .pod = pod,
+        .pod_clear = pod and slot.state.eject.stage != .clearing,
+        .kamov = object.type.base() == .kamov,
+        .twin = object.type != object.type.untwinned(),
+        .side = switch (object.side) {
+            .friendly => .friendly,
+            .hostile => .hostile,
+            .neutral, _ => .neutral,
+        },
+        .engine_waiting = arena.campaign != null and !game.launch.engineReady(slot),
+        .afterburner = object.afterburner,
+        .reverse_thrust = object.reverse_thrust,
+    };
+    ship.face(object.root.next_orientation);
+    return ship;
+}
+
+/// Adds the scenario's objectives to `view`. One that is gone is left out, and the round goes on.
+fn addObjectives(arena: *Arena, view: *wire.Snapshot) void {
+    const all = arena.mission.objects;
+    switch (all.arena_scenario) {
+        .six_beacons => {
+            const captured = simulation.BeaconView.capture(all) catch |err| return arena.missingObjective(err);
+            var beacons: [wire.beacon_count]wire.Beacon = undefined;
+            for (captured.state.beacons, captured.positions, &beacons) |beacon, position, *entry| {
+                entry.* = if (beacon.carrier) |carrier|
+                    .{ .carried = @intCast(carrier.participant.slot) }
+                else
+                    .{ .loose = position };
+            }
+            view.objectives = .{ .six_beacons = beacons };
+            if (arena.explosions) |*flights| if (flights.uber.blast) |*blast| {
+                view.blast = .{
+                    .owner = @intCast(blast.owner.object.slot),
+                    .started = blast.started,
+                    .size = blast.size,
+                    .position = blast.place.position,
+                    .angles = wire.packFacing(blast.place.orientation),
+                };
+            };
+        },
+        .dark_reign => |*reign| {
+            const round = &reign.relay;
+            const relay = round.relay.resolve(all) orelse return arena.missingObjective(error.MissingCommsRelay);
+            const tower = round.tower.resolve(all) orelse return arena.missingObjective(error.MissingDarkReign);
+            view.objectives = .{ .dark_reign = .{
+                .relay = if (round.carrier) |carrier| .{ .carried = @intCast(carrier.participant.slot) } else .{ .loose = all.slots[relay].object.position() },
+                .yaw = wire.packAngle(game.aiioncan.yaw(all, tower)),
+                .shot = game.aiioncan.capture(arena.world(), tower),
+            } };
+        },
+        .tag_bomb => |*round| {
+            const bomb = round.bomb.hudView();
+            view.objectives = .{ .tag_bomb = if (bomb.carrier) |pilot| .{ .carrier = @intCast(pilot.slot), .remaining = bomb.remaining } else null };
+        },
+        .hunt_the_shadow => |*round| view.objectives = .{ .hunt_the_shadow = if (round.shadow.owner) |pilot| @intCast(pilot.slot) else null },
+        .vampires => |*round| view.objectives = .{ .vampires = round.infection.roles(all) },
+        .deathmatch, .asteroid_field => {},
+    }
+}
+
 /// Capture an arena view at the current tick. A pilot joining during a pause still needs one.
 pub fn snapshot(arena: *Arena, tick: u32) !wire.Snapshot {
     const all = arena.mission.objects;
     var view: wire.Snapshot = .{ .tick = tick, .clock = arena.mission.clock.mission_ticks, .scenario = arena.mode.scenario(), .ships = @splat(null) };
     if (all.arena_scores == .teams) view.teams = all.arena_scores.teams;
-    if (arena.campaign) |campaign| {
-        view.mission = .{
-            .number = all.mission_number,
-            .second_part = all.mission25_second_part,
-            .pilot_slots = @intCast(all.players),
-            .lead = if (engine.input.missionLead(all)) |lead| @intCast(lead.participant.slot) else null,
-            .travel = campaign.travel,
-            .objectives = campaign.display.objectives.states,
-            .rating = arena.loaded.?.script.variables.mission_success,
-            .objectives_met = arena.loaded.?.script.variables.objectives_met != 0,
-            .reliant_alive = arena.loaded.?.script.variables.reliant_alive != 0,
-            .nebula = campaign.nebula,
-            .director = if (arena.mission.player.viewing.view == .director) .{
-                .position = campaign.camera.place.position,
-                .angles = wire.packFacing(campaign.camera.place.orientation),
-                .bars = campaign.camera.bars,
-            } else null,
-        };
-    }
+    if (arena.campaign) |campaign| view.mission = arena.missionView(campaign);
     if (all.arena_powerups) |*round| view.pickups = round.pickups.visible(all);
     for (arena.pilots, &view.ships, 0..) |entry, *ship, at| {
         const pilot = entry orelse continue;
@@ -718,108 +781,9 @@ pub fn snapshot(arena: *Arena, tick: u32) !wire.Snapshot {
             };
             continue;
         }
-        const slot = &all.slots[index];
-        const object = &slot.object;
-        const score = all.player_states[index].membership.joined;
-        const pod = arena.campaign != null and object.flags.ejected and all.slots[index].running(.eject) != null;
-        ship.* = .{
-            .generation = pilot.participant.generation,
-            .reuse = all.reuses[index],
-            .fighter = pilot.fighter,
-            .position = object.nextPosition(),
-            .speed = object.speed,
-            .throttle = object.last_throttle,
-            .velocity = object.velocity.vector(),
-            .rates = .{ object.pitch_rate, object.yaw_rate, object.roll_rate },
-            .inputs = .{
-                wire.quantizeInput(object.pitch_input),
-                wire.quantizeInput(object.yaw_input),
-                wire.quantizeInput(object.roll_input),
-            },
-            .lateral = wire.quantizeLateral(object.lateral_input),
-            .speed_factor = wire.quantizeShare(object.speed_factor),
-            .engines = wire.quantizeShare(object.engines_intact),
-            .fuel = object.afterburner_fuel,
-            .shields = object.shields,
-            .armor = object.armor,
-            .kills = score.kills.count,
-            .deaths = score.deaths,
-            .cloaked = if (all.slots[index].cloak) |cloak| !cloak.going else false,
-            .jumping = object.flags.jumping,
-            .targetable = arena.mode.scenario() == null or object.flags.targetable,
-            .respawn = game.deathmatch.respawn.remaining(&all.slots[index], arena.mission.clock.frame_start),
-            .at_wall = if (all.arena_boundary) |*boundary| boundary.outside(object.nextPosition()) else false,
-            .dying = object.flags.exploding,
-            .spin = if (object.flags.exploding) game.aiexplode.spinning(&all.slots[index], arena.mission.clock.frame_start) else null,
-            .pod = pod,
-            .pod_clear = pod and all.slots[index].state.eject.stage != .clearing,
-            .kamov = object.type.base() == .kamov,
-            .twin = object.type != object.type.untwinned(),
-            .side = switch (object.side) {
-                .friendly => .friendly,
-                .hostile => .hostile,
-                .neutral, _ => .neutral,
-            },
-            .engine_waiting = arena.campaign != null and !game.launch.engineReady(slot),
-            .afterburner = object.afterburner,
-            .reverse_thrust = object.reverse_thrust,
-        };
-        ship.*.?.face(object.root.next_orientation);
+        ship.* = arena.shipView(pilot, index);
     }
-    // An objective that is gone is left out of the view, and the round goes on (`missingObjective`).
-    if (all.arena_scenario == .six_beacons) six_beacons: {
-        const captured = simulation.BeaconView.capture(all) catch |err| {
-            arena.missingObjective(err);
-            break :six_beacons;
-        };
-        var beacons: [wire.beacon_count]wire.Beacon = undefined;
-        for (captured.state.beacons, captured.positions, &beacons) |beacon, position, *entry| {
-            entry.* = if (beacon.carrier) |carrier|
-                .{ .carried = @intCast(carrier.participant.slot) }
-            else
-                .{ .loose = position };
-        }
-        view.objectives = .{ .six_beacons = beacons };
-        if (arena.explosions) |*flights| if (flights.uber.blast) |*blast| {
-            view.blast = .{
-                .owner = @intCast(blast.owner.object.slot),
-                .started = blast.started,
-                .size = blast.size,
-                .position = blast.place.position,
-                .angles = wire.packFacing(blast.place.orientation),
-            };
-        };
-    }
-    if (all.arena_scenario == .dark_reign) dark_reign: {
-        const round = &all.arena_scenario.dark_reign.relay;
-        const relay = round.relay.resolve(all) orelse {
-            arena.missingObjective(error.MissingCommsRelay);
-            break :dark_reign;
-        };
-        const tower = round.tower.resolve(all) orelse {
-            arena.missingObjective(error.MissingDarkReign);
-            break :dark_reign;
-        };
-        const object = &all.slots[relay].object;
-        view.objectives = .{ .dark_reign = .{
-            .relay = if (round.carrier) |carrier| .{ .carried = @intCast(carrier.participant.slot) } else .{ .loose = object.position() },
-            .yaw = wire.packAngle(game.aiioncan.yaw(all, tower)),
-            .shot = game.aiioncan.capture(arena.world(), tower),
-        } };
-    }
-    if (all.arena_scenario == .tag_bomb) {
-        const bomb = all.arena_scenario.tag_bomb.bomb.hudView();
-        view.objectives = .{ .tag_bomb = if (bomb.carrier) |pilot|
-            .{ .carrier = @intCast(pilot.slot), .remaining = bomb.remaining }
-        else
-            null };
-    }
-    if (all.arena_scenario == .hunt_the_shadow) {
-        const holder = all.arena_scenario.hunt_the_shadow.shadow.owner;
-        view.objectives = .{ .hunt_the_shadow = if (holder) |pilot| @intCast(pilot.slot) else null };
-    }
-    if (all.arena_scenario == .vampires)
-        view.objectives = .{ .vampires = all.arena_scenario.vampires.infection.roles(all) };
+    arena.addObjectives(&view);
     return view;
 }
 
@@ -996,13 +960,13 @@ test "a Six Beacons blast queues the original kill line for network delivery" {
     blast.frame(scene);
     arena.mission.clock.frame_start = duration + 1;
     blast.frame(scene);
-    try std.testing.expectEqual(1, arena.notice_count);
+    try std.testing.expectEqual(1, arena.notices.count);
     try std.testing.expectEqual(game.deathmatch.UberKill{
         .owner = owner.participant,
         .victim = victim.participant,
         .awarded = true,
         .tick = duration + 1,
-    }, arena.notices[0].uber_kill);
+    }, arena.notices.items()[0].uber_kill);
 }
 
 test "a beacon that is gone is left out of the view, and the round goes on" {
@@ -1027,6 +991,6 @@ test "what happens to a pilot's ship is kept for that pilot alone" {
     const scene = arena.world();
     const struck = scene.objects.playerBinding(1).?;
     game.collision.damage(scene, 1, .fore, 3, 1, 0, .missile);
-    try std.testing.expect(arena.feedback_count > 0);
-    for (arena.feedback[0..arena.feedback_count]) |notice| try std.testing.expectEqual(struck, notice.recipient);
+    try std.testing.expect(arena.feedback.count > 0);
+    for (arena.feedback.items()) |notice| try std.testing.expectEqual(struck, notice.recipient);
 }

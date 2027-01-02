@@ -32,6 +32,7 @@ const Results = struct {
     since: i64,
     all_ready_since: ?i64 = null,
 };
+const MissionStart = struct { number: u16, directory: Io.Dir, second_part: bool = false };
 const Movie = struct { waiting: Crew.Pilots, until: i64 };
 const Retiring = struct { conn: net.Connection, until: i64 };
 
@@ -146,7 +147,7 @@ mirror: ?*wire.mirror.Sender = null,
 gates_sent: bool = false,
 /// Whether the last jump page sent held a jump, so an empty one still has to go out.
 jumps_sent: bool = false,
-campaign_start: ?struct { number: u16, directory: Io.Dir, second_part: bool = false } = null,
+campaign_start: ?MissionStart = null,
 campaign_briefing: bool = false,
 campaign_directory: ?Io.Dir = null,
 campaign_record: ?game.gameflow.Campaign = null,
@@ -166,8 +167,7 @@ chat_budget: ChatBudget = .{},
 tick: u32 = 0,
 last_tick: u32 = std.math.maxInt(u32),
 /// The combat effects of the step before, sent once more before the next step's.
-combat_again: [2 * game.guns.max_bullets + wire.slots]game.guns.FlightEffect = undefined,
-combat_again_count: usize = 0,
+combat_again: Arena.Combat = .{},
 next_step: i64 = 0,
 renew_at: i64 = 0,
 final_tick: ?u32 = null,
@@ -297,13 +297,65 @@ fn pilotNotice(host: *Host, slot: u8, generation: u64, name: ?wire.CallSign, kin
         .tick = host.arena.mission.clock.frame_start,
         .kind = kind,
     } };
-    host.sendPlaying(message, slot);
+    host.sendPlaying(message, .{ .except = slot });
 }
 
-fn sendPlaying(host: *const Host, message: wire.Message, except: ?u8) void {
-    for (host.peers, 0..) |entry, slot| {
-        const peer = entry orelse continue;
-        if (peer.state == .playing and except != @as(u8, @intCast(slot))) host.channel().send(peer.conn, message) catch continue;
+const Playing = struct {
+    peers: []?Peer,
+    slot: usize = 0,
+
+    const Pilot = struct { slot: u8, peer: *Peer };
+
+    fn next(playing: *Playing) ?Pilot {
+        while (playing.slot < playing.peers.len) {
+            const slot = playing.slot;
+            playing.slot += 1;
+            const peer = if (playing.peers[slot]) |*peer| peer else continue;
+            if (peer.state == .playing) return .{ .slot = @intCast(slot), .peer = peer };
+        }
+        return null;
+    }
+};
+
+fn eachPlaying(host: *Host) Playing {
+    return .{ .peers = &host.peers };
+}
+
+test Playing {
+    var peers: [4]?Peer = @splat(null);
+    peers[1] = .{ .conn = 1, .state = .playing, .expires = 0 };
+    peers[2] = .{ .conn = 2, .state = .choosing, .expires = 0 };
+    peers[3] = .{ .conn = 3, .state = .playing, .expires = 0 };
+    var pilots: Playing = .{ .peers = &peers };
+    try std.testing.expectEqual(1, pilots.next().?.slot);
+    try std.testing.expectEqual(3, pilots.next().?.peer.conn);
+    try std.testing.expectEqual(null, pilots.next());
+}
+
+fn playingPeer(host: *Host, slot: usize) ?*Peer {
+    if (slot >= host.peers.len) return null;
+    const peer = if (host.peers[slot]) |*peer| peer else return null;
+    return if (peer.state == .playing) peer else null;
+}
+
+const Broadcast = struct {
+    except: ?u8 = null,
+    /// Let a pilot go whom the message can't be sent to.
+    required: bool = false,
+};
+
+fn sendPlaying(host: *Host, message: wire.Message, options: Broadcast) void {
+    var buffer: [wire.capacity]u8 = undefined;
+    const bytes = message.encode(&buffer) catch |err| {
+        log.err("a {t} message was not sent: {t}", .{ message, err });
+        return;
+    };
+    var pilots = host.eachPlaying();
+    while (pilots.next()) |pilot| {
+        if (pilot.slot == options.except) continue;
+        host.channel().sendBytes(pilot.peer.conn, bytes, message.reliable()) catch {
+            if (options.required) host.release(pilot.slot);
+        };
     }
 }
 
@@ -331,7 +383,7 @@ fn relayChat(host: *Host, slot: u8, peer: *Peer, request: wire.ChatRequest, time
     const route = host.chatRoute(slot, peer, request.to, time) orelse return;
     const message: wire.Message = .{ .chat_line = .{ .scope = std.meta.activeTag(request.to), .sender = slot, .name = name, .text = request.text } };
     switch (route) {
-        .broadcast => host.sendPlaying(message, null),
+        .broadcast => host.sendPlaying(message, .{}),
         .private => |recipient| {
             host.channel().send(recipient, message) catch return;
             host.channel().send(peer.conn, message) catch return;
@@ -353,7 +405,7 @@ fn relayPilotRequest(host: *Host, slot: u8, peer: *Peer, message: wire.Message, 
     const route = host.chatRoute(slot, peer, to, time) orelse return;
     request.pilot = .{ .slot = slot, .generation = asking.participant.generation };
     switch (route) {
-        .broadcast => host.sendPlaying(relayed, slot),
+        .broadcast => host.sendPlaying(relayed, .{ .except = slot }),
         .private => |recipient| host.channel().send(recipient, relayed) catch return,
     }
 }
@@ -596,12 +648,11 @@ pub fn launch(host: *Host) void {
 fn enterFlight(host: *Host) void {
     // Loading the stock mission can take longer than the idle timeout on a slow machine.
     const expires = host.now() + timeout;
-    for (&host.peers) |*entry| if (entry.*) |*peer| {
-        if (peer.state == .playing) {
-            peer.expires = expires;
-            peer.loading_until = host.now() + loading_timeout;
-        }
-    };
+    var pilots = host.eachPlaying();
+    while (pilots.next()) |pilot| {
+        pilot.peer.expires = expires;
+        pilot.peer.loading_until = host.now() + loading_timeout;
+    }
     host.start = .launched;
     host.launch_wait.reset();
     host.roster_dirty = true;
@@ -735,10 +786,7 @@ fn clearFlightControls(host: *Host) void {
         peer.timed = .{};
         peer.presses = .{};
         peer.match_speed = false;
-        if (peer.weapons) |*weapons| {
-            weapons.presses = .{};
-            weapons.cockpit = .{};
-        }
+        if (peer.weapons) |*pending| pending.clearPresses();
     };
 }
 
@@ -851,7 +899,7 @@ fn welcome(host: *Host, slot: u8, admitted: wire.Admission, time: i64) !void {
         try pilots.send(host.channel(), peer.conn, true);
         var buffer: [wire.capacity]u8 = undefined;
         try host.sendView(&view, slot, .paused, &buffer);
-        if (host.arena.scenery(host.tick)) |scenery| try host.channel().send(peer.conn, .{ .scenery = scenery });
+        if (host.arena.scenery(host.tick)) |scenery| try host.channel().sendAs(peer.conn, .{ .scenery = scenery }, true);
     }
     host.roster_dirty = true;
     log.info("joined {d} {d}", .{ slot, admitted.generation });
@@ -1077,10 +1125,8 @@ test "a late step's press flies once, with the newest command and trigger" {
 /// `mission_start`.
 fn flightLoading(host: *Host, time: i64) bool {
     if (!host.loading) return false;
-    for (host.peers) |entry| {
-        const peer = entry orelse continue;
-        if (peer.state == .playing and time < peer.loading_until) return true;
-    }
+    var pilots = host.eachPlaying();
+    while (pilots.next()) |pilot| if (time < pilot.peer.loading_until) return true;
     host.loading = false;
     host.roster_dirty = true;
     return false;
@@ -1188,7 +1234,7 @@ test showsReady {
     try std.testing.expect(showsReady(peer, false, true));
 }
 
-fn publishRoster(host: *Host) !void {
+fn publishRoster(host: *Host) void {
     if (!host.roster_dirty or (host.lan_only and host.start == .lobby and !host.localInLobby())) return;
     host.roster_dirty = false;
     var roster: wire.Roster = .{
@@ -1212,13 +1258,7 @@ fn publishRoster(host: *Host) !void {
         if (peer.loading_until == 0) roster.loaded.set(slot);
         if (roster.mission != null and showsReady(peer, slot == 0 and host.lan_only, roster.briefing)) roster.ready.set(slot);
     }
-    var buffer: [wire.capacity]u8 = undefined;
-    const bytes = try (wire.Message{ .roster = roster }).encode(&buffer);
-    for (host.peers, 0..) |entry, slot| {
-        const peer = entry orelse continue;
-        if (peer.state != .playing) continue;
-        host.channel().sendBytes(peer.conn, bytes, true) catch host.release(@intCast(slot));
-    }
+    host.sendPlaying(.{ .roster = roster }, .{ .required = true });
 }
 
 /// Whether the host sends the flight view of step `tick`. It steps 50 times a second and sends
@@ -1248,9 +1288,10 @@ fn acceptsFlight(host: *const Host) bool {
 }
 
 fn applyControls(host: *Host, time: i64) void {
-    for (&host.peers, 0..) |*entry, slot| {
-        const peer = if (entry.*) |*peer| peer else continue;
-        if (peer.state != .playing or peer.sequence == null) continue;
+    var pilots = host.eachPlaying();
+    while (pilots.next()) |pilot| {
+        const peer = pilot.peer;
+        if (peer.sequence == null) continue;
         const reach = host.arena.mission.clock.mission_ticks + game.gameobj.ticks_per_step;
         const taken = peer.timed.take(reach);
         if (taken) |timed| {
@@ -1267,12 +1308,9 @@ fn applyControls(host: *Host, time: i64) void {
         const match_speed = peer.match_speed;
         peer.match_speed = false;
         const order = peer.weapons;
-        if (peer.weapons) |*pending| {
-            pending.presses = .{};
-            pending.cockpit = .{};
-        }
-        if (!host.arena.input(@intCast(slot), command, if (expired) null else peer.fire_for, order, match_speed))
-            host.release(@intCast(slot));
+        if (peer.weapons) |*pending| pending.clearPresses();
+        if (!host.arena.input(pilot.slot, command, if (expired) null else peer.fire_for, order, match_speed))
+            host.release(pilot.slot);
     }
 }
 
@@ -1287,17 +1325,18 @@ fn broadcast(host: *Host, view: wire.Snapshot, delivery: Delivery) !void {
     outgoing.countPilotPages();
     var pilots: PilotPackets = undefined;
     try pilots.encode(&outgoing);
-    for (&host.peers, 0..) |*entry, slot| {
-        const peer = if (entry.*) |*peer| peer else continue;
-        if (peer.state != .playing) continue;
+    var playing = host.eachPlaying();
+    while (playing.next()) |pilot| {
+        const peer = pilot.peer;
+        const slot = pilot.slot;
         if (delivery == .split_result and host.debrief.?.eligible.isSet(slot)) continue;
         pilots.send(host.channel(), peer.conn, reliable) catch {
-            if (reliable) host.release(@intCast(slot));
+            if (reliable) host.release(slot);
             continue;
         };
-        host.sendView(&outgoing, @intCast(slot), delivery, &buffer) catch |err| switch (err) {
+        host.sendView(&outgoing, slot, delivery, &buffer) catch |err| switch (err) {
             error.SendFailed => {
-                if (reliable) host.release(@intCast(slot));
+                if (reliable) host.release(slot);
                 continue;
             },
             else => return err,
@@ -1400,87 +1439,68 @@ fn noticeName(host: *const Host, pilot: game.players.ParticipantRef) wire.CallSi
 /// Sends each pilot what happened to their own ship this step (`Arena.feedback`): to that
 /// pilot's connection alone, and only while the same pilot still holds the slot.
 fn sendFeedback(host: *Host) void {
-    defer host.arena.feedback_count = 0;
-    for (host.arena.feedback[0..host.arena.feedback_count]) |notice| {
+    defer host.arena.feedback.clear();
+    for (host.arena.feedback.items()) |notice| {
         const slot = notice.recipient.participant.slot;
-        if (slot >= host.peers.len) continue;
-        const peer = host.peers[slot] orelse continue;
+        const peer = host.playingPeer(slot) orelse continue;
         const pilot = host.arena.pilots[slot] orelse continue;
-        if (peer.state != .playing or pilot.participant.generation != notice.recipient.participant.generation) continue;
+        if (pilot.participant.generation != notice.recipient.participant.generation) continue;
         host.channel().send(peer.conn, .{ .hit_feedback = .{ .tick = notice.tick, .ship = notice.recipient.ship.reuse, .effect = notice.effect } }) catch continue;
     }
 }
 
 fn broadcastNotices(host: *Host) void {
     // A departure can queue a notice before the arena step.
-    defer host.arena.notice_count = 0;
-    for (host.arena.notices[0..host.arena.notice_count]) |entry| switch (entry) {
+    defer host.arena.notices.clear();
+    for (host.arena.notices.items()) |entry| switch (entry) {
         .beacon => |notice| {
             const message: wire.Message = .{ .beacon_notice = .{ .event = notice, .name = host.noticeName(notice.pilot) } };
-            for (host.peers, 0..) |maybe, slot| {
-                const peer = maybe orelse continue;
-                if (peer.state != .playing) continue;
-                if (notice.kind == .waiting_for_players and slot != notice.pilot.slot) continue;
-                host.channel().send(peer.conn, message) catch host.release(@intCast(slot));
+            if (notice.kind != .waiting_for_players) {
+                host.sendPlaying(message, .{ .required = true });
+            } else if (host.playingPeer(notice.pilot.slot)) |peer| {
+                host.channel().send(peer.conn, message) catch host.release(@intCast(notice.pilot.slot));
             }
         },
         .uber_kill => |notice| host.sendPlaying(.{ .uber_kill = .{
             .event = notice,
             .owner_name = host.noticeName(notice.owner),
             .victim_name = host.noticeName(notice.victim),
-        } }, null),
+        } }, .{}),
         .tag_bomb => |notice| host.sendPlaying(.{ .tag_bomb_notice = .{
             .event = notice,
             .name = host.noticeName(notice.pilot),
             .other_name = host.noticeName(notice.other),
-        } }, null),
+        } }, .{}),
         .shadow => |notice| host.sendPlaying(.{ .shadow_notice = .{
             .event = notice,
             .name = host.noticeName(notice.pilot),
             .other_name = if (notice.other) |other| host.noticeName(other) else .{},
-        } }, null),
+        } }, .{}),
         .vampires => |notice| host.sendPlaying(.{ .vampires_notice = .{
             .event = notice,
             .name = if (notice.change.pilot()) |pilot| host.noticeName(pilot) else .{},
-        } }, null),
+        } }, .{}),
     };
 }
 
-fn broadcastCombat(host: *Host) !void {
-    // The last step's effects go out once more before this step's: combat datagrams are
-    // unreliable and one-shot, and the client's gates make a repeat cost nothing (Overwatch
-    // GDC 2017 sends its recent inputs the same way).
-    var again = host.combat_again[0..host.combat_again_count];
-    host.combat_again_count = 0;
-    while (again.len > 0) {
-        const batch_len = @min(again.len, wire.Combat.max);
-        try host.sendCombat(again[0..batch_len]);
-        again = again[batch_len..];
-    }
-    var remaining = host.arena.combat[0..host.arena.combat_count];
-    while (remaining.len > 0) {
-        const batch_len = @min(remaining.len, wire.Combat.max);
-        try host.sendCombat(remaining[0..batch_len]);
-        const kept = host.combat_again_count + batch_len;
-        @memcpy(host.combat_again[host.combat_again_count..kept], remaining[0..batch_len]);
-        host.combat_again_count = kept;
-        remaining = remaining[batch_len..];
+fn broadcastCombat(host: *Host) void {
+    // Combat messages can get lost, so the last step's effects go out once more. A client that
+    // has them already passes the repeat over (Overwatch GDC 2017 repeats its inputs the same way).
+    host.sendCombat(host.combat_again.take());
+    host.sendCombat(host.arena.combat.items());
+    host.combat_again.addAll(host.arena.combat.items());
+}
+
+fn sendCombat(host: *Host, effects: []const game.guns.FlightEffect) void {
+    var batches = std.mem.window(game.guns.FlightEffect, effects, wire.Combat.max, wire.Combat.max);
+    while (batches.next()) |entries| {
+        var batch: wire.Combat = .{ .arena_floor = host.arena_floor, .count = @intCast(entries.len) };
+        @memcpy(batch.entries[0..entries.len], entries);
+        host.sendPlaying(.{ .combat = batch }, .{});
     }
 }
 
-/// One combat batch, both as this step's fresh effects and as the next step's repeat.
-fn sendCombat(host: *Host, effects: []const game.guns.FlightEffect) !void {
-    var batch: wire.Combat = .{ .arena_floor = host.arena_floor, .count = @intCast(effects.len) };
-    @memcpy(batch.entries[0..effects.len], effects);
-    var buffer: [wire.capacity]u8 = undefined;
-    const bytes = try (wire.Message{ .combat = batch }).encode(&buffer);
-    for (host.peers) |entry| {
-        const peer = entry orelse continue;
-        if (peer.state == .playing) host.channel().sendBytes(peer.conn, bytes, false) catch continue;
-    }
-}
-
-fn broadcastProjectiles(host: *Host) !void {
+fn broadcastProjectiles(host: *Host) void {
     const all = host.arena.mission.objects;
     for (std.enums.values(ProjectilePage.Family)) |family| {
         for (0..family.pageCount()) |number| {
@@ -1511,12 +1531,7 @@ fn broadcastProjectiles(host: *Host) !void {
             const nonempty = page.mask() != 0;
             if (!nonempty and !active.*) continue;
             active.* = nonempty;
-            var buffer: [wire.capacity]u8 = undefined;
-            const bytes = try (wire.Message{ .projectiles = page }).encode(&buffer);
-            for (host.peers) |entry| {
-                const peer = entry orelse continue;
-                if (peer.state == .playing) host.channel().sendBytes(peer.conn, bytes, false) catch continue;
-            }
+            host.sendPlaying(.{ .projectiles = page }, .{});
         }
     }
 }
@@ -1549,13 +1564,6 @@ pub fn close(host: *Host) void {
         net.session_datagram_handler(null);
         lan.publish(null);
         host.discovery = false;
-    }
-}
-
-fn sendCampaignPhase(host: *Host, message: wire.Message) void {
-    for (host.peers, 0..) |entry, slot| {
-        const peer = entry orelse continue;
-        if (peer.state == .playing) host.channel().send(peer.conn, message) catch host.release(@intCast(slot));
     }
 }
 
@@ -1621,7 +1629,7 @@ fn serviceDebrief(host: *Host, time: i64) !bool {
         const previous = host.arena.mission.objects.mission_number;
         const number = if (choice == .replay) previous else game.gameflow.nextMission(previous);
         if (!wire.campaignNumber(number)) {
-            host.sendCampaignPhase(.{ .campaign_end = host.tick });
+            host.sendPlaying(.{ .campaign_end = host.tick }, .{ .required = true });
             host.final_tick = host.tick;
             host.drain_until = time + timeout;
             host.debrief = null;
@@ -1634,7 +1642,7 @@ fn serviceDebrief(host: *Host, time: i64) !bool {
     if (results.dirty) {
         results.dirty = false;
         const crew = host.debriefCrew(results.*);
-        host.sendCampaignPhase(.{ .debrief = .{ .tick = host.tick, .crew = crew } });
+        host.sendPlaying(.{ .debrief = .{ .tick = host.tick, .crew = crew } }, .{ .required = true });
     }
     return true;
 }
@@ -1677,14 +1685,13 @@ fn crewHeld(host: *Host, time: i64, enough: usize, comptime ready: fn (Peer) boo
     var done: usize = 0;
     var holding: std.StaticBitSet(wire.slots) = .empty;
     var local_holds = false;
-    for (host.peers, 0..) |entry, slot| {
-        const peer = entry orelse continue;
-        if (peer.state != .playing) continue;
-        if (ready(peer)) {
+    var pilots = host.eachPlaying();
+    while (pilots.next()) |pilot| {
+        if (ready(pilot.peer.*)) {
             done += 1;
-        } else if (peer.local) {
+        } else if (pilot.peer.local) {
             local_holds = true;
-        } else holding.set(slot);
+        } else holding.set(pilot.slot);
     }
     if (holding.count() == 0 and !local_holds) {
         host.held_since = null;
@@ -1755,7 +1762,7 @@ fn stageCampaign(host: *Host, time: i64, number: u16, second_part: bool, advance
         host.campaign_wing = host.arena.mission.objects.wingmen;
     }
     host.enterCampaignStage(staging, time, number, second_part, advance);
-    host.sendCampaignPhase(.{ .campaign_next = .{ .after = host.tick, .number = number, .second_part = second_part } });
+    host.sendPlaying(.{ .campaign_next = .{ .after = host.tick, .number = number, .second_part = second_part } }, .{ .required = true });
     if (second_part) try host.seatCampaignCrew();
 }
 
@@ -1794,7 +1801,7 @@ fn beginMovie(host: *Host, time: i64) void {
     // A client can pause its movie by changing focus. Bound the time it can hold the mission clock.
     host.campaign_movie = .{ .waiting = waiting, .until = time + wire.campaign_movie_timeout };
     host.clearFlightControls();
-    host.sendCampaignPhase(.{ .campaign_movie = host.tick });
+    host.sendPlaying(.{ .campaign_movie = host.tick }, .{ .required = true });
 }
 
 /// Whether a host goes on, or its session is over.
@@ -1813,6 +1820,73 @@ pub fn pumpDue(host: *Host) !Pumped {
     }
 }
 
+fn renewIdentity(host: *Host, time: i64) !void {
+    const signer = host.signer orelse return;
+    if (time < host.renew_at) return;
+    var certificate = try signer.hostCertificate(host.io);
+    defer certificate.wipe();
+    if (!net.session_set_certificate(certificate.bytes[0..].ptr, @intCast(certificate.len))) return error.IdentityRenewalFailed;
+    host.renew_at = time + identity.renew_after_us;
+}
+
+/// Takes the crew through the lobby, the wait for pilots and the briefing. Returns whether the
+/// flight may step.
+fn readyToFly(host: *Host, time: i64) !bool {
+    if (host.campaign_briefing) {
+        if (host.start == .automatic and host.playingCount() == 0) {
+            host.campaign_briefing = false;
+            return false;
+        }
+        // One pilot who never leaves the briefing doesn't keep the others from flying.
+        if (host.waitForCrew(time, 1, isBriefed)) return false;
+        if (!host.crewBriefed()) return false;
+        try host.seatCampaignCrew();
+        if (host.playingCount() == 0) return false;
+        host.endBriefing(time);
+    } else switch (host.start) {
+        .lobby => {
+            if (!host.lan_only and host.launch_wait.ready(host.playingCount(), time)) try host.startArena();
+            return false;
+        },
+        .automatic => if (host.tick == 0) {
+            // A co-op mission waits for every pilot to be ready before its countdown starts.
+            // Enough ready pilots don't wait for good for one who never clicks Ready.
+            if (host.campaign_start != null and host.waitForCrew(time, host.launch_wait.minimum, isLobbyReady)) {
+                host.launch_wait.reset();
+                return false;
+            }
+            if (!host.launch_wait.ready(host.playingCount(), time)) return false;
+            if (host.campaign_start) |pending| {
+                host.beginBriefing(pending.number, pending.directory);
+                return false;
+            }
+        },
+        .launched => {},
+    }
+    return true;
+}
+
+fn prepareMission(host: *Host, pending: MissionStart) !void {
+    const staging = host.arena;
+    if (host.tick == 0) {
+        for (&host.peers, 0..) |*entry, slot| {
+            const peer = if (entry.*) |*peer| peer else continue;
+            const legacy = if (host.lan_only and slot == 0) host.campaign_record.?.pickups else 0;
+            const name: wire.CallSign = peer.call_sign orelse .{};
+            const count = host.campaign_rescues.count(name.slice()) orelse legacy;
+            peer.rescues = @min(count, game.gameflow.allowed_rescues + 1);
+            peer.attempt_rescues = peer.rescues;
+        }
+    }
+    host.arena = try staging.prepareCampaign(.{ .number = pending.number, .after = host.tick, .second_part = pending.second_part }, host.io, pending.directory, &host.campaign_record.?, &host.campaign_wing, host.campaign_difficulty);
+    host.campaign_start = null;
+    staging.destroy();
+    const expires = host.now() + timeout;
+    for (&host.peers) |*entry| {
+        if (entry.*) |*peer| peer.expires = expires;
+    }
+}
+
 /// Services a host without waiting for the next tick. The caller polls transport callbacks.
 pub fn pump(host: *Host) !Pumped {
     host.answerDiscovery();
@@ -1828,15 +1902,7 @@ pub fn pump(host: *Host) !Pumped {
     // A stall past a few steps starts the schedule over rather than bursting.
     host.next_step += wire.step_us;
     if (time - host.next_step > max_late_steps * wire.step_us) host.next_step = time;
-    if (host.signer) |signer| {
-        if (time >= host.renew_at) {
-            var certificate = try signer.hostCertificate(host.io);
-            defer certificate.wipe();
-            if (!net.session_set_certificate(certificate.bytes[0..].ptr, @intCast(certificate.len)))
-                return error.IdentityRenewalFailed;
-            host.renew_at = time + identity.renew_after_us;
-        }
-    }
+    try host.renewIdentity(time);
     host.servicePeers(time);
     if (host.paused_view_pending) {
         // The last flight view may have been lost. Deliver the frozen tick before the pause roster.
@@ -1847,7 +1913,7 @@ pub fn pump(host: *Host) !Pumped {
         host.roster_dirty = true;
         host.next_held_roster = time + held_roster_interval;
     }
-    try host.publishRoster();
+    host.publishRoster();
     if (host.debrief != null and host.playingCount() == 0) return .finished;
     // A co-op mission nobody flies any more is over. It takes no new pilots, so without this a
     // dedicated host would fly it on alone, out of reach.
@@ -1862,62 +1928,13 @@ pub fn pump(host: *Host) !Pumped {
         try host.sendMirrorPages();
         return .running;
     }
-    if (host.campaign_briefing) {
-        if (host.start == .automatic and host.playingCount() == 0) {
-            host.campaign_briefing = false;
-            return .running;
-        }
-        // One pilot who never leaves the briefing doesn't keep the others from flying.
-        if (host.waitForCrew(time, 1, isBriefed)) return .running;
-        if (!host.crewBriefed()) return .running;
-        try host.seatCampaignCrew();
-        if (host.playingCount() == 0) return .running;
-        host.endBriefing(time);
-    } else switch (host.start) {
-        .lobby => {
-            if (!host.lan_only and host.launch_wait.ready(host.playingCount(), time)) try host.startArena();
-            return .running;
-        },
-        .automatic => if (host.tick == 0) {
-            // A co-op mission waits for every pilot to be ready before its countdown starts.
-            // Enough ready pilots don't wait for good for one who never clicks Ready.
-            if (host.campaign_start != null and host.waitForCrew(time, host.launch_wait.minimum, isLobbyReady)) {
-                host.launch_wait.reset();
-                return .running;
-            }
-            if (!host.launch_wait.ready(host.playingCount(), time)) return .running;
-            if (host.campaign_start) |pending| {
-                host.beginBriefing(pending.number, pending.directory);
-                return .running;
-            }
-        },
-        .launched => {},
-    }
+    if (!try host.readyToFly(time)) return .running;
     const starting_round = host.tick == host.arena_floor or host.campaign_start != null;
     if (host.repeat_rounds and !starting_round and host.playingCount() == 0) {
         try host.returnToArenaLobby();
         return .running;
     }
-    if (host.campaign_start) |pending| {
-        const staging = host.arena;
-        if (host.tick == 0) {
-            for (&host.peers, 0..) |*entry, slot| {
-                const peer = if (entry.*) |*peer| peer else continue;
-                const legacy = if (host.lan_only and slot == 0) host.campaign_record.?.pickups else 0;
-                const name: wire.CallSign = peer.call_sign orelse .{};
-                const count = host.campaign_rescues.count(name.slice()) orelse legacy;
-                peer.rescues = @min(count, game.gameflow.allowed_rescues + 1);
-                peer.attempt_rescues = peer.rescues;
-            }
-        }
-        host.arena = try staging.prepareCampaign(.{ .number = pending.number, .after = host.tick, .second_part = pending.second_part }, host.io, pending.directory, &host.campaign_record.?, &host.campaign_wing, host.campaign_difficulty);
-        host.campaign_start = null;
-        staging.destroy();
-        const expires = host.now() + timeout;
-        for (&host.peers) |*entry| {
-            if (entry.*) |*peer| peer.expires = expires;
-        }
-    }
+    if (host.campaign_start) |pending| try host.prepareMission(pending);
     if (starting_round) if (host.roundStats()) |rounds| {
         rounds.started += 1;
     };
@@ -1925,7 +1942,7 @@ pub fn pump(host: *Host) !Pumped {
     if (starting_round and host.start == .launched) {
         host.loading = true;
         host.roster_dirty = true;
-        try host.publishRoster();
+        host.publishRoster();
     }
     host.applyControls(time);
     host.tick += 1;
@@ -1946,7 +1963,7 @@ pub fn pump(host: *Host) !Pumped {
     };
     host.broadcastNotices();
     host.sendFeedback();
-    for (host.arena.wrecks) |entry| if (entry) |wreck| host.sendPlaying(.{ .wreck = wreck }, null);
+    for (host.arena.wrecks) |entry| if (entry) |wreck| host.sendPlaying(.{ .wreck = wreck }, .{});
     const capped = host.tick - host.arena_floor == host.last_tick;
     const mission_ended = if (host.arena.campaign) |campaign| campaign.finished else false;
     if (capped or mission_ended) if (host.roundStats()) |rounds| {
@@ -1970,6 +1987,12 @@ pub fn pump(host: *Host) !Pumped {
             return .running;
         }
     }
+    try host.sendStep(view, delivery, time);
+    return .running;
+}
+
+/// Sends what the step showed: its view, and with a flight what goes with it.
+fn sendStep(host: *Host, view: wire.Snapshot, delivery: Delivery, time: i64) !void {
     const cutaway = delivery == .flight and host.arena.campaign != null and host.arena.campaign.?.display.fosters_last_stand;
     if (cutaway) {
         host.arena.campaign.?.display.fosters_last_stand = false;
@@ -1980,18 +2003,17 @@ pub fn pump(host: *Host) !Pumped {
         try host.broadcast(view, .paused);
     } else if (delivery != .flight or sendsFlightView(host.tick)) try host.broadcast(view, delivery);
     if (delivery == .flight) {
-        for (host.arena.music.take()) |cue| host.sendPlaying(.{ .mission_music = cue }, null);
+        for (host.arena.music.take()) |cue| host.sendPlaying(.{ .mission_music = cue }, .{});
         if (host.arena.campaign) |campaign| {
-            for (campaign.lines[0..campaign.line_count]) |line| host.sendPlaying(.{ .campaign_line = line }, null);
-            campaign.line_count = 0;
+            for (campaign.lines.take()) |line| host.sendPlaying(.{ .campaign_line = line }, .{});
         }
-        try host.broadcastCombat();
-        try host.broadcastCommands();
+        host.broadcastCombat();
+        host.broadcastCommands();
         // A client shows the scenery, the ordnance and the scene as of its last view, so these
         // go out with the views.
         if (host.loading or sendsFlightView(host.tick)) {
-            try host.broadcastScenery();
-            if (view.hasOrdnance()) try host.broadcastProjectiles();
+            if (host.arena.scenery(host.tick)) |scenery| host.sendPlaying(.{ .scenery = scenery }, .{});
+            if (view.hasOrdnance()) host.broadcastProjectiles();
             if (view.mission != null) {
                 try host.sendMirror();
                 try host.broadcastGates();
@@ -1999,36 +2021,19 @@ pub fn pump(host: *Host) !Pumped {
             }
         }
     }
-    return .running;
-}
-
-fn broadcastScenery(host: *Host) !void {
-    const scenery = host.arena.scenery(host.tick) orelse return;
-    var buffer: [wire.capacity]u8 = undefined;
-    const bytes = try (wire.Message{ .scenery = scenery }).encode(&buffer);
-    for (host.peers) |entry| {
-        const peer = entry orelse continue;
-        if (peer.state == .playing) host.channel().sendBytes(peer.conn, bytes, false) catch continue;
-    }
 }
 
 /// Echoes every pilot's held command as the last step flew it, so each client's simulation
 /// carries the other pilots' ships by their real commands rather than a quantized echo of their
 /// state (Rocket League GDC 2018).
-fn broadcastCommands(host: *Host) !void {
+fn broadcastCommands(host: *Host) void {
     var commands: wire.Commands = .{ .tick = @intCast(host.arena.mission.clock.mission_ticks) };
-    for (host.peers, 0..) |entry, slot| {
-        const peer = entry orelse continue;
-        if (peer.state != .playing) continue;
-        commands.held[slot] = peer.flown_command;
-        commands.carried |= @as(u8, 1) << @intCast(slot);
+    var pilots = host.eachPlaying();
+    while (pilots.next()) |pilot| {
+        commands.held[pilot.slot] = pilot.peer.flown_command;
+        commands.carried |= @as(u8, 1) << @intCast(pilot.slot);
     }
-    var buffer: [wire.capacity]u8 = undefined;
-    const bytes = try (wire.Message{ .commands = commands }).encode(&buffer);
-    for (host.peers) |entry| {
-        const peer = entry orelse continue;
-        if (peer.state == .playing) host.channel().sendBytes(peer.conn, bytes, false) catch continue;
-    }
+    host.sendPlaying(.{ .commands = commands }, .{});
 }
 
 /// Sends what the fixed gates' tunnels show with each view of a mission (`broadcastPage`).
@@ -2052,13 +2057,10 @@ fn broadcastPage(host: *Host, message: wire.Message, active: bool, sent: *bool) 
     var buffer: [wire.capacity]u8 = undefined;
     const bytes = try message.encode(&buffer);
     var retry_clear = false;
-    for (host.peers) |entry| {
-        const peer = entry orelse continue;
-        if (peer.state != .playing) continue;
-        host.channel().sendBytes(peer.conn, bytes, !active) catch {
-            retry_clear = !active;
-        };
-    }
+    var pilots = host.eachPlaying();
+    while (pilots.next()) |pilot| host.channel().sendBytes(pilot.peer.conn, bytes, !active) catch {
+        retry_clear = !active;
+    };
     sent.* = active or retry_clear;
 }
 
@@ -2071,7 +2073,7 @@ fn sendMirror(host: *Host) !void {
         host.mirror = made;
         break :made made;
     };
-    for (host.arena.takeMoments()) |*moment| sender.note(&moment.body, host.tick, moment.due);
+    for (host.arena.moments.take()) |*moment| sender.note(&moment.body, host.tick, moment.due);
     sender.take(all, &host.arena.mission.tables, host.tick, host.arena.mission.clock.mission_ticks);
     try host.sendMirrorPages();
 }
@@ -2081,13 +2083,12 @@ fn sendMirrorPages(host: *Host) !void {
     const all = host.arena.mission.objects;
     var buffer: [wire.capacity]u8 = undefined;
     var bytes: [wire.mirror.capacity]u8 = undefined;
-    for (host.peers, 0..) |entry, slot| {
-        const peer = entry orelse continue;
-        if (peer.state != .playing) continue;
+    var pilots = host.eachPlaying();
+    while (pilots.next()) |pilot| {
         for (0..mirror_messages_per_view) |_| {
-            const page = try sender.page(all, slot, host.tick, host.arena.mission.clock.mission_ticks, &bytes) orelse break;
+            const page = try sender.page(all, pilot.slot, host.tick, host.arena.mission.clock.mission_ticks, &bytes) orelse break;
             const message = try (wire.Message{ .mirror = page }).encode(&buffer);
-            host.channel().sendBytes(peer.conn, message, false) catch break;
+            host.channel().sendBytes(pilot.peer.conn, message, false) catch break;
         }
     }
 }
