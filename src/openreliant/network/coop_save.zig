@@ -50,12 +50,11 @@ pub fn keepLoadout(crew: *CoopSave, fit: engine.interface.loadout.Result) void {
 
 /// mission_end_record (0x00475A90) advances the local save and writes the pilot profile.
 /// It skips the autosave in a network game (0x00475BF4).
-pub fn record(crew: *CoopSave, result: wire.MissionView, earned: i32, checkpoint: wire.CampaignCheckpoint) ?save.Miss {
+pub fn record(crew: *CoopSave, result: wire.MissionView, kills: i32, checkpoint: wire.CampaignCheckpoint) ?save.Miss {
     checkpoint.apply(&crew.campaign.variables, &crew.wingmen);
     crew.campaign.variables.mission_success = result.rating;
     crew.player.ending = result.ending;
-    crew.player.kills.count = crew.player.kept_kills +| earned;
-    crew.player.kills.mission = result.kills;
+    crew.player.kills = .{ .count = kills, .mission = result.kills };
     if (result.transferred()) {
         crew.player.kills = .{ .count = crew.player.kept_kills };
         return null;
@@ -87,7 +86,7 @@ test "co-op records follow the local profile and replay starts at the attempt ch
     try std.testing.expectEqual(17, crew.player.kills.count);
     try std.testing.expectEqual(.easy, crew.pilot.difficulty);
     const result: wire.MissionView = .{ .number = 1, .lead = 0, .pilot_slots = 4, .rating = .success, .kills = 3 };
-    const first = crew.record(result, 5, checkpoint).?;
+    const first = crew.record(result, 22, checkpoint).?;
     try std.testing.expectEqual(2, first.mission);
     try std.testing.expectEqual(22, first.kills);
     try std.testing.expectEqual(3, first.mission_kills[1]);
@@ -96,7 +95,7 @@ test "co-op records follow the local profile and replay starts at the attempt ch
     try std.testing.expectEqual(17, crew.player.kills.count);
     var lost = result;
     lost.ending = .destroyed;
-    try std.testing.expectEqual(null, crew.record(lost, 4, checkpoint));
+    try std.testing.expectEqual(null, crew.record(lost, 21, checkpoint));
     try std.testing.expectEqual(1, crew.campaign.mission);
     try std.testing.expectEqual(17, crew.player.kills.count);
 }

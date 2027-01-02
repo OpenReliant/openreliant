@@ -509,8 +509,9 @@ Co-op pilots get credit even when their channels are closed or the host has no r
 The cockpit skull and the existing `hud.kills` script field show the displayed pilot's total.
 A replacement ship keeps both counts. At the start of a co-op mission, the pilot's own profile
 supplies the starting rank, campaign tier, kills, awards and mission records (`WinMain`, 0x004A99CC).
-The cockpit adds the host's kill credit for this attempt to the local career tally. The
-debrief writes the pilot's new record to the profile. Replaying restores the starting record
+Each pilot sends its kills over the campaign as it finishes the briefing, as `net_send_my_index`
+(`0x004B9BC0`) does. The host counts on from there, so the cockpit and every pilot's standings show
+the same total. The debrief writes the pilot's new record to the profile. Replaying restores the starting record
 for that attempt.
 
 ### Arena scores
@@ -534,7 +535,8 @@ The [Uber blast](effects.md#the-uber-explode) can also award a kill for a teamma
 notice carries the owner and victim admissions and the scoring tick. Session delivery and pilot name lookup
 are tracked in [#954](https://github.com/OpenReliant/openreliant/issues/954).
 
-Hold **Display Kills** to see the flight standings. The rows follow `mp_draw_scoreboard`
+Hold **Display Kills** to see the flight standings. As in the original, a campaign's standings
+leave out the deaths, which only an arena counts. The rows follow `mp_draw_scoreboard`
 (0x004AF650), which sorts by kills and then by fewest deaths. Exact ties stay in pilot slot
 order. The panel uses the installed arena sprites and shows rank, pilot, kills, deaths and
 ping. OpenReliant reports each pilot's measured round trip to the host. The client checks

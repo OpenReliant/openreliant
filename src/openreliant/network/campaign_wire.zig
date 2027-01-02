@@ -71,6 +71,14 @@ pub const CampaignLoadout = struct {
         return true;
     }
 };
+
+/// What a pilot brings from the briefing to the mission.
+pub const Briefed = struct {
+    /// The pilot's kills over the campaign so far (`net_send_my_index`, `0x004B9BC0`), which the
+    /// host counts on from and every pilot's standings show.
+    kills: i32 = 0,
+    loadout: ?CampaignLoadout = null,
+};
 const ObjectivesDisplay = engine.game.hud.Objectives;
 pub const MissionView = struct {
     pub const capacity = @sizeOf(u16) + 9 * @sizeOf(u8) + 5 * @sizeOf(f32) + (ObjectivesDisplay.per_mission + 1) * @sizeOf(i16) + @sizeOf(Facing) + Guide.capacity;

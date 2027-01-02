@@ -1358,8 +1358,8 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             };
             if (network_enabled) if (network_pilot.takeCampaignResult()) |result| {
                 if (network_pilot.client) |*client| if (client.latest) |*finished_view| if (finished_view.campaign_checkpoint) |checkpoint| {
-                    const earned = finished_view.ships[client.joined.?.slot].?.kills;
-                    if (coop_saving.record(result, earned, checkpoint)) |record| {
+                    const kills = finished_view.ships[client.joined.?.slot].?.kills;
+                    if (coop_saving.record(result, kills, checkpoint)) |record| {
                         pilot_profile.profile.keep(record);
                         pilot_profile.save();
                     }
@@ -1417,7 +1417,6 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                     front.screen = .connection;
                 }
                 coop_saving.begin(number, &pilot_profile.profile);
-                network_pilot.coop_kept_kills = coop_saving.player.kept_kills;
                 network_pilot.coop_rank = coop_saving.player.rank;
                 var service: NetworkPilot.Briefing = .{ .pilot = &network_pilot, .io = io };
                 const briefed = briefed: {
@@ -1441,7 +1440,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 switch (result) {
                     .fly => |flown| {
                         if (flown.result) |fit| coop_saving.keepLoadout(fit);
-                        network_pilot.finishBriefing(flown.result) catch
+                        network_pilot.finishBriefing(coop_saving.player.kept_kills, flown.result) catch
                             network_pilot.returnToBrowser(&front.connection, presentation, .{ .words = "Could not submit the co-op loadout" });
                     },
                     .main_menu, .simulator => network_pilot.leave(&front.connection, presentation),
@@ -1865,7 +1864,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             };
         }
         display.multiplayer = network_frame != null;
-        display.standings_first = if (display.multiplayer) network_pilot.standings_first else null;
+        display.standings = if (display.multiplayer) network_pilot.standings else null;
         display.chat_line = if (display.multiplayer and network_pilot.chat.target != null) network_pilot.chat.line.slice() else null;
         display.network_pause = if (network_frame != null) paused: {
             const shown = network_pilot.menuView(strings) orelse break :paused null;

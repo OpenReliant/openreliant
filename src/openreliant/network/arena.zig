@@ -68,7 +68,7 @@ const Pilot = struct {
     participant: game.players.ParticipantRef,
     fighter: wire.Fighter,
     team: game.players.ArenaTeam = .first,
-    loadout: ?wire.CampaignLoadout = null,
+    briefed: wire.Briefed = .{},
     // Keep the last pose while an admitted pilot waits for a free spawn marker.
     last_ship: ?wire.Ship = null,
     /// Whether the pilot has yet to get a ship in this round. Their first goes to the marker
@@ -300,7 +300,8 @@ pub fn prepareCampaign(staging: *const Arena, leg: wire.NextMission, io: std.Io,
         if (entry) |pilot| {
             if (slot >= wire.cooperative_slots) return error.InvalidCampaignCrew;
             all.players = @intCast(slot + 1);
-            if (pilot.loadout) |fit| {
+            all.player_states[slot].membership.joined.kills.count = pilot.briefed.kills;
+            if (pilot.briefed.loadout) |fit| {
                 all.loadout_ships[slot] = fit.ship.kind();
                 all.loadout_racks[slot] = fit.racks;
             }

@@ -429,9 +429,9 @@ pub fn finishMovie(client: *Client, tick: u32) !void {
     try net.send(client.conn, .{ .campaign_movie_done = tick });
 }
 
-pub fn finishBriefing(client: *Client, fit: ?wire.CampaignLoadout) !void {
+pub fn finishBriefing(client: *Client, briefed: wire.Briefed) !void {
     if (!client.roster.briefing or client.briefed or client.leaving) return;
-    try net.send(client.conn, .{ .briefed = fit });
+    try net.send(client.conn, .{ .briefed = briefed });
     client.briefed = true;
 }
 
@@ -871,7 +871,7 @@ pub fn drive(client: *Client, io: Io, controls: Controls, leave_after: ?u32) !vo
             .chat_line => |line| std.debug.print("chat {t} {d} {s}\n", .{ line.scope, line.sender, line.text.slice() }),
             .pilot_request => |asked| std.debug.print("pilot request {t} {d}\n", .{ asked.kind, asked.request.pilot.?.slot }),
             .lobby => {
-                if (client.roster.briefing) try client.finishBriefing(null);
+                if (client.roster.briefing) try client.finishBriefing(.{});
                 // The pilot is ready at once in a co-op lobby, as it finishes the briefing at once.
                 if (!client.roster.briefing and client.roster.mission != null and !client.roster.ready.isSet(client.joined.?.slot))
                     client.setLobbyReady(true);

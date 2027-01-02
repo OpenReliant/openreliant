@@ -553,7 +553,7 @@ fn seatCampaignCrew(host: *Host) !void {
         if (seat != index) {
             const pilot = host.arena.pilots[index].?;
             const admission = try host.arena.join(seat, pilot.fighter);
-            host.arena.pilots[seat].?.loadout = pilot.loadout;
+            host.arena.pilots[seat].?.briefed = pilot.briefed;
             host.arena.leave(@intCast(index));
             host.peers[seat] = peer;
             host.peers[index] = null;
@@ -863,8 +863,8 @@ fn receive(host: *Host, slot: u8, peer: *Peer, message: wire.Message, time: i64)
                 .jump_out_req => |request| if (host.acceptsFlight()) host.arena.crewJump(slot, host.tick, request),
                 .landing => |request| if (host.acceptsFlight()) host.arena.crewLand(slot, host.tick, request),
                 .player_ejected => |request| if (host.acceptsFlight()) host.arena.crewEject(slot, host.tick, request),
-                .briefed => |loadout| if (host.campaign_briefing and !peer.briefed) {
-                    host.arena.pilots[slot].?.loadout = loadout;
+                .briefed => |briefed| if (host.campaign_briefing and !peer.briefed) {
+                    host.arena.pilots[slot].?.briefed = briefed;
                     peer.briefed = true;
                 },
                 .call_sign => |name| {

@@ -2679,7 +2679,7 @@ pub const Frame = struct {
     ready: *const Readiness,
     edge_line: EdgeLine,
     multiplayer: bool = false,
-    standings_first: ?usize = null,
+    standings: ?standings.InFlight = null,
     chat_line: ?[]const u8 = null,
     relay_carrier: ?players.ControlRef = null,
     tag_bomb: ?tag_bomb.Hud = null,
@@ -3069,12 +3069,12 @@ pub fn draw(state: *const State, drawing: *Drawing, resources: *Resources, frame
         .wing_status = .{ .all = frame.all },
     };
     try state.windows.draw(pen, &placing, frame.last_view, contents, frame.all.kamovPart());
-    if (frame.standings_first) |first| {
+    if (frame.standings) |open| {
         const art = try resources.standingsArt(pen.gpa);
         const labels = if (resources.standings_font) |*font| font else pen.font;
         const teams: standings.TeamBoard = .collect(frame.all);
-        try teams.draw(placing.pen(pen, .team_standings), art, labels, .flight);
-        try standings.draw(placing.pen(pen, .standings), frame.all, art, labels, first, teams);
+        try teams.draw(placing.pen(pen, .team_standings), art, labels, false);
+        try standings.draw(placing.pen(pen, .standings), frame.all, art, labels, open, teams);
     }
     drawing.aim.under_reticle = if (frame.sight) |sight| underReticle(frame.all, .{ .sight = sight, .scale = pen.scale }) else null;
 }

@@ -75,10 +75,9 @@ feedback: [32]wire.Feedback = undefined,
 feedback_count: usize = 0,
 campaign_result: ?wire.MissionView = null,
 finishing_campaign: bool = false,
-coop_kept_kills: i32 = 0,
 coop_rank: game.gameflow.Rank = 0,
 stick: [2]i16 = @splat(0),
-standings_first: ?usize = null,
+standings: ?game.hud.standings.InFlight = null,
 /// The host's invite as the lobby and the clipboard take it, and until when the lobby says it
 /// was copied.
 invite_text: [Connection.max_target + 1]u8 = undefined,
@@ -243,13 +242,14 @@ pub const Briefing = struct {
     }
 };
 
-pub fn finishBriefing(pilot: *Graphical, result: ?engine.interface.loadout.Result) !void {
+/// The pilot flies on from the briefing with `kills` over the campaign and the loadout chosen.
+pub fn finishBriefing(pilot: *Graphical, kills: i32, result: ?engine.interface.loadout.Result) !void {
     const fit: ?wire.CampaignLoadout = if (result) |chosen| .{
         .ship = std.enums.fromInt(wire.Fighter, chosen.ship) orelse return error.InvalidCampaignLoadout,
         .racks = chosen.racks,
     } else null;
     if (fit) |loadout| if (!loadout.valid()) return error.InvalidCampaignLoadout;
-    try pilot.client.?.finishBriefing(fit);
+    try pilot.client.?.finishBriefing(.{ .kills = kills, .loadout = fit });
 }
 
 pub fn chooseShip(pilot: *Graphical, ship: wire.Fighter, screen: *Connection) void {
@@ -520,15 +520,15 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
             };
             const teams: standings.TeamBoard = .collect(flight.drawn.objects);
             const shown = standings.visibleTeamRows(controls.window, controls.scale.of(controls.window) * controls.standings_scale, teams);
-            var scroll = standings.scrollWindow(pilot.standings_first orelse 0, count, shown);
+            var scroll = standings.scrollWindow(if (pilot.standings) |open| open.first else 0, count, shown);
             if (count > shown) {
                 standings.scrollWheel(&scroll, devices.mouse.notches());
                 if (devices.keyboard.pressed(@backingInt(engine.input.Key.page_up), .none, true)) standings.scrollPage(&scroll, .up);
                 if (devices.keyboard.pressed(@backingInt(engine.input.Key.page_down), .none, true)) standings.scrollPage(&scroll, .down);
             }
-            pilot.standings_first = scroll.first;
+            pilot.standings = .{ .first = scroll.first, .arena = client.latest.?.mission == null };
         } else {
-            pilot.standings_first = null;
+            pilot.standings = null;
         }
         if (reads_controls and !consumed) {
             const scene = flight.world();
@@ -684,7 +684,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
                 if (event == .arena_returned) {
                     pilot.stopFlight(presentation);
                     pilot.pause_menu = .{};
-                    pilot.standings_first = null;
+                    pilot.standings = null;
                     pilot.lobby_notices = .{};
                     front.connection.lobby = null;
                     front.connection.ship_picker = null;
@@ -986,9 +986,6 @@ fn applyFrame(pilot: *Graphical, flight: *FlightFrame, local: *game.create.Objec
         flight.presentGuide(mission.guide);
         flight.presentRadio(lines);
         const slot = client.joined.?.slot;
-        const all = flight.drawn.objects;
-        const earned = client.latest.?.ships[slot].?.kills;
-        all.player_states[slot].membership.joined.kills.count = pilot.coop_kept_kills +| earned;
         flight.drawn.player.rank = pilot.coop_rank;
         // The original announces a takeover once, using string 0x558.
         if (slot != 0 and mission.lead == slot and !flight.lead_announced) {

@@ -13,6 +13,7 @@ pub const Scenario = engine.game.dmscenarios.Scenario;
 const campaign = @import("campaign_wire.zig");
 pub const MissionView = campaign.MissionView;
 pub const CampaignLoadout = campaign.CampaignLoadout;
+pub const Briefed = campaign.Briefed;
 pub const CampaignLine = campaign.CampaignLine;
 pub const Feedback = campaign.Feedback;
 pub const MissionMusic = @import("mission_music.zig");
@@ -22,7 +23,7 @@ pub const Debrief = campaign.Debrief;
 pub const DebriefChoice = campaign.DebriefChoice;
 pub const NextMission = campaign.NextMission;
 pub const CampaignCheckpoint = campaign.Checkpoint;
-pub const revision: u16 = 52;
+pub const revision: u16 = 53;
 pub const Team = engine.game.players.ArenaTeam;
 
 fn readTeam(reader: *std.Io.Reader) !Team {
@@ -1351,8 +1352,9 @@ pub const Message = union(enum(u8)) {
     landing: CrewRequest,
     /// A pilot ejects, as `DPGMESSAGE_PLAYEREJECTED` (0x45) says.
     player_ejected: CrewRequest,
-    /// A pilot finished the briefing, with its loadout, in place of `DPIMESSAGE_SENDLOADOUT` (0x0F).
-    briefed: ?CampaignLoadout,
+    /// A pilot finished the briefing, with its kills and loadout, in place of
+    /// `DPIMESSAGE_SENDMYINDEX` (0x11) and `DPIMESSAGE_SENDLOADOUT` (0x0F).
+    briefed: Briefed,
     /// The host gives a co-op pilot its seat for the mission.
     campaign_seat: Admission,
     /// The arena's shared objects. OpenReliant's.
@@ -1532,9 +1534,12 @@ pub const Message = union(enum(u8)) {
             .gates_page => |*page| try page.write(&w),
             .jump_page => |*page| try page.write(&w),
             .mission_music => |cue| try cue.write(&w),
-            .briefed => |selected| if (selected) |fit| {
-                try w.writeByte(@backingInt(fit.ship));
-                for (fit.racks) |rack| try w.writeInt(i16, @backingInt(rack), .little);
+            .briefed => |briefed| {
+                try w.writeInt(i32, briefed.kills, .little);
+                if (briefed.loadout) |fit| {
+                    try w.writeByte(@backingInt(fit.ship));
+                    for (fit.racks) |rack| try w.writeInt(i16, @backingInt(rack), .little);
+                }
             },
             .beacon_notice => |notice| {
                 try w.writeByte(@intCast(notice.event.pilot.slot));
@@ -1825,11 +1830,13 @@ pub const Message = union(enum(u8)) {
             .jump_page => .{ .jump_page = try JumpPage.read(&r) },
             .mission_music => .{ .mission_music = try .read(&r) },
             .briefed => ready: {
-                if (r.bufferedLen() == 0) break :ready .{ .briefed = null };
+                const kills = try r.takeInt(i32, .little);
+                if (kills < 0) return error.InvalidKills;
+                if (r.bufferedLen() == 0) break :ready .{ .briefed = .{ .kills = kills } };
                 var fit: CampaignLoadout = .{ .ship = try r.takeEnum(Fighter, .little), .racks = undefined };
                 for (&fit.racks) |*rack| rack.* = @fromBackingInt(try r.takeInt(i16, .little));
                 if (!fit.valid()) return error.InvalidCampaignLoadout;
-                break :ready .{ .briefed = fit };
+                break :ready .{ .briefed = .{ .kills = kills, .loadout = fit } };
             },
             .beacon_notice => notice: {
                 const slot = try r.takeByte();
@@ -1968,6 +1975,17 @@ test "the split campaign leg and in-flight movie use reliable phase records" {
     view.ships[0] = .{ .generation = 9, .position = @splat(0), .kamov = true };
     const snapshot: Message = .{ .view = view };
     try std.testing.expectEqualDeep(view, (try Message.decode(try snapshot.encode(&buffer))).view);
+}
+
+test "a pilot brings its kills from the briefing, with or without a loadout" {
+    var buffer: [capacity]u8 = undefined;
+    const fit: CampaignLoadout = .{ .ship = .predator, .racks = @splat(.of(.none)) };
+    for ([_]?CampaignLoadout{ null, fit }) |loadout| {
+        const sent: Message = .{ .briefed = .{ .kills = 17, .loadout = loadout } };
+        try std.testing.expectEqualDeep(sent, try Message.decode(try sent.encode(&buffer)));
+    }
+    const less: Message = .{ .briefed = .{ .kills = -1 } };
+    try std.testing.expectError(error.InvalidKills, Message.decode(try less.encode(&buffer)));
 }
 
 test "versions compare by protocol and snapshots retain slot identities" {
