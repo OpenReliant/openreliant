@@ -21,8 +21,12 @@ using DatagramHandler = int (*)(const uint8_t *packet, int size, const uint8_t *
 extern "C" void OpenReliant_SetDatagramHandler(DatagramHandler handler);
 
 constexpr int dropped_for_lag = k_ESteamNetConnectionEnd_App_Min + 1;
-constexpr int queued_messages = 32;
-constexpr int queued_bytes = 4096;
+// The host sends about 2 KB a step, so what one side holds unread covers a second of frames that
+// take too long. What doesn't fit is lost.
+constexpr int received_messages = 128;
+constexpr int received_bytes = 64 * 1024;
+// A pilot whose connection can't keep up fills this, which is how the host finds it.
+constexpr int unsent_bytes = 4096;
 
 static void report(ESteamNetworkingSocketsDebugOutputType type, const char *message) {
     session_log(type <= k_ESteamNetworkingSocketsDebugOutputType_Error ? LogLevel::err : LogLevel::warn, message);
@@ -80,8 +84,8 @@ extern "C" bool session_init(const char *root, size_t root_size,
     const bool configured =
         (root ? OpenReliant_SetTransportRoot(root, root_size) : !certificate) &&
         openreliant::gns::require_encryption(utils) &&
-        openreliant::gns::receive_limits(max_message, queued_messages, queued_bytes) &&
-        utils->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_SendBufferSize, queued_bytes) &&
+        openreliant::gns::receive_limits(max_message, received_messages, received_bytes) &&
+        utils->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_SendBufferSize, unsent_bytes) &&
         utils->SetGlobalCallback_SteamNetConnectionStatusChanged(changed) &&
         (!certificate || session_set_certificate(certificate, size));
     if (!configured) {
