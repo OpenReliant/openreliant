@@ -277,6 +277,5 @@ test "READY is sent once while the mouse is held" {
     const at = buttons.get(.ready).hot.middle();
     const window = canvas_module.size;
     try std.testing.expectEqual(.ready, Connection.testing.click(&screen, at, &keys, &typed, window).?.debrief_choice);
-    // The host's word that the pilot is ready hasn't come back yet.
     try std.testing.expectEqual(null, screen.frame(.{ .at = at, .down = true }, &keys, &typed, window));
 }

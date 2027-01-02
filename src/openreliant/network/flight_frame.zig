@@ -2543,7 +2543,6 @@ test "a ship the host holds still isn't flown on ahead of the host" {
         try std.testing.expect(length(remote.drawn.position - held) < 1);
     }
 
-    // Once the host lets it go, it flies on.
     snapshot.ships[1].?.jumping = false;
     snapshot.tick += 1;
     snapshot.clock = frame.drawn.clock.mission_ticks - target_lead;

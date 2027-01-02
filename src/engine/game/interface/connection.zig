@@ -172,7 +172,6 @@ first: usize = 0,
 editing: bool = true,
 hover: ?Layout.Control = null,
 quit_prompt: ?dialog.Confirm = null,
-/// The pointer's button, whose every press acts once.
 press: input.FreshPress = .{},
 help: tooltips.Tooltips = .{},
 shown_help: ?tooltips.Tooltip = null,
@@ -285,8 +284,7 @@ fn fighterField(layout: Layout) Area {
     return .{ .x = bottom.x + 218, .y = bottom.y, .width = 140, .height = 20 };
 }
 
-/// A pass of the screen, or of the lobby, the debriefing or the dialog open on it. A click acts
-/// once, as the button goes down.
+/// A pass of the screen, or of what is open on it.
 pub fn frame(screen: *Connection, pointer: canvas_module.Pointer, keys: *input.Keyboard, typed: *winmain.Typed, window: [2]u32) ?Action {
     var mouse = pointer;
     mouse.down = screen.press.began(pointer.down);
@@ -622,7 +620,6 @@ test "the browser only offers hosting when the transport is available" {
 }
 
 pub const testing = struct {
-    /// A frame of `screen` with the button up, then one with it down at `at`.
     pub fn click(screen: *Connection, at: [2]i32, keys: *input.Keyboard, typed: *winmain.Typed, window: [2]u32) ?Action {
         _ = screen.frame(.{ .at = at }, keys, typed, window);
         return screen.frame(.{ .at = at, .down = true }, keys, typed, window);

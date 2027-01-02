@@ -1448,7 +1448,6 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 continue;
             };
             const in_arena = network_enabled and network_pilot.flying();
-            // A button held as the flight ends isn't pressed on the screen that comes next.
             if (in_arena) front.press = .{};
             const front_outcome = if (console_up or in_arena) null else front.frame(front_context);
             // The movie a menu script asked for (`ui.play_movie`).
@@ -1841,7 +1840,6 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 break :frame null;
             };
         };
-        // The loading screen stands in the window until every pilot has loaded the flight.
         if (network_frame != null and network_pilot.waitingForCrew()) {
             if (pacing.rate(window)) |rate| pacer.wait(rate);
             continue;

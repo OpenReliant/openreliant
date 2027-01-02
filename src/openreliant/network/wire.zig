@@ -237,8 +237,7 @@ pub const Roster = struct {
     mission: ?u16 = null,
     paused: bool = false,
     briefing: bool = false,
-    /// The host holds the flight at its first step until every pilot has loaded it, and `loaded`
-    /// has the pilots who have.
+    /// The flight waits at its first step until every pilot is in `loaded`.
     loading: bool = false,
     loaded: std.StaticBitSet(slots) = .empty,
     dedicated: bool = false,
@@ -251,7 +250,6 @@ pub const Roster = struct {
 
     pub const Pilot = engine.game.interface.Connection.Lobby.Pilot;
 
-    /// What the session does, as the wire has it.
     const Phase = enum(u8) { running, paused, briefing, loading, _ };
 
     fn phase(roster: *const Roster) Phase {
@@ -485,8 +483,7 @@ pub const Ship = struct {
     kills: i32 = 0,
     deaths: u32 = 0,
     cloaked: bool = false,
-    /// The ship stands still and can't fire: a jump or a camera shot holds it
-    /// (`GameObject.flags.jumping`).
+    /// Held still by a jump or a camera shot (`GameObject.flags.jumping`).
     jumping: bool = false,
     respawn: u16 = 0,
     targetable: bool = true,
@@ -2045,7 +2042,6 @@ test "co-op lobby readiness round-trips and requires a present seat" {
     message.roster.ready.set(2);
     const decoded = (try Message.decode(try message.encode(&buffer))).roster;
     try std.testing.expect(decoded.ready.isSet(2));
-    // While a briefing runs, the marks are of the pilots who are done with it.
     message.roster.briefing = true;
     try std.testing.expectEqual(message.roster, (try Message.decode(try message.encode(&buffer))).roster);
     message.roster.ready.set(1);

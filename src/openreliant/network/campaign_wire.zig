@@ -72,10 +72,8 @@ pub const CampaignLoadout = struct {
     }
 };
 
-/// What a pilot brings from the briefing to the mission.
 pub const Briefed = struct {
-    /// The pilot's kills over the campaign so far (`net_send_my_index`, `0x004B9BC0`), which the
-    /// host counts on from and every pilot's standings show.
+    /// Over the campaign so far (`net_send_my_index`, `0x004B9BC0`).
     kills: i32 = 0,
     loadout: ?CampaignLoadout = null,
 };

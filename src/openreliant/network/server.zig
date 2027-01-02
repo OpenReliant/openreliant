@@ -43,7 +43,6 @@ const timeout = 5 * std.time.us_per_s;
 const crew_wait = 180 * std.time.us_per_s;
 const loading_timeout = 60 * std.time.us_per_s;
 const held_input_timeout = 250 * std.time.us_per_ms;
-/// How often the roster goes out while the host sends no views.
 const held_roster_interval = std.time.us_per_s;
 // pause_screen_multiplayer (0x0048E62D) shows a drop control past 100 game ticks of round-trip time.
 const slow_round_trip = 100 * std.time.ms_per_s / game.main.ticks_per_second;
@@ -138,7 +137,7 @@ held_since: ?i64 = null,
 paused: bool = false,
 paused_view_pending: bool = false,
 next_held_roster: i64 = 0,
-/// Whether the flight waits at its first step for every pilot to load it (`flightLoading`).
+/// `flightLoading`.
 loading: bool = false,
 projectile_pages: [ProjectilePage.pages]bool = @splat(false),
 /// The mission's objects as each client holds them, made with the first mission's view.
@@ -366,8 +365,7 @@ fn slotFor(host: *const Host, conn: net.Connection) ?u8 {
     return null;
 }
 
-/// Why the host takes no new pilot now, or null when it takes one: the session is ending, a co-op
-/// campaign has left its lobby, or every slot is taken. `local` is the host's own pilot.
+/// Why the host takes no new pilot now, if it doesn't.
 fn refusal(host: *const Host, local: bool) ?net.Reason {
     if (host.final_tick != null) return .none;
     if (host.campaign_briefing or host.arena.campaign != null) return .under_way;
@@ -778,11 +776,8 @@ fn chatCallSign(host: *const Host, claimed: wire.CallSign) wire.CallSign {
     return name;
 }
 
-/// Where a pilot's joining stands after a message: it goes on, the pilot has a slot, or the host
-/// turns them away.
 const Joining = union(enum) { waiting, admitted, refused: net.Reason };
 
-/// Takes a message from a connection not yet admitted.
 fn admit(host: *Host, index: usize, message: wire.Message, time: i64) !Joining {
     const peer = &host.pending[index].?;
     if (message == .leave or host.final_tick != null) return .{ .refused = .none };
@@ -1077,10 +1072,9 @@ test "a late step's press flies once, with the newest command and trigger" {
     try std.testing.expectEqual(flight_input.Step{ .full = true }, timed.take(12).?.step);
 }
 
-/// Whether the flight still waits at its first step for a pilot who is loading it. The original
-/// starts a network game once every pilot has loaded it: `WinMain` (`0x004A8B10`) waits for
-/// `net_all_ready` (`0x004B66D0`) after `mission_start`. A pilot who takes longer than
-/// `loading_timeout` no longer holds the others.
+/// Whether the flight still waits at its first step for a pilot who is loading it, up to
+/// `loading_timeout`, as `WinMain` (`0x004A8B10`) waits for `net_all_ready` (`0x004B66D0`) after
+/// `mission_start`.
 fn flightLoading(host: *Host, time: i64) bool {
     if (!host.loading) return false;
     for (host.peers) |entry| {
@@ -1101,7 +1095,6 @@ test flightLoading {
     try std.testing.expect(try host.receive(1, &host.peers[1].?, .{ .flight_ready = 42 }, 2));
     try std.testing.expect(!host.flightLoading(2));
     try std.testing.expect(host.acceptsFlight());
-    // Past the time a pilot has to load, the others fly.
     host.loading = true;
     host.peers[1].?.loading_until = loading_timeout;
     try std.testing.expect(host.flightLoading(3));
@@ -1179,8 +1172,7 @@ pub fn playingCount(host: *const Host) usize {
     return count;
 }
 
-/// Whether the co-op lobby shows a pilot ready. While a briefing runs, that is each pilot who is
-/// done with it. Before it, a pilot who clicked Ready, and `own`, the host's own pilot, always.
+/// `own` is a player host's own pilot, who clicks no Ready.
 fn showsReady(peer: Peer, own: bool, briefing: bool) bool {
     return if (briefing) peer.briefed else own or peer.lobby_ready;
 }
@@ -1929,8 +1921,7 @@ pub fn pump(host: *Host) !Pumped {
     if (starting_round) if (host.roundStats()) |rounds| {
         rounds.started += 1;
     };
-    // The clients load the flight from its first view, so the host flies one step, and then waits
-    // for them. The roster goes ahead of that view.
+    // The clients load the flight from its first view, so the host flies one step before it waits.
     if (starting_round and host.start == .launched) {
         host.loading = true;
         host.roster_dirty = true;
@@ -1985,7 +1976,7 @@ pub fn pump(host: *Host) !Pumped {
         try host.broadcast(view, .paused);
         host.beginMovie(time);
     } else if (host.loading and delivery == .flight) {
-        // The clients load the flight from this view, so it must arrive.
+        // The first view must arrive, so it goes reliably.
         try host.broadcast(view, .paused);
     } else if (delivery != .flight or sendsFlightView(host.tick)) try host.broadcast(view, delivery);
     if (delivery == .flight) {
@@ -2085,7 +2076,6 @@ fn sendMirror(host: *Host) !void {
     try host.sendMirrorPages();
 }
 
-/// Sends each pilot what they don't hold yet of the objects as the host last took them.
 fn sendMirrorPages(host: *Host) !void {
     const sender = host.mirror orelse return;
     const all = host.arena.mission.objects;

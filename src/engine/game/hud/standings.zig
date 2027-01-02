@@ -175,16 +175,13 @@ pub fn draw(pen: hud.Pen, all: *const Objects, art: ?*hud.Art, labels: *hud.Open
     try drawRows(pen, rows, art, labels, scroll, .{ .arena = open.arena }, teams);
 }
 
-/// What decides the pilots' panel's place and columns.
 pub const Mode = struct {
     paused: bool = false,
     /// Only the arena's standings list deaths (`multiplayer_mission`, `0x00582E8C`).
     arena: bool,
 };
 
-/// The standings a pilot has open in flight.
 pub const InFlight = struct {
-    /// The first row shown.
     first: usize = 0,
     arena: bool,
 };

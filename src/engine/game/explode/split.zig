@@ -105,9 +105,7 @@ pub const Splits = struct {
         }
     }
 
-    /// Shows the end of `split` on a pilot's machine, where the host's word that it ended comes
-    /// before its time is up here. The ship and its other half keep how they move and stand, which
-    /// the host has already set.
+    /// Shows the end of a split the host has already ended, keeping what the host set on both halves.
     fn showEnd(split: anytype, world: gameobj.World) void {
         const all = world.objects;
         const ship = &all.slots[split.ship.slot];
@@ -221,7 +219,6 @@ pub const Split = struct {
         };
     }
 
-    /// The split's end, by its kind.
     fn end(split: *Split, world: gameobj.World) void {
         switch (split.sequence.mode) {
             .sweep => split.sweepEnd(world),
@@ -953,7 +950,6 @@ fn testingSweep(drawn: bool) !struct { u64, ?u16, Vector } {
     return .{ mission.random.fingerprint(), if (other) |half| half.slot else null, velocity };
 }
 
-/// A mission with a Badanov of one hull part, which a sweep splits.
 const TestSweep = struct {
     stage: explode.testing.Stage,
     fixture: create.testing.Model,
@@ -1001,7 +997,6 @@ test "a pilot's machine shows a split's end as the host's word of it arrives" {
     world.presentation_only = true;
     splits.frame(world);
 
-    // The host's split has ended, and its ship and the other half move as the host says.
     const ship = &all.slots[sweep.ship];
     ship.object.ends.split_ended = true;
     ship.object.velocity = .{ .x = 1, .y = 2, .z = 3 };

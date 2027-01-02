@@ -305,16 +305,15 @@ pub fn sendFlown(client: *Client, now: i64, tick: i32, command: flight.Command, 
     try client.sendInput(now, command, tick);
 }
 
-/// Sends the step's input with the presses and the weapon order that wait. If the transport has too
-/// much queued to take them, they count as lost on the way: the next input carries the steps again,
-/// and the presses and the order go with it. A lost connection is reported by `status`.
+/// Sends the step's input with the presses and the weapon order that wait. One the transport has no
+/// room for counts as lost on the way: the next input carries its steps again.
 fn sendInput(client: *Client, now: i64, command: flight.Command, tick: ?i32) !void {
     client.trySendInput(command, tick) catch |err| if (err != error.SendFailed) return err;
     client.sequence +%= 1;
     client.next_input = now + client.inputInterval();
 }
 
-/// How often an input goes out. Outside a flight it only tells the host that the pilot is there.
+/// Outside a flight, an input only tells the host that the pilot is there.
 fn inputInterval(client: *const Client) i64 {
     return if (client.latest == null or client.result_tick != null) idle_input_interval else wire.step_us;
 }
@@ -486,8 +485,6 @@ fn keepMissionPage(client: *Client, kept: anytype, page: @typeInfo(@TypeOf(kept.
     return .mission_page;
 }
 
-/// Takes one message from the host, and says what it leaves the caller to do: `idle` for one
-/// that only updates what the client holds, or that it passes over.
 fn take(client: *Client, message: wire.Message, now: i64) !Event {
     switch (message) {
         .set_player => |entry| {
@@ -519,7 +516,6 @@ fn take(client: *Client, message: wire.Message, now: i64) !Event {
             const returned = roster.lobby != null and roster.arena_floor > client.roster.arena_floor;
             if (returned) client.clearFlightView();
             client.roster = roster;
-            // A session that is paused or loading sends its roster while it sends no views.
             if (roster.paused or roster.loading or returned) client.deadline = now + timeout;
             if (returned) return .arena_returned;
             if (client.latest == null and !client.second_part and (roster.lobby != null or roster.mission != null)) return .lobby;

@@ -235,8 +235,7 @@ comptime {
 
 // --- Bits ---------------------------------------------------------------------------------------
 
-/// Packs values bit by bit into a fixed buffer, least significant bit first. Setting `bit` back to
-/// an earlier place takes back what was written after it.
+/// Packs values bit by bit, least significant bit first. Setting `bit` back takes back what follows.
 pub const Writer = struct {
     bytes: []u8,
     bit: usize = 0,

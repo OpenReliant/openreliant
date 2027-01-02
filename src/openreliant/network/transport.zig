@@ -3,10 +3,7 @@ const wire = @import("wire.zig");
 
 pub const Connection = u32;
 pub const Status = enum(c_int) { incoming, authenticated, closed, unverified, lost, dropped, under_way, full };
-/// Why one side closes a connection, which the other side reads as `Status.closed`, or as
-/// `dropped`, `under_way` or `full`.
 pub const Reason = enum(c_int) { none, lag, under_way, full };
-/// How serious a message of the transport's is.
 pub const LogLevel = enum(c_int) { err, warn, info };
 pub extern fn session_init(root: ?[*]const u8, root_size: usize, certificate: ?[*]const u8, size: c_int, max_message: c_int) bool;
 pub extern fn session_set_certificate(certificate: [*]const u8, size: c_int) bool;

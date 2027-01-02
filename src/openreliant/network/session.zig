@@ -35,7 +35,7 @@ fn status(conn: net.Connection, event: net.Status, identity: ?[*:0]const u8) cal
     if (current.client != null) net.session_close(conn, .none);
 }
 
-/// Logs a message of the transport's. It can come from the transport's own thread.
+/// Can be called from the transport's own thread.
 fn logTransport(level: net.LogLevel, message: [*:0]const u8) callconv(.c) void {
     const log = std.log.scoped(.transport);
     switch (level) {

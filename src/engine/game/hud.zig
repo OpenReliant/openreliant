@@ -7436,7 +7436,6 @@ test Interference {
     shown.faded_at = 100;
     shown.fade(120);
     try std.testing.expectApproxEqAbs(Interference.hit_level - 20 * Interference.fade_per_tick, shown.level, 1e-6);
-    // A clock set back to the host's doesn't brighten it.
     const level = shown.level;
     shown.fade(60);
     try std.testing.expectEqual(level, shown.level);

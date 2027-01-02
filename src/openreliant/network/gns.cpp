@@ -12,7 +12,7 @@
 enum class Status : int { incoming, authenticated, closed, unverified, lost, dropped, under_way, full };
 extern "C" void session_status(uint32_t conn, Status status, const char *identity);
 enum class LogLevel : int { err, warn, info };
-// Logs what the transport says. It can come from the transport's own thread.
+// Can be called from the transport's own thread.
 extern "C" void session_log(LogLevel level, const char *message);
 extern "C" bool OpenReliant_SetTransportRoot(const char *key, size_t size);
 extern "C" void OpenReliant_ClearTransportRoot();
@@ -20,10 +20,8 @@ extern "C" bool OpenReliant_SetTransportCertificate(const void *certificate, int
 using DatagramHandler = int (*)(const uint8_t *packet, int size, const uint8_t *from, uint8_t *answer, int capacity);
 extern "C" void OpenReliant_SetDatagramHandler(DatagramHandler handler);
 
-// Why one side closes a connection, which the other side reads with the close.
 enum class Reason : int { none, lag, under_way, full };
 
-// The transport's code for a reason of the game's own.
 constexpr int end_code(Reason reason) { return k_ESteamNetConnectionEnd_App_Min + static_cast<int>(reason); }
 
 static Status closed_status(int code) {
@@ -35,11 +33,10 @@ static Status closed_status(int code) {
     }
 }
 
-// The host sends about 2 KB a step, so what one side holds unread covers a second of frames that
-// take too long. What doesn't fit is lost.
+// Covers a second of the host's messages while a frame takes too long. What doesn't fit is lost.
 constexpr int received_messages = 128;
 constexpr int received_bytes = 64 * 1024;
-// A pilot whose connection can't keep up fills this, which is how the host finds it.
+// Filling this is how the host finds a pilot whose connection can't keep up.
 constexpr int unsent_bytes = 4096;
 
 static void report(ESteamNetworkingSocketsDebugOutputType type, const char *message) {

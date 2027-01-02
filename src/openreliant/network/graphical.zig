@@ -242,7 +242,6 @@ pub const Briefing = struct {
     }
 };
 
-/// The pilot flies on from the briefing with `kills` over the campaign and the loadout chosen.
 pub fn finishBriefing(pilot: *Graphical, kills: i32, result: ?engine.interface.loadout.Result) !void {
     const fit: ?wire.CampaignLoadout = if (result) |chosen| .{
         .ship = std.enums.fromInt(wire.Fighter, chosen.ship) orelse return error.InvalidCampaignLoadout,
@@ -894,7 +893,7 @@ pub const LoadingScreen = struct {
 const LoadingPlayers = struct {
     rows: [wire.slots]game.xtrabits.loading.Player,
 
-    /// The rows' names are slices of `roster`.
+    /// The names point into `roster`.
     fn take(players: *LoadingPlayers, roster: *const wire.Roster) []const game.xtrabits.loading.Player {
         var count: usize = 0;
         for (&roster.pilots, 0..) |*entry, slot| {
@@ -920,7 +919,6 @@ test LoadingPlayers {
     try std.testing.expect(listed.take(&roster)[0].ready);
 }
 
-/// Whether this pilot has loaded the flight, and keeps the loading screen up until the others have.
 pub fn waitingForCrew(pilot: *const Graphical) bool {
     const client = if (pilot.client) |*active| active else return false;
     return pilot.flight != null and pilot.session_lost == null and client.roster.loading;

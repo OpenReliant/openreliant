@@ -99,7 +99,7 @@ chat_hover: ?canvas_module.Arrow = null,
 local_slot: usize,
 dedicated: bool = false,
 ready: Crew.Pilots = .empty,
-/// Whether the crew is in the briefing, when `ready` holds the pilots who are done with it.
+/// While it runs, `ready` has the pilots who are done with it.
 briefing: bool = false,
 scenario: scenarios.Scenario = .asteroid_field,
 mission: ?u16 = null,
@@ -176,16 +176,13 @@ fn rowHeight(lobby: Lobby) i32 {
     return if (lobby.mission == null) arena_row_height else coop_row_height;
 }
 
-/// How far the labels stand above their boxes.
 const coop_label_rise = 14;
 const arena_label_rise = 17;
-/// Where a pilot's row says that there are no teams.
 const no_team_x = 564;
 
 const Field = struct {
     box: Area,
     label: Label,
-    /// How far the label stands above the box, and the value below the box's top.
     label_rise: i32 = arena_label_rise,
     value_drop: i32 = 3,
     alignment: ui.draw.Align = .left,
@@ -530,7 +527,6 @@ fn drawSetup(lobby: *const Lobby, surface: ui.draw.Surface, source: ui.text.Sour
     try skin.button(setup_done).paint(surface, source.words(select_mode), true, lobby.setup_hover == .done);
 }
 
-/// Whether the host has a pilot as ready.
 fn isReady(lobby: Lobby, slot: usize) bool {
     return slot < Crew.size and lobby.ready.isSet(slot);
 }
@@ -951,7 +947,6 @@ test "the host says who is ready" {
     try std.testing.expect(lobby.frame(click, &keys, &typed, canvas_module.size).?.ready);
     lobby.ready.set(0);
     try std.testing.expect(!lobby.frame(click, &keys, &typed, canvas_module.size).?.ready);
-    // Nobody takes back that they are done with the briefing.
     lobby.briefing = true;
     try std.testing.expectEqual(null, lobby.controlAt(coop_start.box.middle()));
 }
