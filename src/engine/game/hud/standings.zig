@@ -201,8 +201,8 @@ pub fn drawLoading(pen: hud.Pen, rows: []const LoadingRow, art: ?*hud.Art, label
     try drawFrame(pen, placement, art, rows.len, first_row);
     var headings = pen;
     headings.font = labels;
-    try placement.text(headings, pilot_x, 0, "PLAYER", heading_colour, .left, pilot_width);
-    try placement.text(headings, ping_x, 0, "STATUS", heading_colour, .centre, tally_width);
+    try placement.text(headings, pilot_x, 0, pen.strings.stringOr(0xBF, "PLAYER"), heading_colour, .left, pilot_width);
+    try placement.text(headings, ping_x, 0, pen.strings.stringOr(0x142, "STATUS"), heading_colour, .centre, tally_width);
     const pilot = pen.strings.stringOr(0xBF, "Pilot");
     for (rows, 0..) |row, at| {
         const y: f32 = @floatFromInt(first_row - 1 + @as(i32, @intCast(at)) * row_height);

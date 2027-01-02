@@ -207,6 +207,7 @@ const own_text = blk: {
         @import("game_modes.zig").named,
         @import("connection.zig").named,
         @import("connection/lobby.zig").named,
+        @import("saved_games.zig").named,
         @import("../hudoptions/multiplayer.zig").named,
     }) |screen| refs = refs ++ ui.text.refsIn(screen);
     break :blk refs;

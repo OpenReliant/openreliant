@@ -1353,7 +1353,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                         service.failed = true;
                     };
                 } else if (!service.failed) return;
-                if (service.failed) network_pilot.returnToBrowser(&front.connection, presentation, .{ .words = "Connection lost during movie" });
+                if (service.failed) network_pilot.returnToBrowser(&front.connection, presentation, NetworkPilot.connection_lost);
                 continue;
             };
             if (network_enabled) if (network_pilot.takeCampaignResult()) |result| {
@@ -1406,7 +1406,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                     }
                 }
                 if (service.failed) {
-                    network_pilot.returnToBrowser(&front.connection, presentation, .{ .words = "Connection lost during debrief" });
+                    network_pilot.returnToBrowser(&front.connection, presentation, NetworkPilot.connection_lost);
                 } else if (!shared_debrief) {
                     _ = try rooms.?.modeItac(&summary) orelse return;
                 }
@@ -1434,7 +1434,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                     break :briefed choice;
                 };
                 if (service.failed) {
-                    network_pilot.returnToBrowser(&front.connection, presentation, .{ .words = "Connection lost during briefing" });
+                    network_pilot.returnToBrowser(&front.connection, presentation, NetworkPilot.connection_lost);
                     continue;
                 }
                 const result = briefed orelse return;
@@ -1442,7 +1442,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                     .fly => |flown| {
                         if (flown.result) |fit| coop_saving.keepLoadout(fit);
                         network_pilot.finishBriefing(coop_saving.player.kept_kills, flown.result) catch
-                            network_pilot.returnToBrowser(&front.connection, presentation, .{ .words = "Could not submit the co-op loadout" });
+                            network_pilot.returnToBrowser(&front.connection, presentation, NetworkPilot.connection_lost);
                     },
                     .main_menu, .simulator => network_pilot.leave(&front.connection, presentation),
                 }
@@ -1552,7 +1552,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                             coop_saving = .init(front.pilot);
                             pilot_profile.saveWith(front.pilot.call_sign.slice());
                             network_pilot.start(io, target, &front.connection, &front.pilot.call_sign);
-                        } else front.connection.message = .{ .words = "Multiplayer is unavailable in this build" };
+                        } else front.connection.message = game.interface.Connection.named.no_multiplayer;
                         continue;
                     },
                     .quit => return,
@@ -1837,7 +1837,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 .models = types.models,
             }) catch |err| frame: {
                 std.log.warn("could not display the multiplayer arena: {s}", .{@errorName(err)});
-                network_pilot.returnToBrowser(&front.connection, presentation, .{ .words = "Could not load the multiplayer arena" });
+                network_pilot.returnToBrowser(&front.connection, presentation, game.interface.Connection.named.no_mission);
                 break :frame null;
             };
         };

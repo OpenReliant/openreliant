@@ -42,7 +42,7 @@ pub const named = struct {
     pub const invite_copied: ui.text.Ref = .of("multiplayer.lobby.invite_copied", "Copied. Paste it in a message to your friends.");
     pub const invite_preparing: ui.text.Ref = .of("multiplayer.lobby.invite_preparing", "Getting ready...");
     pub const invite_unavailable: ui.text.Ref = .of("multiplayer.lobby.invite_unavailable", "Not available: the directory can't be reached.");
-    pub const waiting: ui.text.Ref = .of("multiplayer.lobby.waiting", "WAITING");
+    pub const waiting: ui.text.Ref = .stringOr(0x30E, "WAITING");
     pub const for_pilots: ui.text.Ref = .of("multiplayer.lobby.for_pilots", "FOR PILOTS");
     /// The tooltips of the buttons OpenReliant adds.
     pub const help_setup: ui.text.Ref = .of("multiplayer.lobby.help_setup", "Click to choose who can join, and to copy the invite for your friends.");

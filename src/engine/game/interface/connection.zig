@@ -21,7 +21,7 @@ pub const named = struct {
     pub const joined: ui.text.Ref = .of("multiplayer.joined", "JOINED");
     pub const waiting: ui.text.Ref = .of("multiplayer.waiting_for_pilots", "WAITING FOR PILOTS");
     pub const leave_hint: ui.text.Ref = .of("multiplayer.leave_hint", "MAIN MENU TO LEAVE");
-    pub const no_sessions: ui.text.Ref = .of("multiplayer.no_sessions", "No sessions found");
+    pub const no_sessions: ui.text.Ref = .stringOr(0x13A, "No Sessions found");
     pub const no_internet: ui.text.Ref = .of("multiplayer.no_internet", "Internet discovery unavailable");
     pub const no_lan: ui.text.Ref = .of("multiplayer.no_lan", "LAN discovery unavailable");
     pub const refresh: ui.text.Ref = .of("multiplayer.refresh", "REFRESH");
@@ -34,6 +34,24 @@ pub const named = struct {
     pub const help_host: ui.text.Ref = .of("multiplayer.help_host", "Choose a co-op or deathmatch game to host.");
     /// The tooltip of a game this version can't join: `{1}` is its protocol and `{2}` this one's.
     pub const incompatible: ui.text.Ref = .of("multiplayer.incompatible", "Incompatible server version: {1} (have {2})");
+    /// What the screen says as a session starts, waits and ends.
+    pub const round_finished: ui.text.Ref = .of("multiplayer.round_finished", "Round finished");
+    pub const looking_up: ui.text.Ref = .of("multiplayer.looking_up", "Looking up the server...");
+    pub const connecting: ui.text.Ref = .of("multiplayer.connecting", "Connecting...");
+    pub const no_directory: ui.text.Ref = .of("multiplayer.no_directory", "Could not reach the directory");
+    pub const port_taken: ui.text.Ref = .of("multiplayer.port_taken", "Could not open the LAN game port");
+    pub const host_failed: ui.text.Ref = .of("multiplayer.host_failed", "Could not start the LAN game");
+    pub const wrong_identity: ui.text.Ref = .of("multiplayer.wrong_identity", "Server identity does not match the invite");
+    pub const mission_under_way: ui.text.Ref = .of("multiplayer.mission_under_way", "Mission in progress");
+    pub const session_full: ui.text.Ref = .of("multiplayer.session_full", "Session full");
+    pub const no_mission: ui.text.Ref = .of("multiplayer.no_mission", "Could not load the multiplayer mission");
+    pub const no_multiplayer: ui.text.Ref = .of("multiplayer.no_multiplayer", "Multiplayer is unavailable in this build");
+    pub const waiting_for_briefing: ui.text.Ref = .of("multiplayer.waiting_for_briefing", "Waiting for the briefing");
+    pub const left_behind: ui.text.Ref = .of("multiplayer.left_behind", "The campaign continued without this pilot");
+    pub const campaign_continuing: ui.text.Ref = .of("multiplayer.campaign_continuing", "The LAN campaign is continuing");
+    pub const campaign_complete: ui.text.Ref = .of("multiplayer.campaign_complete", "Campaign complete");
+    pub const mission_complete: ui.text.Ref = .of("multiplayer.mission_complete", "Mission complete");
+    pub const mission_ended: ui.text.Ref = .of("multiplayer.mission_ended", "Mission ended");
 };
 const Connection = @This();
 const tooltips = @import("../itac/tooltips.zig");
