@@ -970,7 +970,7 @@ pub fn drive(client: *Client, io: Io, controls: Controls, leave_after: ?u32) !vo
                 } else if (leave_after == views) try client.leave(io);
             },
         }
-        try io.sleep(.fromMilliseconds(poll_ms), .awake);
+        if (event == .idle) try io.sleep(.fromMilliseconds(poll_ms), .awake);
     }
 }
 
