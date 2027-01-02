@@ -25,14 +25,14 @@ const ui = @import("../../ui.zig");
 const Area = ui.layout.Area;
 const Sheet = ui.sheet.Sheet;
 const Label = ui.sheet.Label;
+const dialog = @import("dialog.zig");
+const main_menu = @import("main_menu.zig");
+const pilot_roster = @import("pilot_roster.zig");
 
 /// The screen's own text, by the names a translation replaces it by.
 pub const named = struct {
     pub const no_coop_mission: ui.text.Ref = .of("saved_games.no_coop_mission", "This save has no playable co-op mission.");
 };
-const dialog = @import("dialog.zig");
-const main_menu = @import("main_menu.zig");
-const pilot_roster = @import("pilot_roster.zig");
 
 const log = std.log.scoped(.interface);
 

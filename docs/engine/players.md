@@ -511,15 +511,15 @@ The original adds the award to the pilot's row. It also increments the local mis
 once per destruction in campaign missions 0 to 27. OpenReliant reads this rule from the
 installed mission record (`counts_kills`).
 
-**Improvement:** the host credits the admission and ship that owned the last damage source.
-Co-op pilots get credit even when their channels are closed or the host has no radio.
-The cockpit skull and the existing `hud.kills` script field show the displayed pilot's total.
-A replacement ship keeps both counts. At the start of a co-op mission, the pilot's own profile
-supplies the starting rank, campaign tier, kills, awards and mission records (`WinMain`, 0x004A99CC).
-Each pilot sends its kills over the campaign as it finishes the briefing, as `net_send_my_index`
-(`0x004B9BC0`) does. The host counts on from there, so the cockpit and every pilot's standings show
-the same total. The debrief writes the pilot's new record to the profile. Replaying restores the starting record
-for that attempt.
+**Improvement:** the host credits the admission and ship that owned the last damage source. Co-op
+pilots get credit even when their channels are closed or the host has no radio. The cockpit skull
+and the existing `hud.kills` script field show the displayed pilot's total. A replacement ship keeps
+both counts. At the start of a co-op mission, the pilot's own profile supplies the starting rank,
+campaign tier, kills, awards and mission records (`WinMain`, 0x004A99CC). Each pilot sends its kills
+over the campaign as it finishes the briefing, as `net_send_my_index` (`0x004B9BC0`) does. The host
+counts on from there, so the cockpit and every pilot's standings show the same total. The debrief
+writes the pilot's new record to the profile. Replaying restores the starting record for that
+attempt.
 
 ### Arena scores
 
