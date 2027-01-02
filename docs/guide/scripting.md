@@ -1983,6 +1983,8 @@ hud.register_display("radar", {
   with the window as the flight display's own do, so a layout looks the same at any size. `scale`,
   above 0 and up to 8, draws the instrument that many times its size, sharp at the size it's drawn,
   growing from where it stands on the screen, as the whole display grows with the window.
+- `panel`, 1 to 4, draws the instrument into a panel instead of the screen, for a surface function
+  to show on a model ([Panels](#panels)).
 - Everything goes back as it was as soon as the display is turned off, its `frame` fails, or its
   mod stops. Where two displays place the same instrument, the one registered later does.
 - `hud.set_display_layout(name, { layout = ..., parts = ... })` changes a display's `layout` and
@@ -1991,7 +1993,7 @@ hud.register_display("radar", {
   was. A mistake changes nothing.
 - `hud.bounds(instrument)` gives where an instrument last drew, in the window's pixels, as the
   layouts place it, and also while a display stands in for it, so that a display can draw its own
-  in the game's instrument's place.
+  in the game's instrument's place. For an instrument in a panel, it is in the panel's pixels.
 - `hud.power_ball(at, size, style)` draws the power window's ball, turning with the player's power
   setting, with its top left corner at `at` and `size` in window pixels (nil for its size on the
   game's display), for a display that stands in for the power window. Unlike the window's, it
@@ -2944,6 +2946,54 @@ void surface(inout Surface s, vec4 parameters, float time) {
 - The band's colour isn't used where a function draws the atmosphere. A name no mod registers
   leaves the planet its band, and the log says so.
 - The ring isn't drawn while the camera stands within its outer edge.
+
+### Panels
+
+A display can draw some of the game's instruments into a panel instead of the screen, and a
+surface function can show that panel on a model, such as a screen in the cockpit. The instrument
+then sits on the model's surface: it tilts and moves with it, and is lit as the function says.
+The game's own windows keep everything they do, such as the radio's talking face, the comms menu
+and the way they open.
+
+```lua
+local hud = require("openreliant.hud")
+local shaders = require("openreliant.shaders")
+
+-- The radio window and the comms window, both laid out as on a 640 by 480 screen, three times
+-- their size, moved to the top left of panel 1.
+hud.register_display("comms_screen", {
+    frame = function() end,
+    layout = {
+        radio = { panel = 1, scale = 3, offset = vector.create(-87, -105, 0) },
+        comms = { panel = 1, scale = 3, offset = vector.create(-45, -48, 0) },
+    },
+})
+shaders.register_surface({ name = "comms_glass", shader = "glass.glsl", textures = { "comms_glass" } })
+```
+
+```glsl
+void surface(inout Surface s, vec4 parameters, float time) {
+    // The glass's texture coordinates run over the part of the panel that the windows fill.
+    vec4 p = surfacePanel(1, s.uv * vec2(438.0, 444.0) / 512.0);
+    s.color = s.color * (1.0 - p.a) + p.rgb;
+    s.glow = p.rgb;
+}
+```
+
+- There are 4 panels, each 512 by 512 pixels. Any mod's display can draw into any of them, so a
+  mod that uses one should say which in its description.
+- In a panel, an instrument is laid out as on the original's 640 by 480 screen, whatever the
+  window's size. `scale` is how many of the panel's pixels each of the game's spans, and `offset`
+  moves it in the panel's pixels. `hud.bounds` gives where it drew, in the panel's pixels.
+- `surfacePanel(panel, uv)` reads the panel at `uv`, from (0, 0) at its top left to (1, 1) at its
+  bottom right. Colours come encoded, as `s.color` holds them, and already weighted by their
+  alpha: `back * (1.0 - p.a) + p.rgb` lays the panel over `back`. Where nothing drew, the panel is
+  clear.
+- The model shows the panel as the last frame drew it, one frame late, since the flight display
+  is drawn after the scene.
+- A panel keeps what was last drawn into it while the flight display isn't drawn, such as in the
+  pause menu, and is cleared once nothing draws into it.
+- With 16-bit colour, the panels have no alpha, and `p.a` is always 1.
 
 ## Replacing OpenReliant's shaders
 

@@ -91,6 +91,10 @@ layout(set = 2, binding = 5) uniform sampler2DArray emissiveMaps;
 // them, encoded as the frame is (gpu.zig's Gpu.drawBehind): read only where the shading says the
 // draw adds linearly.
 layout(set = 2, binding = 6) uniform sampler2D behind;
+// The panels the flight display's instruments can be drawn into, a layer each, encoded as the
+// finished frame is, as the last frame drew them (gpu.zig's Gpu.drawPanels): read only by mods'
+// surface functions, through `surfacePanel`.
+layout(set = 2, binding = 7) uniform sampler2DArray panels;
 
 layout(set = 3, binding = 0) uniform Frame {
     // x: 1 to draw in 16-bit colour, dithered. y: 1 to magnify textures with a Catmull-Rom filter
@@ -847,6 +851,14 @@ const float brightestHighlight = 5.0;
 // more than white: a surface's highlights, or the light it gives off.
 vec3 keptPastWhite(vec3 c, vec3 light) {
     return max(c, encodedPastWhite(min(light, vec3(brightestHighlight))));
+}
+
+// For mods' surface functions: what the flight display drew into `panel`, 1 to 4, at `at`, from
+// (0, 0) at the panel's top left to (1, 1) at its bottom right, as the last frame drew it. Colours
+// come encoded, as `Surface.color` holds them, already weighted by their alpha as the display
+// blended them over a clear panel: `back * (1.0 - p.a) + p.rgb` lays the panel over `back`.
+vec4 surfacePanel(int panel, vec2 at) {
+    return texture(panels, vec3(at, float(clamp(panel, 1, 4) - 1)));
 }
 
 // mod_functions

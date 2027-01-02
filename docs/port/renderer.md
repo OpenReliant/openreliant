@@ -434,6 +434,15 @@ the files it includes, cut into parts where it includes them (`scripting/glsl.zi
   (`addedLinearly`). What the background draws between two such draws isn't in the texture. Over
   the sun's glow, which surrounds a backlit planet, adding the encoded light instead overstates a
   haze's light several times in the glow's red.
+- A surface function can show the flight display's panels (`surfacePanel`,
+  [Panels](../guide/scripting.md#panels)). An instrument a mod's layout puts in a panel draws
+  through its placing as before, which marks its draws with the panel (`device.State.panel`) and
+  lays it out on the original's 640 by 480 screen at its own scale (`hud.Placings.pen`). The device
+  keeps those runs out of the draws over the finished frame and draws them, after them, into their
+  layer of a texture array of 4 layers of 512 by 512 pixels in the finished frame's format, each
+  cleared first (`Gpu.drawPanels`). The scene's draws read that array at binding 7, so a model
+  shows a panel as the frame before drew it. OpenReliant's own shader never reads it, so the
+  optimiser leaves the binding out of its SPIR-V.
 - A surface function registered as see-through (`srtexture.ModSurface.see_through`) makes a
   surface the game draws solid blend by the alpha the function sets: the driver puts it aside with
   the blended draws, which are sorted farthest first (`seeThrough`, `drawDeferred`), and the device

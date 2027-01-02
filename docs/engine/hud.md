@@ -84,7 +84,10 @@ and at 62.5 near four fifths, as at 1024 by 768.
 a device of its own each frame (`hud.Placings`), which notes the box it covers, moves its draws by
 whole pixels of the window, or leaves them out for one a display stands in for. An instrument that
 is scaled is drawn with the display's scale times its own, so that it stays as sharp as the
-display. Either way the instrument does its work as before: only what it draws changes.
+display. Either way the instrument does its work as before: only what it draws changes. An
+instrument a layout puts in a panel draws there instead of on the screen, laid out on the
+original's 640 by 480 screen at its layout's scale alone, for a mod's surface function to show on
+a model ([Panels](../guide/scripting.md#panels)).
 
 A display can also place the parts of an instrument on their own: each text it writes, the face in
 the radio's window and the power ball ([The instruments'
