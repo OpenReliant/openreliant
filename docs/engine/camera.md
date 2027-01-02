@@ -121,12 +121,17 @@ pilot's ship explodes, the camera watches its end as it would the pilot's own (`
 `0x0040893B`), and then moves on. With nobody left to watch, the game ends the mission on that
 machine. A pilot whose ship jumps out of a network game watches the others too (`0x00417636`).
 
-The multiplayer client watches in the same way after the pilot's ship's end. The host decides when
-the mission ends, so with nobody left to watch, the camera stays on the ship's end. **Fix:** the game
-keeps watching once its pilot flies again, such as after an arena's respawn, so COCKPIT CAMERA keeps
-leaving the cockpit, and it keeps the camera on a pilot who has left the game. OpenReliant stops
-watching, and moves on to the next pilot. Not covered: the pod's pickup and the pod shot down, which
-the client shows as the mission's ending scene.
+The multiplayer client watches in the same way after the pilot's ship's end, and after the pilot's
+ending scene: the pod's pickup, the pod shot down, or the flight home of a pilot who is sent off.
+That scene plays in the client's own copy of the world. Once it is over, the client puts back what
+the scene changed, follows the host again, and puts the camera on the next pilot
+(`FlightFrame.rejoinCrew`). The host decides when the mission ends, so with nobody left to watch,
+the camera stays where it is.
+
+**Fix:** the game keeps watching once its pilot flies again, such as after an arena's respawn, so
+COCKPIT CAMERA keeps leaving the cockpit, and it keeps the camera on a pilot who has left the game.
+OpenReliant stops watching, and moves on to the next pilot. The game also counts an ejected pilot's
+pod as a ship to watch. OpenReliant watches a pod adrift only while no other pilot flies.
 
 ## Cockpit
 

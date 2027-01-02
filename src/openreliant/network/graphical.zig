@@ -648,7 +648,8 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
             .taken, .projectiles, .mission_page, .scenery, .campaign_movie, .mission_music => {},
             .campaign_result => {
                 const mission = client.latest.?.mission.?;
-                if (mission.ending_scene != .none) {
+                const seen = if (pilot.flight) |flight| flight.out else false;
+                if (mission.ending_scene != .none and !seen) {
                     pilot.ending_pending = true;
                     break;
                 }
@@ -819,9 +820,9 @@ fn retirePilot(pilot: *Graphical, screen: *Connection, client: *session.Client, 
 
 fn showCampaignResult(pilot: *Graphical, front: *engine.genilib.interf.Interface, client: *const session.Client, presentation: ?*Presentation, strings: game.language.Language) void {
     var mission = client.latest.?.mission.?;
-    if (pilot.flight) |flight| if (flight.ending_scene) |ending| {
-        mission.landed = mission.landed or ending.landed;
-    };
+    if (pilot.flight) |flight| {
+        mission.landed = mission.landed or if (flight.ending_scene) |ending| ending.landed else flight.landed;
+    }
     if (presentation) |shown| shown.missionEnded(.{ .ending = mission.ending, .rating = mission.rating });
     pilot.stopFlight(presentation);
     pilot.campaign_result = mission;
@@ -984,9 +985,14 @@ fn applyFrame(pilot: *Graphical, flight: *FlightFrame, local: *game.create.Objec
     defer pilot.feedback_count = 0;
     flight.drawn.clock.paused = held or pilot.sharedPaused();
     if (flight.ending_scene != null) {
+        // The host's objects are then at hand when the scene ends.
+        try client.mirror.deliver(flight.mirror);
         flight.presentRadio(lines);
         flight.stepEnding(types, now);
-        return;
+        if (!pilot.ending_pending) flight.rejoinCrew(&client.latest.?);
+        if (flight.ending_scene != null) return;
+        pilot.combat_count = 0;
+        pilot.wreck_count = 0;
     }
     if (client.own_flight) |own| {
         client.own_flight = null;
@@ -1038,7 +1044,6 @@ fn applyFrame(pilot: *Graphical, flight: *FlightFrame, local: *game.create.Objec
     pilot.presentNotices(flight, strings, client.joined.?);
     if (client.latest.?.mission) |mission| flight.startEnding(mission, types, combat_assets.textures, now) catch |err| {
         std.log.warn("could not play the local co-op ending: {s}", .{@errorName(err)});
-        flight.skipEnding();
     };
 }
 

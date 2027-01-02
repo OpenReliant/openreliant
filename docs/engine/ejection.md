@@ -90,8 +90,9 @@ of a wingman of the player's wing says it is ejecting (`radio_wingman_ejected`,
 In an arena the order ends at once. In co-op other pilots stop seeing the pod once it clears
 the ship (`0x00415CD6`). The host runs the pod timer and rolls the fate using the mission's
 rescue odds. The affected pilot runs the stock pickup scene on their copy of the objects,
-with the host's fate and radio calls. The other pilots keep flying. The debrief waits for the
-local pickup scene where the shared mission ends first.
+with the host's fate and radio calls, then
+[watches the other pilots](camera.md#watching-the-other-pilots), who keep flying. The debrief waits
+for the local pickup scene where the shared mission ends first.
 
 ## The pickup
 
