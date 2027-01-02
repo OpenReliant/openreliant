@@ -200,12 +200,21 @@ pub const Settings = struct {
     real_lights: bool = false,
 };
 
-/// The most surfaces a mesh holds (`mesh_create`, `0x004C4440`).
-pub const max_surfaces = 20;
+/// The most surfaces a mesh holds in the original (`mesh_create`, `0x004C4440`). A surface is a
+/// run of faces with the same look and texture.
+pub const original_max_surfaces = 20;
+
+/// The most surfaces a mesh holds.
+///
+/// **Improvement:** the original stops with `oops` past `original_max_surfaces`. OpenReliant keeps
+/// a mesh's surfaces, and the polygons drawn of each (`srmesh.Drawn.counts`), in slices sized for
+/// the mesh, so a model made
+/// for it, such as a cockpit with screens added, can hold more runs of faces. Every shipped model
+/// stays under the original's limit.
+pub const max_surfaces = 256;
 
 pub const Error = matmanager.Error || error{
-    /// A level with more runs of faces of one look than a mesh holds surfaces: the game stops
-    /// with `oops`.
+    /// A level with more runs of faces of one look than a mesh holds surfaces (`max_surfaces`).
     TooManySurfaces,
     /// A face naming a vertex its level lacks, which the game does not check.
     CornerOutOfRange,
@@ -1123,6 +1132,13 @@ test "build: faults the game stops on or does not check" {
     const part = testPart(&meshes, std.mem.zeroes(shp.Part.Flags));
     var flags: srapiext.ObjectFlags = .{};
     try std.testing.expectError(error.TooManySurfaces, build(gpa, &textures.table, &part, 0, .{}, &flags, &.{}));
+
+    // Past the original's limit, a mesh still builds, with a surface for each run.
+    meshes[0].faces = faces[0 .. original_max_surfaces + 1];
+    const more = (try build(gpa, &textures.table, &part, 0, .{}, &flags, &.{})).?;
+    defer more.deinit(gpa);
+    try std.testing.expectEqual(original_max_surfaces + 1, more.surfaces.len);
+    meshes[0].faces = &faces;
 
     faces[0].vertices[2] = 3;
     try std.testing.expectError(error.CornerOutOfRange, build(gpa, &textures.table, &part, 0, .{}, &flags, &.{}));
