@@ -753,6 +753,7 @@ pub fn snapshot(arena: *Arena, tick: u32) !wire.Snapshot {
             .pod = pod,
             .pod_clear = pod and all.slots[index].state.eject.stage != .clearing,
             .kamov = object.type.base() == .kamov,
+            .twin = object.type != object.type.untwinned(),
             .engine_waiting = arena.campaign != null and !game.launch.engineReady(slot),
             .afterburner = object.afterburner,
             .reverse_thrust = object.reverse_thrust,

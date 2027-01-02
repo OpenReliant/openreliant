@@ -494,6 +494,9 @@ pub const Ship = struct {
     pod: bool = false,
     pod_clear: bool = false,
     kamov: bool = false,
+    /// It flies as its `t_` twin, as the player's wing does from mission 14 on
+    /// (`gameobj.GameType.twin`).
+    twin: bool = false,
     engine_waiting: bool = false,
     afterburner: bool = false,
     reverse_thrust: bool = false,
@@ -517,7 +520,9 @@ pub const Ship = struct {
     }
 
     pub fn kind(ship: Ship) engine.game.gameobj.Type {
-        return if (ship.kamov) .of(.kamov) else ship.fighter.kind();
+        if (ship.kamov) return .of(.kamov);
+        const plain = ship.fighter.kind();
+        return if (ship.twin) plain.twin() orelse plain else plain;
     }
 };
 pub const Beacon = union(enum(u8)) { loose: [3]f32, carried: u8 };
@@ -654,7 +659,8 @@ const ShipFlags = packed struct(u8) {
 const ShipState = packed struct(u8) {
     cloaked: bool,
     jumping: bool,
-    unused: u6 = 0,
+    twin: bool,
+    unused: u5 = 0,
 };
 
 // A spawn lasts at most 300 ticks. Share the existing timer word with the targeting flag.
@@ -759,7 +765,7 @@ fn writeShips(w: *std.Io.Writer, ships: []const ?Ship, mode: Mode) !void {
                 for (spin.turn) |angle| try w.writeInt(i16, angle, .little);
             }
         }
-        if (mode.hasOrdnance()) try w.writeByte(@bitCast(ShipState{ .cloaked = ship.cloaked, .jumping = ship.jumping }));
+        if (mode.hasOrdnance()) try w.writeByte(@bitCast(ShipState{ .cloaked = ship.cloaked, .jumping = ship.jumping, .twin = ship.twin }));
     }
 }
 
@@ -816,6 +822,7 @@ fn readShips(r: *std.Io.Reader, ships: []?Ship, mode: Mode) !void {
             if (state.unused != 0) return error.InvalidSnapshot;
             ship.cloaked = state.cloaked;
             ship.jumping = state.jumping;
+            ship.twin = state.twin;
         }
         const motion = engine.game.motion;
         if (ship.throttle < motion.reverse_throttle or ship.throttle > motion.afterburner_throttle or ship.fuel < 0)
@@ -1996,8 +2003,10 @@ test "the split campaign leg and in-flight movie use reliable phase records" {
     const ack: Message = .{ .campaign_movie_done = 294 };
     try std.testing.expectEqualDeep(ack, try Message.decode(try ack.encode(&buffer)));
 
-    var view: Snapshot = .{ .tick = 284, .ships = @splat(null), .mission = .{ .number = 25, .pilot_slots = 1, .lead = 0, .second_part = true, .rescues = 2 } };
+    var view: Snapshot = .{ .tick = 284, .ships = @splat(null), .mission = .{ .number = 25, .pilot_slots = 2, .lead = 0, .second_part = true, .rescues = 2 } };
     view.ships[0] = .{ .generation = 9, .position = @splat(0), .kamov = true };
+    view.ships[1] = .{ .generation = 10, .position = @splat(0), .fighter = .tempest, .twin = true };
+    try std.testing.expectEqual(engine.game.gameobj.Type.of(.t_tempest), view.ships[1].?.kind());
     const snapshot: Message = .{ .view = view };
     try std.testing.expectEqualDeep(view, (try Message.decode(try snapshot.encode(&buffer))).view);
 }
