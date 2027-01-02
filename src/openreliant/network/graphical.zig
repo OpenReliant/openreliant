@@ -405,7 +405,9 @@ fn showSessionLoss(pilot: *Graphical, screen: *Connection, presentation: ?*Prese
         return;
     }
     pilot.stopConnection();
-    pilot.flight.?.endAudio();
+    const flight = pilot.flight.?;
+    flight.endAudio();
+    flight.drawn.clock.paused = true;
     pilot.session_lost = reason;
     pilot.pause_menu = .{};
     pilot.chat = .{};
@@ -943,7 +945,7 @@ fn applyFrame(pilot: *Graphical, flight: *FlightFrame, local: *game.create.Objec
     defer pilot.campaign_line_count = 0;
     const struck = pilot.feedback[0..pilot.feedback_count];
     defer pilot.feedback_count = 0;
-    flight.paused = pilot.sharedPaused();
+    flight.drawn.clock.paused = pilot.sharedPaused();
     if (flight.ending_scene != null) {
         flight.presentRadio(lines);
         flight.stepEnding(types, now);

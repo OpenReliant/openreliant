@@ -89,8 +89,6 @@ owed_us: f32 = 0,
 /// How far the mission clock is ahead of the host's when its snapshots arrive, in ticks, held
 /// near its lows so a late snapshot does not pull the clock back.
 lead: ?f32 = null,
-/// Whether the host has paused the game. No ticks run until it goes on.
-paused: bool = false,
 /// The real time of the last frame, in microseconds.
 frame_us: i64 = 0,
 /// The host's mission objects, as its messages brought them (`mirror.Replica`).
@@ -254,7 +252,7 @@ pub fn stepEnding(frame: *FlightFrame, types: game.create.Types, now: u64) void 
     const ending = &frame.ending_scene.?;
     if (ending.finished) return;
     const clock = &frame.drawn.clock;
-    if (frame.paused) {
+    if (clock.paused) {
         ending.expires += now -| clock.timer_at;
         clock.skipTo(now);
         return;
@@ -1201,8 +1199,8 @@ pub fn present(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: w
     }
     const elapsed = @max(now - frame.frame_us, 0);
     frame.frame_us = now;
-    if (frame.paused) frame.skew_us -= elapsed;
-    const most = if (frame.paused) 0 else @as(f32, @floatFromInt(elapsed)) * skew_rate;
+    if (clock.paused) frame.skew_us -= elapsed;
+    const most = if (clock.paused) 0 else @as(f32, @floatFromInt(elapsed)) * skew_rate;
     const slew = std.math.clamp(frame.owed_us, -most, most);
     frame.owed_us -= slew;
     frame.skew_us += @intFromFloat(slew);
@@ -2065,14 +2063,14 @@ test "a paused flight stands still, and goes on from where it stood" {
     try frame.present(&snapshot, admission, local, no_models, now);
     const clock = &frame.drawn.clock;
     const stood = clock.*;
-    frame.paused = true;
+    clock.paused = true;
     for (0..1000) |_| {
         now += step;
         try frame.present(&snapshot, admission, local, no_models, now);
     }
     try std.testing.expectEqual(stood.mission_ticks, clock.mission_ticks);
     try std.testing.expectEqual(stood.past_tick, clock.past_tick);
-    frame.paused = false;
+    clock.paused = false;
     now += step;
     try frame.present(&snapshot, admission, local, no_models, now);
     try std.testing.expectEqual(stood.mission_ticks + 5, clock.mission_ticks);
