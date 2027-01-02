@@ -744,6 +744,7 @@ pub fn snapshot(arena: *Arena, tick: u32) !wire.Snapshot {
             .kills = score.kills.count,
             .deaths = score.deaths,
             .cloaked = if (all.slots[index].cloak) |cloak| !cloak.going else false,
+            .jumping = object.flags.jumping,
             .targetable = arena.mode.scenario() == null or object.flags.targetable,
             .respawn = game.deathmatch.respawn.remaining(&all.slots[index], arena.mission.clock.frame_start),
             .at_wall = if (all.arena_boundary) |*boundary| boundary.outside(object.nextPosition()) else false,

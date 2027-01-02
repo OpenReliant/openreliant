@@ -1723,6 +1723,7 @@ pub fn apply(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: wir
             };
         }
         slot.object.flags.ejected = ship.pod;
+        slot.object.flags.jumping = ship.jumping;
         slot.object.flags.hidden = ship.pod_clear and index != admission.slot;
         if (ship.pod) slot.object.flags.targetable = !ship.pod_clear;
         const own = index == admission.slot;
@@ -2510,6 +2511,45 @@ test "the host's echoed commands carry another pilot's ship and its correction n
     try std.testing.expect(engine.surrender.math.length(frame.offsets[1].position) > 15);
     // The drawn ship holds its place: the whole difference went to the fading offset.
     try std.testing.expect(engine.surrender.math.length(remote.drawn.position - drawn_before) < 1);
+}
+
+test "a ship the host holds still isn't flown on ahead of the host" {
+    const gpa = std.testing.allocator;
+    const length = engine.surrender.math.length;
+    var random: engine.random.Random = .{};
+    const local = try game.create.Objects.create(gpa, &random);
+    defer local.destroy();
+    const tables = game.create.testing.tables();
+    const frame = try create(gpa, local, &tables);
+    defer frame.destroy();
+    const no_models = game.create.testing.no_models;
+    const admission: wire.Admission = .{ .slot = 0, .generation = 1 };
+    const held: Vector = .{ 0, 0, 500 };
+    var snapshot: wire.Snapshot = .{ .tick = 1, .ships = @splat(null) };
+    snapshot.ships[0] = .{ .generation = 1, .position = @splat(0) };
+    snapshot.ships[1] = .{ .generation = 2, .position = held, .velocity = .{ 0, 0, 300 }, .speed = 300, .jumping = true };
+    var now: i64 = 0;
+    try frame.present(&snapshot, admission, local, no_models, now);
+    frame.noteCommands(.{ .tick = snapshot.clock, .carried = 0b0010 });
+    const remote = &frame.drawn.objects.slots[1];
+    for (0..40) |shown| {
+        now += tick_us * 5 / 3;
+        if (shown % 3 == 0) {
+            snapshot.tick += 1;
+            snapshot.clock = frame.drawn.clock.mission_ticks - target_lead;
+        }
+        try frame.present(&snapshot, admission, local, no_models, now);
+        try std.testing.expect(length(remote.drawn.position - held) < 1);
+    }
+
+    // Once the host lets it go, it flies on.
+    snapshot.ships[1].?.jumping = false;
+    snapshot.tick += 1;
+    snapshot.clock = frame.drawn.clock.mission_ticks - target_lead;
+    now += tick_us * 5 / 3;
+    try frame.present(&snapshot, admission, local, no_models, now);
+    try std.testing.expect(!remote.object.flags.jumping);
+    try std.testing.expect(length(remote.object.root.next_position.vector() - held) > 100);
 }
 
 test "a pilot out of the game watches the others in turn" {

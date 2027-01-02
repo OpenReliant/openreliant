@@ -485,6 +485,9 @@ pub const Ship = struct {
     kills: i32 = 0,
     deaths: u32 = 0,
     cloaked: bool = false,
+    /// The ship stands still and can't fire: a jump or a camera shot holds it
+    /// (`GameObject.flags.jumping`).
+    jumping: bool = false,
     respawn: u16 = 0,
     targetable: bool = true,
     at_wall: bool = false,
@@ -651,6 +654,12 @@ const ShipFlags = packed struct(u8) {
     reverse_thrust: bool,
 };
 
+const ShipState = packed struct(u8) {
+    cloaked: bool,
+    jumping: bool,
+    unused: u6 = 0,
+};
+
 // A spawn lasts at most 300 ticks. Share the existing timer word with the targeting flag.
 const ShipSpawn = packed struct(u16) {
     ticks: u15,
@@ -753,7 +762,7 @@ fn writeShips(w: *std.Io.Writer, ships: []const ?Ship, mode: Mode) !void {
                 for (spin.turn) |angle| try w.writeInt(i16, angle, .little);
             }
         }
-        if (mode.hasOrdnance()) try w.writeByte(@intFromBool(ship.cloaked));
+        if (mode.hasOrdnance()) try w.writeByte(@bitCast(ShipState{ .cloaked = ship.cloaked, .jumping = ship.jumping }));
     }
 }
 
@@ -805,11 +814,12 @@ fn readShips(r: *std.Io.Reader, ships: []?Ship, mode: Mode) !void {
                 if (spin.left != 0) ship.spin = spin;
             }
         }
-        if (mode.hasOrdnance()) ship.cloaked = switch (try r.takeByte()) {
-            0 => false,
-            1 => true,
-            else => return error.InvalidSnapshot,
-        };
+        if (mode.hasOrdnance()) {
+            const state: ShipState = @bitCast(try r.takeByte());
+            if (state.unused != 0) return error.InvalidSnapshot;
+            ship.cloaked = state.cloaked;
+            ship.jumping = state.jumping;
+        }
         const motion = engine.game.motion;
         if (ship.throttle < motion.reverse_throttle or ship.throttle > motion.afterburner_throttle or ship.fuel < 0)
             return error.InvalidSnapshot;
@@ -2218,6 +2228,7 @@ test "pilot continuation datagrams retain every ship in a twenty-four pilot view
             .reuse = @intCast(slot),
             .position = .{ 1, 2, 3 },
             .cloaked = true,
+            .jumping = slot % 2 == 0,
         };
         var buffer: [PilotPage.capacity]u8 = undefined;
         const bytes = try (Message{ .pilot_page = page }).encode(&buffer);
