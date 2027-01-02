@@ -483,7 +483,7 @@ pub const Ship = struct {
     kills: i32 = 0,
     deaths: u32 = 0,
     cloaked: bool = false,
-    /// Held still by a jump or a camera shot (`GameObject.flags.jumping`).
+    /// Held still by a jump or a camera shot (`GameObject.flags.jumping`), or destroyed.
     jumping: bool = false,
     respawn: u16 = 0,
     targetable: bool = true,
