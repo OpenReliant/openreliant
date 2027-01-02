@@ -140,9 +140,9 @@ test "named actions isolate mods, reuse closed slots and suppress held registrat
     devices.keyboard.down = @splat(false);
     registry.entries[first].binding.button = 3;
     devices.joystick.buttons = 4;
-    devices.joystick.state.buttons[3] = 0;
+    devices.joystick.pressed[0].unset(3);
     try std.testing.expect(!registry.pressed(first, &devices, true));
-    devices.joystick.state.buttons[3] = 0x80;
+    devices.joystick.pressed[0].set(3);
     try std.testing.expect(registry.pressed(first, &devices, true));
     const checkpoint = registry.generation;
     const added = try registry.add(&a, "a:later", "Later", default);
