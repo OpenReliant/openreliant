@@ -629,9 +629,14 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
                 error.IncompatibleProtocol => .{ .words = "Incompatible multiplayer protocol" },
                 error.UnverifiedServer => .{ .words = "Server identity does not match the invite" },
                 error.DroppedForLag => dropped,
+                error.MissionUnderWay => .{ .words = "Mission in progress" },
+                error.SessionFull => .{ .words = "Session full" },
                 error.Disconnected => if (client.joined != null) host_left else could_not_connect,
                 error.TransportLost, error.SessionTimedOut => if (client.joined != null) connection_lost else could_not_connect,
-                else => if (pilot.flight != null) connection_lost else could_not_connect,
+                else => unexpected: {
+                    std.log.warn("the session failed: {t}", .{err});
+                    break :unexpected if (pilot.flight != null) connection_lost else could_not_connect;
+                },
             };
             pilot.showSessionLoss(&front.connection, presentation, message);
             return;

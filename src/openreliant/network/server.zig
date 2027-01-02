@@ -223,14 +223,14 @@ fn remove(host: *Host, slot: u8, announce: bool, departure: Departure) void {
     }
     if (slot == 0 and host.paused) host.setPaused(false);
     switch (departure) {
-        .normal, .timed_out, .rejected => net.session_close(peer.conn),
-        .dropped => net.session_drop(peer.conn),
+        .normal, .timed_out, .rejected => net.session_close(peer.conn, .none),
+        .dropped => net.session_close(peer.conn, .lag),
         .retired => {},
     }
 }
 
 /// Closes a connection that was never admitted.
-fn dropPending(host: *Host, index: usize, departure: Departure) void {
+fn dropPending(host: *Host, index: usize, departure: Departure, reason: net.Reason) void {
     const peer = host.pending[index] orelse return;
     host.joinOutcome(if (peer.state == .closing) .rejected else switch (departure) {
         .rejected => .rejected,
@@ -238,7 +238,7 @@ fn dropPending(host: *Host, index: usize, departure: Departure) void {
         else => .abandoned,
     });
     host.pending[index] = null;
-    net.session_close(peer.conn);
+    net.session_close(peer.conn, reason);
 }
 
 fn pendingFor(host: *const Host, conn: net.Connection) ?usize {
@@ -685,20 +685,20 @@ pub fn status(host: *Host, conn: net.Connection, event: net.Status, name: ?[]con
             peer.state = .joining;
             return;
         },
-        .closed, .lost, .dropped => {},
+        .closed, .lost, .dropped, .under_way, .full => {},
     }
     if (slot) |index| {
         // An admitted pilot is past these.
         if (event == .authenticated or event == .unverified) return;
         host.remove(index, host.final_tick == null, .normal);
     } else if (waiting) |index| {
-        host.dropPending(index, if (event == .authenticated) .rejected else .normal);
+        host.dropPending(index, if (event == .authenticated) .rejected else .normal, .none);
     } else {
         for (&host.retiring) |*entry| if (entry.* != null and entry.*.?.conn == conn) {
             entry.* = null;
             break;
         };
-        net.session_close(conn);
+        net.session_close(conn, .none);
     }
 }
 
@@ -761,7 +761,7 @@ fn chatCallSign(host: *const Host, claimed: wire.CallSign) wire.CallSign {
 
 /// A message from a connection not yet admitted: the connection keeps waiting, is closed, or
 /// has become a pilot.
-fn admit(host: *Host, index: usize, message: wire.Message, time: i64) !enum { waiting, refused, admitted } {
+fn admit(host: *Host, index: usize, message: wire.Message, time: i64) !enum { waiting, refused, under_way, full, admitted } {
     const peer = &host.pending[index].?;
     if (message == .leave or host.final_tick != null) return .refused;
     switch (peer.state) {
@@ -778,8 +778,9 @@ fn admit(host: *Host, index: usize, message: wire.Message, time: i64) !enum { wa
             return .waiting;
         },
         .choosing => {
-            if (host.arena.campaign != null or host.campaign_briefing or message != .send_player_ship) return .refused;
-            const slot = host.freeSlot(peer.local) orelse return .refused;
+            if (message != .send_player_ship) return .refused;
+            if (host.campaign_briefing or host.arena.campaign != null) return .under_way;
+            const slot = host.freeSlot(peer.local) orelse return .full;
             // Whatever keeps this pilot's ship from being made, it is this pilot who is refused.
             const admitted = host.arena.join(slot, message.send_player_ship) catch |err| {
                 switch (err) {
@@ -799,6 +800,12 @@ fn admit(host: *Host, index: usize, message: wire.Message, time: i64) !enum { wa
         },
         .connecting, .closing, .playing => return .refused,
     }
+}
+
+test "a pilot who comes during a co-op mission is told so" {
+    var host: Host = .{ .io = std.testing.io, .arena = undefined, .campaign_briefing = true };
+    host.pending[0] = .{ .conn = 1, .expires = timeout, .state = .choosing };
+    try std.testing.expectEqual(.under_way, try host.admit(0, .{ .send_player_ship = .predator }, 0));
 }
 
 /// Tells a pilot just admitted to `slot` what they need to start.
@@ -1085,16 +1092,18 @@ fn acknowledgeMovie(host: *Host, slot: u8, tick: u32) void {
 /// Takes what a connection not yet admitted sent, and closes it once its time to join is up.
 fn servicePending(host: *Host, index: usize, time: i64) void {
     const peer = if (host.pending[index]) |*peer| peer else return;
-    if (time >= peer.expires) return host.dropPending(index, .timed_out);
+    if (time >= peer.expires) return host.dropPending(index, .timed_out, .none);
     if (peer.state == .connecting or peer.state == .closing) return;
     var buf: [wire.capacity]u8 = undefined;
     for (0..packets_per_tick) |_| {
-        const received = host.channel().receive(peer.conn, &buf) catch return host.dropPending(index, .rejected);
+        const received = host.channel().receive(peer.conn, &buf) catch return host.dropPending(index, .rejected, .none);
         const message = received orelse return;
         const outcome = host.admit(index, message, time) catch .refused;
         switch (outcome) {
             .waiting => if (peer.state == .closing) return,
-            .refused => return host.dropPending(index, if (message == .leave) .normal else .rejected),
+            .refused => return host.dropPending(index, if (message == .leave) .normal else .rejected, .none),
+            .under_way => return host.dropPending(index, .rejected, .under_way),
+            .full => return host.dropPending(index, .rejected, .full),
             // The pilot's later messages are read from their slot.
             .admitted => return,
         }
@@ -1134,7 +1143,7 @@ fn servicePeers(host: *Host, time: i64) void {
     for (&host.retiring) |*entry| {
         const pilot = entry.* orelse continue;
         if (time < pilot.until) continue;
-        net.session_close(pilot.conn);
+        net.session_close(pilot.conn, .none);
         entry.* = null;
     }
 }
@@ -1494,9 +1503,9 @@ pub fn open(host: *Host, address: [:0]const u8, ticks: ?u32) !void {
 
 pub fn close(host: *Host) void {
     for (0..host.peers.len) |slot| host.remove(@intCast(slot), false, .normal);
-    for (0..host.pending.len) |index| host.dropPending(index, .normal);
+    for (0..host.pending.len) |index| host.dropPending(index, .normal, .none);
     for (&host.retiring) |*entry| {
-        if (entry.*) |pilot| net.session_close(pilot.conn);
+        if (entry.*) |pilot| net.session_close(pilot.conn, .none);
         entry.* = null;
     }
     if (host.mirror) |sender| {
@@ -1700,7 +1709,7 @@ fn stageCampaign(host: *Host, time: i64, number: u16, second_part: bool, advance
             const index: u8 = @intCast(slot);
             const peer = host.peers[index].?;
             if (host.channel().send(peer.conn, .{ .i_am_dead = host.tick })) |_| {
-                if (host.retiring[index]) |retired| net.session_close(retired.conn);
+                if (host.retiring[index]) |retired| net.session_close(retired.conn, .none);
                 host.retiring[index] = .{ .conn = peer.conn, .until = time + wire.campaign_movie_timeout };
                 host.remove(index, false, .retired);
             } else |_| host.remove(index, false, .normal);

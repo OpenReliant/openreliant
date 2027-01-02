@@ -172,3 +172,7 @@ These have no counterpart in the original:
 | `commands` | Every pilot's command as the host flew it |
 | `hit_feedback` | What happened to a pilot's own ship |
 | `gates_page`, `jump_page` | What the gates' tunnels and the ships' jumps show |
+
+Where the host refuses a pilot because a co-op mission is under way or the session is full, or drops
+one for lag, the transport's close carries the reason (`transport.Reason`), and the pilot's client
+shows it.

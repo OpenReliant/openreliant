@@ -9,7 +9,7 @@
 #include <unistd.h>
 #endif
 
-enum class Status : int { incoming, authenticated, closed, unverified, lost, dropped };
+enum class Status : int { incoming, authenticated, closed, unverified, lost, dropped, under_way, full };
 extern "C" void session_status(uint32_t conn, Status status, const char *identity);
 enum class LogLevel : int { err, warn, info };
 // Logs what the transport says. It can come from the transport's own thread.
@@ -20,7 +20,21 @@ extern "C" bool OpenReliant_SetTransportCertificate(const void *certificate, int
 using DatagramHandler = int (*)(const uint8_t *packet, int size, const uint8_t *from, uint8_t *answer, int capacity);
 extern "C" void OpenReliant_SetDatagramHandler(DatagramHandler handler);
 
-constexpr int dropped_for_lag = k_ESteamNetConnectionEnd_App_Min + 1;
+// Why one side closes a connection, which the other side reads with the close.
+enum class Reason : int { none, lag, under_way, full };
+
+// The transport's code for a reason of the game's own.
+constexpr int end_code(Reason reason) { return k_ESteamNetConnectionEnd_App_Min + static_cast<int>(reason); }
+
+static Status closed_status(int code) {
+    switch (code) {
+        case end_code(Reason::lag): return Status::dropped;
+        case end_code(Reason::under_way): return Status::under_way;
+        case end_code(Reason::full): return Status::full;
+        default: return Status::closed;
+    }
+}
+
 // The host sends about 2 KB a step, so what one side holds unread covers a second of frames that
 // take too long. What doesn't fit is lost.
 constexpr int received_messages = 128;
@@ -60,7 +74,7 @@ static void changed(SteamNetConnectionStatusChangedCallback_t *event) {
         }
         case k_ESteamNetworkingConnectionState_ClosedByPeer:
             log_end(info);
-            session_status(conn, info.m_eEndReason == dropped_for_lag ? Status::dropped : Status::closed, nullptr);
+            session_status(conn, closed_status(info.m_eEndReason), nullptr);
             break;
         case k_ESteamNetworkingConnectionState_ProblemDetectedLocally:
             log_end(info);
@@ -202,12 +216,8 @@ extern "C" bool session_accept(uint32_t conn) {
     return SteamNetworkingSockets()->AcceptConnection(conn) == k_EResultOK;
 }
 
-extern "C" void session_close(uint32_t conn) {
-    SteamNetworkingSockets()->CloseConnection(conn, 0, nullptr, false);
-}
-
-extern "C" void session_drop(uint32_t conn) {
-    SteamNetworkingSockets()->CloseConnection(conn, dropped_for_lag, nullptr, false);
+extern "C" void session_close(uint32_t conn, Reason reason) {
+    SteamNetworkingSockets()->CloseConnection(conn, end_code(reason), nullptr, false);
 }
 
 extern "C" void session_poll() { SteamNetworkingSockets()->RunCallbacks(); }

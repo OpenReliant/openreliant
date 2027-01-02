@@ -32,7 +32,7 @@ fn status(conn: net.Connection, event: net.Status, identity: ?[*:0]const u8) cal
         if (client.conn == conn) return client.status(conn, event, name);
     }
     if (current.host) |host| return host.status(conn, event, name);
-    if (current.client != null) net.session_close(conn);
+    if (current.client != null) net.session_close(conn, .none);
 }
 
 /// Logs a message of the transport's. It can come from the transport's own thread.

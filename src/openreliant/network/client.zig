@@ -26,6 +26,7 @@ pub const Steering = enum(i8) {
 };
 
 const timeout = 10 * std.time.us_per_s;
+const idle_input_interval = std.time.us_per_s / 2;
 /// How long a connection through a rendezvous may take: the directory is asked first, and then
 /// both sides try each other's addresses. Not ported: a relay for the networks where no address
 /// works ([#1540](https://github.com/OpenReliant/openreliant/issues/1540)).
@@ -45,7 +46,7 @@ signalling: enum {
     /// The connection is opening, or open, and its signals pass through the directory.
     passing,
 } = .off,
-state: enum { connecting, connected, unverified, closed, lost, dropped } = .connecting,
+state: enum { connecting, connected, unverified, closed, lost, dropped, under_way, full } = .connecting,
 
 deadline: i64 = 0,
 sent_join: bool = false,
@@ -97,7 +98,7 @@ presses: Presses = .{},
 
 pub fn status(client: *Client, conn: net.Connection, event: net.Status, name: ?[]const u8) void {
     if (conn != client.conn) {
-        net.session_close(conn);
+        net.session_close(conn, .none);
         return;
     }
     const accepted = switch (event) {
@@ -106,16 +107,18 @@ pub fn status(client: *Client, conn: net.Connection, event: net.Status, name: ?[
         else
             true,
         .unverified => client.expected_host == null,
-        .incoming, .closed, .lost, .dropped => false,
+        .incoming, .closed, .lost, .dropped, .under_way, .full => false,
     };
     if (accepted) {
         client.state = .connected;
     } else {
-        net.session_close(conn);
+        net.session_close(conn, .none);
         client.state = switch (event) {
             .closed => .closed,
             .lost => .lost,
             .dropped => .dropped,
+            .under_way => .under_way,
+            .full => .full,
             else => .unverified,
         };
     }
@@ -179,7 +182,7 @@ pub fn local(client: *Client, io: Io, client_end: net.Connection) void {
 }
 
 pub fn close(client: *Client) void {
-    if (client.conn != 0 and (client.state == .connecting or client.state == .connected)) net.session_close(client.conn);
+    if (client.conn != 0 and (client.state == .connecting or client.state == .connected)) net.session_close(client.conn, .none);
     client.conn = 0;
     if (client.signals) |signals| signals.destroy();
     client.signals = null;
@@ -308,7 +311,12 @@ pub fn sendFlown(client: *Client, now: i64, tick: i32, command: flight.Command, 
 fn sendInput(client: *Client, now: i64, command: flight.Command, tick: ?i32) !void {
     client.trySendInput(command, tick) catch |err| if (err != error.SendFailed) return err;
     client.sequence +%= 1;
-    client.next_input = now + wire.step_us;
+    client.next_input = now + client.inputInterval();
+}
+
+/// How often an input goes out. Outside a flight it only tells the host that the pilot is there.
+fn inputInterval(client: *const Client) i64 {
+    return if (client.latest == null or client.result_tick != null) idle_input_interval else wire.step_us;
 }
 
 fn trySendInput(client: *Client, command: flight.Command, tick: ?i32) !void {
@@ -442,6 +450,8 @@ pub fn poll(client: *Client, io: Io) !Event {
     if (client.state == .unverified) return error.UnverifiedServer;
     if (client.state == .closed) return if (client.leaving) .closed else error.Disconnected;
     if (client.state == .dropped) return error.DroppedForLag;
+    if (client.state == .under_way) return error.MissionUnderWay;
+    if (client.state == .full) return error.SessionFull;
     if (client.state == .lost) return if (client.leaving) .closed else error.TransportLost;
     const now = Io.Clock.awake.now(io).toMicroseconds();
     if (now >= client.deadline) {
