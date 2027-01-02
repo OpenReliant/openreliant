@@ -1,0 +1,22 @@
+diff --git a/src/thread/pthread/SDL_systhread.c b/src/thread/pthread/SDL_systhread.c
+index 94f20a2..67dc86d 100644
+--- a/src/thread/pthread/SDL_systhread.c
++++ b/src/thread/pthread/SDL_systhread.c
+@@ -196,7 +196,7 @@ bool SDL_SYS_SetThreadPriority(SDL_ThreadPriority priority)
+     return true;
+ #elif SDL_PLATFORM_SWITCH
+     Result res;
+-    if (priority == SDL_THREAD_PRIORITY_HIGH) {
++    if (priority == SDL_THREAD_PRIORITY_HIGH || priority == SDL_THREAD_PRIORITY_TIME_CRITICAL) {
+         res = svcSetThreadPriority(CUR_THREAD_HANDLE, 0x2B);
+     } else {
+         // 0x3B = preemptive threading
+@@ -207,7 +207,7 @@ bool SDL_SYS_SetThreadPriority(SDL_ThreadPriority priority)
+         return SDL_SetError("SDL_SYS_SetThreadPriority: svcSetThreadPriority failed (%x)", res);
+     }
+ 
+-    return 0;
++    return true;
+ #else
+     struct sched_param sched;
+     int policy;

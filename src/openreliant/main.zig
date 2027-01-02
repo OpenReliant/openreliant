@@ -2351,6 +2351,7 @@ const Flow = struct {
 
     /// Back into the front end from a mission, at the screen the front end was set to.
     fn intoFrontEnd(flow: *Flow) void {
+        std.log.info("the front end opens", .{});
         flow.in_front_end = true;
         flow.from_front_end = false;
     }
@@ -2898,6 +2899,7 @@ const Play = struct {
             for (frames) |frame| try loading.show(frame);
             if (frames.len > 0) last_frame = frames[frames.len - 1];
         }
+        std.log.info("mission {d} starts", .{play.number});
         play.loaded = try game.main.startMission(play.gpa, .{
             .orders = orders,
             .clock = play.clock,

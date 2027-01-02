@@ -1,0 +1,28 @@
+diff --git a/src/joystick/switch/SDL_sysjoystick.c b/src/joystick/switch/SDL_sysjoystick.c
+index 6ccba79..97dcd65 100644
+--- a/src/joystick/switch/SDL_sysjoystick.c
++++ b/src/joystick/switch/SDL_sysjoystick.c
+@@ -328,14 +328,16 @@ static bool SWITCH_JoystickRumble(SDL_Joystick *joystick, Uint16 low_frequency_r
+         }
+     }
+ 
+-    // SDL's two motors are strengths (0-65535); hid wants an amplitude (0-1)
+-    // per band. 160 Hz and 320 Hz are the bands' default frequencies, and
+-    // both sides of the controller get the same.
++    // SDL's two motors are weights that spin: as one turns faster, it shakes
++    // harder and at a higher pitch, and the heavy one turns slower than the
++    // light one. A fixed pitch sounds like a tone instead.
++    const float low = low_frequency_rumble / 65535.0f;
++    const float high = high_frequency_rumble / 65535.0f;
+     const HidVibrationValue v = {
+-        .amp_low = low_frequency_rumble / 65535.0f,
+-        .freq_low = 160.0f,
+-        .amp_high = high_frequency_rumble / 65535.0f,
+-        .freq_high = 320.0f,
++        .amp_low = low * SDL_sqrtf(low),
++        .freq_low = 50.0f + 50.0f * low,
++        .amp_high = high * SDL_sqrtf(high),
++        .freq_high = 120.0f + 80.0f * high,
+     };
+     const HidVibrationValue values[2] = { v, v };
+     const Result rc = hidSendVibrationValues(st->vibration, values, st->nvibration);

@@ -59,7 +59,7 @@ jobs:
           key: switch-${{ github.sha }}
           restore-keys: switch-
 
-      - run: git -C switch/sdl apply ../../scripts/switch/sdl-docking.patch ../../scripts/switch/sdl-touch.patch
+      - run: git -C switch/sdl apply $(printf '../../%s ' scripts/switch/sdl-*.patch)
       - name: Make the icon, which the homebrew menu takes as a JPEG
         run: |
           python3 -m venv /tmp/pillow && /tmp/pillow/bin/pip -q install pillow

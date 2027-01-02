@@ -7,6 +7,7 @@
 //! others) with a standard layout.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const c = @import("sdl");
 const openreliant = @import("openreliant");
 const input = openreliant.engine.input;
@@ -426,8 +427,8 @@ pub const Controller = struct {
     /// stops turning them, as when it pauses.
     const rumble_ms = 100;
     /// How often the motors' speeds are sent at most, while they turn, which spares a wireless
-    /// controller a report every frame.
-    const rumble_every_ms = 40;
+    /// controller a report every frame. The Switch sends its controllers' reports itself.
+    const rumble_every_ms = if (builtin.target.os.tag == .@"switch") 0 else 40;
 
     pub const Handle = union(enum) {
         joystick: *c.SDL_Joystick,

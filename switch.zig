@@ -90,6 +90,9 @@ const Compiler = struct {
             // newlib hides what isn't in the C standard from the strict modes.
             run.addArg(if (std.mem.cutPrefix(u8, flag, "-std=c")) |standard| b.fmt("-std=gnu{s}", .{standard}) else flag);
         }
+        // The driver brings its own C11 threads, whose result codes differ from those in newlib's
+        // `threads.h`, so OpenAL takes a success for a failure. It uses pthreads without them.
+        run.addArg("-D__STDC_NO_THREADS__");
         run.addArgs(from.c_macros.items);
         for (from.include_dirs.items) |dir| switch (dir) {
             .path => |path| run.addDirectoryArg2(path, .{ .prefix = "-I" }),
