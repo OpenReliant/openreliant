@@ -125,6 +125,19 @@ pub const Surface = struct {
         return surface.vtable.text_width(surface.context, font, words);
     }
 
+    /// `words` as they fit in `width` at full size: whole, or cut short and ended with "...",
+    /// written in `buffer`.
+    pub fn cut(surface: Surface, font: Font, buffer: []u8, words: []const u8, width: i32) []const u8 {
+        if (surface.textWidth(font, words) <= width) return words;
+        const ellipsis = "...";
+        var kept = @min(words.len, buffer.len -| ellipsis.len);
+        while (kept > 0) : (kept -= 1) {
+            const shown = std.fmt.bufPrint(buffer, "{s}" ++ ellipsis, .{std.mem.trimEnd(u8, words[0..kept], " ")}) catch continue;
+            if (surface.textWidth(font, shown) <= width) return shown;
+        }
+        return "";
+    }
+
     /// How many lines `wrapped` writes `words` in, at most `lines.most`.
     pub fn lineCount(surface: Surface, font: Font, words: []const u8, lines: Lines) usize {
         return surface.vtable.line_count(surface.context, font, words, lines);

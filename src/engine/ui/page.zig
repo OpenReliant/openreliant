@@ -280,9 +280,24 @@ fn tidy(number: f64) f64 {
 /// A part of a page, which holds the rows that name it. A section that scrolls is a framed list,
 /// which shows as many of its rows as it has room for, in up to `most_columns` columns. One that
 /// doesn't scroll shows all its rows, one under the other, and takes its room first.
+///
+/// A section with a `panel` holds no rows: it keeps room for something the game draws itself,
+/// such as live readings, and takes that room first too.
 pub const Section = struct {
     scrolls: bool = true,
     most_columns: u8 = 2,
+    panel: ?Panel = null,
+};
+
+/// Room in a page for something the game draws and handles itself: a name the game finds it by,
+/// and its height, in the units its panel is drawn in. The page screen gives the game its area
+/// (`PageScreen.panelArea`) and tells it about presses on it, and draws nothing there. A panel
+/// that `fills` also takes the room the other sections leave, where none scrolls, so that it
+/// grows with the window.
+pub const Panel = struct {
+    name: []const u8,
+    height: i32,
+    fills: bool = false,
 };
 
 /// A value for a row, by its key.
@@ -316,6 +331,12 @@ pub const Page = struct {
         return null;
     }
 
+    /// The section of the panel `name`, by its place.
+    pub fn findPanel(page: Page, name: []const u8) ?usize {
+        for (page.sections, 0..) |section, at| if (section.panel) |panel| if (std.mem.eql(u8, panel.name, name)) return at;
+        return null;
+    }
+
     /// Every text the page shows: its title, its rows' labels, notes and choices, and its presets'
     /// labels. `text.namedOf` finds the named ones among them.
     pub fn refs(comptime page: Page) []const Ref {
@@ -341,10 +362,18 @@ pub const Page = struct {
         if (page.rows.len > max_options) return "a page has too many rows";
         if (page.sections.len == 0 or page.sections.len > max_sections) return "a page has one to four sections";
         var scrolling: usize = 0;
-        for (page.sections) |section| scrolling += @intFromBool(section.scrolls);
+        for (page.sections, 0..) |section, at| {
+            scrolling += @intFromBool(section.scrolls);
+            const panel = section.panel orelse continue;
+            if (section.scrolls) return "a panel's section doesn't scroll";
+            if (panel.name.len == 0) return "a panel needs a name";
+            if (panel.height <= 0) return "a panel needs a height";
+            for (page.sections[0..at]) |before| if (before.panel) |other| if (std.mem.eql(u8, other.name, panel.name)) return "two panels have the same name";
+        }
         if (scrolling > 1) return "only one section of a page scrolls";
         for (page.rows, 0..) |row, at| {
             if (row.section >= page.sections.len) return "a row names a section the page lacks";
+            if (page.sections[row.section].panel != null) return "a panel's section holds no rows";
             if (row.control == .preset and page.presets.len == 0) return "a preset row needs presets";
             if (row.control.hasValue()) for (page.rows[0..at]) |before| {
                 if (before.control.hasValue() and std.mem.eql(u8, before.key, row.key)) return "two rows have the same key";
@@ -577,4 +606,23 @@ test Page {
     bad = page;
     bad.presets = &.{.{ .name = "odd", .label = .{ .words = "ODD" }, .values = &.{.{ .key = "bloom", .value = .{ .boolean = true } }} }};
     try std.testing.expectEqualStrings("a preset names a row the page lacks", bad.problem().?);
+}
+
+test "a panel's section holds no rows, and doesn't scroll" {
+    const live: Section = .{ .scrolls = false, .panel = .{ .name = "live", .height = 100 } };
+    const shown: Row = .{ .key = "shown", .label = .{ .words = "SHOWN" }, .default = .{ .boolean = true }, .control = .toggle, .section = 1 };
+    const page: Page = .{ .title = .{ .words = "LIVE" }, .rows = &.{shown}, .sections = &.{ live, .{} } };
+    try std.testing.expectEqual(null, page.problem());
+    try std.testing.expectEqual(0, page.findPanel("live").?);
+    try std.testing.expectEqual(null, page.findPanel("dead"));
+    var bad = page;
+    bad.rows = &.{.{ .key = "shown", .label = .{ .words = "SHOWN" }, .default = .{ .boolean = true }, .control = .toggle }};
+    try std.testing.expectEqualStrings("a panel's section holds no rows", bad.problem().?);
+    bad = page;
+    bad.sections = &.{ .{ .panel = .{ .name = "live", .height = 100 } }, .{ .scrolls = false } };
+    try std.testing.expectEqualStrings("a panel's section doesn't scroll", bad.problem().?);
+    bad.sections = &.{ live, live, .{} };
+    try std.testing.expectEqualStrings("two panels have the same name", bad.problem().?);
+    bad.sections = &.{ .{ .scrolls = false, .panel = .{ .name = "live", .height = 0 } }, .{} };
+    try std.testing.expectEqualStrings("a panel needs a height", bad.problem().?);
 }

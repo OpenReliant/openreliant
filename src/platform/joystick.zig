@@ -263,6 +263,11 @@ pub const Layout = struct {
         return .{ .{ .x, layout.x }, .{ .y, layout.y }, .{ .z, layout.throttle }, .{ .rz, layout.twist } };
     }
 
+    /// The axis each role is read from, as the CONTROLLER tab shows it.
+    pub fn roles(layout: Layout) input.AxisRoles {
+        return .init(.{ .x = layout.x, .y = layout.y, .throttle = layout.throttle, .twist = layout.twist });
+    }
+
     /// What a joystick's axes are used for.
     pub const Role = enum { x, y, throttle, twist };
 
@@ -415,6 +420,9 @@ pub const Controller = struct {
     handle: Handle,
     /// The axis layout of a plain joystick; gamepads use `gamepad_axes`.
     layout: Layout,
+    /// The layout of a plain joystick without `ThrottleAxis` and `TwistAxis`, which the CONTROLLER
+    /// tab shows as the automatic choice.
+    guessed: Layout = .{},
     /// The axis ranges and dead zone the game set.
     ranges: std.EnumArray(Axis, ?[2]i32) = .initFill(null),
     dead_zone: u16 = input.default_dead_zone,
@@ -455,9 +463,10 @@ pub const Controller = struct {
             .joystick => {
                 const plain = c.SDL_OpenJoystick(found.id) orelse return fail("SDL_OpenJoystick");
                 const axes: u8 = @intCast(@min(axisCount(plain), std.math.maxInt(u8)));
-                var layout = Layout.guess(axes, found.sdl_type).with(axes, setup.throttle, setup.twist);
+                const guessed = Layout.guess(axes, found.sdl_type);
+                var layout = guessed.with(axes, setup.throttle, setup.twist);
                 layout.throttle_inverted = setup.throttle_inverted;
-                return .{ .handle = .{ .joystick = plain }, .layout = layout };
+                return .{ .handle = .{ .joystick = plain }, .layout = layout, .guessed = guessed };
             },
         }
     }
@@ -489,7 +498,17 @@ pub const Controller = struct {
             .setDeadZone = setDeadZone,
             .poll = poll,
             .rumble = rumble,
+            .rawAxes = rawAxes,
         } };
+    }
+
+    /// The axes as SDL reports them, for the CONTROLLER tab: a gamepad's through the joystick SDL
+    /// reads it with.
+    fn rawAxes(context: *anyopaque, axes: *input.RawAxes) void {
+        const controller: *Controller = @ptrCast(@alignCast(context));
+        const plain = controller.sdlJoystick();
+        axes.* = input.no_raw_axes;
+        for (axes[0..@min(axisCount(plain), input.max_raw_axes)], 0..) |*axis, index| axis.* = axisValue(plain, @intCast(index));
     }
 
     fn capabilities(context: *anyopaque) input.JoystickDevice.Capabilities {
@@ -503,6 +522,7 @@ pub const Controller = struct {
             .hats = 1,
             .kind = .gamepad,
             .rumbles = c.SDL_GetBooleanProperty(c.SDL_GetJoystickProperties(plain), c.SDL_PROP_JOYSTICK_CAP_RUMBLE_BOOLEAN, false),
+            .axis_count = @intCast(@min(axisCount(plain), input.max_raw_axes)),
         };
         switch (controller.handle) {
             .gamepad => for (gamepad_axes) |pair| found.axes.insert(pair[0]),
@@ -513,6 +533,8 @@ pub const Controller = struct {
                 found.buttons = @intCast(@min(buttonCount(plain), JoystickState.max_buttons));
                 found.hats = @intCast(@min(hatCount(plain), JoystickState.max_hats));
                 found.kind = .joystick;
+                found.roles = controller.layout.roles();
+                found.guessed = controller.guessed.roles();
             },
         }
         return found;
@@ -640,6 +662,7 @@ test Layout {
     try std.testing.expectEqual(Layout{ .x = 0, .y = 1, .throttle = 2, .twist = 5 }, Layout.guess(7, unknown));
     try std.testing.expectEqual(Layout{ .throttle = 0 }, Layout.guess(3, c.SDL_JOYSTICK_TYPE_THROTTLE));
     // `starlancer.ini` can move or remove the throttle and twist, within the joystick's axes.
+    try std.testing.expectEqual(input.AxisRoles.init(.{ .x = 0, .y = 1, .throttle = 2, .twist = 5 }), Layout.guess(7, unknown).roles());
     const stick = Layout.guess(4, unknown);
     try std.testing.expectEqual(Layout{ .x = 0, .y = 1, .twist = 3, .throttle = 2 }, stick.with(4, .{ .axis = 2 }, .{ .axis = 3 }));
     try std.testing.expectEqual(Layout{ .x = 0, .y = 1, .twist = 2 }, stick.with(4, .none, .guess));

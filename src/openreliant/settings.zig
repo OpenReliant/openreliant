@@ -304,6 +304,9 @@ pub const Own = struct {
     /// into the window, which a text option takes; none in the tests.
     pages: ?engine.game.interface.mod_options.Pages = null,
     typed: ?*engine.game.winmain.Typed = null,
+    /// Set when the CONTROLLER tab changed the controllers' settings, which the main loop reads
+    /// as it holds the game frames; none in the tests.
+    controllers_changed: ?*bool = null,
 
     pub const Display = struct {
         window: *platform.window.Window,
@@ -318,7 +321,15 @@ pub const Own = struct {
             .setDisplay = setDisplay,
             .graphics = shownGraphics,
             .setGraphics = setGraphics,
+            .reconnect = reconnect,
         } };
+    }
+
+    /// Has the main loop open the controllers again with the settings in `starlancer.ini`
+    /// (`controllers_changed`).
+    fn reconnect(context: *anyopaque) void {
+        const own: *Own = @ptrCast(@alignCast(context));
+        if (own.controllers_changed) |changed| changed.* = true;
     }
 
     /// The graphics' options, and the most samples a pixel the GPU draws with.

@@ -506,11 +506,12 @@ pub const presets = struct {
     pub const item_tag = @backingInt(runtime.Tag.ui_preset);
     pub const most = 16;
 
-    /// The page new presets go on: the one whose presets end the list.
+    /// The page new presets go on: the one whose presets end the list, as the pages after it have
+    /// none.
     const growing = menus.PageName.video;
 
     comptime {
-        std.debug.assert(@backingInt(growing) == page_count - 1);
+        for (std.enums.values(menus.PageName)[@backingInt(growing) + 1 ..]) |after| std.debug.assert(menus.pageOf(after).presets.len == 0);
     }
 
     fn lengthOf(page: ui.page.Page) usize {
