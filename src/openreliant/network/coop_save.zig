@@ -100,6 +100,15 @@ test "co-op records follow the local profile and replay starts at the attempt ch
     try std.testing.expectEqual(17, crew.player.kills.count);
 }
 
+test "a total failure ends the pilot's campaign as single player does" {
+    var crew: CoopSave = .init(.{});
+    const profile: game.gameflow.Profile = .new("Viper");
+    const checkpoint: wire.CampaignCheckpoint = .capture(&crew.campaign.variables, &crew.wingmen);
+    crew.begin(9, &profile);
+    try std.testing.expectEqual(null, crew.record(.{ .number = 9, .lead = 0, .pilot_slots = 4, .rating = .total_failure }, 1, checkpoint));
+    try std.testing.expectEqual(.total_failure, crew.player.ending);
+}
+
 test "replay restores the local rescue count at the start of the attempt" {
     var crew: CoopSave = .init(.{});
     const profile: game.gameflow.Profile = .new("Viper");

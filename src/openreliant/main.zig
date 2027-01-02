@@ -1365,6 +1365,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                     }
                 };
                 if (front.connection.debrief) |*debrief| {
+                    debrief.ending = coop_saving.player.ending;
                     debrief.overall_kills = coop_saving.player.kills.count;
                     debrief.rank = coop_saving.player.rank;
                     debrief.tier = coop_saving.tier;
