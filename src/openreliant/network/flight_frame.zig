@@ -178,11 +178,10 @@ const EndingScene = struct {
 pub fn startEnding(frame: *FlightFrame, result: wire.MissionView, types: game.create.Types, textures: *engine.surrender.surrenderlib.srtexture.Table, now: u64) !void {
     const kind = result.ending_scene;
     if (kind == .none or frame.ending_scene != null) return;
-    var scene = frame.world();
+    var scene = frame.endingWorld(types);
     const all = scene.objects;
     const index = all.player;
     if (!all.slots[index].object.created) return error.MissingEndingShip;
-    scene.spawn = .{ .tables = &frame.tables, .types = types };
     const orders: game.aigeneric.Context = .of(scene);
     const actor = &all.slots[index].object;
     for (all.slots[0..all.count], 0..) |*slot, at| slot.object.flags.disabled = at != index;
@@ -233,6 +232,15 @@ pub fn startEnding(frame: *FlightFrame, result: wire.MissionView, types: game.cr
     frame.stepEnding(types, now);
 }
 
+/// The world an ending plays in. No host follows it, so this machine makes its ships and decides
+/// its hits, such as those on a pod the Sabre shoots down.
+fn endingWorld(frame: *FlightFrame, types: game.create.Types) game.gameobj.World {
+    var scene = frame.world();
+    scene.presentation_only = false;
+    scene.spawn = .{ .tables = &frame.tables, .types = types };
+    return scene;
+}
+
 /// Makes the jump effects the flight draws.
 fn makeJumpEffects(frame: *FlightFrame, textures: *engine.surrender.surrenderlib.srtexture.Table) !*game.jump.effect.Effects {
     frame.drawn.effects.jump_effects = @as(game.jump.effect.Effects, undefined);
@@ -263,8 +271,7 @@ pub fn stepEnding(frame: *FlightFrame, types: game.create.Types, now: u64) void 
         return;
     }
     const drawn = &frame.drawn;
-    var scene = frame.world();
-    scene.spawn = .{ .tables = &frame.tables, .types = types };
+    var scene = frame.endingWorld(types);
     scene.variables = &drawn.variables.?;
     clock.advanceTo(now);
     _ = game.main.gameFrames(clock, &ending.controls, null, scene, .in_turn, null);
@@ -2619,6 +2626,51 @@ test "a pilot out of the game watches the others in turn" {
     snapshot.ships[0].?.dying = true;
     try frame.apply(&snapshot, admission, local, no_models);
     try std.testing.expectEqual(0, frame.death_view.?.subject);
+}
+
+test "a shot at the pod of a pilot who isn't picked up bursts it, which ends the scene" {
+    const gpa = std.testing.allocator;
+    var random: engine.random.Random = .{};
+    const local = try game.create.Objects.create(gpa, &random);
+    defer local.destroy();
+    const gun: game.guns.GunType = .of(.laser_cannon);
+    local.gun_stats.types[gun.number()].damage = .{ .shield = 10, .hull = 10 };
+    const tables = game.create.testing.tables();
+    const frame = try create(gpa, local, &tables);
+    defer frame.destroy();
+    const textures = try engine.surrender.surrenderlib.srtexture.testing.Textures.init(gpa, &.{"laser2"});
+    defer textures.deinit(gpa);
+    const no_models = game.create.testing.no_models;
+    var snapshot: wire.Snapshot = .{ .tick = 1, .ships = @splat(null) };
+    snapshot.ships[0] = .{ .generation = 1, .position = @splat(0), .pod = true };
+    try frame.apply(&snapshot, .{ .slot = 0, .generation = 1 }, local, no_models);
+
+    const all = frame.drawn.objects;
+    const pod = &all.slots[0];
+    pod.object.radius = 100;
+    pod.object.shields = .all(1);
+    pod.object.armor = .all(1);
+    frame.drawn.variables = .{};
+    const result: wire.MissionView = .{ .number = 19, .lead = 0, .pilot_slots = 2, .rating = .total_failure, .ending = .destroyed, .ending_scene = .pod_shot };
+    var now: u64 = 1;
+    try frame.startEnding(result, no_models, &textures.table, now);
+    // The test's Sabre has no model to fire its guns from.
+    const short: engine.surrender.math.Vector = .{ 0, 0, -2000 };
+    const shot = &all.bullets.pool[0];
+    shot.* = .{
+        .live = true,
+        .kind = gun,
+        .dies_at = EndingScene.most_ticks,
+        .last = pod.drawn.position + short,
+        .at = pod.drawn.position + short,
+        .velocity = .{ 0, 0, 500 },
+        .owner = .of(all, game.create.cutaway_slot),
+        .candidate_count = 1,
+    };
+    shot.candidates[0] = .{ .object = .of(all, 0) };
+    while (!frame.ending_scene.?.finished) : (now += 2) frame.stepEnding(no_models, now);
+    try std.testing.expect(pod.object.flags.exploding);
+    try std.testing.expect(now < EndingScene.most_ticks);
 }
 
 test "a client follows a damaged ship's smoke from the armour and shields the host sends" {
