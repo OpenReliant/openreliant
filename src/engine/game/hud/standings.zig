@@ -81,15 +81,15 @@ pub const TeamBoard = struct {
         return board;
     }
 
-    pub fn offset(board: TeamBoard, mode: Mode) i32 {
+    pub fn offset(board: TeamBoard, paused: bool) i32 {
         if (board.count == 0) return 0;
-        const separation: i32 = if (mode == .flight) team_rise - rise else team_pause_rise - paused_rise - 50;
+        const separation: i32 = if (paused) team_pause_rise - paused_rise - 50 else team_rise - rise;
         return team_first_row + @as(i32, @intCast(board.count)) * row_height + team_gap - separation;
     }
 
-    pub fn draw(board: TeamBoard, pen: hud.Pen, art: ?*hud.Art, labels: *hud.Opened, mode: Mode) !void {
+    pub fn draw(board: TeamBoard, pen: hud.Pen, art: ?*hud.Art, labels: *hud.Opened, paused: bool) !void {
         if (board.count == 0) return;
-        const placement: Layout = .fit(pen.screen, pen.scale, if (mode == .flight) team_rise else team_pause_rise);
+        const placement: Layout = .fit(pen.screen, pen.scale, if (paused) team_pause_rise else team_rise);
         try drawFrame(pen, placement, art, board.count, team_first_row);
         var headings = pen;
         headings.font = labels;
@@ -159,23 +159,32 @@ pub fn visibleRows(screen: [2]u32, scale: f32) usize {
 }
 
 pub fn visibleTeamRows(screen: [2]u32, scale: f32, teams: TeamBoard) usize {
-    const layout: Layout = .fit(screen, scale, rise - @as(f32, @floatFromInt(teams.offset(.flight))));
+    const layout: Layout = .fit(screen, scale, rise - @as(f32, @floatFromInt(teams.offset(false))));
     if (layout.scale <= 0) return 1;
     const available = (@as(f32, @floatFromInt(screen[1])) - layout.top) / layout.scale;
     return @intFromFloat(@min(max_pilots, @max(1, @floor((available - first_row - scroll_footer - bottom_margin) / row_height))));
 }
 
 /// `mp_draw_scoreboard` (0x004AF650) shows the pilot standings in the flight HUD.
-pub fn draw(pen: hud.Pen, all: *const Objects, art: ?*hud.Art, labels: *hud.Opened, first: usize, teams: TeamBoard) !void {
+pub fn draw(pen: hud.Pen, all: *const Objects, art: ?*hud.Art, labels: *hud.Opened, open: InFlight, teams: TeamBoard) !void {
     var buffer: [max_pilots]Row = undefined;
     const rows = rowsOf(all, &buffer);
     const count = rows.len;
     if (count == 0) return;
-    const scroll = scrollWindow(first, count, visibleTeamRows(pen.screen, pen.scale, teams));
-    try drawRows(pen, rows, art, labels, scroll, .flight, teams);
+    const scroll = scrollWindow(open.first, count, visibleTeamRows(pen.screen, pen.scale, teams));
+    try drawRows(pen, rows, art, labels, scroll, .{ .arena = open.arena }, teams);
 }
 
-pub const Mode = enum { flight, paused_arena, paused_campaign };
+pub const Mode = struct {
+    paused: bool = false,
+    /// Only the arena's standings list deaths (`multiplayer_mission`, `0x00582E8C`).
+    arena: bool,
+};
+
+pub const InFlight = struct {
+    first: usize = 0,
+    arena: bool,
+};
 
 /// One pilot of the loading screen's roster: their callsign, and whether they are ready.
 pub const LoadingRow = struct {
@@ -192,8 +201,8 @@ pub fn drawLoading(pen: hud.Pen, rows: []const LoadingRow, art: ?*hud.Art, label
     try drawFrame(pen, placement, art, rows.len, first_row);
     var headings = pen;
     headings.font = labels;
-    try placement.text(headings, pilot_x, 0, "PLAYER", heading_colour, .left, pilot_width);
-    try placement.text(headings, ping_x, 0, "STATUS", heading_colour, .centre, tally_width);
+    try placement.text(headings, pilot_x, 0, pen.strings.stringOr(0xBF, "PLAYER"), heading_colour, .left, pilot_width);
+    try placement.text(headings, ping_x, 0, pen.strings.stringOr(0x142, "STATUS"), heading_colour, .centre, tally_width);
     const pilot = pen.strings.stringOr(0xBF, "Pilot");
     for (rows, 0..) |row, at| {
         const y: f32 = @floatFromInt(first_row - 1 + @as(i32, @intCast(at)) * row_height);
@@ -229,8 +238,8 @@ fn drawTeamBadge(pen: hud.Pen, layout: Layout, icons: *hud.Art, team: players.Ar
 }
 
 pub fn drawRows(pen: hud.Pen, rows: []const Row, art: ?*hud.Art, labels: *hud.Opened, scroll: Scroll, mode: Mode, teams: TeamBoard) !void {
-    const base: f32 = if (mode == .flight) rise else paused_rise;
-    const placement: Layout = .fit(pen.screen, pen.scale, base - @as(f32, @floatFromInt(teams.offset(mode))));
+    const base: f32 = if (mode.paused) paused_rise else rise;
+    const placement: Layout = .fit(pen.screen, pen.scale, base - @as(f32, @floatFromInt(teams.offset(mode.paused))));
     const visible = rows[scroll.first..scroll.end()];
     try drawFrame(pen, placement, art, visible.len, first_row);
     var headings = pen;
@@ -238,9 +247,9 @@ pub fn drawRows(pen: hud.Pen, rows: []const Row, art: ?*hud.Art, labels: *hud.Op
     const pilot_label = pen.strings.string(0xBF) orelse "Pilot";
     try placement.text(headings, pilot_x, 0, pilot_label, heading_colour, .left, pilot_width);
     try placement.text(headings, kills_x, 0, pen.strings.string(0x308) orelse "Kills", heading_colour, .centre, tally_width);
-    if (mode != .paused_campaign) try placement.text(headings, deaths_x, 0, pen.strings.string(0x307) orelse "Deaths", heading_colour, .centre, tally_width);
+    if (mode.arena) try placement.text(headings, deaths_x, 0, pen.strings.string(0x307) orelse "Deaths", heading_colour, .centre, tally_width);
     try placement.text(headings, ping_x, 0, pen.strings.string(0x559) orelse "Ping", heading_colour, .centre, tally_width);
-    if (mode != .flight) try placement.text(pen, reject_x, 0, pen.strings.string(0x5F2) orelse "Reject", heading_colour, .centre, tally_width);
+    if (mode.paused) try placement.text(pen, reject_x, 0, pen.strings.string(0x5F2) orelse "Reject", heading_colour, .centre, tally_width);
     for (visible, 0..) |row, position| {
         const y: f32 = @floatFromInt(first_row - 1 + position * row_height);
         var fallback: [64]u8 = undefined;
@@ -249,7 +258,7 @@ pub fn drawRows(pen: hud.Pen, rows: []const Row, art: ?*hud.Art, labels: *hud.Op
         try placement.number(headings, rank_x, y, scroll.first + position + 1, heading_colour);
         try placement.text(pen, pilot_x, y, label, row_colour, .left, pilot_width);
         try placement.number(pen, kills_x, y, row.pilot.kills.count, row_colour);
-        if (mode != .paused_campaign) try placement.number(pen, deaths_x, y, row.pilot.deaths, row_colour);
+        if (mode.arena) try placement.number(pen, deaths_x, y, row.pilot.deaths, row_colour);
         if (row.pilot.ping_ms) |ping| {
             try placement.number(pen, ping_x, y, ping, row_colour);
         } else {
@@ -259,7 +268,7 @@ pub fn drawRows(pen: hud.Pen, rows: []const Row, art: ?*hud.Art, labels: *hud.Op
             if (art) |icons| try drawTeamBadge(pen, placement, icons, team, y + 3, .standings_team_badge);
         };
     }
-    if (scroll.count > scroll.shown and mode == .flight) {
+    if (scroll.count > scroll.shown and !mode.paused) {
         var buffer_range: [32]u8 = undefined;
         const range = std.fmt.bufPrint(&buffer_range, "{d}-{d}/{d}", .{ scroll.first + 1, scroll.end(), scroll.count }) catch unreachable;
         try placement.text(headings, half_width, @floatFromInt(first_row + (visible.len + 1) * row_height), range, heading_colour, .centre, tally_width);

@@ -29,6 +29,11 @@ const dialog = @import("dialog.zig");
 const main_menu = @import("main_menu.zig");
 const pilot_roster = @import("pilot_roster.zig");
 
+/// The screen's own text, by the names a translation replaces it by.
+pub const named = struct {
+    pub const no_coop_mission: ui.text.Ref = .of("saved_games.no_coop_mission", "This save has no playable co-op mission.");
+};
+
 const log = std.log.scoped(.interface);
 
 /// Its shapes (`interface_shapes`), read as it starts (`0x00431980`).
@@ -497,7 +502,7 @@ pub const SavedGames = struct {
             return false;
         }
         if (screen.from == .coop_lobby and !gameflow.campaignOrder().has(loaded.miss.missionNumber())) {
-            screen.save_error = .{ .words = "This save has no playable co-op mission." };
+            screen.save_error = .{ .message = named.no_coop_mission };
             return false;
         }
         saves.game.apply(&loaded);

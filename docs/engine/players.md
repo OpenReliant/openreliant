@@ -217,6 +217,13 @@ difference fades over a tenth of a second, so a ship never jumps, however far ah
 runs. Only a difference beyond the ship's flight over that lead and three steps more, such as a
 ship back at a spawn point, moves the drawn ship at once.
 
+A client whose clock is more than half a second from the host's, as it joins or after a stall,
+starts its clock again at the host's. The time played on the cockpit's clock goes by the host's
+clock too, so every pilot reads the same time.
+
+A ship that a jump or a camera shot holds still (`jumping`) keeps its velocity, so the view carries
+that flag too, and a client leaves the ship where the host has it until the host lets it go.
+
 A co-op mission's other objects, such as its AI fighters and capital ships, are copied to each
 client slot for slot (`mirror`), so a client holds the same state of each object as the host:
 its armour and shields, its flags, its orders, whom it attacks and the rest. The copied fields
@@ -504,14 +511,15 @@ The original adds the award to the pilot's row. It also increments the local mis
 once per destruction in campaign missions 0 to 27. OpenReliant reads this rule from the
 installed mission record (`counts_kills`).
 
-**Improvement:** the host credits the admission and ship that owned the last damage source.
-Co-op pilots get credit even when their channels are closed or the host has no radio.
-The cockpit skull and the existing `hud.kills` script field show the displayed pilot's total.
-A replacement ship keeps both counts. At the start of a co-op mission, the pilot's own profile
-supplies the starting rank, campaign tier, kills, awards and mission records (`WinMain`, 0x004A99CC).
-The cockpit adds the host's kill credit for this attempt to the local career tally. The
-debrief writes the pilot's new record to the profile. Replaying restores the starting record
-for that attempt.
+**Improvement:** the host credits the admission and ship that owned the last damage source. Co-op
+pilots get credit even when their channels are closed or the host has no radio. The cockpit skull
+and the existing `hud.kills` script field show the displayed pilot's total. A replacement ship keeps
+both counts. At the start of a co-op mission, the pilot's own profile supplies the starting rank,
+campaign tier, kills, awards and mission records (`WinMain`, 0x004A99CC). Each pilot sends its kills
+over the campaign as it finishes the briefing, as `net_send_my_index` (`0x004B9BC0`) does. The host
+counts on from there, so the cockpit and every pilot's standings show the same total. The debrief
+writes the pilot's new record to the profile. Replaying restores the starting record for that
+attempt.
 
 ### Arena scores
 
@@ -534,7 +542,8 @@ The [Uber blast](effects.md#the-uber-explode) can also award a kill for a teamma
 notice carries the owner and victim admissions and the scoring tick. Session delivery and pilot name lookup
 are tracked in [#954](https://github.com/OpenReliant/openreliant/issues/954).
 
-Hold **Display Kills** to see the flight standings. The rows follow `mp_draw_scoreboard`
+Hold **Display Kills** to see the flight standings. As in the original, a campaign's standings
+leave out the deaths, which only an arena counts. The rows follow `mp_draw_scoreboard`
 (0x004AF650), which sorts by kills and then by fewest deaths. Exact ties stay in pilot slot
 order. The panel uses the installed arena sprites and shows rank, pilot, kills, deaths and
 ping. OpenReliant reports each pilot's measured round trip to the host. The client checks
@@ -711,6 +720,9 @@ The host waits `crew_wait`, three minutes, for a pilot who holds an otherwise re
 that pilot is then removed, and at the debrief counts as ready, and a lead who is not at the host
 has the choice made after as long again. OpenReliant's: the original's session screens have the
 host at them, who can drop a pilot.
+
+A pilot who is done with the briefing waits in the lobby, which shows READY beside each pilot who
+is done (`Host.showsReady`).
 
 ## The player's rules for every pilot
 

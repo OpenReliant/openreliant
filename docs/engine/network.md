@@ -77,10 +77,10 @@ pilots are in the session and the local ship isn't landing. A round:
 | `0x0B` | `DPIMESSAGE_SENDWORLDSTATE` | the arena's state (`net_send_world_state`) | `net_send_world_state` (`0x004BAC30`), the host | Frees the old state (`mp_world_state_free`), takes the new one and runs the scenario's resync (`dm_scenario_resync`) | `view` and `scenery` |
 | `0x0C` | `DPIMESSAGE_sPING` | pilot (4) | `net_send_ping` (`0x004BA360`) | Answers with `cPING` | The transport's round trip |
 | `0x0D` | `DPIMESSAGE_cPING` | pilot (4) | `net_send_ping_reply` (`0x004BA3E0`) | Notes the round trip (`net_ping_sample`) | The transport's round trip |
-| `0x0E` | `DPIMESSAGE_SYNC_START` | value (8) | `net_send_sync_start` (`0x004BA450`), the host | Sets the start flag | `flight_ready` from each pilot; the host's views start the flight |
+| `0x0E` | `DPIMESSAGE_SYNC_START` | value (8) | `net_send_sync_start` (`0x004BA450`), the host | Sets the start flag | `flight_ready` from each pilot; the `roster` holds the flight at its first step (`loading`) until every pilot has sent it, or for 60 seconds |
 | `0x0F` | `DPIMESSAGE_SENDLOADOUT` | pilot (4), loadout (`0x2A0`) | `net_send_loadout` (`0x004BA490`) | Takes the pilot's loadout | `briefed` |
 | `0x10` | `DPIMESSAGE_NEWHOST` | host pilot (3), value (32) | `net_send_new_host` (`0x004BA670`) | Takes the new host | none: the host doesn't change |
-| `0x11` | `DPIMESSAGE_SENDMYINDEX` | pilot (4), kills (32) | `net_send_my_index` (`0x004B9BC0`) | Binds the pilot to its slot | `set_player` |
+| `0x11` | `DPIMESSAGE_SENDMYINDEX` | pilot (4), kills (32) | `net_send_my_index` (`0x004B9BC0`) | Binds the pilot to its slot | `set_player`, and `briefed` with the kills |
 | `0x12` | `DPIMESSAGE_REQPLAYERSHIP` | none | `net_send_req_player_ship` (`0x004B9D00`) | Answers with `SENDPLAYERSHIP` | none: the roster carries each ship |
 | `0x13` | `DPIMESSAGE_SENDPLAYERSHIP` | pilot (4), ship type (4) | `net_send_player_ship` (`0x004B9D20`) | Remakes the pilot's ship and pushes order `0x65` | `send_player_ship` |
 | `0x14` | `DPIMESSAGE_WHOISHOST` | none | `net_send_who_is_host` (`0x004B9CE0`) | The host answers with `NEWHOST` | none: a pilot connects to the host |
@@ -172,3 +172,7 @@ These have no counterpart in the original:
 | `commands` | Every pilot's command as the host flew it |
 | `hit_feedback` | What happened to a pilot's own ship |
 | `gates_page`, `jump_page` | What the gates' tunnels and the ships' jumps show |
+
+Where the host refuses a pilot because a co-op mission is under way or the session is full, or drops
+one for lag, the transport's close carries the reason (`transport.Reason`), and the pilot's client
+shows it.

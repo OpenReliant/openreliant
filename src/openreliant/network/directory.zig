@@ -189,7 +189,7 @@ pub fn poll(directory: *Directory, screen: *Connection) void {
     const answer = directory.download.take() orelse return;
     const found = answer catch |err| {
         std.log.warn("could not browse directories: {t}", .{err});
-        screen.message = .{ .words = "Could not reach the directory" };
+        screen.message = Connection.named.no_directory;
         return;
     };
     // The screen still shows the previous rows until it has the new ones.

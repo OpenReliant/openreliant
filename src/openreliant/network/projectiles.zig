@@ -32,6 +32,15 @@ pub fn deinit(shown: *Projectiles) void {
     shown.trails.deinit();
 }
 
+/// Lets every missile, decoy and trail go, for the host's next pages to bring back those in flight.
+pub fn reset(shown: *Projectiles, all: *game.create.Objects) void {
+    all.missiles.reset(all.gpa);
+    shown.decoys.reset();
+    shown.trails.reset();
+    shown.missiles = @splat(null);
+    shown.seen = @splat(0);
+}
+
 pub fn apply(shown: *Projectiles, world: game.gameobj.World, pages: *const [Page.pages]?Page, tick: u32) !void {
     for (pages, &shown.seen) |entry, *applied| {
         const page = entry orelse continue;

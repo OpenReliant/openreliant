@@ -111,7 +111,7 @@ pub const State = struct {
             state.pointer.at = .{ hud.round(x), hud.round(y) };
         }
         var pointer = state.pointer;
-        pointer.down = state.press.pressed(pointer.down) and !was_down;
+        pointer.down = state.press.began(pointer.down);
         const keys = &controls.devices.keyboard;
         const escape = keys.pressed(input.scan.escape, .none, true);
         switch (view) {
@@ -220,9 +220,8 @@ pub const State = struct {
             .colour = @splat(1),
             .scale = canvas.scale(),
         };
-        const mode: hud.standings.Mode = if (game.arena) .paused_arena else .paused_campaign;
-        try teams.draw(pen, art.scoreboard, art.scoreboard_font, mode);
-        try hud.standings.drawRows(pen, rows, art.scoreboard, art.scoreboard_font, scroll, mode, teams);
+        try teams.draw(pen, art.scoreboard, art.scoreboard_font, true);
+        try hud.standings.drawRows(pen, rows, art.scoreboard, art.scoreboard_font, scroll, .{ .paused = true, .arena = game.arena }, teams);
         for (rows[scroll.first..scroll.end()], 0..) |row, index| {
             if (!game.players[row.slot].?.can_drop) continue;
             const at = [2]i32{ reject_x, rowY(index, teams) + 7 };
@@ -309,12 +308,12 @@ fn scoreRows(teams: hud.standings.TeamBoard, chat_y: i32) usize {
 }
 
 fn scorePager(teams: hud.standings.TeamBoard) ui.widgets.Line {
-    const y = if (teams.count == 0) 156 else scores_y + teams.offset(.paused_arena) - skin.settings.row.height - 3;
+    const y = if (teams.count == 0) 156 else scores_y + teams.offset(true) - skin.settings.row.height - 3;
     return skin.pager(.{ 524, y });
 }
 
 fn rowY(index: usize, teams: hud.standings.TeamBoard) i32 {
-    return first_row + teams.offset(.paused_arena) + @as(i32, @intCast(index)) * row_height;
+    return first_row + teams.offset(true) + @as(i32, @intCast(index)) * row_height;
 }
 
 fn drawLossBox(canvas: canvas_module.Canvas) void {

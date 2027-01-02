@@ -1,5 +1,6 @@
 // The transport owns sockets. Zig owns admission, input validation and the simulation.
 #include "gns_common.h"
+#include <cstdio>
 #include <steam/steamnetworkingcustomsignaling.h>
 #if defined(_WIN32)
 #include <conio.h>
@@ -8,17 +9,47 @@
 #include <unistd.h>
 #endif
 
-enum class Status : int { incoming, authenticated, closed, unverified, lost, dropped };
+enum class Status : int { incoming, authenticated, closed, unverified, lost, dropped, under_way, full };
 extern "C" void session_status(uint32_t conn, Status status, const char *identity);
+enum class LogLevel : int { err, warn, info };
+// Can be called from the transport's own thread.
+extern "C" void session_log(LogLevel level, const char *message);
 extern "C" bool OpenReliant_SetTransportRoot(const char *key, size_t size);
 extern "C" void OpenReliant_ClearTransportRoot();
 extern "C" bool OpenReliant_SetTransportCertificate(const void *certificate, int size);
 using DatagramHandler = int (*)(const uint8_t *packet, int size, const uint8_t *from, uint8_t *answer, int capacity);
 extern "C" void OpenReliant_SetDatagramHandler(DatagramHandler handler);
 
-constexpr int dropped_for_lag = k_ESteamNetConnectionEnd_App_Min + 1;
-constexpr int queued_messages = 32;
-constexpr int queued_bytes = 4096;
+enum class Reason : int { none, lag, under_way, full };
+
+constexpr int end_code(Reason reason) { return k_ESteamNetConnectionEnd_App_Min + static_cast<int>(reason); }
+
+static Status closed_status(int code) {
+    switch (code) {
+        case end_code(Reason::lag): return Status::dropped;
+        case end_code(Reason::under_way): return Status::under_way;
+        case end_code(Reason::full): return Status::full;
+        default: return Status::closed;
+    }
+}
+
+// Covers a second of the host's messages while a frame takes too long. What doesn't fit is lost.
+constexpr int received_messages = 128;
+constexpr int received_bytes = 64 * 1024;
+// Filling this is how the host finds a pilot whose connection can't keep up.
+constexpr int unsent_bytes = 4096;
+
+static void report(ESteamNetworkingSocketsDebugOutputType type, const char *message) {
+    session_log(type <= k_ESteamNetworkingSocketsDebugOutputType_Error ? LogLevel::err : LogLevel::warn, message);
+}
+
+static void log_end(const SteamNetConnectionInfo_t &info) {
+    char message[k_cchSteamNetworkingMaxConnectionCloseReason + 64];
+    snprintf(message, sizeof message, "connection %s, reason %d: %s",
+             info.m_eState == k_ESteamNetworkingConnectionState_ClosedByPeer ? "closed by the other side" : "lost",
+             info.m_eEndReason, info.m_szEndDebug);
+    session_log(LogLevel::info, message);
+}
 
 static void changed(SteamNetConnectionStatusChangedCallback_t *event) {
     auto conn = event->m_hConn;
@@ -39,9 +70,11 @@ static void changed(SteamNetConnectionStatusChangedCallback_t *event) {
             break;
         }
         case k_ESteamNetworkingConnectionState_ClosedByPeer:
-            session_status(conn, info.m_eEndReason == dropped_for_lag ? Status::dropped : Status::closed, nullptr);
+            log_end(info);
+            session_status(conn, closed_status(info.m_eEndReason), nullptr);
             break;
         case k_ESteamNetworkingConnectionState_ProblemDetectedLocally:
+            log_end(info);
             session_status(conn, Status::lost, nullptr);
             break;
         default:
@@ -58,11 +91,12 @@ extern "C" bool session_init(const char *root, size_t root_size,
     SteamNetworkingErrMsg error{};
     if (!GameNetworkingSockets_Init(nullptr, error)) return false;
     auto *utils = SteamNetworkingUtils();
+    utils->SetDebugOutputFunction(k_ESteamNetworkingSocketsDebugOutputType_Warning, report);
     const bool configured =
         (root ? OpenReliant_SetTransportRoot(root, root_size) : !certificate) &&
         openreliant::gns::require_encryption(utils) &&
-        openreliant::gns::receive_limits(max_message, queued_messages, queued_bytes) &&
-        utils->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_SendBufferSize, queued_bytes) &&
+        openreliant::gns::receive_limits(max_message, received_messages, received_bytes) &&
+        utils->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_SendBufferSize, unsent_bytes) &&
         utils->SetGlobalCallback_SteamNetConnectionStatusChanged(changed) &&
         (!certificate || session_set_certificate(certificate, size));
     if (!configured) {
@@ -179,12 +213,8 @@ extern "C" bool session_accept(uint32_t conn) {
     return SteamNetworkingSockets()->AcceptConnection(conn) == k_EResultOK;
 }
 
-extern "C" void session_close(uint32_t conn) {
-    SteamNetworkingSockets()->CloseConnection(conn, 0, nullptr, false);
-}
-
-extern "C" void session_drop(uint32_t conn) {
-    SteamNetworkingSockets()->CloseConnection(conn, dropped_for_lag, nullptr, false);
+extern "C" void session_close(uint32_t conn, Reason reason) {
+    SteamNetworkingSockets()->CloseConnection(conn, end_code(reason), nullptr, false);
 }
 
 extern "C" void session_poll() { SteamNetworkingSockets()->RunCallbacks(); }

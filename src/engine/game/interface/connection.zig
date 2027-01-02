@@ -21,7 +21,7 @@ pub const named = struct {
     pub const joined: ui.text.Ref = .of("multiplayer.joined", "JOINED");
     pub const waiting: ui.text.Ref = .of("multiplayer.waiting_for_pilots", "WAITING FOR PILOTS");
     pub const leave_hint: ui.text.Ref = .of("multiplayer.leave_hint", "MAIN MENU TO LEAVE");
-    pub const no_sessions: ui.text.Ref = .of("multiplayer.no_sessions", "No sessions found");
+    pub const no_sessions: ui.text.Ref = .stringOr(0x13A, "No Sessions found");
     pub const no_internet: ui.text.Ref = .of("multiplayer.no_internet", "Internet discovery unavailable");
     pub const no_lan: ui.text.Ref = .of("multiplayer.no_lan", "LAN discovery unavailable");
     pub const refresh: ui.text.Ref = .of("multiplayer.refresh", "REFRESH");
@@ -34,6 +34,24 @@ pub const named = struct {
     pub const help_host: ui.text.Ref = .of("multiplayer.help_host", "Choose a co-op or deathmatch game to host.");
     /// The tooltip of a game this version can't join: `{1}` is its protocol and `{2}` this one's.
     pub const incompatible: ui.text.Ref = .of("multiplayer.incompatible", "Incompatible server version: {1} (have {2})");
+    /// What the screen says as a session starts, waits and ends.
+    pub const round_finished: ui.text.Ref = .of("multiplayer.round_finished", "Round finished");
+    pub const looking_up: ui.text.Ref = .of("multiplayer.looking_up", "Looking up the server...");
+    pub const connecting: ui.text.Ref = .of("multiplayer.connecting", "Connecting...");
+    pub const no_directory: ui.text.Ref = .of("multiplayer.no_directory", "Could not reach the directory");
+    pub const port_taken: ui.text.Ref = .of("multiplayer.port_taken", "Could not open the LAN game port");
+    pub const host_failed: ui.text.Ref = .of("multiplayer.host_failed", "Could not start the LAN game");
+    pub const wrong_identity: ui.text.Ref = .of("multiplayer.wrong_identity", "Server identity does not match the invite");
+    pub const mission_under_way: ui.text.Ref = .of("multiplayer.mission_under_way", "Mission in progress");
+    pub const session_full: ui.text.Ref = .of("multiplayer.session_full", "Session full");
+    pub const no_mission: ui.text.Ref = .of("multiplayer.no_mission", "Could not load the multiplayer mission");
+    pub const no_multiplayer: ui.text.Ref = .of("multiplayer.no_multiplayer", "Multiplayer is unavailable in this build");
+    pub const waiting_for_briefing: ui.text.Ref = .of("multiplayer.waiting_for_briefing", "Waiting for the briefing");
+    pub const left_behind: ui.text.Ref = .of("multiplayer.left_behind", "The campaign continued without this pilot");
+    pub const campaign_continuing: ui.text.Ref = .of("multiplayer.campaign_continuing", "The LAN campaign is continuing");
+    pub const campaign_complete: ui.text.Ref = .of("multiplayer.campaign_complete", "Campaign complete");
+    pub const mission_complete: ui.text.Ref = .of("multiplayer.mission_complete", "Mission complete");
+    pub const mission_ended: ui.text.Ref = .of("multiplayer.mission_ended", "Mission ended");
 };
 const Connection = @This();
 const tooltips = @import("../itac/tooltips.zig");
@@ -172,6 +190,7 @@ first: usize = 0,
 editing: bool = true,
 hover: ?Layout.Control = null,
 quit_prompt: ?dialog.Confirm = null,
+press: input.FreshPress = .{},
 help: tooltips.Tooltips = .{},
 shown_help: ?tooltips.Tooltip = null,
 protocol: ?u16 = null,
@@ -283,7 +302,10 @@ fn fighterField(layout: Layout) Area {
     return .{ .x = bottom.x + 218, .y = bottom.y, .width = 140, .height = 20 };
 }
 
-pub fn frame(screen: *Connection, mouse: canvas_module.Pointer, keys: *input.Keyboard, typed: *winmain.Typed, window: [2]u32) ?Action {
+/// A pass of the screen, or of what is open on it.
+pub fn frame(screen: *Connection, pointer: canvas_module.Pointer, keys: *input.Keyboard, typed: *winmain.Typed, window: [2]u32) ?Action {
+    var mouse = pointer;
+    mouse.down = screen.press.began(pointer.down);
     if (screen.quit_prompt) |*prompt| {
         typed.clear();
         const confirmed = prompt.frame(mouse, keys.pressed(input.scan.escape, .none, true)) orelse return null;
@@ -431,7 +453,7 @@ const headers = [4]Label{
 fn cells(surface: ui.draw.Surface, layout: Layout, y: i32, words: [4][]const u8, colour: ui.draw.Colour, text_offset: ?i32) !void {
     const list = layout.list;
     var columns: [5]i32 = undefined;
-    for (&columns, [_]i32{ 0, 46, 68, 88, 100 }) |*column, percent| column.* = @divTrunc(list.width * percent, 100);
+    for (&columns, [_]i32{ 0, 40, 68, 88, 100 }) |*column, percent| column.* = @divTrunc(list.width * percent, 100);
     for (words, columns[0..4], columns[1..], 0..) |word, left, right, i| {
         const cell: Area = .{ .x = list.x + left + Layout.inset, .y = y, .width = right - left - 2 * Layout.inset, .height = Layout.row_height };
         const alignment: ui.draw.Align = if (i == 3) .right else if (i == 2) .centre else .left;
@@ -598,21 +620,40 @@ test "a server with a different protocol cannot be joined from the list" {
 test "the browser only offers hosting when the transport is available" {
     const size = [2]u32{ 640, 480 };
     const layout = Layout.init(size);
-    const click: canvas_module.Pointer = .{ .at = layout.control(.host).middle(), .down = true };
+    const host = layout.control(.host).middle();
     var screen: Connection = .{};
     var keys: input.Keyboard = .{};
     var typed: winmain.Typed = .{};
-    try std.testing.expectEqual(null, screen.frame(click, &keys, &typed, size));
+    try std.testing.expectEqual(null, testing.click(&screen, host, &keys, &typed, size));
 
     screen.host_available = true;
-    try std.testing.expectEqual(null, screen.frame(click, &keys, &typed, size));
+    try std.testing.expectEqual(null, testing.click(&screen, host, &keys, &typed, size));
     try std.testing.expect(screen.host_choice != null);
     keys.down[@backingInt(input.Key.enter)] = true;
     keys.read();
     try std.testing.expect(screen.frame(.{}, &keys, &typed, size).? == .host_lan);
     try std.testing.expectEqual(null, screen.host_choice);
     screen.busy = true;
-    try std.testing.expectEqual(null, screen.frame(click, &keys, &typed, size));
+    try std.testing.expectEqual(null, testing.click(&screen, host, &keys, &typed, size));
+}
+
+pub const testing = struct {
+    pub fn click(screen: *Connection, at: [2]i32, keys: *input.Keyboard, typed: *winmain.Typed, window: [2]u32) ?Action {
+        _ = screen.frame(.{ .at = at }, keys, typed, window);
+        return screen.frame(.{ .at = at, .down = true }, keys, typed, window);
+    }
+};
+
+test "a press held as the browser comes up doesn't open SHIP" {
+    const size = [2]u32{ 640, 480 };
+    const ship = fighterField(.init(size)).middle();
+    var screen: Connection = .{};
+    var keys: input.Keyboard = .{};
+    var typed: winmain.Typed = .{};
+    _ = screen.frame(.{ .at = ship, .down = true }, &keys, &typed, size);
+    try std.testing.expectEqual(null, screen.ship_picker);
+    _ = testing.click(&screen, ship, &keys, &typed, size);
+    try std.testing.expect(screen.ship_picker != null);
 }
 
 test "a LAN game of another protocol revision can't be joined, as on the Internet list" {
@@ -663,12 +704,12 @@ test "browser selection and direct entry submit independent targets" {
     screen.address.set("[::1]:27021");
     var keys: input.Keyboard = .{};
     var typed: winmain.Typed = .{};
-    _ = screen.frame(.{ .at = .{ layout.list.x + Layout.inset, layout.rowTop(0) + 4 }, .down = true }, &keys, &typed, size);
-    const join = screen.frame(.{ .at = layout.control(.selected).middle(), .down = true }, &keys, &typed, size).?;
+    _ = testing.click(&screen, .{ layout.list.x + Layout.inset, layout.rowTop(0) + 4 }, &keys, &typed, size);
+    const join = testing.click(&screen, layout.control(.selected).middle(), &keys, &typed, size).?;
     try std.testing.expectEqualStrings(server.target, join.join);
-    _ = screen.frame(.{ .at = layout.control(.lan).middle(), .down = true }, &keys, &typed, size);
+    _ = testing.click(&screen, layout.control(.lan).middle(), &keys, &typed, size);
     try std.testing.expect(!screen.enabled(.selected));
-    _ = screen.frame(.{ .at = layout.field.middle(), .down = true }, &keys, &typed, size);
+    _ = testing.click(&screen, layout.field.middle(), &keys, &typed, size);
     typed.push(8);
     typed.push('0');
     keys.down[@backingInt(input.Key.enter)] = true;

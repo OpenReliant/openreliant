@@ -132,6 +132,13 @@ watched: ?u16 = null,
 spin_outs: game.aiexplode.SpinOuts = .{},
 eject_view: ?struct { started: i32, offset: engine.surrender.math.Vector } = null,
 ending_scene: ?EndingScene = null,
+/// Whether the pilot's own ending scene is over and the pilot is back with the crew (`rejoinCrew`).
+out: bool = false,
+/// Whether the pilot landed in that scene.
+landed: bool = false,
+/// Set until the host's objects are next presented, which then shows without sound what the pilot
+/// missed during the scene.
+catching_up: bool = false,
 effect_tick: ?i32 = null,
 blast_started: ?i32 = null,
 /// Whether the flight, not the pilot, chose the view at the last snapshot (`apply`).
@@ -171,18 +178,21 @@ const EndingScene = struct {
     jump_only: bool = false,
     landed: bool = false,
     finished: bool = false,
+    /// The player's record from before the scene, which `rejoinCrew` puts back.
+    player: engine.input.Player,
 };
 
 /// The host chooses the outcome. The stock orders, camera and effects play on this pilot's
 /// presentation copy after the ship has left the shared action.
 pub fn startEnding(frame: *FlightFrame, result: wire.MissionView, types: game.create.Types, textures: *engine.surrender.surrenderlib.srtexture.Table, now: u64) !void {
     const kind = result.ending_scene;
-    if (kind == .none or frame.ending_scene != null) return;
-    var scene = frame.world();
+    if (kind == .none or frame.ending_scene != null or frame.out) return;
+    const player = frame.drawn.player;
+    errdefer frame.ending_scene = .{ .landing = false, .expires = 0, .finished = true, .player = player };
+    var scene = frame.endingWorld(types);
     const all = scene.objects;
     const index = all.player;
     if (!all.slots[index].object.created) return error.MissingEndingShip;
-    scene.spawn = .{ .tables = &frame.tables, .types = types };
     const orders: game.aigeneric.Context = .of(scene);
     const actor = &all.slots[index].object;
     for (all.slots[0..all.count], 0..) |*slot, at| slot.object.flags.disabled = at != index;
@@ -214,6 +224,7 @@ pub fn startEnding(frame: *FlightFrame, result: wire.MissionView, types: game.cr
     } else if (!jumping) {
         frame.drawn.effects.tractors = try .init(frame.drawn.gpa, textures);
         scene.tractors = &frame.drawn.effects.tractors.?;
+        game.aieject.awaitPickup(&all.slots[index]);
         game.aieject.beginPickup(.of(scene), index, switch (kind) {
             .rescue => .rescued,
             .capture => .captured,
@@ -229,8 +240,17 @@ pub fn startEnding(frame: *FlightFrame, result: wire.MissionView, types: game.cr
     const clock = &frame.drawn.clock;
     clock.timer_at = now;
     clock.ran_to = clock.game_ticks;
-    frame.ending_scene = .{ .landing = carrier != null, .jump_only = kind == .jump_out, .expires = now + EndingScene.most_ticks };
-    frame.stepEnding(types, now, false);
+    frame.ending_scene = .{ .landing = carrier != null, .jump_only = kind == .jump_out, .expires = now + EndingScene.most_ticks, .player = player };
+    frame.stepEnding(types, now);
+}
+
+/// The world an ending plays in. No host follows it, so this machine makes its ships and decides
+/// its hits, such as those on a pod the Sabre shoots down.
+fn endingWorld(frame: *FlightFrame, types: game.create.Types) game.gameobj.World {
+    var scene = frame.world();
+    scene.presentation_only = false;
+    scene.spawn = .{ .tables = &frame.tables, .types = types };
+    return scene;
 }
 
 /// Makes the jump effects the flight draws.
@@ -244,15 +264,64 @@ fn makeJumpEffects(frame: *FlightFrame, textures: *engine.surrender.surrenderlib
     return effects;
 }
 
-pub fn skipEnding(frame: *FlightFrame) void {
-    frame.ending_scene = .{ .landing = false, .expires = 0, .finished = true };
+/// Whether another pilot is still in the mission, for a pilot who is out of it to watch.
+fn crewFlies(snapshot: *const wire.Snapshot, own: u16) bool {
+    for (snapshot.ships, 0..) |entry, index| {
+        const ship = entry orelse continue;
+        if (index != own and !ship.dying) return true;
+    }
+    return false;
 }
 
-pub fn stepEnding(frame: *FlightFrame, types: game.create.Types, now: u64, paused: bool) void {
+/// Once the pilot's ending scene is over and while other pilots fly on, puts back what the scene
+/// changed in this machine's copy of the world. The host's next state then brings the world up to
+/// date, and the pilot watches the crew (`spectate`), as `mission_frame` has it in a network game
+/// (`0x004926CE`).
+pub fn rejoinCrew(frame: *FlightFrame, snapshot: *const wire.Snapshot) void {
+    const ending = if (frame.ending_scene) |*scene| scene else return;
+    const scene = frame.world();
+    const all = scene.objects;
+    const own = all.player;
+    if (!ending.finished or !crewFlies(snapshot, own)) return;
+    for (all.slots[0..lanes], 0..) |*slot, at| {
+        const index: u16 = @intCast(at);
+        slot.object.flags.disabled = false;
+        const kept = if (index < all.players) index != own else if (frame.mirror.at(index, std.math.maxInt(u32))) |held|
+            frame.mirror_reuses[index] == held.reuse
+        else
+            false;
+        if (kept or !slot.object.created) continue;
+        game.create.leavesWorld(scene, index);
+        game.create.resetSlot(.of(scene), index);
+        frame.mirror_reuses[index] = null;
+    }
+    frame.mirror_ticks = @splat(0);
+    all.player_states[own].membership = .vacant;
+    all.bullets.reset();
+    if (frame.projectiles) |*shown| shown.reset(all);
+    if (frame.drawn.effects.tractors) |*tractors| tractors.deinit();
+    frame.drawn.effects.tractors = null;
+    if (scene.jump_effects) |effects| effects.reset();
+    frame.drawn.variables = null;
+    frame.drawn.player = ending.player;
+    frame.drawn.player.showing = .everything;
+    frame.landed = ending.landed;
+    frame.ending_scene = null;
+    frame.death_view = null;
+    frame.eject_view = null;
+    frame.landing_camera = null;
+    frame.running = false;
+    frame.catching_up = true;
+    frame.out = true;
+    frame.spectating = true;
+    frame.watched = null;
+}
+
+pub fn stepEnding(frame: *FlightFrame, types: game.create.Types, now: u64) void {
     const ending = &frame.ending_scene.?;
     if (ending.finished) return;
     const clock = &frame.drawn.clock;
-    if (paused) {
+    if (clock.paused) {
         ending.expires += now -| clock.timer_at;
         clock.skipTo(now);
         return;
@@ -263,8 +332,7 @@ pub fn stepEnding(frame: *FlightFrame, types: game.create.Types, now: u64, pause
         return;
     }
     const drawn = &frame.drawn;
-    var scene = frame.world();
-    scene.spawn = .{ .tables = &frame.tables, .types = types };
+    var scene = frame.endingWorld(types);
     scene.variables = &drawn.variables.?;
     clock.advanceTo(now);
     _ = game.main.gameFrames(clock, &ending.controls, null, scene, .in_turn, null);
@@ -306,9 +374,14 @@ fn spectate(frame: *FlightFrame, own: u16) void {
         frame.watched = next;
         return;
     }
-    const watched = frame.watched orelse return;
-    if (!frame.spectating or all.slots[watched].object.created) return;
-    frame.watched = game.camera.nextWatched(all, own, watched);
+    if (!frame.spectating) return;
+    const next = game.camera.nextWatched(all, own, frame.watched orelse own);
+    if (frame.watched) |watched| {
+        const seen = &all.slots[watched].object;
+        const adrift = seen.flags.ejected and !seen.flags.targetable;
+        if (seen.created and !(adrift and next != null and !all.slots[next.?].object.flags.ejected)) return;
+    }
+    frame.watched = next;
 }
 
 /// COCKPIT CAMERA while spectating (`0x004776ED`): the next pilot's ship, even while the camera
@@ -680,6 +753,8 @@ pub fn presentMirror(frame: *FlightFrame, inbox: *wire.mirror.Inbox, types: game
     const tick = frame.tick orelse return;
     var scene = frame.world();
     scene.spawn = .{ .tables = &frame.tables, .types = types };
+    if (frame.catching_up) scene.sounds = null;
+    frame.catching_up = false;
     const all = scene.objects;
     if (frame.mirror.wingAt(tick)) |wing| if (!std.meta.eql(wing, frame.mirror_wing)) {
         // Every machine lists the wing in the host's order, slot 0 first, as `mission_start` does.
@@ -1172,7 +1247,9 @@ fn presentDarkReign(frame: *FlightFrame, scene: game.gameobj.World, view: wire.D
 /// what has run by the share of the step and the tick the frame catches it at, whatever the
 /// display's refresh rate, and each snapshot corrects what the simulation could not know
 /// (`apply`), as the original's mission loop ran on every player's machine (`frame_controls`,
-/// `0x00414060`). The simulation decides nothing (`World.presentation_only`).
+/// `0x00414060`). The simulation decides nothing (`World.presentation_only`). While the game is
+/// paused, the time that passes is taken off the clock's skew, so the flight stands still and goes
+/// on from there.
 pub fn present(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: wire.Admission, local: *game.create.Objects, types: game.create.Types, now: i64) !void {
     if (frame.tick == null or snapshot.tick != frame.tick.?)
         try frame.apply(snapshot, admission, local, types);
@@ -1182,6 +1259,7 @@ pub fn present(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: w
         // The clock starts at the host's, so the snapshots and the host's shots share its ticks.
         clock.start(@as(u64, @intCast(@max(now, 0))) / tick_us);
         clock.mission_ticks = snapshot.clock;
+        clock.play = .fromTicks(@intCast(@max(snapshot.clock, 0)));
         clock.frameReset();
         frame.skew_us = 0;
         frame.owed_us = 0;
@@ -1195,8 +1273,10 @@ pub fn present(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: w
         frame.running = true;
         return;
     }
-    const most = @as(f32, @floatFromInt(@max(now - frame.frame_us, 0))) * skew_rate;
+    const elapsed = @max(now - frame.frame_us, 0);
     frame.frame_us = now;
+    if (clock.paused) frame.skew_us -= elapsed;
+    const most = if (clock.paused) 0 else @as(f32, @floatFromInt(elapsed)) * skew_rate;
     const slew = std.math.clamp(frame.owed_us, -most, most);
     frame.owed_us -= slew;
     frame.skew_us += @intFromFloat(slew);
@@ -1694,6 +1774,8 @@ pub fn apply(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: wir
             all.loadout_racks[index] = @splat(.of(.none));
             _ = try game.create.createObject(all, &frame.tables, types, index, ship.kind(), 0, ship.position, &frame.random);
             if (snapshot.hasOrdnance()) all.slots[index].object.countermeasures = 0;
+            // What the host says of this ship names it by the host's count of the slot.
+            all.reuses[index] = ship.reuse;
             all.player_states[index] = .{ .membership = .{ .joined = .{
                 .generation = ship.generation,
                 .ship = .of(all, index),
@@ -1713,13 +1795,15 @@ pub fn apply(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: wir
         const ejected = ship.pod and !slot.object.flags.ejected;
         if (ejected) {
             game.aieject.showPod(slot);
-            if (index == admission.slot) frame.eject_view = .{
+            if (index == admission.slot and !frame.out) frame.eject_view = .{
                 .started = scene.clock.frame_start,
                 .offset = engine.surrender.math.xAxis(ship.orientationMatrix()) * @as(engine.surrender.math.Vector, @splat(game.camera.eject_reach)),
             };
         }
+        if (snapshot.mission != null) slot.object.side = @fromBackingInt(@backingInt(ship.side));
         slot.object.flags.ejected = ship.pod;
-        slot.object.flags.hidden = ship.pod_clear and index != admission.slot;
+        slot.object.flags.jumping = ship.jumping;
+        slot.object.flags.hidden = ship.pod_clear and index != admission.slot and index != frame.watched;
         if (ship.pod) slot.object.flags.targetable = !ship.pod_clear;
         const own = index == admission.slot;
         const carried_on = frame.running and !made;
@@ -1731,7 +1815,7 @@ pub fn apply(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: wir
             frame.easing[index] = .{};
         }
         // order_eject breaks off the cockpit and plays EJECT01 from the abandoned fighter (0x00415808).
-        if (ejected) game.aieject.playSeparation(scene, index);
+        if (ejected and !made) game.aieject.playSeparation(scene, index);
         if (frame.respawns.note(index, snapshot.clock, ship.respawn) and ship.respawn + game.gameobj.ticks_per_step >= game.deathmatch.respawn.duration)
             game.deathmatch.respawn.sound(scene, index);
         // The pilot's own ship flies by the local simulation's controls; another ship's are the
@@ -1765,7 +1849,7 @@ pub fn apply(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: wir
                 if (game.explode.soundClass(scene, slot.drawn.position) == .guaranteed)
                     game.explode.sound(scene, slot.drawn.position, .guaranteed);
             }
-            if (index == admission.slot or (frame.spectating and frame.watched == index)) {
+            if ((index == admission.slot and !frame.out) or (frame.spectating and frame.watched == index)) {
                 const viewing = &frame.drawn.player.viewing;
                 const slow = game.aiexplode.movingSlowly(slot, viewing.view);
                 frame.death_view = .{
@@ -1783,7 +1867,7 @@ pub fn apply(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: wir
         };
         // **Fix:** the game keeps watching once its pilot flies again, such as after an arena's
         // respawn, so COCKPIT CAMERA keeps leaving the cockpit; OpenReliant stops.
-        if (index == admission.slot and !ship.dying and !ship.pod) {
+        if (index == admission.slot and !ship.dying and !ship.pod and !frame.out) {
             frame.spectating = false;
             frame.watched = null;
         }
@@ -1794,7 +1878,7 @@ pub fn apply(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: wir
     }
     all.arena_scores = if (snapshot.teams) |teams| .{ .teams = teams } else .free_for_all;
     const local_ship = snapshot.ships[admission.slot];
-    const sounding = if (local_ship) |ship| !ship.pod and !ship.dying and !ship.engine_waiting else false;
+    const sounding = if (local_ship) |ship| !frame.out and !ship.pod and !ship.dying and !ship.engine_waiting else false;
     frame.setEngineShip(scene, if (sounding) .of(all, admission.slot) else null);
     frame.spectate(admission.slot);
     const viewing = &frame.drawn.player.viewing;
@@ -1819,7 +1903,7 @@ pub fn apply(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: wir
     // The ship the camera sits in is not drawn, as `camera_set_view` sets its flag for the views
     // from the cockpit (`camera.Viewing.inside`). Its pod, and the ship in the chase mode, are.
     const own_ship = &all.slots[admission.slot].object;
-    if (own_ship.created) own_ship.flags.hidden = game.camera.inCockpit(viewing.view, viewing.cockpit_mode);
+    if (own_ship.created) own_ship.flags.hidden = frame.out or game.camera.inCockpit(viewing.view, viewing.cockpit_mode);
     if (snapshot.blast) |blast| frame.presentBlast(scene, blast);
     if (snapshot.hasOrdnance()) frame.presentWeapons(snapshot.weapons);
     if (snapshot.scenario != null) frame.presentPower(snapshot.power);
@@ -1916,6 +2000,7 @@ test "the flight view follows host admissions and objective carriers" {
 
     snapshot.tick += 1;
     snapshot.ships[0].?.generation = 3;
+    snapshot.ships[0].?.reuse += 1;
     snapshot.ships[1].?.reuse = 8;
     snapshot.objectives.six_beacons[0] = .{ .loose = .{ 8, 0, 1 } };
     try frame.apply(&snapshot, admission, local, no_models);
@@ -2038,6 +2123,38 @@ test "the target panel opens and closes as flight snapshots advance" {
         }
     }
     try std.testing.expect(shut);
+}
+
+test "a paused flight stands still, and goes on from where it stood" {
+    const gpa = std.testing.allocator;
+    var random: engine.random.Random = .{};
+    const local = try game.create.Objects.create(gpa, &random);
+    defer local.destroy();
+    const tables = game.create.testing.tables();
+    const frame = try create(gpa, local, &tables);
+    defer frame.destroy();
+    const no_models = game.create.testing.no_models;
+    const admission: wire.Admission = .{ .slot = 0, .generation = 1 };
+    var snapshot: wire.Snapshot = .{ .tick = 1, .ships = @splat(null) };
+    snapshot.ships[0] = .{ .generation = 1, .position = @splat(0) };
+    const step = 5 * tick_us;
+    var now: i64 = step;
+    try frame.present(&snapshot, admission, local, no_models, now);
+    now += step + tick_us / 2;
+    try frame.present(&snapshot, admission, local, no_models, now);
+    const clock = &frame.drawn.clock;
+    const stood = clock.*;
+    clock.paused = true;
+    for (0..1000) |_| {
+        now += step;
+        try frame.present(&snapshot, admission, local, no_models, now);
+    }
+    try std.testing.expectEqual(stood.mission_ticks, clock.mission_ticks);
+    try std.testing.expectEqual(stood.past_tick, clock.past_tick);
+    clock.paused = false;
+    now += step;
+    try frame.present(&snapshot, admission, local, no_models, now);
+    try std.testing.expectEqual(stood.mission_ticks + 5, clock.mission_ticks);
 }
 
 test "the pilot's own ship flies the held command and takes up the host's state without a jump" {
@@ -2476,6 +2593,89 @@ test "the host's echoed commands carry another pilot's ship and its correction n
     try std.testing.expect(engine.surrender.math.length(remote.drawn.position - drawn_before) < 1);
 }
 
+test "a crew ship is on the side the host has it on, and the host's references find it" {
+    const gpa = std.testing.allocator;
+    var random: engine.random.Random = .{};
+    const local = try game.create.Objects.create(gpa, &random);
+    defer local.destroy();
+    var tables = game.create.testing.tables();
+    tables.combat[@backingInt(game.gameobj.GameType.kamov)].side = .hostile;
+    const frame = try create(gpa, local, &tables);
+    defer frame.destroy();
+    const host_count = 7;
+    var snapshot: wire.Snapshot = .{ .tick = 1, .ships = @splat(null), .mission = .{ .number = 25, .pilot_slots = 2, .lead = 0 } };
+    snapshot.ships[0] = .{ .generation = 1, .position = @splat(0), .kamov = true };
+    snapshot.ships[1] = .{ .generation = 2, .reuse = host_count, .position = .{ 0, 0, 500 }, .kamov = true };
+    try frame.apply(&snapshot, .{ .slot = 0, .generation = 1 }, local, game.create.testing.no_models);
+
+    const all = frame.drawn.objects;
+    for (all.slots[0..2]) |*slot| try std.testing.expectEqual(.friendly, slot.object.side);
+    try std.testing.expectEqual(1, (game.gameobj.ObjectRef{ .slot = 1, .reuse = host_count }).resolve(all));
+    try std.testing.expect(all.playerBinding(1) != null);
+}
+
+test "a ship the host holds still isn't flown on ahead of the host" {
+    const gpa = std.testing.allocator;
+    const length = engine.surrender.math.length;
+    var random: engine.random.Random = .{};
+    const local = try game.create.Objects.create(gpa, &random);
+    defer local.destroy();
+    const tables = game.create.testing.tables();
+    const frame = try create(gpa, local, &tables);
+    defer frame.destroy();
+    const no_models = game.create.testing.no_models;
+    const admission: wire.Admission = .{ .slot = 0, .generation = 1 };
+    const held: Vector = .{ 0, 0, 500 };
+    var snapshot: wire.Snapshot = .{ .tick = 1, .ships = @splat(null) };
+    snapshot.ships[0] = .{ .generation = 1, .position = @splat(0) };
+    snapshot.ships[1] = .{ .generation = 2, .position = held, .velocity = .{ 0, 0, 300 }, .speed = 300, .jumping = true };
+    var now: i64 = 0;
+    try frame.present(&snapshot, admission, local, no_models, now);
+    frame.noteCommands(.{ .tick = snapshot.clock, .carried = 0b0010 });
+    const remote = &frame.drawn.objects.slots[1];
+    for (0..40) |shown| {
+        now += tick_us * 5 / 3;
+        if (shown % 3 == 0) {
+            snapshot.tick += 1;
+            snapshot.clock = frame.drawn.clock.mission_ticks - target_lead;
+        }
+        try frame.present(&snapshot, admission, local, no_models, now);
+        try std.testing.expect(length(remote.drawn.position - held) < 1);
+    }
+
+    snapshot.ships[1].?.jumping = false;
+    snapshot.tick += 1;
+    snapshot.clock = frame.drawn.clock.mission_ticks - target_lead;
+    now += tick_us * 5 / 3;
+    try frame.present(&snapshot, admission, local, no_models, now);
+    try std.testing.expect(!remote.object.flags.jumping);
+    try std.testing.expect(length(remote.object.root.next_position.vector() - held) > 100);
+}
+
+test "the time played is the host's, after a late join and after a stall" {
+    const gpa = std.testing.allocator;
+    var random: engine.random.Random = .{};
+    const local = try game.create.Objects.create(gpa, &random);
+    defer local.destroy();
+    const tables = game.create.testing.tables();
+    const frame = try create(gpa, local, &tables);
+    defer frame.destroy();
+    const no_models = game.create.testing.no_models;
+    const admission: wire.Admission = .{ .slot = 0, .generation = 1 };
+    const second = game.main.PlayTime.ticks_per_display_second;
+    var snapshot: wire.Snapshot = .{ .tick = 1, .clock = 65 * second, .ships = @splat(null) };
+    snapshot.ships[0] = .{ .generation = 1, .position = @splat(0) };
+    try frame.present(&snapshot, admission, local, no_models, 0);
+    const clock = &frame.drawn.clock;
+    try std.testing.expectEqual(game.main.PlayTime{ .minutes = 1, .seconds = 5 }, clock.play);
+
+    snapshot.tick += 1;
+    snapshot.clock = 130 * second;
+    for (1..3) |shown| try frame.present(&snapshot, admission, local, no_models, @intCast(shown * tick_us));
+    try std.testing.expectEqual(2, clock.play.minutes);
+    try std.testing.expectEqual(10, clock.play.seconds);
+}
+
 test "a pilot out of the game watches the others in turn" {
     const gpa = std.testing.allocator;
     var random: engine.random.Random = .{};
@@ -2519,6 +2719,129 @@ test "a pilot out of the game watches the others in turn" {
     snapshot.ships[0].?.dying = true;
     try frame.apply(&snapshot, admission, local, no_models);
     try std.testing.expectEqual(0, frame.death_view.?.subject);
+}
+
+test "a shot at the pod of a pilot who isn't picked up bursts it, which ends the scene" {
+    const gpa = std.testing.allocator;
+    var random: engine.random.Random = .{};
+    const local = try game.create.Objects.create(gpa, &random);
+    defer local.destroy();
+    // The test's pod has no hull to strike, which a Huge Gun's shot doesn't need.
+    const gun: game.guns.GunType = .of(.coalition_huge_gun);
+    local.gun_stats.types[gun.number()].damage = .{ .shield = 10, .hull = 10 };
+    const tables = game.create.testing.tables();
+    const frame = try create(gpa, local, &tables);
+    defer frame.destroy();
+    const textures = try engine.surrender.surrenderlib.srtexture.testing.Textures.init(gpa, &.{"laser2"});
+    defer textures.deinit(gpa);
+    const no_models = game.create.testing.no_models;
+    var snapshot: wire.Snapshot = .{ .tick = 1, .ships = @splat(null) };
+    snapshot.ships[0] = .{ .generation = 1, .position = @splat(0), .pod = true };
+    try frame.apply(&snapshot, .{ .slot = 0, .generation = 1 }, local, no_models);
+
+    const all = frame.drawn.objects;
+    const pod = &all.slots[0];
+    pod.object.radius = 100;
+    pod.object.throttle = 2;
+    pod.object.velocity = .of(.{ 0, 0, 300 });
+    frame.drawn.variables = .{};
+    const result: wire.MissionView = .{ .number = 19, .lead = 0, .pilot_slots = 2, .rating = .total_failure, .ending = .destroyed, .ending_scene = .pod_shot };
+    var now: u64 = 1;
+    try frame.startEnding(result, no_models, &textures.table, now);
+    try std.testing.expectEqual(@as(engine.surrender.math.Vector, @splat(0)), pod.object.velocity.vector());
+    // The test's Sabre has no model to fire its guns from.
+    const short: engine.surrender.math.Vector = .{ 0, 0, -2000 };
+    const shot = &all.bullets.pool[0];
+    shot.* = .{
+        .live = true,
+        .kind = gun,
+        .dies_at = EndingScene.most_ticks,
+        .last = pod.drawn.position + short,
+        .at = pod.drawn.position + short,
+        .velocity = .{ 0, 0, 500 },
+        .owner = .of(all, game.create.cutaway_slot),
+        .candidate_count = 1,
+    };
+    shot.candidates[0] = .{ .object = .of(all, 0) };
+    while (!frame.ending_scene.?.finished) : (now += 2) frame.stepEnding(no_models, now);
+    try std.testing.expect(pod.object.flags.exploding);
+    try std.testing.expect(now < EndingScene.most_ticks);
+}
+
+test "a pilot whose ending scene is over watches the crew" {
+    const gpa = std.testing.allocator;
+    var random: engine.random.Random = .{};
+    const local = try game.create.Objects.create(gpa, &random);
+    defer local.destroy();
+    const tables = game.create.testing.tables();
+    const frame = try create(gpa, local, &tables);
+    defer frame.destroy();
+    const textures = try engine.surrender.surrenderlib.srtexture.testing.Textures.init(gpa, &.{"laser2"});
+    defer textures.deinit(gpa);
+    const no_models = game.create.testing.no_models;
+    const admission: wire.Admission = .{ .slot = 0, .generation = 1 };
+    const mission: wire.MissionView = .{ .number = 19, .lead = 1, .pilot_slots = 2, .ending = .rescued, .ending_scene = .rescue };
+    var snapshot: wire.Snapshot = .{ .tick = 1, .clock = 100, .ships = @splat(null), .mission = mission };
+    snapshot.ships[0] = .{ .generation = 1, .position = @splat(0), .pod = true, .pod_clear = true };
+    snapshot.ships[1] = .{ .generation = 2, .position = .{ 0, 0, 1000 } };
+    try frame.present(&snapshot, admission, local, no_models, 0);
+
+    // The host's objects: one lasts through the scene, and one is gone by its end.
+    const host = try game.create.Objects.create(gpa, &random);
+    defer host.destroy();
+    host.players = 2;
+    host.count = 2;
+    for (2..4) |index| _ = try game.create.createObject(host, &frame.tables, no_models, @intCast(index), .of(.predator), 0, .{ 0, 0, 5000 }, &random);
+    host.count = 4;
+    const sender = try wire.mirror.Sender.allocate(gpa);
+    defer gpa.destroy(sender);
+    var buffer: [1400]u8 = undefined;
+    var inbox: wire.mirror.Inbox = .{};
+    sender.take(host, null, 1, 100);
+    inbox.keep((try sender.page(host, 0, 1, 100, &buffer)).?);
+    try frame.presentMirror(&inbox, no_models);
+    const all = frame.drawn.objects;
+    try std.testing.expect(all.slots[2].object.created and all.slots[3].object.created);
+
+    try frame.startEnding(mission, no_models, &textures.table, 1);
+    try std.testing.expect(all.slots[1].object.flags.disabled);
+    try std.testing.expect(all.slots[game.create.cutaway_slot].object.created);
+    frame.rejoinCrew(&snapshot);
+    try std.testing.expect(frame.ending_scene != null);
+
+    sender.ack(0, frame.mirror.serials[0], 2);
+    host.reuses[3] +%= 1;
+    host.slots[3].object.created = false;
+    host.slots[2].object.armor = .all(7);
+    sender.take(host, null, 2, 200);
+    inbox.keep((try sender.page(host, 0, 2, 200, &buffer)).?);
+    try inbox.deliver(frame.mirror);
+    frame.ending_scene.?.finished = true;
+    snapshot.tick = 2;
+    snapshot.clock = 200;
+
+    // With nobody left in the mission, the scene's picture stays.
+    snapshot.ships[1].?.dying = true;
+    frame.rejoinCrew(&snapshot);
+    try std.testing.expect(frame.ending_scene != null);
+
+    snapshot.ships[1].?.dying = false;
+    frame.rejoinCrew(&snapshot);
+    try std.testing.expectEqual(null, frame.ending_scene);
+    try frame.present(&snapshot, admission, local, no_models, 1_000_000);
+    try frame.presentMirror(&inbox, no_models);
+    try std.testing.expectEqual(1, frame.watched.?);
+    try std.testing.expectEqual(game.camera.View.spectator, frame.drawn.player.viewing.view);
+    try std.testing.expectEqual(.everything, frame.drawn.player.showing);
+    try std.testing.expect(!all.slots[1].object.flags.disabled);
+    try std.testing.expect(!all.slots[2].object.flags.disabled);
+    try std.testing.expectEqual(7, all.slots[2].object.armor.fore);
+    try std.testing.expect(!all.slots[3].object.created);
+    try std.testing.expect(!all.slots[game.create.cutaway_slot].object.created);
+
+    // The scene plays once.
+    try frame.startEnding(mission, no_models, &textures.table, 200);
+    try std.testing.expectEqual(null, frame.ending_scene);
 }
 
 test "a client follows a damaged ship's smoke from the armour and shields the host sends" {

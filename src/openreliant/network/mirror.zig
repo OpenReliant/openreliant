@@ -235,7 +235,7 @@ comptime {
 
 // --- Bits ---------------------------------------------------------------------------------------
 
-/// Packs values bit by bit into a fixed buffer, least significant bit first.
+/// Packs values bit by bit, least significant bit first. Setting `bit` back takes back what follows.
 pub const Writer = struct {
     bytes: []u8,
     bit: usize = 0,
@@ -249,7 +249,7 @@ pub const Writer = struct {
             const shift: u3 = @intCast(w.bit % 8);
             const take: u7 = @min(8 - @as(u7, shift), left);
             const mask: u64 = (@as(u64, 1) << @intCast(take)) - 1;
-            if (shift == 0) w.bytes[byte] = 0;
+            w.bytes[byte] &= (@as(u8, 1) << shift) - 1;
             w.bytes[byte] |= @intCast((rest & mask) << shift);
             rest >>= @intCast(take);
             left -= take;
@@ -314,6 +314,19 @@ pub const Reader = struct {
         return std.math.cast(u32, value) orelse error.InvalidMirror;
     }
 };
+
+test "bits taken back leave nothing in what is written in their place" {
+    var bytes: [4]u8 = undefined;
+    var w: Writer = .{ .bytes = &bytes };
+    try w.bits(0b101, 3);
+    const end = w.bit;
+    try w.bits(0xFFFF, 16);
+    w.bit = end;
+    try w.bits(0, 16);
+    var r: Reader = .{ .bytes = w.written() };
+    try std.testing.expectEqual(0b101, try r.bits(3));
+    try std.testing.expectEqual(0, try r.bits(16));
+}
 
 test "bits pack across bytes and read back" {
     var buffer: [16]u8 = undefined;

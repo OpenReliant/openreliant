@@ -128,14 +128,14 @@ fn destroyed(world: gameobj.World, index: u16, n: usize) void {
 /// the second the front's wreck and the back's, keeping what lies behind it.
 pub const Top = struct {
     /// The Ulysses (`+0x00`), and the tick its top began to come away (`+0x04`).
-    object: u16,
+    ship: gameobj.ObjectRef,
     started: i32,
     /// Where the ship's root stood then (`+0x10`), which it is held at, shaking.
     at: Vector,
     /// The two portals (`+0x1C`, `+0x20`).
     portals: [2]srapiext.Portal,
     /// The back thrown off (`+0x28`), where it was made.
-    other: ?u16 = null,
+    other: ?gameobj.ObjectRef = null,
     /// How many steps the cut has taken along the top's points (`+0x30`).
     step: u16 = 0,
     /// Whether its portals are in the scene this frame.
@@ -169,14 +169,14 @@ pub const Top = struct {
         const all = world.objects;
         const slot = &all.slots[index];
         const cut = &explosions.splits.add(world, .{ .ulysses = .{
-            .object = index,
+            .ship = .of(all, index),
             .started = world.clock.frame_start,
             .at = slot.object.position(),
             .portals = .{ .{}, .{} },
         } }).ulysses;
-        cut.other = split.makePiece(world, index, .of(.ulysses_back));
-        if (cut.other) |other| {
-            const back = &all.slots[other];
+        if (split.makePiece(world, index, .of(.ulysses_back))) |made| {
+            cut.other = .of(all, made);
+            const back = &all.slots[made];
             back.object.flags.unpowered = true;
             back.object.flags.exploding = true;
         }
@@ -184,7 +184,7 @@ pub const Top = struct {
             xtrabits.clipNamed(model, top, &cut.portals[0]);
             xtrabits.clipNamed(model, front_wreck, &cut.portals[1]);
         }
-        if (cut.other) |other| if (all.slots[other].model) |*model| xtrabits.clipNamed(model, back_wreck, &cut.portals[1]);
+        if (cut.other) |other| if (all.slots[other.slot].model) |*model| xtrabits.clipNamed(model, back_wreck, &cut.portals[1]);
         const ahead = math.forward(slot.object.root.orientation);
         cut.portals[0].normal = -ahead;
         cut.portals[1].normal = ahead;
@@ -201,11 +201,10 @@ pub const Top = struct {
     /// At the first step the game reads the point before the first, and at the last one past the
     /// last; OpenReliant reads the first and the last.
     pub fn update(cut: *Top, world: gameobj.World) bool {
-        const slot = &world.objects.slots[cut.object];
+        const slot = &world.objects.slots[cut.ship.slot];
         const elapsed = world.clock.frame_start - cut.started;
         cut.cutting = false;
         if (elapsed >= duration) {
-            if (slot.object.ends.split_ended) return false;
             cut.end(world);
             return true;
         }
@@ -231,7 +230,7 @@ pub const Top = struct {
     /// on every 15th step an explosion's sound, `explosion01` or `explosion02` at random.
     fn stepOn(cut: *Top, world: gameobj.World, at: Vector) void {
         explode.fireballAt(world, at, .{ .size = step_fireball, .light = true });
-        const back = -math.forward(world.objects.slots[cut.object].object.root.orientation);
+        const back = -math.forward(world.objects.slots[cut.ship.slot].object.root.orientation);
         for (0..step_bits + cut.step % 2) |_| explode.throwBit(world, at, back, step_bit);
         cut.step += 1;
         if (cut.step % sound_every != 0) return;
@@ -248,14 +247,15 @@ pub const Top = struct {
     ///
     /// The game has code here to throw off a fin that is still on, but its test can never pass,
     /// so the fin stays on.
-    fn end(cut: *Top, world: gameobj.World) void {
+    pub fn end(cut: *Top, world: gameobj.World) void {
         const all = world.objects;
-        const slot = &all.slots[cut.object];
+        const slot = &all.slots[cut.ship.slot];
         const object = &slot.object;
-        object.ends.split_ended = true;
         cut.release(world);
+        if (object.ends.split_ended) return;
+        object.ends.split_ended = true;
         if (cut.other) |other| {
-            const back = &all.slots[other].object;
+            const back = &all.slots[other.slot].object;
             back.rotation = math.fromAngleVector(split.Split.other_tumble);
             back.velocity = .of(split.Split.other_drift);
         }
@@ -263,7 +263,7 @@ pub const Top = struct {
             model.hideNamed(top);
             model.hideNamed(middle_wreck);
         }
-        split.flashNear(world, cut.object);
+        split.flashNear(world, cut.ship.slot);
         explode.sound(world, slot.drawn.position, .explosions);
         gameobj.recentreObject(slot);
         if (slot.model) |*model| if (model.partNamed(top)) |ref| split.endFireballs(world, object, ref);
@@ -272,16 +272,16 @@ pub const Top = struct {
             object.flags.exploding = true;
             object.rotation = math.fromAngleVector(end_tumble);
             object.velocity = .of(end_drift);
-            if (cut.other) |other| explode.burnPart(world, other, back_wreck, wreck_burn);
+            if (cut.other) |other| explode.burnPart(world, other.slot, back_wreck, wreck_burn);
         }
-        explode.burnPart(world, cut.object, front_wreck, wreck_burn);
+        explode.burnPart(world, cut.ship.slot, front_wreck, wreck_burn);
     }
 
     /// Lets the portals go, and with them what they cut on the ship and the back
     /// (`split.unclip`).
     pub fn release(cut: *Top, world: gameobj.World) void {
         cut.cutting = false;
-        split.unclip(world, cut.object, cut.other);
+        split.unclip(world, cut.ship.slot, cut.other);
     }
 };
 
@@ -342,7 +342,7 @@ test "the Ulysses throws off its fin, then its top comes away" {
     const splits = &stage.explosions.splits;
     try std.testing.expect(splits.splitting(ship));
     const cut = &splits.slots[0].?.ulysses;
-    const back = &mission.objects.slots[cut.other.?];
+    const back = &mission.objects.slots[cut.other.?.slot];
     try std.testing.expectEqual(.ulysses_back, back.object.type.base());
     try std.testing.expect(model.partNamed(top).?.part().object.portal == &cut.portals[0]);
     try std.testing.expect(model.partNamed(front_wreck).?.part().object.portal == &cut.portals[1]);

@@ -18,6 +18,7 @@ const objects = @import("../objects.zig");
 const particles = @import("../particles.zig");
 const sound3d = @import("../sound3d.zig");
 const events = @import("../mission/events.zig");
+const moments = @import("../moments.zig");
 
 /// What `explode_component_lost` sets off first for the object in slot `index` as its component of
 /// assembly `link` in `model`, the object's own model or one it carries, is destroyed: whether the
@@ -476,6 +477,23 @@ test "the Krasnaya throws an arm off with its engine block" {
     try std.testing.expect(lit.left > 0);
     // Its split finds no block left to throw off.
     try std.testing.expectEqual(null, model.partNamed(Side.left.block()));
+}
+
+test "an arm a client shows thrown off keeps the host's course" {
+    var stage: explode.testing.Stage = undefined;
+    try stage.init();
+    defer stage.deinit();
+    var named: objects.testing.NamedParts(1) = undefined;
+    named.init(.{"Kras l eng block"}, @splat(.cut), @splat(&.{}));
+    var kind: create.Type = undefined;
+    const ship, const world = try testingShip(&stage, &named, &kind, .of(.krasnaya));
+    const arm = try stage.mission.add(.of(.krasnaya_left_arm), .{ 100, 200, 300 });
+    const slot = stage.mission.slot(arm);
+    slot.object.velocity = .of(.{ 1, 2, -23 });
+    moments.show(world, ship, &.{ .kind = .{ .part_destroyed = 0 }, .made = .{ arm, null } }, 0);
+    try std.testing.expect(stage.mission.slot(ship).model.?.parts[0].removed);
+    try std.testing.expectEqual(.{ 1, 2, -23 }, slot.object.velocity.vector());
+    try std.testing.expectEqual(.{ 100, 200, 300 }, slot.object.placeAt(.next).position);
 }
 
 test "the Stalag throws a door off" {

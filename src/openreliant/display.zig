@@ -37,7 +37,7 @@ pub const Display = struct {
     /// DRIVE (`game.main.Drawn`).
     drawn: *game.main.Drawn,
     multiplayer: bool = false,
-    standings_first: ?usize = null,
+    standings: ?game.hud.standings.InFlight = null,
     chat_line: ?[]const u8 = null,
     network_pause: ?struct {
         view: game.hudoptions.multiplayer.View,
@@ -166,7 +166,7 @@ pub const Display = struct {
             .strings = display.strings,
             .hit_shake = if (display.multiplayer) 0 else display.view.shake_left,
             .multiplayer = display.multiplayer,
-            .standings_first = display.standings_first,
+            .standings = display.standings,
             .chat_line = display.chat_line,
             .sound = display.settings.sound,
             .radio = if (drawn.radio) |*on_air| on_air else null,

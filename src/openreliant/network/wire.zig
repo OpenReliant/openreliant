@@ -13,6 +13,7 @@ pub const Scenario = engine.game.dmscenarios.Scenario;
 const campaign = @import("campaign_wire.zig");
 pub const MissionView = campaign.MissionView;
 pub const CampaignLoadout = campaign.CampaignLoadout;
+pub const Briefed = campaign.Briefed;
 pub const CampaignLine = campaign.CampaignLine;
 pub const Feedback = campaign.Feedback;
 pub const MissionMusic = @import("mission_music.zig");
@@ -22,7 +23,7 @@ pub const Debrief = campaign.Debrief;
 pub const DebriefChoice = campaign.DebriefChoice;
 pub const NextMission = campaign.NextMission;
 pub const CampaignCheckpoint = campaign.Checkpoint;
-pub const revision: u16 = 52;
+pub const revision: u16 = 53;
 pub const Team = engine.game.players.ArenaTeam;
 
 fn readTeam(reader: *std.Io.Reader) !Team {
@@ -236,6 +237,9 @@ pub const Roster = struct {
     mission: ?u16 = null,
     paused: bool = false,
     briefing: bool = false,
+    /// The flight waits at its first step until every pilot is in `loaded`.
+    loading: bool = false,
+    loaded: std.StaticBitSet(slots) = .empty,
     dedicated: bool = false,
     arena_floor: u32 = 0,
     teams: bool = false,
@@ -245,6 +249,14 @@ pub const Roster = struct {
     pilots: [slots]?Pilot = @splat(null),
 
     pub const Pilot = engine.game.interface.Connection.Lobby.Pilot;
+
+    const Phase = enum(u8) { running, paused, briefing, loading, _ };
+
+    fn phase(roster: *const Roster) Phase {
+        if (roster.briefing) return .briefing;
+        if (roster.loading) return .loading;
+        return if (roster.paused) .paused else .running;
+    }
 };
 
 const RosterFlags = packed struct(u8) {
@@ -471,6 +483,8 @@ pub const Ship = struct {
     kills: i32 = 0,
     deaths: u32 = 0,
     cloaked: bool = false,
+    /// Held still by a jump or a camera shot (`GameObject.flags.jumping`), or destroyed.
+    jumping: bool = false,
     respawn: u16 = 0,
     targetable: bool = true,
     at_wall: bool = false,
@@ -480,6 +494,12 @@ pub const Ship = struct {
     pod: bool = false,
     pod_clear: bool = false,
     kamov: bool = false,
+    /// It flies as its `t_` twin, as the player's wing does from mission 14 on
+    /// (`gameobj.GameType.twin`).
+    twin: bool = false,
+    /// The side its mission puts it on. A Kamov the crew flies is on theirs, though its type is the
+    /// enemy's.
+    side: engine.game.gameobj.Side(u2) = .friendly,
     engine_waiting: bool = false,
     afterburner: bool = false,
     reverse_thrust: bool = false,
@@ -503,7 +523,9 @@ pub const Ship = struct {
     }
 
     pub fn kind(ship: Ship) engine.game.gameobj.Type {
-        return if (ship.kamov) .of(.kamov) else ship.fighter.kind();
+        if (ship.kamov) return .of(.kamov);
+        const plain = ship.fighter.kind();
+        return if (ship.twin) plain.twin() orelse plain else plain;
     }
 };
 pub const Beacon = union(enum(u8)) { loose: [3]f32, carried: u8 };
@@ -637,6 +659,14 @@ const ShipFlags = packed struct(u8) {
     reverse_thrust: bool,
 };
 
+const ShipState = packed struct(u8) {
+    cloaked: bool,
+    jumping: bool,
+    twin: bool,
+    side: engine.game.gameobj.Side(u2),
+    unused: u3 = 0,
+};
+
 // A spawn lasts at most 300 ticks. Share the existing timer word with the targeting flag.
 const ShipSpawn = packed struct(u16) {
     ticks: u15,
@@ -739,7 +769,7 @@ fn writeShips(w: *std.Io.Writer, ships: []const ?Ship, mode: Mode) !void {
                 for (spin.turn) |angle| try w.writeInt(i16, angle, .little);
             }
         }
-        if (mode.hasOrdnance()) try w.writeByte(@intFromBool(ship.cloaked));
+        if (mode.hasOrdnance()) try w.writeByte(@bitCast(ShipState{ .cloaked = ship.cloaked, .jumping = ship.jumping, .twin = ship.twin, .side = ship.side }));
     }
 }
 
@@ -791,11 +821,17 @@ fn readShips(r: *std.Io.Reader, ships: []?Ship, mode: Mode) !void {
                 if (spin.left != 0) ship.spin = spin;
             }
         }
-        if (mode.hasOrdnance()) ship.cloaked = switch (try r.takeByte()) {
-            0 => false,
-            1 => true,
-            else => return error.InvalidSnapshot,
-        };
+        if (mode.hasOrdnance()) {
+            const state: ShipState = @bitCast(try r.takeByte());
+            if (state.unused != 0) return error.InvalidSnapshot;
+            ship.cloaked = state.cloaked;
+            ship.jumping = state.jumping;
+            ship.twin = state.twin;
+            ship.side = switch (state.side) {
+                .friendly, .hostile, .neutral => |side| side,
+                _ => return error.InvalidSnapshot,
+            };
+        }
         const motion = engine.game.motion;
         if (ship.throttle < motion.reverse_throttle or ship.throttle > motion.afterburner_throttle or ship.fuel < 0)
             return error.InvalidSnapshot;
@@ -1351,8 +1387,9 @@ pub const Message = union(enum(u8)) {
     landing: CrewRequest,
     /// A pilot ejects, as `DPGMESSAGE_PLAYEREJECTED` (0x45) says.
     player_ejected: CrewRequest,
-    /// A pilot finished the briefing, with its loadout, in place of `DPIMESSAGE_SENDLOADOUT` (0x0F).
-    briefed: ?CampaignLoadout,
+    /// A pilot finished the briefing, with its kills and loadout, in place of
+    /// `DPIMESSAGE_SENDMYINDEX` (0x11) and `DPIMESSAGE_SENDLOADOUT` (0x0F).
+    briefed: Briefed,
     /// The host gives a co-op pilot its seat for the mission.
     campaign_seat: Admission,
     /// The arena's shared objects. OpenReliant's.
@@ -1492,7 +1529,8 @@ pub const Message = union(enum(u8)) {
             .roster => |roster| {
                 try writeMode(&w, roster.lobby, roster.mission != null);
                 if (roster.mission) |number| try w.writeInt(u16, number, .little);
-                try w.writeByte(if (roster.briefing) 2 else @intFromBool(roster.paused));
+                try w.writeByte(@backingInt(roster.phase()));
+                if (roster.phase() == .loading) try w.writeByte(roster.loaded.mask);
                 try w.writeByte(roster.limit);
                 try w.writeByte(roster.ready.mask);
                 try w.writeInt(u32, roster.arena_floor, .little);
@@ -1532,9 +1570,12 @@ pub const Message = union(enum(u8)) {
             .gates_page => |*page| try page.write(&w),
             .jump_page => |*page| try page.write(&w),
             .mission_music => |cue| try cue.write(&w),
-            .briefed => |selected| if (selected) |fit| {
-                try w.writeByte(@backingInt(fit.ship));
-                for (fit.racks) |rack| try w.writeInt(i16, @backingInt(rack), .little);
+            .briefed => |briefed| {
+                try w.writeInt(i32, briefed.kills, .little);
+                if (briefed.loadout) |fit| {
+                    try w.writeByte(@backingInt(fit.ship));
+                    for (fit.racks) |rack| try w.writeInt(i16, @backingInt(rack), .little);
+                }
             },
             .beacon_notice => |notice| {
                 try w.writeByte(@intCast(notice.event.pilot.slot));
@@ -1757,20 +1798,24 @@ pub const Message = union(enum(u8)) {
             .roster => roster: {
                 const mode = try readMode(&r);
                 var view: Roster = .{ .lobby = mode.scenario, .mission = if (mode.mission) try campaign.readMissionNumber(&r) else null };
-                switch (try r.takeByte()) {
-                    0 => {},
-                    1 => view.paused = true,
-                    2 => view.briefing = true,
-                    else => return error.InvalidRoster,
+                switch (@as(Roster.Phase, @fromBackingInt(try r.takeByte()))) {
+                    .running => {},
+                    .paused => view.paused = true,
+                    .briefing => view.briefing = true,
+                    .loading => {
+                        view.loading = true;
+                        view.loaded.mask = try r.takeByte();
+                    },
+                    _ => return error.InvalidRoster,
                 }
-                if (view.paused and (view.lobby != null or view.mission != null)) return error.InvalidRoster;
+                if ((view.paused or view.loading) and (view.lobby != null or view.mission != null)) return error.InvalidRoster;
                 if (view.briefing and view.mission == null) return error.InvalidRoster;
                 view.limit = try r.takeByte();
                 const limit: u8 = if (view.mission != null) cooperative_slots else slots;
                 if (view.limit < 2 or view.limit > limit) return error.InvalidRoster;
                 const ready = try r.takeByte();
                 if (ready >= @as(u16, 1) << @as(u4, @intCast(@min(view.limit, cooperative_slots))) or
-                    (ready != 0 and (view.mission == null or view.briefing))) return error.InvalidRoster;
+                    (ready != 0 and view.mission == null)) return error.InvalidRoster;
                 view.ready.mask = @intCast(ready);
                 view.arena_floor = try r.takeInt(u32, .little);
                 const flags: RosterFlags = @bitCast(try r.takeByte());
@@ -1825,11 +1870,13 @@ pub const Message = union(enum(u8)) {
             .jump_page => .{ .jump_page = try JumpPage.read(&r) },
             .mission_music => .{ .mission_music = try .read(&r) },
             .briefed => ready: {
-                if (r.bufferedLen() == 0) break :ready .{ .briefed = null };
+                const kills = try r.takeInt(i32, .little);
+                if (kills < 0) return error.InvalidKills;
+                if (r.bufferedLen() == 0) break :ready .{ .briefed = .{ .kills = kills } };
                 var fit: CampaignLoadout = .{ .ship = try r.takeEnum(Fighter, .little), .racks = undefined };
                 for (&fit.racks) |*rack| rack.* = @fromBackingInt(try r.takeInt(i16, .little));
                 if (!fit.valid()) return error.InvalidCampaignLoadout;
-                break :ready .{ .briefed = fit };
+                break :ready .{ .briefed = .{ .kills = kills, .loadout = fit } };
             },
             .beacon_notice => notice: {
                 const slot = try r.takeByte();
@@ -1964,10 +2011,33 @@ test "the split campaign leg and in-flight movie use reliable phase records" {
     const ack: Message = .{ .campaign_movie_done = 294 };
     try std.testing.expectEqualDeep(ack, try Message.decode(try ack.encode(&buffer)));
 
-    var view: Snapshot = .{ .tick = 284, .ships = @splat(null), .mission = .{ .number = 25, .pilot_slots = 1, .lead = 0, .second_part = true, .rescues = 2 } };
+    var view: Snapshot = .{ .tick = 284, .ships = @splat(null), .mission = .{ .number = 25, .pilot_slots = 2, .lead = 0, .second_part = true, .rescues = 2 } };
     view.ships[0] = .{ .generation = 9, .position = @splat(0), .kamov = true };
+    view.ships[1] = .{ .generation = 10, .position = @splat(0), .fighter = .tempest, .twin = true, .side = .neutral };
+    try std.testing.expectEqual(engine.game.gameobj.Type.of(.t_tempest), view.ships[1].?.kind());
     const snapshot: Message = .{ .view = view };
     try std.testing.expectEqualDeep(view, (try Message.decode(try snapshot.encode(&buffer))).view);
+}
+
+test "a pilot brings its kills from the briefing, with or without a loadout" {
+    var buffer: [capacity]u8 = undefined;
+    const fit: CampaignLoadout = .{ .ship = .predator, .racks = @splat(.of(.none)) };
+    for ([_]?CampaignLoadout{ null, fit }) |loadout| {
+        const sent: Message = .{ .briefed = .{ .kills = 17, .loadout = loadout } };
+        try std.testing.expectEqualDeep(sent, try Message.decode(try sent.encode(&buffer)));
+    }
+    const tables = engine.interface.loadout.tables;
+    for (std.enums.values(Fighter)) |ship| for (std.enums.values(tables.Missile)) |missile| {
+        var racks: engine.game.create.Racks = @splat(.of(.none));
+        racks[0] = missile.missileType();
+        const later: Message = .{ .briefed = .{ .loadout = .{ .ship = ship, .racks = racks } } };
+        if (missile.offeredAt(engine.game.gameflow.last_tier))
+            try std.testing.expectEqualDeep(later, try Message.decode(try later.encode(&buffer)))
+        else
+            try std.testing.expectError(error.InvalidCampaignLoadout, Message.decode(try later.encode(&buffer)));
+    };
+    const less: Message = .{ .briefed = .{ .kills = -1 } };
+    try std.testing.expectError(error.InvalidKills, Message.decode(try less.encode(&buffer)));
 }
 
 test "versions compare by protocol and snapshots retain slot identities" {
@@ -1999,6 +2069,8 @@ test "co-op lobby readiness round-trips and requires a present seat" {
     message.roster.ready.set(2);
     const decoded = (try Message.decode(try message.encode(&buffer))).roster;
     try std.testing.expect(decoded.ready.isSet(2));
+    message.roster.briefing = true;
+    try std.testing.expectEqual(message.roster, (try Message.decode(try message.encode(&buffer))).roster);
     message.roster.ready.set(1);
     try std.testing.expectError(error.InvalidRoster, Message.decode(try message.encode(&buffer)));
     const click: Message = .{ .ready_to_start = true };
@@ -2182,6 +2254,7 @@ test "pilot continuation datagrams retain every ship in a twenty-four pilot view
             .reuse = @intCast(slot),
             .position = .{ 1, 2, 3 },
             .cloaked = true,
+            .jumping = slot % 2 == 0,
         };
         var buffer: [PilotPage.capacity]u8 = undefined;
         const bytes = try (Message{ .pilot_page = page }).encode(&buffer);
@@ -2424,6 +2497,18 @@ test "a paused roster names the host and cannot describe a waiting lobby" {
     roster.roster.lobby = null;
     roster.roster.pilots[0] = null;
     try std.testing.expectError(error.InvalidRoster, Message.decode(try roster.encode(&buffer)));
+}
+
+test "a loading roster names the pilots who have loaded the flight" {
+    var buffer: [capacity]u8 = undefined;
+    var roster: Roster = .{ .loading = true };
+    for ([_]usize{ 0, 5 }, 19..) |slot, generation| roster.pilots[slot] = .{ .generation = generation, .name = lobbyName("Falcon") };
+    roster.loaded.set(5);
+    const decoded = (try Message.decode(try (Message{ .roster = roster }).encode(&buffer))).roster;
+    try std.testing.expect(decoded.loading and !decoded.paused);
+    try std.testing.expectEqual(roster.loaded, decoded.loaded);
+    roster.lobby = .asteroid_field;
+    try std.testing.expectError(error.InvalidRoster, Message.decode(try (Message{ .roster = roster }).encode(&buffer)));
 }
 
 test "Dark Reign views carry the live relay and cannon phase with bounded scenery" {

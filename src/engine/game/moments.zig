@@ -27,6 +27,7 @@ const aigeneric = @import("aigeneric.zig");
 const aiexplode = @import("aiexplode.zig");
 const aifuncs = @import("aifuncs.zig");
 const aieject = @import("aieject.zig");
+const create = @import("create.zig");
 const objects = @import("objects.zig");
 const Order = @import("ai/orders.zig").Order;
 
@@ -133,9 +134,36 @@ pub const Replay = struct {
     }
 };
 
+/// Where an object is and how it moves.
+const Course = struct {
+    root: @FieldType(gameobj.GameObject, "root"),
+    velocity: @FieldType(gameobj.GameObject, "velocity"),
+    rotation: @FieldType(gameobj.GameObject, "rotation"),
+    drawn: objects.Model.Local,
+
+    fn of(slot: *const create.Slot) Course {
+        return .{ .root = slot.object.root, .velocity = slot.object.velocity, .rotation = slot.object.rotation, .drawn = slot.drawn };
+    }
+
+    fn put(course: *const Course, slot: *create.Slot) void {
+        slot.object.root = course.root;
+        slot.object.velocity = course.velocity;
+        slot.object.rotation = course.rotation;
+        slot.drawn = course.drawn;
+    }
+};
+
 /// Shows `moment` of the object in slot `index` on a machine that decides nothing, due at mission
 /// tick `due`, the host's when it noted it. The moment's entry and state stand in the slot first.
+/// The objects it made keep the course the host sent: a piece is thrown off at random.
 pub fn show(world: gameobj.World, index: u16, moment: *const Moment, due: i32) void {
+    var courses: [max_made]Course = undefined;
+    for (moment.made, &courses) |made_slot, *course| if (made_slot) |at| {
+        course.* = .of(&world.objects.slots[at]);
+    };
+    defer for (moment.made, &courses) |made_slot, *course| if (made_slot) |at| {
+        course.put(&world.objects.slots[at]);
+    };
     var replay: Replay = .{ .made = moment.made };
     var replaying = world;
     replaying.replay = &replay;

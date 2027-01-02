@@ -43,7 +43,7 @@ const timeout = 5 * std.time.us_per_s;
 const crew_wait = 180 * std.time.us_per_s;
 const loading_timeout = 60 * std.time.us_per_s;
 const held_input_timeout = 250 * std.time.us_per_ms;
-const paused_roster_interval = std.time.us_per_s;
+const held_roster_interval = std.time.us_per_s;
 // pause_screen_multiplayer (0x0048E62D) shows a drop control past 100 game ticks of round-trip time.
 const slow_round_trip = 100 * std.time.ms_per_s / game.main.ticks_per_second;
 const packets_per_tick = 4;
@@ -136,7 +136,9 @@ roster_dirty: bool = false,
 held_since: ?i64 = null,
 paused: bool = false,
 paused_view_pending: bool = false,
-next_paused_roster: i64 = 0,
+next_held_roster: i64 = 0,
+/// `flightLoading`.
+loading: bool = false,
 projectile_pages: [ProjectilePage.pages]bool = @splat(false),
 /// The mission's objects as each client holds them, made with the first mission's view.
 mirror: ?*wire.mirror.Sender = null,
@@ -220,14 +222,14 @@ fn remove(host: *Host, slot: u8, announce: bool, departure: Departure) void {
     }
     if (slot == 0 and host.paused) host.setPaused(false);
     switch (departure) {
-        .normal, .timed_out, .rejected => net.session_close(peer.conn),
-        .dropped => net.session_drop(peer.conn),
+        .normal, .timed_out, .rejected => net.session_close(peer.conn, .none),
+        .dropped => net.session_close(peer.conn, .lag),
         .retired => {},
     }
 }
 
 /// Closes a connection that was never admitted.
-fn dropPending(host: *Host, index: usize, departure: Departure) void {
+fn dropPending(host: *Host, index: usize, departure: Departure, reason: net.Reason) void {
     const peer = host.pending[index] orelse return;
     host.joinOutcome(if (peer.state == .closing) .rejected else switch (departure) {
         .rejected => .rejected,
@@ -235,7 +237,7 @@ fn dropPending(host: *Host, index: usize, departure: Departure) void {
         else => .abandoned,
     });
     host.pending[index] = null;
-    net.session_close(peer.conn);
+    net.session_close(peer.conn, reason);
 }
 
 fn pendingFor(host: *const Host, conn: net.Connection) ?usize {
@@ -363,10 +365,25 @@ fn slotFor(host: *const Host, conn: net.Connection) ?u8 {
     return null;
 }
 
-/// Whether the host takes new pilots: not once the session is ending, nor in a co-op campaign
-/// after its lobby.
-fn acceptsJoins(host: *const Host) bool {
-    return host.final_tick == null and host.arena.campaign == null and !host.campaign_briefing;
+/// Why the host takes no new pilot now, if it doesn't.
+fn refusal(host: *const Host, local: bool) ?net.Reason {
+    if (host.final_tick != null) return .none;
+    if (host.campaign_briefing or host.arena.campaign != null) return .under_way;
+    return if (host.freeSlot(local) == null) .full else null;
+}
+
+test refusal {
+    const arena = try std.testing.allocator.create(Arena);
+    defer std.testing.allocator.destroy(arena);
+    arena.campaign = null;
+    var host: Host = .{ .io = std.testing.io, .arena = arena, .player_limit = 2 };
+    try std.testing.expectEqual(null, host.refusal(false));
+    for (host.peers[0..2], 1..) |*entry, conn| entry.* = .{ .conn = @intCast(conn), .expires = timeout };
+    try std.testing.expectEqual(.full, host.refusal(false));
+    host.campaign_briefing = true;
+    try std.testing.expectEqual(.under_way, host.refusal(false));
+    host.final_tick = 1;
+    try std.testing.expectEqual(.none, host.refusal(false));
 }
 
 /// Lists the game in the local network's searches, under `name`, for the game listening on
@@ -398,7 +415,7 @@ fn answerDiscovery(host: *Host) void {
 fn discoveryGame(host: *const Host) ?lan.Game {
     const signer = host.signer orelse return null;
     const players = host.playingCount();
-    if (!host.acceptsJoins() or players >= host.player_limit) return null;
+    if (host.refusal(false) != null or players >= host.player_limit) return null;
     const cooperative = host.campaign_start != null or (host.start == .lobby and host.start.lobby.mission != null);
     const scenario = if (host.start == .lobby) host.start.lobby.scenario else host.arena.mode.scenario();
     const mode = if (cooperative)
@@ -553,7 +570,7 @@ fn seatCampaignCrew(host: *Host) !void {
         if (seat != index) {
             const pilot = host.arena.pilots[index].?;
             const admission = try host.arena.join(seat, pilot.fighter);
-            host.arena.pilots[seat].?.loadout = pilot.loadout;
+            host.arena.pilots[seat].?.briefed = pilot.briefed;
             host.arena.leave(@intCast(index));
             host.peers[seat] = peer;
             host.peers[index] = null;
@@ -630,6 +647,7 @@ pub fn returnToArenaLobby(host: *Host) !void {
     host.arena_floor = host.tick;
     host.launch_wait.reset();
     host.paused = false;
+    host.loading = false;
     host.paused_view_pending = false;
     host.projectile_pages = @splat(false);
     host.clearFlightControls();
@@ -647,7 +665,8 @@ pub fn status(host: *Host, conn: net.Connection, event: net.Status, name: ?[]con
     switch (event) {
         .incoming => {
             if (slot != null or waiting != null) return;
-            if (host.acceptsJoins() and host.acceptsRemote(conn) and host.freeSlot(false) != null) accept: {
+            const refused = if (host.acceptsRemote(conn)) host.refusal(false) else .none;
+            if (refused == null) accept: {
                 var address: [16]u8 = undefined;
                 if (!net.session_peer_ip(conn, &address)) break :accept;
                 const entry = for (&host.pending) |*entry| {
@@ -661,6 +680,8 @@ pub fn status(host: *Host, conn: net.Connection, event: net.Status, name: ?[]con
                 }
             }
             host.joinOutcome(.rejected);
+            net.session_close(conn, refused orelse .none);
+            return;
         },
         .authenticated => if (waiting) |index| {
             const peer = &host.pending[index].?;
@@ -681,20 +702,20 @@ pub fn status(host: *Host, conn: net.Connection, event: net.Status, name: ?[]con
             peer.state = .joining;
             return;
         },
-        .closed, .lost, .dropped => {},
+        .closed, .lost, .dropped, .under_way, .full => {},
     }
     if (slot) |index| {
         // An admitted pilot is past these.
         if (event == .authenticated or event == .unverified) return;
         host.remove(index, host.final_tick == null, .normal);
     } else if (waiting) |index| {
-        host.dropPending(index, if (event == .authenticated) .rejected else .normal);
+        host.dropPending(index, if (event == .authenticated) .rejected else .normal, .none);
     } else {
         for (&host.retiring) |*entry| if (entry.* != null and entry.*.?.conn == conn) {
             entry.* = null;
             break;
         };
-        net.session_close(conn);
+        net.session_close(conn, .none);
     }
 }
 
@@ -755,34 +776,35 @@ fn chatCallSign(host: *const Host, claimed: wire.CallSign) wire.CallSign {
     return name;
 }
 
-/// A message from a connection not yet admitted: the connection keeps waiting, is closed, or
-/// has become a pilot.
-fn admit(host: *Host, index: usize, message: wire.Message, time: i64) !enum { waiting, refused, admitted } {
+const Joining = union(enum) { waiting, admitted, refused: net.Reason };
+
+fn admit(host: *Host, index: usize, message: wire.Message, time: i64) !Joining {
     const peer = &host.pending[index].?;
-    if (message == .leave or host.final_tick != null) return .refused;
+    if (message == .leave or host.final_tick != null) return .{ .refused = .none };
     switch (peer.state) {
         .joining => {
-            if (message != .req_game_index) return .refused;
+            if (message != .req_game_index) return .{ .refused = .none };
             if (!message.req_game_index.compatible()) {
                 try host.channel().send(peer.conn, .{ .wrong_protocol = .local });
                 peer.state = .closing;
                 peer.expires = time + timeout;
                 return .waiting;
             }
-            if (!host.acceptsSession(message.req_game_index.session)) return .refused;
+            if (!host.acceptsSession(message.req_game_index.session)) return .{ .refused = .none };
             peer.state = .choosing;
             return .waiting;
         },
         .choosing => {
-            if (host.arena.campaign != null or host.campaign_briefing or message != .send_player_ship) return .refused;
-            const slot = host.freeSlot(peer.local) orelse return .refused;
+            if (message != .send_player_ship) return .{ .refused = .none };
+            if (host.refusal(peer.local)) |reason| return .{ .refused = reason };
+            const slot = host.freeSlot(peer.local).?;
             // Whatever keeps this pilot's ship from being made, it is this pilot who is refused.
             const admitted = host.arena.join(slot, message.send_player_ship) catch |err| {
                 switch (err) {
                     error.NoFreeSpawn, error.JoinFailed, error.BindFailed => {},
                     else => log.warn("could not make a ship for a joining pilot: {t}", .{err}),
                 }
-                return .refused;
+                return .{ .refused = .none };
             };
             host.peers[slot] = peer.*;
             host.pending[index] = null;
@@ -793,8 +815,15 @@ fn admit(host: *Host, index: usize, message: wire.Message, time: i64) !enum { wa
             };
             return .admitted;
         },
-        .connecting, .closing, .playing => return .refused,
+        .connecting, .closing, .playing => return .{ .refused = .none },
     }
+}
+
+test "a pilot who comes during a co-op mission is told so" {
+    var host: Host = .{ .io = std.testing.io, .arena = undefined, .campaign_briefing = true };
+    host.pending[0] = .{ .conn = 1, .expires = timeout, .state = .choosing };
+    const outcome = try host.admit(0, .{ .send_player_ship = .predator }, 0);
+    try std.testing.expectEqual(.under_way, outcome.refused);
 }
 
 /// Tells a pilot just admitted to `slot` what they need to start.
@@ -858,14 +887,16 @@ fn receive(host: *Host, slot: u8, peer: *Peer, message: wire.Message, time: i64)
                 .flight_ready => |floor| if (host.start == .launched and floor == host.arena_floor) {
                     peer.loading_until = 0;
                     peer.expires = time + timeout;
+                    if (host.loading) host.roster_dirty = true;
                 },
                 .ready_to_start => |ready| host.markLobbyReady(slot, peer, ready),
                 .jump_out_req => |request| if (host.acceptsFlight()) host.arena.crewJump(slot, host.tick, request),
                 .landing => |request| if (host.acceptsFlight()) host.arena.crewLand(slot, host.tick, request),
                 .player_ejected => |request| if (host.acceptsFlight()) host.arena.crewEject(slot, host.tick, request),
-                .briefed => |loadout| if (host.campaign_briefing and !peer.briefed) {
-                    host.arena.pilots[slot].?.loadout = loadout;
+                .briefed => |briefed| if (host.campaign_briefing and !peer.briefed) {
+                    host.arena.pilots[slot].?.briefed = briefed;
                     peer.briefed = true;
+                    host.roster_dirty = true;
                 },
                 .call_sign => |name| {
                     // A callsign is a display name. It never identifies or controls a pilot.
@@ -1041,6 +1072,35 @@ test "a late step's press flies once, with the newest command and trigger" {
     try std.testing.expectEqual(flight_input.Step{ .full = true }, timed.take(12).?.step);
 }
 
+/// Whether the flight still waits at its first step for a pilot who is loading it, up to
+/// `loading_timeout`, as `WinMain` (`0x004A8B10`) waits for `net_all_ready` (`0x004B66D0`) after
+/// `mission_start`.
+fn flightLoading(host: *Host, time: i64) bool {
+    if (!host.loading) return false;
+    for (host.peers) |entry| {
+        const peer = entry orelse continue;
+        if (peer.state == .playing and time < peer.loading_until) return true;
+    }
+    host.loading = false;
+    host.roster_dirty = true;
+    return false;
+}
+
+test flightLoading {
+    var host: Host = .{ .io = std.testing.io, .arena = undefined, .start = .launched, .arena_floor = 42, .loading = true };
+    for (host.peers[0..2], 1..) |*entry, conn| entry.* = .{ .conn = @intCast(conn), .state = .playing, .expires = timeout, .loading_until = loading_timeout };
+    try std.testing.expect(!host.acceptsFlight());
+    try std.testing.expect(try host.receive(0, &host.peers[0].?, .{ .flight_ready = 42 }, 1));
+    try std.testing.expect(host.flightLoading(1));
+    try std.testing.expect(try host.receive(1, &host.peers[1].?, .{ .flight_ready = 42 }, 2));
+    try std.testing.expect(!host.flightLoading(2));
+    try std.testing.expect(host.acceptsFlight());
+    host.loading = true;
+    host.peers[1].?.loading_until = loading_timeout;
+    try std.testing.expect(host.flightLoading(3));
+    try std.testing.expect(!host.flightLoading(loading_timeout));
+}
+
 fn acknowledgeMovie(host: *Host, slot: u8, tick: u32) void {
     if (slot >= wire.cooperative_slots or tick != host.tick) return;
     if (host.campaign_movie) |*movie| movie.waiting.unset(slot);
@@ -1049,16 +1109,16 @@ fn acknowledgeMovie(host: *Host, slot: u8, tick: u32) void {
 /// Takes what a connection not yet admitted sent, and closes it once its time to join is up.
 fn servicePending(host: *Host, index: usize, time: i64) void {
     const peer = if (host.pending[index]) |*peer| peer else return;
-    if (time >= peer.expires) return host.dropPending(index, .timed_out);
+    if (time >= peer.expires) return host.dropPending(index, .timed_out, .none);
     if (peer.state == .connecting or peer.state == .closing) return;
     var buf: [wire.capacity]u8 = undefined;
     for (0..packets_per_tick) |_| {
-        const received = host.channel().receive(peer.conn, &buf) catch return host.dropPending(index, .rejected);
+        const received = host.channel().receive(peer.conn, &buf) catch return host.dropPending(index, .rejected, .none);
         const message = received orelse return;
-        const outcome = host.admit(index, message, time) catch .refused;
+        const outcome = host.admit(index, message, time) catch Joining{ .refused = .none };
         switch (outcome) {
             .waiting => if (peer.state == .closing) return,
-            .refused => return host.dropPending(index, if (message == .leave) .normal else .rejected),
+            .refused => |reason| return host.dropPending(index, if (message == .leave) .normal else .rejected, reason),
             // The pilot's later messages are read from their slot.
             .admitted => return,
         }
@@ -1098,7 +1158,7 @@ fn servicePeers(host: *Host, time: i64) void {
     for (&host.retiring) |*entry| {
         const pilot = entry.* orelse continue;
         if (time < pilot.until) continue;
-        net.session_close(pilot.conn);
+        net.session_close(pilot.conn, .none);
         entry.* = null;
     }
 }
@@ -1112,12 +1172,29 @@ pub fn playingCount(host: *const Host) usize {
     return count;
 }
 
+/// `own` is a player host's own pilot, who clicks no Ready.
+fn showsReady(peer: Peer, own: bool, briefing: bool) bool {
+    return if (briefing) peer.briefed else own or peer.lobby_ready;
+}
+
+test showsReady {
+    var peer: Peer = .{ .conn = 1, .state = .playing, .expires = timeout };
+    try std.testing.expect(showsReady(peer, true, false));
+    try std.testing.expect(!showsReady(peer, false, false));
+    peer.lobby_ready = true;
+    try std.testing.expect(showsReady(peer, false, false));
+    try std.testing.expect(!showsReady(peer, true, true));
+    peer.briefed = true;
+    try std.testing.expect(showsReady(peer, false, true));
+}
+
 fn publishRoster(host: *Host) !void {
     if (!host.roster_dirty or (host.lan_only and host.start == .lobby and !host.localInLobby())) return;
     host.roster_dirty = false;
     var roster: wire.Roster = .{
         .paused = host.paused,
         .briefing = host.campaign_briefing,
+        .loading = host.loading,
         .dedicated = !host.lan_only,
         .limit = host.player_limit,
         .arena_floor = host.arena_floor,
@@ -1132,9 +1209,8 @@ fn publishRoster(host: *Host) !void {
         const pilot = participant orelse continue;
         if (peer.state != .playing) continue;
         listed.* = .{ .generation = pilot.participant.generation, .name = peer.call_sign orelse .{}, .team = pilot.team };
-        // A player host's own pilot in slot zero is always ready. On a dedicated host, slot zero
-        // is a guest like the others.
-        if (roster.mission != null and !roster.briefing and ((slot == 0 and host.lan_only) or peer.lobby_ready)) roster.ready.set(slot);
+        if (peer.loading_until == 0) roster.loaded.set(slot);
+        if (roster.mission != null and showsReady(peer, slot == 0 and host.lan_only, roster.briefing)) roster.ready.set(slot);
     }
     var buffer: [wire.capacity]u8 = undefined;
     const bytes = try (wire.Message{ .roster = roster }).encode(&buffer);
@@ -1167,7 +1243,7 @@ test sendsFlightView {
 }
 
 fn acceptsFlight(host: *const Host) bool {
-    return host.start != .lobby and !host.paused and !host.campaign_briefing and host.debrief == null and
+    return host.start != .lobby and !host.paused and !host.loading and !host.campaign_briefing and host.debrief == null and
         host.campaign_movie == null and host.campaign_start == null;
 }
 
@@ -1456,9 +1532,9 @@ pub fn open(host: *Host, address: [:0]const u8, ticks: ?u32) !void {
 
 pub fn close(host: *Host) void {
     for (0..host.peers.len) |slot| host.remove(@intCast(slot), false, .normal);
-    for (0..host.pending.len) |index| host.dropPending(index, .normal);
+    for (0..host.pending.len) |index| host.dropPending(index, .normal, .none);
     for (&host.retiring) |*entry| {
-        if (entry.*) |pilot| net.session_close(pilot.conn);
+        if (entry.*) |pilot| net.session_close(pilot.conn, .none);
         entry.* = null;
     }
     if (host.mirror) |sender| {
@@ -1662,7 +1738,7 @@ fn stageCampaign(host: *Host, time: i64, number: u16, second_part: bool, advance
             const index: u8 = @intCast(slot);
             const peer = host.peers[index].?;
             if (host.channel().send(peer.conn, .{ .i_am_dead = host.tick })) |_| {
-                if (host.retiring[index]) |retired| net.session_close(retired.conn);
+                if (host.retiring[index]) |retired| net.session_close(retired.conn, .none);
                 host.retiring[index] = .{ .conn = peer.conn, .until = time + wire.campaign_movie_timeout };
                 host.remove(index, false, .retired);
             } else |_| host.remove(index, false, .normal);
@@ -1767,9 +1843,9 @@ pub fn pump(host: *Host) !Pumped {
         try host.broadcast(try host.arena.snapshot(host.tick), .paused);
         host.paused_view_pending = false;
     }
-    if (host.paused and time >= host.next_paused_roster) {
+    if ((host.paused or host.loading) and time >= host.next_held_roster) {
         host.roster_dirty = true;
-        host.next_paused_roster = time + paused_roster_interval;
+        host.next_held_roster = time + held_roster_interval;
     }
     try host.publishRoster();
     if (host.debrief != null and host.playingCount() == 0) return .finished;
@@ -1782,6 +1858,10 @@ pub fn pump(host: *Host) !Pumped {
         host.campaign_movie = null;
     }
     if (host.paused) return .running;
+    if (host.flightLoading(time)) {
+        try host.sendMirrorPages();
+        return .running;
+    }
     if (host.campaign_briefing) {
         if (host.start == .automatic and host.playingCount() == 0) {
             host.campaign_briefing = false;
@@ -1841,6 +1921,12 @@ pub fn pump(host: *Host) !Pumped {
     if (starting_round) if (host.roundStats()) |rounds| {
         rounds.started += 1;
     };
+    // The clients load the flight from its first view, so the host flies one step before it waits.
+    if (starting_round and host.start == .launched) {
+        host.loading = true;
+        host.roster_dirty = true;
+        try host.publishRoster();
+    }
     host.applyControls(time);
     host.tick += 1;
     const step_started = if (host.metrics != null) host.now() else 0;
@@ -1889,6 +1975,9 @@ pub fn pump(host: *Host) !Pumped {
         host.arena.campaign.?.display.fosters_last_stand = false;
         try host.broadcast(view, .paused);
         host.beginMovie(time);
+    } else if (host.loading and delivery == .flight) {
+        // The first view must arrive, so it goes reliably.
+        try host.broadcast(view, .paused);
     } else if (delivery != .flight or sendsFlightView(host.tick)) try host.broadcast(view, delivery);
     if (delivery == .flight) {
         for (host.arena.music.take()) |cue| host.sendPlaying(.{ .mission_music = cue }, null);
@@ -1900,7 +1989,7 @@ pub fn pump(host: *Host) !Pumped {
         try host.broadcastCommands();
         // A client shows the scenery, the ordnance and the scene as of its last view, so these
         // go out with the views.
-        if (sendsFlightView(host.tick)) {
+        if (host.loading or sendsFlightView(host.tick)) {
             try host.broadcastScenery();
             if (view.hasOrdnance()) try host.broadcastProjectiles();
             if (view.mission != null) {
@@ -1984,6 +2073,12 @@ fn sendMirror(host: *Host) !void {
     };
     for (host.arena.takeMoments()) |*moment| sender.note(&moment.body, host.tick, moment.due);
     sender.take(all, &host.arena.mission.tables, host.tick, host.arena.mission.clock.mission_ticks);
+    try host.sendMirrorPages();
+}
+
+fn sendMirrorPages(host: *Host) !void {
+    const sender = host.mirror orelse return;
+    const all = host.arena.mission.objects;
     var buffer: [wire.capacity]u8 = undefined;
     var bytes: [wire.mirror.capacity]u8 = undefined;
     for (host.peers, 0..) |entry, slot| {

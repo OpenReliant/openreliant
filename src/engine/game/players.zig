@@ -82,7 +82,7 @@ pub const Kills = struct {
     /// `kills_add` (0x004B14F0) adds the award to the total. A mission that counts
     /// kills records one destruction regardless of the size of the award.
     pub fn add(kills: *Kills, count: i32, counts_mission: bool) void {
-        kills.count += count;
+        kills.count +|= count;
         if (counts_mission) kills.mission +|= 1;
     }
 };
@@ -225,6 +225,10 @@ test "a kill award counts one destruction in a mission that records kills" {
     kills.add(2, true);
     kills.add(3, false);
     try std.testing.expectEqual(Kills{ .count = 5, .mission = 1 }, kills);
+    // A pilot brings its own total, so it can be any number.
+    kills.count = std.math.maxInt(i32);
+    kills.add(1, true);
+    try std.testing.expectEqual(std.math.maxInt(i32), kills.count);
 }
 
 test {

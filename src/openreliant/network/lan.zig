@@ -641,10 +641,17 @@ test "a search lists a host on this machine, at its game port" {
     var progress: web.Progress = .{};
     var result = try job.run(io, &progress);
     defer result.deinit();
-    // The host answers the loopback query and the broadcasts, under one key.
-    try std.testing.expectEqual(1, result.rows.len);
-    try std.testing.expectEqualStrings("Rook", result.rows[0].name);
-    try std.testing.expectEqualStrings("Tag Bomb", result.rows[0].mode);
-    try std.testing.expectEqual(37, result.rows[0].protocol.?);
-    try std.testing.expectEqual(game_port, (try identity.Invite.parse(result.rows[0].target)).address.getPort());
+    // The host answers the loopback query and the broadcasts, under one key. Other hosts on the
+    // network can answer too.
+    var listed: usize = 0;
+    for (result.rows) |row| {
+        const target = try identity.Invite.parse(row.target);
+        if (!std.meta.eql(target.key, pair.public_key)) continue;
+        listed += 1;
+        try std.testing.expectEqualStrings("Rook", row.name);
+        try std.testing.expectEqualStrings("Tag Bomb", row.mode);
+        try std.testing.expectEqual(37, row.protocol.?);
+        try std.testing.expectEqual(game_port, target.address.getPort());
+    }
+    try std.testing.expectEqual(1, listed);
 }

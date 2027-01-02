@@ -18,7 +18,7 @@ const views_before_intruding = 50;
 pub fn stall(io: Io, address: [:0]const u8, seconds: u32) !void {
     const conn = net.session_open(address, false);
     if (conn == 0) return error.ConnectFailed;
-    defer net.session_close(conn);
+    defer net.session_close(conn, .none);
     const end = Io.Clock.awake.now(io).toMicroseconds() + @as(i64, seconds) * std.time.us_per_s;
     while (Io.Clock.awake.now(io).toMicroseconds() < end) {
         net.session_poll();

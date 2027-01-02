@@ -36,10 +36,12 @@ const FlightNotice = union(enum) {
 // net_handle_system_message (0x004B6A80) posts 0x3B7 on session loss in flight.
 const host_left: Connection.Label = .stringOr(0x3B7, "The host has left the game");
 // pause_session_lost (0x0048E370) uses 0x5F1 for a failed connection.
-const connection_lost: Connection.Label = .stringOr(0x5F1, "The connection to the host was lost");
-const dropped: Connection.Label = .{ .words = "The host dropped your connection" };
+pub const connection_lost: Connection.Label = .stringOr(0x5F1, "The connection to the host was lost");
 const could_not_connect: Connection.Label = .stringOr(0x569, "Could not open the connection");
-const round_finished: Connection.Label = .{ .words = "Round finished" };
+const no_address: Connection.Label = .stringOr(0x563, "Could not connect to other machine");
+const invalid_address: Connection.Label = .stringOr(0x565, "Invalid IP address");
+const wrong_protocol: Connection.Label = .stringOr(0x3C4, "Host has a different version of the game");
+const dropped: Connection.Label = .stringOr(0x417, "The host has kicked you out!");
 
 client: ?session.Client = null,
 resolving: engine.web.Download(Resolve) = .{},
@@ -75,10 +77,9 @@ feedback: [32]wire.Feedback = undefined,
 feedback_count: usize = 0,
 campaign_result: ?wire.MissionView = null,
 finishing_campaign: bool = false,
-coop_kept_kills: i32 = 0,
 coop_rank: game.gameflow.Rank = 0,
 stick: [2]i16 = @splat(0),
-standings_first: ?usize = null,
+standings: ?game.hud.standings.InFlight = null,
 /// The host's invite as the lobby and the clipboard take it, and until when the lobby says it
 /// was copied.
 invite_text: [Connection.max_target + 1]u8 = undefined,
@@ -96,7 +97,7 @@ pub fn start(pilot: *Graphical, io: std.Io, target: []const u8, screen: *Connect
         (session.directAddress(target) catch null) == null)
     {
         const job = Resolve.parse(target, session.default_port) catch {
-            screen.message = .{ .words = "Enter a valid server address or invite" };
+            screen.message = invalid_address;
             return;
         };
         pilot.resolving.start(job, .{ .whole = .fromSeconds(5) }) catch {
@@ -105,7 +106,7 @@ pub fn start(pilot: *Graphical, io: std.Io, target: []const u8, screen: *Connect
         };
         pilot.pending_call_sign = call_sign;
         screen.busy = true;
-        screen.message = .{ .words = "Looking up the server..." };
+        screen.message = Connection.named.looking_up;
         return;
     }
     pilot.connectTarget(io, target, screen, call_sign);
@@ -118,14 +119,14 @@ fn connectTarget(pilot: *Graphical, io: std.Io, target: []const u8, screen: *Con
         screen.busy = false;
         screen.message = switch (err) {
             error.ConnectFailed, error.InvalidTransportIdentity => could_not_connect,
-            else => .{ .words = "Enter a valid server address or invite" },
+            else => invalid_address,
         };
         return;
     };
     pilot.client.?.call_sign = name;
     pilot.client.?.fighter = screen.fighter;
     screen.busy = true;
-    screen.message = .{ .words = "Connecting..." };
+    screen.message = Connection.named.connecting;
 }
 
 /// The host's invite, once there is one, for the clipboard.
@@ -176,8 +177,8 @@ pub fn hostLan(pilot: *Graphical, io: std.Io, gpa: std.mem.Allocator, directory:
         std.log.warn("could not host a LAN game: {s}", .{@errorName(err)});
         pilot.client = null;
         screen.message = switch (err) {
-            error.ListenFailed => .{ .words = "Could not open the LAN game port" },
-            else => .{ .words = "Could not start the LAN game" },
+            error.ListenFailed => Connection.named.port_taken,
+            else => Connection.named.host_failed,
         };
         return;
     };
@@ -206,7 +207,7 @@ pub fn launch(pilot: *Graphical, screen: *Connection) void {
     if (lobby.mission == null) hosted.host.selectScenario(lobby.scenario);
     hosted.launch() catch |err| {
         std.log.warn("could not load the multiplayer mission: {s}", .{@errorName(err)});
-        pilot.returnToBrowser(screen, null, .{ .words = "Could not load the multiplayer mission" });
+        pilot.returnToBrowser(screen, null, Connection.named.no_mission);
     };
 }
 
@@ -243,13 +244,13 @@ pub const Briefing = struct {
     }
 };
 
-pub fn finishBriefing(pilot: *Graphical, result: ?engine.interface.loadout.Result) !void {
+pub fn finishBriefing(pilot: *Graphical, kills: i32, result: ?engine.interface.loadout.Result) !void {
     const fit: ?wire.CampaignLoadout = if (result) |chosen| .{
         .ship = std.enums.fromInt(wire.Fighter, chosen.ship) orelse return error.InvalidCampaignLoadout,
         .racks = chosen.racks,
     } else null;
     if (fit) |loadout| if (!loadout.valid()) return error.InvalidCampaignLoadout;
-    try pilot.client.?.finishBriefing(fit);
+    try pilot.client.?.finishBriefing(.{ .kills = kills, .loadout = fit });
 }
 
 pub fn chooseShip(pilot: *Graphical, ship: wire.Fighter, screen: *Connection) void {
@@ -285,7 +286,7 @@ pub fn finishCampaign(pilot: *Graphical, io: std.Io, screen: *Connection) !void 
     try pilot.client.?.leave(io);
     pilot.finishing_campaign = true;
     screen.debrief = null;
-    screen.message = campaign_complete;
+    screen.message = Connection.named.campaign_complete;
 }
 
 pub fn leave(pilot: *Graphical, screen: *Connection, presentation: ?*Presentation) void {
@@ -405,7 +406,9 @@ fn showSessionLoss(pilot: *Graphical, screen: *Connection, presentation: ?*Prese
         return;
     }
     pilot.stopConnection();
-    pilot.flight.?.endAudio();
+    const flight = pilot.flight.?;
+    flight.endAudio();
+    flight.drawn.clock.paused = true;
     pilot.session_lost = reason;
     pilot.pause_menu = .{};
     pilot.chat = .{};
@@ -421,7 +424,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
         if (pilot.resolving.take()) |answer| {
             const address = answer catch {
                 front.connection.busy = false;
-                front.connection.message = .{ .words = "Could not look up the server address" };
+                front.connection.message = no_address;
                 return;
             };
             var buffer: [identity.Invite.max_address]u8 = undefined;
@@ -456,11 +459,11 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
         if (front.connection.lobby) |lobby| if (lobby.mission == null) hosted.host.selectScenario(lobby.scenario);
         const result = hosted.host.pumpDue() catch |err| {
             std.log.warn("LAN game ended: {s}", .{@errorName(err)});
-            pilot.showSessionLoss(&front.connection, presentation, .{ .words = "The LAN game stopped" });
+            pilot.showSessionLoss(&front.connection, presentation, host_left);
             return;
         };
         if (result == .finished) {
-            const message = if (local) |client| if (client.result_tick != null) campaign_complete else finalMessage(client.latest) else campaign_complete;
+            const message = if (local) |client| if (client.result_tick != null) Connection.named.campaign_complete else finalMessage(client.latest) else Connection.named.campaign_complete;
             pilot.returnToBrowser(&front.connection, presentation, message);
             return;
         }
@@ -518,15 +521,15 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
             };
             const teams: standings.TeamBoard = .collect(flight.drawn.objects);
             const shown = standings.visibleTeamRows(controls.window, controls.scale.of(controls.window) * controls.standings_scale, teams);
-            var scroll = standings.scrollWindow(pilot.standings_first orelse 0, count, shown);
+            var scroll = standings.scrollWindow(if (pilot.standings) |open| open.first else 0, count, shown);
             if (count > shown) {
                 standings.scrollWheel(&scroll, devices.mouse.notches());
                 if (devices.keyboard.pressed(@backingInt(engine.input.Key.page_up), .none, true)) standings.scrollPage(&scroll, .up);
                 if (devices.keyboard.pressed(@backingInt(engine.input.Key.page_down), .none, true)) standings.scrollPage(&scroll, .down);
             }
-            pilot.standings_first = scroll.first;
+            pilot.standings = .{ .first = scroll.first, .arena = client.latest.?.mission == null };
         } else {
-            pilot.standings_first = null;
+            pilot.standings = null;
         }
         if (reads_controls and !consumed) {
             const scene = flight.world();
@@ -624,12 +627,17 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
     while (events < messages_per_frame and quiet < quiet_messages_per_frame) {
         const event = client.poll(io) catch |err| {
             const message: Connection.Label = switch (err) {
-                error.IncompatibleProtocol => .{ .words = "Incompatible multiplayer protocol" },
-                error.UnverifiedServer => .{ .words = "Server identity does not match the invite" },
+                error.IncompatibleProtocol => wrong_protocol,
+                error.UnverifiedServer => Connection.named.wrong_identity,
                 error.DroppedForLag => dropped,
+                error.MissionUnderWay => Connection.named.mission_under_way,
+                error.SessionFull => Connection.named.session_full,
                 error.Disconnected => if (client.joined != null) host_left else could_not_connect,
                 error.TransportLost, error.SessionTimedOut => if (client.joined != null) connection_lost else could_not_connect,
-                else => if (pilot.flight != null) connection_lost else could_not_connect,
+                else => unexpected: {
+                    std.log.warn("the session failed: {t}", .{err});
+                    break :unexpected if (pilot.flight != null) connection_lost else could_not_connect;
+                },
             };
             pilot.showSessionLoss(&front.connection, presentation, message);
             return;
@@ -640,7 +648,8 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
             .taken, .projectiles, .mission_page, .scenery, .campaign_movie, .mission_music => {},
             .campaign_result => {
                 const mission = client.latest.?.mission.?;
-                if (mission.ending_scene != .none) {
+                const seen = if (pilot.flight) |flight| flight.out else false;
+                if (mission.ending_scene != .none and !seen) {
                     pilot.ending_pending = true;
                     break;
                 }
@@ -651,11 +660,11 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
             .campaign_next => {
                 if (client.second_part) pilot.stopFlight(presentation);
                 front.connection.debrief = null;
-                front.connection.message = if (client.second_part) .none else .{ .words = "Waiting for the briefing" };
+                front.connection.message = if (client.second_part) .none else Connection.named.waiting_for_briefing;
             },
             .campaign_end => {
                 if (pilot.hosted != null) return;
-                pilot.returnToBrowser(&front.connection, presentation, campaign_complete);
+                pilot.returnToBrowser(&front.connection, presentation, Connection.named.campaign_complete);
                 return;
             },
             .campaign_retired => {
@@ -682,7 +691,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
                 if (event == .arena_returned) {
                     pilot.stopFlight(presentation);
                     pilot.pause_menu = .{};
-                    pilot.standings_first = null;
+                    pilot.standings = null;
                     pilot.lobby_notices = .{};
                     front.connection.lobby = null;
                     front.connection.ship_picker = null;
@@ -716,6 +725,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
                 front.connection.lobby.?.dedicated = client.roster.dedicated;
                 front.connection.lobby.?.mission = client.roster.mission;
                 front.connection.lobby.?.ready = client.roster.ready;
+                front.connection.lobby.?.briefing = client.roster.briefing;
                 front.connection.lobby.?.teams = client.roster.teams;
                 front.connection.lobby.?.options = client.roster.options;
             },
@@ -757,7 +767,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
                 pilot.combat_count += count;
             },
             .admitted => if (pilot.hosted == null) {
-                front.connection.message = .{ .words = "Waiting for another pilot" };
+                front.connection.message = Connection.named.waiting;
             },
             .finished => {
                 front.connection.message = finalMessage(client.latest);
@@ -770,7 +780,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
             .closed => {
                 if (pilot.finishing_campaign) {
                     pilot.retirePilot(&front.connection, client, presentation);
-                    front.connection.message = campaign_complete;
+                    front.connection.message = Connection.named.campaign_complete;
                     return;
                 }
                 // The local transport can acknowledge the final view before remote pilots get it.
@@ -797,7 +807,7 @@ pub fn update(pilot: *Graphical, io: std.Io, front: *engine.genilib.interf.Inter
 
 fn retirePilot(pilot: *Graphical, screen: *Connection, client: *session.Client, presentation: ?*Presentation) void {
     if (pilot.hosted == null) {
-        pilot.returnToBrowser(screen, presentation, .{ .words = "The campaign continued without this pilot" });
+        pilot.returnToBrowser(screen, presentation, Connection.named.left_behind);
         return;
     }
     // The headed server still hosts the other pilots after its local pilot leaves the campaign.
@@ -805,14 +815,14 @@ fn retirePilot(pilot: *Graphical, screen: *Connection, client: *session.Client, 
     pilot.client = null;
     pilot.stopFlight(presentation);
     screen.debrief = null;
-    screen.message = .{ .words = "The LAN campaign is continuing" };
+    screen.message = Connection.named.campaign_continuing;
 }
 
 fn showCampaignResult(pilot: *Graphical, front: *engine.genilib.interf.Interface, client: *const session.Client, presentation: ?*Presentation, strings: game.language.Language) void {
     var mission = client.latest.?.mission.?;
-    if (pilot.flight) |flight| if (flight.ending_scene) |ending| {
-        mission.landed = mission.landed or ending.landed;
-    };
+    if (pilot.flight) |flight| {
+        mission.landed = mission.landed or if (flight.ending_scene) |ending| ending.landed else flight.landed;
+    }
     if (presentation) |shown| shown.missionEnded(.{ .ending = mission.ending, .rating = mission.rating });
     pilot.stopFlight(presentation);
     pilot.campaign_result = mission;
@@ -859,13 +869,11 @@ fn showDebriefCrew(pilot: *Graphical, screen: *Connection, client: *const sessio
     };
 }
 
-const campaign_complete: Connection.Label = .{ .words = "Campaign complete" };
-
 fn finalMessage(view: ?wire.Snapshot) Connection.Label {
-    const mission = (view orelse return round_finished).mission orelse return round_finished;
+    const mission = (view orelse return Connection.named.round_finished).mission orelse return Connection.named.round_finished;
     return switch (mission.rating) {
-        .partial_success, .success, .success_bonus => .{ .words = "Mission complete" },
-        else => .{ .words = "Mission ended" },
+        .partial_success, .success, .success_bonus => Connection.named.mission_complete,
+        else => Connection.named.mission_ended,
     };
 }
 
@@ -881,28 +889,56 @@ pub const LoadingScreen = struct {
     }
 };
 
+/// The loading screen's roster: the session's pilots down the left, READY beside each who has
+/// loaded the flight, and beside all once it runs (`loading_players_draw`, `0x004AB300`).
+const LoadingPlayers = struct {
+    rows: [wire.slots]game.xtrabits.loading.Player,
+
+    /// The names point into `roster`.
+    fn take(players: *LoadingPlayers, roster: *const wire.Roster) []const game.xtrabits.loading.Player {
+        var count: usize = 0;
+        for (&roster.pilots, 0..) |*entry, slot| {
+            const pilot = if (entry.*) |*listed| listed else continue;
+            players.rows[count] = .{ .name = pilot.name.slice(), .ready = !roster.loading or roster.loaded.isSet(slot) };
+            count += 1;
+        }
+        return players.rows[0..count];
+    }
+};
+
+test LoadingPlayers {
+    var roster: wire.Roster = .{ .loading = true };
+    roster.pilots[0] = .{ .generation = 1, .name = wire.lobbyName("Rook") };
+    roster.pilots[2] = .{ .generation = 2, .name = wire.lobbyName("Viper") };
+    roster.loaded.set(2);
+    var listed: LoadingPlayers = undefined;
+    const waiting = listed.take(&roster);
+    try std.testing.expectEqual(2, waiting.len);
+    try std.testing.expectEqualStrings("Viper", waiting[1].name);
+    try std.testing.expect(!waiting[0].ready and waiting[1].ready);
+    roster.loading = false;
+    try std.testing.expect(listed.take(&roster)[0].ready);
+}
+
+pub fn waitingForCrew(pilot: *const Graphical) bool {
+    const client = if (pilot.client) |*active| active else return false;
+    return pilot.flight != null and pilot.session_lost == null and client.roster.loading;
+}
+
 pub fn frame(pilot: *Graphical, gpa: std.mem.Allocator, local: *game.create.Objects, tables: *const game.create.Stats, types: game.create.Types, files: stock.Files, strings: game.language.Language, presentation: ?*Presentation, loading: ?LoadingScreen, combat_assets: FlightFrame.CombatAssets) !?*game.main.Drawn {
     if (!pilot.flying()) return null;
     if (pilot.session_lost != null) return &pilot.flight.?.drawn;
     const client = &pilot.client.?;
     if (pilot.flight) |flight| {
         try pilot.applyFrame(flight, local, types, strings, files.io, combat_assets);
+        if (pilot.waitingForCrew()) if (loading) |screen| {
+            var waiting: LoadingPlayers = undefined;
+            try screen.show(.{ .line = .loading, .players = waiting.take(&client.roster) });
+        };
         return &flight.drawn;
     }
-    // The loading screen's roster: the session's pilots down the left, READY beside each ready
-    // one (`loading_players_draw`, `0x004AB300`).
-    var roster: [wire.slots]game.xtrabits.loading.Player = @splat(.{ .name = "", .ready = false });
-    var roster_len: usize = 0;
-    // Captured by pointer: the names are slices of the client's own roster, which outlives the
-    // frame, where a by-value capture would lend the loop's copy.
-    for (&client.roster.pilots) |*entry| {
-        const peer = if (entry.*) |*listed| listed else continue;
-        // Every pilot the roster lists is in the session's flight already, the state the game's
-        // own loading screen reaches once every player is in (`0x005D5E7C`): READY beside all.
-        roster[roster_len] = .{ .name = peer.name.slice(), .ready = true };
-        roster_len += 1;
-    }
-    const players = roster[0..roster_len];
+    var listed: LoadingPlayers = undefined;
+    const players = listed.take(&client.roster);
     const flight = try FlightFrame.create(gpa, local, tables);
     errdefer flight.destroy();
     flight.beginAudio(combat_assets.audio);
@@ -939,14 +975,24 @@ fn applyFrame(pilot: *Graphical, flight: *FlightFrame, local: *game.create.Objec
     const client = &pilot.client.?;
     const micros = std.Io.Clock.awake.now(io).toMicroseconds();
     const now: u64 = @intCast(@max(0, @divTrunc(micros, std.time.us_per_s / game.main.ticks_per_second)));
-    const lines = pilot.campaign_lines[0..pilot.campaign_line_count];
-    defer pilot.campaign_line_count = 0;
+    // The radio keeps the first step's lines until every pilot can hear them.
+    const held = client.roster.loading;
+    const lines = pilot.campaign_lines[0..if (held) 0 else pilot.campaign_line_count];
+    defer if (!held) {
+        pilot.campaign_line_count = 0;
+    };
     const struck = pilot.feedback[0..pilot.feedback_count];
     defer pilot.feedback_count = 0;
+    flight.drawn.clock.paused = held or pilot.sharedPaused();
     if (flight.ending_scene != null) {
+        // The host's objects are then at hand when the scene ends.
+        try client.mirror.deliver(flight.mirror);
         flight.presentRadio(lines);
-        flight.stepEnding(types, now, pilot.sharedPaused());
-        return;
+        flight.stepEnding(types, now);
+        if (!pilot.ending_pending) flight.rejoinCrew(&client.latest.?);
+        if (flight.ending_scene != null) return;
+        pilot.combat_count = 0;
+        pilot.wreck_count = 0;
     }
     if (client.own_flight) |own| {
         client.own_flight = null;
@@ -983,9 +1029,6 @@ fn applyFrame(pilot: *Graphical, flight: *FlightFrame, local: *game.create.Objec
         flight.presentGuide(mission.guide);
         flight.presentRadio(lines);
         const slot = client.joined.?.slot;
-        const all = flight.drawn.objects;
-        const earned = client.latest.?.ships[slot].?.kills;
-        all.player_states[slot].membership.joined.kills.count = pilot.coop_kept_kills +| earned;
         flight.drawn.player.rank = pilot.coop_rank;
         // The original announces a takeover once, using string 0x558.
         if (slot != 0 and mission.lead == slot and !flight.lead_announced) {
@@ -1001,7 +1044,6 @@ fn applyFrame(pilot: *Graphical, flight: *FlightFrame, local: *game.create.Objec
     pilot.presentNotices(flight, strings, client.joined.?);
     if (client.latest.?.mission) |mission| flight.startEnding(mission, types, combat_assets.textures, now) catch |err| {
         std.log.warn("could not play the local co-op ending: {s}", .{@errorName(err)});
-        flight.skipEnding();
     };
 }
 

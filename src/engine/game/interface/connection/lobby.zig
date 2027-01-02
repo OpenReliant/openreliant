@@ -42,7 +42,7 @@ pub const named = struct {
     pub const invite_copied: ui.text.Ref = .of("multiplayer.lobby.invite_copied", "Copied. Paste it in a message to your friends.");
     pub const invite_preparing: ui.text.Ref = .of("multiplayer.lobby.invite_preparing", "Getting ready...");
     pub const invite_unavailable: ui.text.Ref = .of("multiplayer.lobby.invite_unavailable", "Not available: the directory can't be reached.");
-    pub const waiting: ui.text.Ref = .of("multiplayer.lobby.waiting", "WAITING");
+    pub const waiting: ui.text.Ref = .stringOr(0x30E, "WAITING");
     pub const for_pilots: ui.text.Ref = .of("multiplayer.lobby.for_pilots", "FOR PILOTS");
     /// The tooltips of the buttons OpenReliant adds.
     pub const help_setup: ui.text.Ref = .of("multiplayer.lobby.help_setup", "Click to choose who can join, and to copy the invite for your friends.");
@@ -99,6 +99,8 @@ chat_hover: ?canvas_module.Arrow = null,
 local_slot: usize,
 dedicated: bool = false,
 ready: Crew.Pilots = .empty,
+/// While it runs, `ready` has the pilots who are done with it.
+briefing: bool = false,
 scenario: scenarios.Scenario = .asteroid_field,
 mission: ?u16 = null,
 loaded_campaign: bool = false,
@@ -121,7 +123,6 @@ preview: scenarios.Scenario = .asteroid_field,
 first_pilot: usize = 0,
 page_under: ?ui.page.Step = null,
 selected: ?Admission = null,
-pointer_held: bool = false,
 description_y: i32 = 0,
 description_for: ?scenarios.Scenario = null,
 description_hover: ?canvas_module.Arrow = null,
@@ -175,14 +176,26 @@ fn rowHeight(lobby: Lobby) i32 {
     return if (lobby.mission == null) arena_row_height else coop_row_height;
 }
 
+const coop_label_rise = 14;
+const arena_label_rise = 17;
+const no_team_x = 564;
+
 const Field = struct {
     box: Area,
     label: Label,
+    label_rise: i32 = arena_label_rise,
+    value_drop: i32 = 3,
+    alignment: ui.draw.Align = .left,
 
     fn draw(field: Field, surface: ui.draw.Surface, source: ui.text.Source, value: []const u8, lit: bool) !void {
-        try surface.text(.small, .{ field.box.x + 4, field.box.y - 17 }, source.words(field.label), .plain, .left);
+        try surface.text(.small, .{ field.box.x + 4, field.box.y - field.label_rise }, source.words(field.label), .plain, .left);
         surface.box(field.box);
-        try surface.fitted(.small, .{ field.box.x + 4, field.box.y + 2 }, field.box.width - 8, value, if (lit) .bright else .plain, .left);
+        const x = switch (field.alignment) {
+            .left => field.box.x + 4,
+            .centre => field.box.middle()[0],
+            .right => field.box.x + field.box.width - 4,
+        };
+        try surface.fitted(.small, .{ x, field.box.y + field.value_drop }, field.box.width - 8, value, if (lit) .bright else .plain, field.alignment);
     }
 };
 
@@ -209,8 +222,8 @@ const coop_new: ArtButton = .{ .at = .{ 469, 300 }, .box = .{ .x = 468, .y = 300
 const coop_load: ArtButton = .{ .at = .{ 469, 343 }, .box = .{ .x = 468, .y = 343, .width = 86, .height = 16 }, .shapes = standard };
 const arena_start: ArtButton = .{ .at = .{ 463, 388 }, .box = coop_start.box, .shapes = large };
 const ship_arrow: ArtButton = .{ .at = .{ 399, 168 }, .box = .{ .x = 398, .y = 164, .width = 27, .height = 21 }, .shapes = dropdown };
-const ship_field: Field = .{ .box = .{ .x = 201, .y = 164, .width = 192, .height = 21 }, .label = ship_label };
-const team_field: Field = .{ .box = .{ .x = 201, .y = 126, .width = 59, .height = 21 }, .label = .stringOr(0x2C2, "TEAM") };
+const ship_field: Field = .{ .box = .{ .x = 201, .y = 164, .width = 192, .height = 21 }, .label = ship_label, .value_drop = 2 };
+const team_field: Field = .{ .box = .{ .x = 201, .y = 126, .width = 59, .height = 21 }, .label = .stringOr(0x2C2, "TEAM"), .value_drop = 2, .alignment = .centre };
 const team_arrow: ArtButton = .{ .at = .{ 266, 130 }, .box = .{ .x = 264, .y = 126, .width = 29, .height = 21 }, .shapes = dropdown };
 const ArenaSwitch = struct {
     control: Control,
@@ -260,11 +273,11 @@ fn teamOption(team: Team) Area {
 fn drawSwatch(surface: ui.draw.Surface, team: Team, box: Area, inset: i32) void {
     surface.swatch(.{ .x = box.x + inset, .y = box.y + inset, .width = box.width - 2 * inset + 1, .height = box.height - 2 * inset + 1 }, team_colours.get(team));
 }
-const coop_lead: Field = .{ .box = .{ .x = 45, .y = 179, .width = 149, .height = 21 }, .label = role_label };
-const coop_game: Field = .{ .box = .{ .x = 45, .y = 217, .width = 149, .height = 21 }, .label = game_label };
-const coop_mission: Field = .{ .box = .{ .x = 201, .y = 217, .width = 84, .height = 21 }, .label = .stringOr(0xE5, "MISSION") };
+const coop_lead: Field = .{ .box = .{ .x = 45, .y = 179, .width = 149, .height = 21 }, .label = role_label, .label_rise = coop_label_rise };
+const coop_game: Field = .{ .box = .{ .x = 45, .y = 217, .width = 149, .height = 21 }, .label = game_label, .label_rise = coop_label_rise };
+const coop_mission: Field = .{ .box = .{ .x = 201, .y = 217, .width = 84, .height = 21 }, .label = .stringOr(0xE5, "MISSION"), .label_rise = coop_label_rise, .alignment = .centre };
 /// OpenReliant's own field, over MISSION and as wide: the host's difficulty for the campaign.
-const coop_difficulty: Field = .{ .box = .{ .x = coop_mission.box.x, .y = coop_lead.box.y, .width = coop_mission.box.width, .height = 21 }, .label = named.difficulty };
+const coop_difficulty: Field = .{ .box = .{ .x = coop_mission.box.x, .y = coop_lead.box.y, .width = coop_mission.box.width, .height = 21 }, .label = named.difficulty, .label_rise = coop_label_rise, .alignment = .centre };
 const arena_lead: Field = .{ .box = .{ .x = 45, .y = 164, .width = 149, .height = 21 }, .label = role_label };
 
 /// The button that opens the host setup, where the host's port is shown otherwise.
@@ -414,7 +427,7 @@ fn controlAt(lobby: *const Lobby, at: [2]i32) ?Control {
     if (quit_button.box.holds(at)) return .quit;
     if (coop_start.box.holds(at)) {
         if (lobby.role == .host and lobby.role.host.can_launch) return .launch;
-        if (coop and lobby.role == .guest and lobby.local_slot < Crew.size) return .ready;
+        if (coop and lobby.role == .guest and lobby.local_slot < Crew.size and !lobby.briefing) return .ready;
     }
     if (coop and lobby.role == .host and coop_remove.box.holds(at) and lobby.selectedPilot() != null) return .remove;
     if (coop and lobby.role == .host) {
@@ -514,10 +527,8 @@ fn drawSetup(lobby: *const Lobby, surface: ui.draw.Surface, source: ui.text.Sour
     try skin.button(setup_done).paint(surface, source.words(select_mode), true, lobby.setup_hover == .done);
 }
 
-/// Whether a pilot is ready. A player host's own pilot in slot zero always is. On a dedicated
-/// host, slot zero is a guest who clicks Ready like the others.
 fn isReady(lobby: Lobby, slot: usize) bool {
-    return (slot == 0 and !lobby.dedicated) or (slot < Crew.size and lobby.ready.isSet(slot));
+    return slot < Crew.size and lobby.ready.isSet(slot);
 }
 
 fn playerWindow(lobby: Lobby) canvas_module.Scrolled(usize) {
@@ -567,10 +578,7 @@ fn scrollPlayers(lobby: *Lobby, pointer: canvas_module.Pointer) void {
     lobby.first_pilot = list.first;
 }
 
-pub fn frame(lobby: *Lobby, mouse: canvas_module.Pointer, keys: *input.Keyboard, typed: *Typed, _: [2]u32) ?Action {
-    var pointer = mouse;
-    pointer.down = mouse.down and !lobby.pointer_held;
-    lobby.pointer_held = mouse.down;
+pub fn frame(lobby: *Lobby, pointer: canvas_module.Pointer, keys: *input.Keyboard, typed: *Typed, _: [2]u32) ?Action {
     const escape = keys.pressed(input.scan.escape, .none, true);
     if (lobby.mode_open) {
         typed.clear();
@@ -658,7 +666,7 @@ fn drawPlayers(lobby: *const Lobby, surface: ui.draw.Surface, source: ui.text.So
     const panel = lobby.rosterPanel();
     const left = panel.x + 4;
     const right = panel.x + panel.width - 4;
-    const heading = panel.y - 17;
+    const heading = panel.y - @as(i32, if (coop) coop_label_rise else arena_label_rise);
     const list = lobby.playerWindow();
     const label: Label = if (coop) .stringOr(0x142, "STATUS") else .stringOr(0x2C2, "TEAM");
     try surface.text(.small, .{ left, heading }, source.words(players_label), .plain, .left);
@@ -682,12 +690,13 @@ fn drawPlayers(lobby: *const Lobby, surface: ui.draw.Surface, source: ui.text.So
         var fallback: [64]u8 = undefined;
         const selected = if (lobby.selectedPilot()) |adm| adm.slot == slot else false;
         const colour: ui.draw.Colour = if (slot == lobby.local_slot or selected) .bright else .plain;
-        const status: Label = if (coop) ready_label else .stringOr(0x310, "N/A");
         const available: i32 = if (coop) 167 else 118;
         try surface.fitted(.small, .{ left, y }, available, pilotName(source, slot, &pilot.name, &fallback), colour, .left);
         if (lobby.teams) {
             drawSwatch(surface, pilot.team, .{ .x = right - 28, .y = y, .width = 28, .height = 11 }, 0);
-        } else if (!coop or lobby.isReady(slot)) try surface.text(.small, .{ right, y }, source.words(status), .plain, .right);
+        } else if (!coop) {
+            try surface.text(.small, .{ no_team_x, y }, source.words(.stringOr(0x310, "N/A")), .plain, .left);
+        } else if (lobby.isReady(slot)) try surface.text(.small, .{ right, y }, source.words(ready_label), .plain, .right);
     }
 }
 
@@ -698,7 +707,7 @@ fn drawCoop(lobby: *const Lobby, surface: ui.draw.Surface, source: ui.text.Sourc
     const host = lobby.role == .host;
     const title: Label = if (host) .stringOr(0x147, "COOPERATIVE MULTIPLAYER HOST") else .stringOr(0x146, "COOPERATIVE MULTIPLAYER JOIN");
     try surface.text(.small, .{ 320, 98 }, source.words(title), .plain, .centre);
-    const call: Field = .{ .box = .{ .x = 45, .y = 140, .width = 149, .height = 21 }, .label = callsign };
+    const call: Field = .{ .box = .{ .x = 45, .y = 140, .width = 149, .height = 21 }, .label = callsign, .label_rise = coop_label_rise };
     var local_name: [64]u8 = undefined;
     var host_name: [64]u8 = undefined;
     if (!host) try call.draw(surface, source, lobby.nameAt(source, lobby.local_slot, &local_name), false);
@@ -708,7 +717,7 @@ fn drawCoop(lobby: *const Lobby, surface: ui.draw.Surface, source: ui.text.Sourc
     var number: [16]u8 = undefined;
     try coop_mission.draw(surface, source, std.fmt.bufPrint(&number, "{d}", .{lobby.mission.?}) catch unreachable, false);
     const lit = lobby.hover == .launch or lobby.hover == .ready;
-    try coop_start.draw(surface, lit, !host or lobby.role.host.can_launch);
+    try coop_start.draw(surface, lit, if (host) lobby.role.host.can_launch else !lobby.briefing);
     if (host) {
         try coop_difficulty.draw(surface, source, source.words(difficultyName(lobby.difficulty)), lobby.hover == .difficulty);
         try coop_new.draw(surface, !lobby.loaded_campaign or lobby.hover == .new_campaign, true);
@@ -750,11 +759,11 @@ fn drawArena(lobby: *const Lobby, surface: ui.draw.Surface, source: ui.text.Sour
     const host = lobby.role == .host;
     const title: Label = if (host) .stringOr(0x2C1, "DEATHMATCH HOST") else .stringOr(0x2D3, "DEATHMATCH JOIN");
     try surface.text(.small, .{ 320, if (host) 98 else 95 }, source.words(title), .plain, .centre);
-    const local: Field = .{ .box = .{ .x = 45, .y = 126, .width = 149, .height = 21 }, .label = if (host) role_label else callsign };
+    const local: Field = .{ .box = .{ .x = 45, .y = 126, .width = 149, .height = 21 }, .label = if (host) role_label else .stringOr(0xE7, "CALLSIGN") };
     var local_name: [64]u8 = undefined;
     var host_name: [64]u8 = undefined;
     try local.draw(surface, source, lobby.nameAt(source, lobby.local_slot, &local_name), false);
-    const selected: Field = .{ .box = .{ .x = 45, .y = 202, .width = 149, .height = 18 }, .label = game_label };
+    const selected: Field = .{ .box = .{ .x = 45, .y = 202, .width = 149, .height = 18 }, .label = game_label, .value_drop = 2 };
     if (host) {
         try surface.text(.small, .{ 49, 147 }, source.words(game_label), .plain, .left);
         surface.box(mode_list);
@@ -918,27 +927,28 @@ test "the retail roster fits all stock slots and scrolls within its frame" {
 }
 
 test "each click requests readiness once even while the mouse is held" {
-    var lobby: Lobby = .{ .role = .guest, .roster = &.{}, .local_slot = 1, .mission = 1 };
+    const Connection = @import("../connection.zig");
+    var screen: Connection = .{ .lobby = .{ .role = .guest, .roster = &.{}, .local_slot = 1, .mission = 1 } };
     var keys: input.Keyboard = .{};
     var typed: Typed = .{};
-    const click: canvas_module.Pointer = .{ .at = coop_start.box.middle(), .down = true };
+    const at = coop_start.box.middle();
     const window = canvas_module.size;
-    try std.testing.expect(lobby.frame(click, &keys, &typed, window).?.ready);
-    lobby.ready.set(1);
-    try std.testing.expectEqual(null, lobby.frame(click, &keys, &typed, window));
-    try std.testing.expectEqual(null, lobby.frame(.{}, &keys, &typed, window));
-    try std.testing.expect(!lobby.frame(click, &keys, &typed, window).?.ready);
+    try std.testing.expect(Connection.testing.click(&screen, at, &keys, &typed, window).?.lobby_ready);
+    screen.lobby.?.ready.set(1);
+    try std.testing.expectEqual(null, screen.frame(.{ .at = at, .down = true }, &keys, &typed, window));
+    try std.testing.expect(!Connection.testing.click(&screen, at, &keys, &typed, window).?.lobby_ready);
 }
 
-test "a guest in slot zero of a dedicated host starts out not ready" {
+test "the host says who is ready" {
     var lobby: Lobby = .{ .role = .guest, .roster = &.{}, .local_slot = 0, .mission = 1, .dedicated = true };
     var keys: input.Keyboard = .{};
     var typed: Typed = .{};
     const click: canvas_module.Pointer = .{ .at = coop_start.box.middle(), .down = true };
     try std.testing.expect(lobby.frame(click, &keys, &typed, canvas_module.size).?.ready);
-    // A player host's own pilot is always ready.
-    lobby.dedicated = false;
-    try std.testing.expect(lobby.isReady(0));
+    lobby.ready.set(0);
+    try std.testing.expect(!lobby.frame(click, &keys, &typed, canvas_module.size).?.ready);
+    lobby.briefing = true;
+    try std.testing.expectEqual(null, lobby.controlAt(coop_start.box.middle()));
 }
 
 test "co-op help follows the guest's readiness and clears behind a modal" {

@@ -68,7 +68,7 @@ const Pilot = struct {
     participant: game.players.ParticipantRef,
     fighter: wire.Fighter,
     team: game.players.ArenaTeam = .first,
-    loadout: ?wire.CampaignLoadout = null,
+    briefed: wire.Briefed = .{},
     // Keep the last pose while an admitted pilot waits for a free spawn marker.
     last_ship: ?wire.Ship = null,
     /// Whether the pilot has yet to get a ship in this round. Their first goes to the marker
@@ -300,7 +300,8 @@ pub fn prepareCampaign(staging: *const Arena, leg: wire.NextMission, io: std.Io,
         if (entry) |pilot| {
             if (slot >= wire.cooperative_slots) return error.InvalidCampaignCrew;
             all.players = @intCast(slot + 1);
-            if (pilot.loadout) |fit| {
+            all.player_states[slot].membership.joined.kills.count = pilot.briefed.kills;
+            if (pilot.briefed.loadout) |fit| {
                 all.loadout_ships[slot] = fit.ship.kind();
                 all.loadout_racks[slot] = fit.racks;
             }
@@ -710,6 +711,7 @@ pub fn snapshot(arena: *Arena, tick: u32) !wire.Snapshot {
                 const score = all.player_states[index].membership.joined;
                 ship.* = last;
                 ship.*.?.dying = true;
+                ship.*.?.jumping = true;
                 ship.*.?.spin = null;
                 ship.*.?.kills = score.kills.count;
                 ship.*.?.deaths = score.deaths;
@@ -743,6 +745,7 @@ pub fn snapshot(arena: *Arena, tick: u32) !wire.Snapshot {
             .kills = score.kills.count,
             .deaths = score.deaths,
             .cloaked = if (all.slots[index].cloak) |cloak| !cloak.going else false,
+            .jumping = object.flags.jumping,
             .targetable = arena.mode.scenario() == null or object.flags.targetable,
             .respawn = game.deathmatch.respawn.remaining(&all.slots[index], arena.mission.clock.frame_start),
             .at_wall = if (all.arena_boundary) |*boundary| boundary.outside(object.nextPosition()) else false,
@@ -751,6 +754,12 @@ pub fn snapshot(arena: *Arena, tick: u32) !wire.Snapshot {
             .pod = pod,
             .pod_clear = pod and all.slots[index].state.eject.stage != .clearing,
             .kamov = object.type.base() == .kamov,
+            .twin = object.type != object.type.untwinned(),
+            .side = switch (object.side) {
+                .friendly => .friendly,
+                .hostile => .hostile,
+                .neutral, _ => .neutral,
+            },
             .engine_waiting = arena.campaign != null and !game.launch.engineReady(slot),
             .afterburner = object.afterburner,
             .reverse_thrust = object.reverse_thrust,
@@ -966,7 +975,7 @@ test "a failed admission and an occupied respawn leave the rest of the round run
     try std.testing.expect(all.player_states[1].membership == .vacant);
     const next = try arena.step(2);
     try std.testing.expectEqual(reuse, next.ships[0].?.reuse);
-    try std.testing.expect(next.ships[0].?.dying);
+    try std.testing.expect(next.ships[0].?.dying and next.ships[0].?.jumping);
     try std.testing.expectEqual(null, all.playerBinding(0));
     try std.testing.expectEqualDeep(next, try arena.snapshot(2));
 }

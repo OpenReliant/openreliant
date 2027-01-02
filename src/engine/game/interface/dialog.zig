@@ -89,7 +89,8 @@ pub const Confirm = struct {
 /// games screen puts up over itself as a save fails (`save_error_open`, `0x0052026C`): the dialog's
 /// box, its OK button, lit under the pointer, the message, and OK's label.
 pub const SaveError = struct {
-    words: ?[]const u8 = null,
+    /// What it says: by default, the game's own message.
+    message: ui.text.Ref = .{ .string = 0x561 },
     /// Whether OK is under the pointer (`dialog_button`).
     under: bool = false,
     /// Set as OK is clicked or Escape pressed, until the pointer's button comes up.
@@ -99,10 +100,10 @@ pub const SaveError = struct {
     /// (`save_error_draw`, `0x0042A950`).
     pub const ok: Item = button(.{ .x = 310, .y = 269, .width = tables.dialog_buttons[0].width, .height = tables.dialog_buttons[0].height }, .string(0x316, .{ 360, 263 }, .right));
 
-    /// What it says: `words`, or the game's own message, in the small font.
-    fn message(shown: SaveError) Label {
-        const label: Label = .{ .ref = if (shown.words) |words| .{ .words = words } else .{ .string = 0x561 }, .at = .{ 320, 180 }, .alignment = .centre };
-        return label.wrapped(message_lines);
+    /// Its message, in the small font.
+    fn label(shown: SaveError) Label {
+        const line: Label = .{ .ref = shown.message, .at = .{ 320, 180 }, .alignment = .centre };
+        return line.wrapped(message_lines);
     }
 
     /// A pass of its loop: Escape, or a click on OK, closes it once the pointer's button comes up
@@ -122,7 +123,7 @@ pub const SaveError = struct {
         const source = canvas.strings.source();
         try box.paint(painter.surface(), source, false);
         try ok.paint(painter.surface(), source, shown.under);
-        try shown.message().paint(painter.surface(), source, false);
+        try shown.label().paint(painter.surface(), source, false);
     }
 };
 

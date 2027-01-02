@@ -51,25 +51,34 @@ pub const Checkpoint = struct {
     }
 };
 
-/// A pilot's requested stock loadout after the briefing. Void uses the mission's authored fit.
+/// The ship and missiles a pilot chose after the briefing. Without one, the pilot flies what the
+/// mission gives them.
 pub const CampaignLoadout = struct {
     ship: Fighter,
     racks: engine.game.create.Racks,
 
+    /// Whether the racks hold missiles that the loadout offers at the campaign's last tier, no more
+    /// of each than a ship can carry. The pilot's own campaign decides what its loadout offers, so
+    /// the host takes the choice, as the original does.
     pub fn valid(loadout: CampaignLoadout) bool {
         const tables = engine.interface.loadout.tables;
-        if (@backingInt(loadout.ship) >= tables.ships_by_tier[0]) return false;
         var fitted: engine.interface.loadout.racks.Carried = @splat(0);
         for (loadout.racks) |kind| {
             if (kind == .none) continue;
             const missile = tables.Missile.ofType(kind.base()) orelse return false;
-            if (kind != missile.missileType() or !missile.offeredAt(0)) return false;
+            if (kind != missile.missileType() or !missile.offeredAt(engine.game.gameflow.last_tier)) return false;
             const count = &fitted[@backingInt(missile)];
             count.* += 1;
             if (!missile.allows(count.*)) return false;
         }
         return true;
     }
+};
+
+pub const Briefed = struct {
+    /// Over the campaign so far (`net_send_my_index`, `0x004B9BC0`).
+    kills: i32 = 0,
+    loadout: ?CampaignLoadout = null,
 };
 const ObjectivesDisplay = engine.game.hud.Objectives;
 pub const MissionView = struct {

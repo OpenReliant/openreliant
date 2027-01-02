@@ -2,7 +2,9 @@
 const wire = @import("wire.zig");
 
 pub const Connection = u32;
-pub const Status = enum(c_int) { incoming, authenticated, closed, unverified, lost, dropped };
+pub const Status = enum(c_int) { incoming, authenticated, closed, unverified, lost, dropped, under_way, full };
+pub const Reason = enum(c_int) { none, lag, under_way, full };
+pub const LogLevel = enum(c_int) { err, warn, info };
 pub extern fn session_init(root: ?[*]const u8, root_size: usize, certificate: ?[*]const u8, size: c_int, max_message: c_int) bool;
 pub extern fn session_set_certificate(certificate: [*]const u8, size: c_int) bool;
 pub extern fn session_deinit() void;
@@ -27,8 +29,7 @@ pub extern fn session_ice_connect(exchange: u32) Connection;
 /// Gives the transport a signal received in `exchange`. A host's first one opens a connection.
 pub extern fn session_signal_in(exchange: u32, signal: [*]const u8, size: c_int) bool;
 pub extern fn session_accept(conn: Connection) bool;
-pub extern fn session_close(conn: Connection) void;
-pub extern fn session_drop(conn: Connection) void;
+pub extern fn session_close(conn: Connection, reason: Reason) void;
 pub extern fn session_poll() void;
 pub extern fn session_key() u8;
 extern fn session_send(conn: Connection, bytes: [*]const u8, size: c_int, reliable: bool) bool;

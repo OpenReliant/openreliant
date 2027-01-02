@@ -1465,6 +1465,13 @@ pub const Bullets = struct {
         }
         bullets.pool[index] = .{};
     }
+
+    /// Lets every shot in flight go.
+    pub fn reset(bullets: *Bullets) void {
+        for (&bullets.pool, 0..) |*bullet, index| {
+            if (bullet.live) bullets.release(@intCast(index));
+        }
+    }
 };
 
 /// Which shots cast a light.

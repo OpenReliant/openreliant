@@ -377,9 +377,14 @@ When the time is up, the split ends once (`GameObject` `0x610` bit 1) and the po
 
 `object_draw` leaves out the engine glows of a ship that is splitting.
 
+In a network flight each pilot's machine shows the split itself. Where the host's word that it ended
+arrives first, the machine shows the end at once, and the ship and its other half keep how they move
+and stand, which the host has already set (`Splits.showEnd`).
+
 **Fix:** OpenReliant corrects these bugs of the original:
 
 - A type with no sequence doesn't split. The game reads a record from the text before the table, and the split never ends.
+- A split goes with its ship. The game goes on with the split of a ship that has left the mission, and ends it on whatever is in the ship's slot by then.
 - With no other half, the game frees the player's ship to move each frame and sends it off at the end. OpenReliant leaves it alone.
 - The points are sorted properly. The game puts the one that belongs right after the first before it. Each part's points go through the part's place in the ship, and a burst's points through the ship's place, not through the part a list belongs to.
 - The Victorious' front half drifts as its own case says, instead of falling through into the next case.

@@ -831,9 +831,10 @@ pub const Interference = struct {
         faded_at: i32 = 0,
 
         /// `hud_interference_fade` (`0x004948F0`), once a frame at `frame_start`: `fade_per_tick`
-        /// less for each tick since it last faded, to nothing.
+        /// less for each tick since it last faded, to nothing. A network game's clock can go back
+        /// to the host's, which fades nothing.
         pub fn fade(shown: *Shown, frame_start: i32) void {
-            const ticks: f32 = @floatFromInt(frame_start - shown.faded_at);
+            const ticks: f32 = @floatFromInt(@max(frame_start - shown.faded_at, 0));
             shown.level = @max(shown.level - ticks * fade_per_tick, 0);
             shown.faded_at = frame_start;
         }
@@ -2678,7 +2679,7 @@ pub const Frame = struct {
     ready: *const Readiness,
     edge_line: EdgeLine,
     multiplayer: bool = false,
-    standings_first: ?usize = null,
+    standings: ?standings.InFlight = null,
     chat_line: ?[]const u8 = null,
     relay_carrier: ?players.ControlRef = null,
     tag_bomb: ?tag_bomb.Hud = null,
@@ -3068,12 +3069,12 @@ pub fn draw(state: *const State, drawing: *Drawing, resources: *Resources, frame
         .wing_status = .{ .all = frame.all },
     };
     try state.windows.draw(pen, &placing, frame.last_view, contents, frame.all.kamovPart());
-    if (frame.standings_first) |first| {
+    if (frame.standings) |open| {
         const art = try resources.standingsArt(pen.gpa);
         const labels = if (resources.standings_font) |*font| font else pen.font;
         const teams: standings.TeamBoard = .collect(frame.all);
-        try teams.draw(placing.pen(pen, .team_standings), art, labels, .flight);
-        try standings.draw(placing.pen(pen, .standings), frame.all, art, labels, first, teams);
+        try teams.draw(placing.pen(pen, .team_standings), art, labels, false);
+        try standings.draw(placing.pen(pen, .standings), frame.all, art, labels, open, teams);
     }
     drawing.aim.under_reticle = if (frame.sight) |sight| underReticle(frame.all, .{ .sight = sight, .scale = pen.scale }) else null;
 }
@@ -7435,6 +7436,9 @@ test Interference {
     shown.faded_at = 100;
     shown.fade(120);
     try std.testing.expectApproxEqAbs(Interference.hit_level - 20 * Interference.fade_per_tick, shown.level, 1e-6);
+    const level = shown.level;
+    shown.fade(60);
+    try std.testing.expectEqual(level, shown.level);
     shown.fade(1000);
     try std.testing.expectEqual(0, shown.level);
     // A mission's start puts it out, and a hit after the start sets it going again.

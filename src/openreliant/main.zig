@@ -1353,18 +1353,19 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                         service.failed = true;
                     };
                 } else if (!service.failed) return;
-                if (service.failed) network_pilot.returnToBrowser(&front.connection, presentation, .{ .words = "Connection lost during movie" });
+                if (service.failed) network_pilot.returnToBrowser(&front.connection, presentation, NetworkPilot.connection_lost);
                 continue;
             };
             if (network_enabled) if (network_pilot.takeCampaignResult()) |result| {
                 if (network_pilot.client) |*client| if (client.latest) |*finished_view| if (finished_view.campaign_checkpoint) |checkpoint| {
-                    const earned = finished_view.ships[client.joined.?.slot].?.kills;
-                    if (coop_saving.record(result, earned, checkpoint)) |record| {
+                    const kills = finished_view.ships[client.joined.?.slot].?.kills;
+                    if (coop_saving.record(result, kills, checkpoint)) |record| {
                         pilot_profile.profile.keep(record);
                         pilot_profile.save();
                     }
                 };
                 if (front.connection.debrief) |*debrief| {
+                    debrief.ending = coop_saving.player.ending;
                     debrief.overall_kills = coop_saving.player.kills.count;
                     debrief.rank = coop_saving.player.rank;
                     debrief.tier = coop_saving.tier;
@@ -1405,7 +1406,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                     }
                 }
                 if (service.failed) {
-                    network_pilot.returnToBrowser(&front.connection, presentation, .{ .words = "Connection lost during debrief" });
+                    network_pilot.returnToBrowser(&front.connection, presentation, NetworkPilot.connection_lost);
                 } else if (!shared_debrief) {
                     _ = try rooms.?.modeItac(&summary) orelse return;
                 }
@@ -1417,7 +1418,6 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                     front.screen = .connection;
                 }
                 coop_saving.begin(number, &pilot_profile.profile);
-                network_pilot.coop_kept_kills = coop_saving.player.kept_kills;
                 network_pilot.coop_rank = coop_saving.player.rank;
                 var service: NetworkPilot.Briefing = .{ .pilot = &network_pilot, .io = io };
                 const briefed = briefed: {
@@ -1434,21 +1434,22 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                     break :briefed choice;
                 };
                 if (service.failed) {
-                    network_pilot.returnToBrowser(&front.connection, presentation, .{ .words = "Connection lost during briefing" });
+                    network_pilot.returnToBrowser(&front.connection, presentation, NetworkPilot.connection_lost);
                     continue;
                 }
                 const result = briefed orelse return;
                 switch (result) {
                     .fly => |flown| {
                         if (flown.result) |fit| coop_saving.keepLoadout(fit);
-                        network_pilot.finishBriefing(flown.result) catch
-                            network_pilot.returnToBrowser(&front.connection, presentation, .{ .words = "Could not submit the co-op loadout" });
+                        network_pilot.finishBriefing(coop_saving.player.kept_kills, flown.result) catch
+                            network_pilot.returnToBrowser(&front.connection, presentation, NetworkPilot.connection_lost);
                     },
                     .main_menu, .simulator => network_pilot.leave(&front.connection, presentation),
                 }
                 continue;
             };
             const in_arena = network_enabled and network_pilot.flying();
+            if (in_arena) front.press = .{};
             const front_outcome = if (console_up or in_arena) null else front.frame(front_context);
             // The movie a menu script asked for (`ui.play_movie`).
             if (presentation) |shown| if (shown.takeMovie()) |name| {
@@ -1551,7 +1552,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                             coop_saving = .init(front.pilot);
                             pilot_profile.saveWith(front.pilot.call_sign.slice());
                             network_pilot.start(io, target, &front.connection, &front.pilot.call_sign);
-                        } else front.connection.message = .{ .words = "Multiplayer is unavailable in this build" };
+                        } else front.connection.message = game.interface.Connection.named.no_multiplayer;
                         continue;
                     },
                     .quit => return,
@@ -1836,10 +1837,14 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 .models = types.models,
             }) catch |err| frame: {
                 std.log.warn("could not display the multiplayer arena: {s}", .{@errorName(err)});
-                network_pilot.returnToBrowser(&front.connection, presentation, .{ .words = "Could not load the multiplayer arena" });
+                network_pilot.returnToBrowser(&front.connection, presentation, game.interface.Connection.named.no_mission);
                 break :frame null;
             };
         };
+        if (network_frame != null and network_pilot.waitingForCrew()) {
+            if (pacing.rate(window)) |rate| pacer.wait(rate);
+            continue;
+        }
         const network_pause_voices = network_frame != null and (network_pilot.sharedPaused() or network_pilot.session_lost != null);
         if (network_voices_paused != network_pause_voices) {
             network_voices_paused = network_pause_voices;
@@ -1863,7 +1868,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
             };
         }
         display.multiplayer = network_frame != null;
-        display.standings_first = if (display.multiplayer) network_pilot.standings_first else null;
+        display.standings = if (display.multiplayer) network_pilot.standings else null;
         display.chat_line = if (display.multiplayer and network_pilot.chat.target != null) network_pilot.chat.line.slice() else null;
         display.network_pause = if (network_frame != null) paused: {
             const shown = network_pilot.menuView(strings) orelse break :paused null;

@@ -246,8 +246,8 @@ on both host types.
 
 The LAN host can drop a pilot whose measured round trip exceeds the original 100-tick
 threshold or whose input has stalled for the same time. The host checks the pilot's current
-admission again before dropping them. The affected pilot sees a distinct session-ended
-message, and the rest of the session stays open.
+admission again before dropping them. The affected pilot sees string `0x417`,
+"The host has kicked you out!", and the rest of the session stays open.
 
 The standings panel fits all eight stock arena seats above the message log. For larger rosters,
 the wheel and arrow keys scroll further rows. The settings screen's paging buttons and Page Up

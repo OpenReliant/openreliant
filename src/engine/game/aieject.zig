@@ -230,10 +230,7 @@ fn separate(ctx: Context, index: u16, cockpit: usize) void {
     object.flags.ejected = true;
     object.passes_through[0] = .of(left);
     pod.orders[0].target = pod.orders[0].target.retarget(all, @intCast(left), pod.orders[0].target.resolve(all).component);
-    object.rack_count = 0;
-    object.shield_factor = 0;
-    object.shields = .all(0);
-    object.armor = .all(0);
+    disarm(object);
     pod.motion = null;
     object.invulnerable = .full;
     // The roll is drawn first, as the game draws it.
@@ -246,6 +243,22 @@ fn separate(ctx: Context, index: u16, cockpit: usize) void {
     separateShown(world, index, cockpit, left);
     const point = ejectPoint(pod, cockpit) orelse return;
     object.velocity = .of(object.velocity.vector() + math.forward(point.orientation) * @as(Vector, @splat(kick)));
+}
+
+/// A pod keeps none of its ship's missiles, shields and armour, so that any blow bursts it.
+fn disarm(pod: *gameobj.GameObject) void {
+    pod.rack_count = 0;
+    pod.shield_factor = 0;
+    pod.shields = .all(0);
+    pod.armor = .all(0);
+}
+
+/// Leaves the pod in `slot` as it is when its pickup starts: disarmed, and braked to a stop
+/// (`update`). A co-op client's copy of the pod needs it, since the order ran on the host.
+pub fn awaitPickup(slot: *create.Slot) void {
+    disarm(&slot.object);
+    slot.motion = .brake;
+    slot.object.velocity = .of(@splat(0));
 }
 
 /// What the cockpit, part `cockpit` of the ship in slot `index`, leaving the ship as the pilot's pod

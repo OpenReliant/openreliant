@@ -1336,20 +1336,25 @@ pub const Cockpit = struct {
 /// none is, where the game ends the mission on that machine (`mission_over`). The camera watches
 /// the slot's ship in the spectator view (`View.spectator`).
 ///
+/// **Fix:** the game counts an ejected pilot's pod as a ship, and so can watch a pod adrift while
+/// others fly on. OpenReliant takes a pod only where no pilot flies.
+///
 /// **Unverified:** its source file. It lies between `gameobj.cpp`'s known code and `guns.cpp`'s,
 /// and does the camera's work.
 pub fn nextWatched(all: *const create.Objects, own: u16, from: u16) ?u16 {
     const count: u16 = @intCast(all.playerSlotCount());
     if (count == 0) return null;
     var watched = from;
+    var pod: ?u16 = null;
     for (0..count) |_| {
         watched = if (watched + 1 >= count) 0 else watched + 1;
         if (watched == own) continue;
         const object = &all.slots[watched].object;
         if (!object.created or object.flags.stand_in or object.flags.exploding or object.flags.disabled) continue;
-        return watched;
+        if (!object.flags.ejected) return watched;
+        pod = pod orelse watched;
     }
-    return null;
+    return pod;
 }
 
 test nextWatched {
@@ -1367,8 +1372,14 @@ test nextWatched {
     all.slots[1].object.flags.exploding = true;
     all.slots[2].object.flags.disabled = true;
     try std.testing.expectEqual(3, nextWatched(all, 0, 0));
-    // With nobody left to watch, there is none.
+    // A pod is watched only where no pilot flies.
+    all.slots[2].object.flags.disabled = false;
+    all.slots[2].object.flags.ejected = true;
+    try std.testing.expectEqual(3, nextWatched(all, 0, 0));
     all.slots[3].object.flags.exploding = true;
+    try std.testing.expectEqual(2, nextWatched(all, 0, 0));
+    all.slots[2].object.flags.disabled = true;
+    // With nobody left to watch, there is none.
     try std.testing.expectEqual(null, nextWatched(all, 0, 0));
 }
 

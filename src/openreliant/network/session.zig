@@ -20,7 +20,10 @@ const Role = enum { host, join };
 var current: struct { host: ?*Host = null, client: ?*Client = null } = .{};
 
 comptime {
-    if (@import("network_options").enabled) @export(&status, .{ .name = "session_status" });
+    if (@import("network_options").enabled) {
+        @export(&status, .{ .name = "session_status" });
+        @export(&logTransport, .{ .name = "session_log" });
+    }
 }
 
 fn status(conn: net.Connection, event: net.Status, identity: ?[*:0]const u8) callconv(.c) void {
@@ -29,7 +32,15 @@ fn status(conn: net.Connection, event: net.Status, identity: ?[*:0]const u8) cal
         if (client.conn == conn) return client.status(conn, event, name);
     }
     if (current.host) |host| return host.status(conn, event, name);
-    if (current.client != null) net.session_close(conn);
+    if (current.client != null) net.session_close(conn, .none);
+}
+
+/// Can be called from the transport's own thread.
+fn logTransport(level: net.LogLevel, message: [*:0]const u8) callconv(.c) void {
+    const log = std.log.scoped(.transport);
+    switch (level) {
+        inline else => |tag| @field(log, @tagName(tag))("{s}", .{message}),
+    }
 }
 
 fn number(value: []const u8) !u32 {
