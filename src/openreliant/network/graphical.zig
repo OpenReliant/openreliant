@@ -883,28 +883,57 @@ pub const LoadingScreen = struct {
     }
 };
 
+/// The loading screen's roster: the session's pilots down the left, READY beside each who has
+/// loaded the flight, and beside all once it runs (`loading_players_draw`, `0x004AB300`).
+const LoadingPlayers = struct {
+    rows: [wire.slots]game.xtrabits.loading.Player,
+
+    /// The rows' names are slices of `roster`.
+    fn take(players: *LoadingPlayers, roster: *const wire.Roster) []const game.xtrabits.loading.Player {
+        var count: usize = 0;
+        for (&roster.pilots, 0..) |*entry, slot| {
+            const pilot = if (entry.*) |*listed| listed else continue;
+            players.rows[count] = .{ .name = pilot.name.slice(), .ready = !roster.loading or roster.loaded.isSet(slot) };
+            count += 1;
+        }
+        return players.rows[0..count];
+    }
+};
+
+test LoadingPlayers {
+    var roster: wire.Roster = .{ .loading = true };
+    roster.pilots[0] = .{ .generation = 1, .name = wire.lobbyName("Rook") };
+    roster.pilots[2] = .{ .generation = 2, .name = wire.lobbyName("Viper") };
+    roster.loaded.set(2);
+    var listed: LoadingPlayers = undefined;
+    const waiting = listed.take(&roster);
+    try std.testing.expectEqual(2, waiting.len);
+    try std.testing.expectEqualStrings("Viper", waiting[1].name);
+    try std.testing.expect(!waiting[0].ready and waiting[1].ready);
+    roster.loading = false;
+    try std.testing.expect(listed.take(&roster)[0].ready);
+}
+
+/// Whether this pilot has loaded the flight, and keeps the loading screen up until the others have.
+pub fn waitingForCrew(pilot: *const Graphical) bool {
+    const client = if (pilot.client) |*active| active else return false;
+    return pilot.flight != null and pilot.session_lost == null and client.roster.loading;
+}
+
 pub fn frame(pilot: *Graphical, gpa: std.mem.Allocator, local: *game.create.Objects, tables: *const game.create.Stats, types: game.create.Types, files: stock.Files, strings: game.language.Language, presentation: ?*Presentation, loading: ?LoadingScreen, combat_assets: FlightFrame.CombatAssets) !?*game.main.Drawn {
     if (!pilot.flying()) return null;
     if (pilot.session_lost != null) return &pilot.flight.?.drawn;
     const client = &pilot.client.?;
     if (pilot.flight) |flight| {
         try pilot.applyFrame(flight, local, types, strings, files.io, combat_assets);
+        if (pilot.waitingForCrew()) if (loading) |screen| {
+            var waiting: LoadingPlayers = undefined;
+            try screen.show(.{ .line = .loading, .players = waiting.take(&client.roster) });
+        };
         return &flight.drawn;
     }
-    // The loading screen's roster: the session's pilots down the left, READY beside each ready
-    // one (`loading_players_draw`, `0x004AB300`).
-    var roster: [wire.slots]game.xtrabits.loading.Player = @splat(.{ .name = "", .ready = false });
-    var roster_len: usize = 0;
-    // Captured by pointer: the names are slices of the client's own roster, which outlives the
-    // frame, where a by-value capture would lend the loop's copy.
-    for (&client.roster.pilots) |*entry| {
-        const peer = if (entry.*) |*listed| listed else continue;
-        // Every pilot the roster lists is in the session's flight already, the state the game's
-        // own loading screen reaches once every player is in (`0x005D5E7C`): READY beside all.
-        roster[roster_len] = .{ .name = peer.name.slice(), .ready = true };
-        roster_len += 1;
-    }
-    const players = roster[0..roster_len];
+    var listed: LoadingPlayers = undefined;
+    const players = listed.take(&client.roster);
     const flight = try FlightFrame.create(gpa, local, tables);
     errdefer flight.destroy();
     flight.beginAudio(combat_assets.audio);
@@ -941,11 +970,15 @@ fn applyFrame(pilot: *Graphical, flight: *FlightFrame, local: *game.create.Objec
     const client = &pilot.client.?;
     const micros = std.Io.Clock.awake.now(io).toMicroseconds();
     const now: u64 = @intCast(@max(0, @divTrunc(micros, std.time.us_per_s / game.main.ticks_per_second)));
-    const lines = pilot.campaign_lines[0..pilot.campaign_line_count];
-    defer pilot.campaign_line_count = 0;
+    // The radio keeps the first step's lines until every pilot can hear them.
+    const held = client.roster.loading;
+    const lines = pilot.campaign_lines[0..if (held) 0 else pilot.campaign_line_count];
+    defer if (!held) {
+        pilot.campaign_line_count = 0;
+    };
     const struck = pilot.feedback[0..pilot.feedback_count];
     defer pilot.feedback_count = 0;
-    flight.drawn.clock.paused = pilot.sharedPaused();
+    flight.drawn.clock.paused = held or pilot.sharedPaused();
     if (flight.ending_scene != null) {
         flight.presentRadio(lines);
         flight.stepEnding(types, now);

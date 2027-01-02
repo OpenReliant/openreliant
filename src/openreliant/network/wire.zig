@@ -237,6 +237,10 @@ pub const Roster = struct {
     mission: ?u16 = null,
     paused: bool = false,
     briefing: bool = false,
+    /// The host holds the flight at its first step until every pilot has loaded it, and `loaded`
+    /// has the pilots who have.
+    loading: bool = false,
+    loaded: std.StaticBitSet(slots) = .empty,
     dedicated: bool = false,
     arena_floor: u32 = 0,
     teams: bool = false,
@@ -246,6 +250,15 @@ pub const Roster = struct {
     pilots: [slots]?Pilot = @splat(null),
 
     pub const Pilot = engine.game.interface.Connection.Lobby.Pilot;
+
+    /// What the session does, as the wire has it.
+    const Phase = enum(u8) { running, paused, briefing, loading, _ };
+
+    fn phase(roster: *const Roster) Phase {
+        if (roster.briefing) return .briefing;
+        if (roster.loading) return .loading;
+        return if (roster.paused) .paused else .running;
+    }
 };
 
 const RosterFlags = packed struct(u8) {
@@ -1494,7 +1507,8 @@ pub const Message = union(enum(u8)) {
             .roster => |roster| {
                 try writeMode(&w, roster.lobby, roster.mission != null);
                 if (roster.mission) |number| try w.writeInt(u16, number, .little);
-                try w.writeByte(if (roster.briefing) 2 else @intFromBool(roster.paused));
+                try w.writeByte(@backingInt(roster.phase()));
+                if (roster.phase() == .loading) try w.writeByte(roster.loaded.mask);
                 try w.writeByte(roster.limit);
                 try w.writeByte(roster.ready.mask);
                 try w.writeInt(u32, roster.arena_floor, .little);
@@ -1762,13 +1776,17 @@ pub const Message = union(enum(u8)) {
             .roster => roster: {
                 const mode = try readMode(&r);
                 var view: Roster = .{ .lobby = mode.scenario, .mission = if (mode.mission) try campaign.readMissionNumber(&r) else null };
-                switch (try r.takeByte()) {
-                    0 => {},
-                    1 => view.paused = true,
-                    2 => view.briefing = true,
-                    else => return error.InvalidRoster,
+                switch (@as(Roster.Phase, @fromBackingInt(try r.takeByte()))) {
+                    .running => {},
+                    .paused => view.paused = true,
+                    .briefing => view.briefing = true,
+                    .loading => {
+                        view.loading = true;
+                        view.loaded.mask = try r.takeByte();
+                    },
+                    _ => return error.InvalidRoster,
                 }
-                if (view.paused and (view.lobby != null or view.mission != null)) return error.InvalidRoster;
+                if ((view.paused or view.loading) and (view.lobby != null or view.mission != null)) return error.InvalidRoster;
                 if (view.briefing and view.mission == null) return error.InvalidRoster;
                 view.limit = try r.takeByte();
                 const limit: u8 = if (view.mission != null) cooperative_slots else slots;
@@ -2442,6 +2460,18 @@ test "a paused roster names the host and cannot describe a waiting lobby" {
     roster.roster.lobby = null;
     roster.roster.pilots[0] = null;
     try std.testing.expectError(error.InvalidRoster, Message.decode(try roster.encode(&buffer)));
+}
+
+test "a loading roster names the pilots who have loaded the flight" {
+    var buffer: [capacity]u8 = undefined;
+    var roster: Roster = .{ .loading = true };
+    for ([_]usize{ 0, 5 }, 19..) |slot, generation| roster.pilots[slot] = .{ .generation = generation, .name = lobbyName("Falcon") };
+    roster.loaded.set(5);
+    const decoded = (try Message.decode(try (Message{ .roster = roster }).encode(&buffer))).roster;
+    try std.testing.expect(decoded.loading and !decoded.paused);
+    try std.testing.expectEqual(roster.loaded, decoded.loaded);
+    roster.lobby = .asteroid_field;
+    try std.testing.expectError(error.InvalidRoster, Message.decode(try (Message{ .roster = roster }).encode(&buffer)));
 }
 
 test "Dark Reign views carry the live relay and cannon phase with bounded scenery" {

@@ -795,7 +795,9 @@ font's levels onto the greys at the top of the renderer's palette, up to white.
   LAUNCH (string `0xE2`) for none, Calibrating Simulator (`0x14B`) for the Reliant's simulator's
   training, and Preparing for Instant Action (`0x289`) for any other. In a network session each
   player's name follows down the left, 18 pixels apart, with READY beside it once the player is
-  ready (`loading_players_draw`, `0x004AB300`).
+  ready (`loading_players_draw`, `0x004AB300`). `WinMain` then keeps the picture up until every
+  player has loaded the mission (`net_all_ready`, `0x004B66D0`), and the host starts it for all
+  (`net_send_sync_start`, `0x004BA450`).
 
 OpenReliant shows both as it draws the front end: laid out as the game lays them out on a screen
 640 by 480, as large as fits in the window. It shows the start-up's LOADING before each of a few

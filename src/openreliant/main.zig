@@ -1841,6 +1841,11 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
                 break :frame null;
             };
         };
+        // The loading screen stands in the window until every pilot has loaded the flight.
+        if (network_frame != null and network_pilot.waitingForCrew()) {
+            if (pacing.rate(window)) |rate| pacer.wait(rate);
+            continue;
+        }
         const network_pause_voices = network_frame != null and (network_pilot.sharedPaused() or network_pilot.session_lost != null);
         if (network_voices_paused != network_pause_voices) {
             network_voices_paused = network_pause_voices;

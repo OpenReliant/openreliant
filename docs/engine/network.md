@@ -77,7 +77,7 @@ pilots are in the session and the local ship isn't landing. A round:
 | `0x0B` | `DPIMESSAGE_SENDWORLDSTATE` | the arena's state (`net_send_world_state`) | `net_send_world_state` (`0x004BAC30`), the host | Frees the old state (`mp_world_state_free`), takes the new one and runs the scenario's resync (`dm_scenario_resync`) | `view` and `scenery` |
 | `0x0C` | `DPIMESSAGE_sPING` | pilot (4) | `net_send_ping` (`0x004BA360`) | Answers with `cPING` | The transport's round trip |
 | `0x0D` | `DPIMESSAGE_cPING` | pilot (4) | `net_send_ping_reply` (`0x004BA3E0`) | Notes the round trip (`net_ping_sample`) | The transport's round trip |
-| `0x0E` | `DPIMESSAGE_SYNC_START` | value (8) | `net_send_sync_start` (`0x004BA450`), the host | Sets the start flag | `flight_ready` from each pilot; the host's views start the flight |
+| `0x0E` | `DPIMESSAGE_SYNC_START` | value (8) | `net_send_sync_start` (`0x004BA450`), the host | Sets the start flag | `flight_ready` from each pilot; the `roster` holds the flight at its first step (`loading`) until every pilot has sent it, or for 60 seconds |
 | `0x0F` | `DPIMESSAGE_SENDLOADOUT` | pilot (4), loadout (`0x2A0`) | `net_send_loadout` (`0x004BA490`) | Takes the pilot's loadout | `briefed` |
 | `0x10` | `DPIMESSAGE_NEWHOST` | host pilot (3), value (32) | `net_send_new_host` (`0x004BA670`) | Takes the new host | none: the host doesn't change |
 | `0x11` | `DPIMESSAGE_SENDMYINDEX` | pilot (4), kills (32) | `net_send_my_index` (`0x004B9BC0`) | Binds the pilot to its slot | `set_player`, and `briefed` with the kills |

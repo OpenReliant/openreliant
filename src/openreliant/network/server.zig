@@ -43,7 +43,8 @@ const timeout = 5 * std.time.us_per_s;
 const crew_wait = 180 * std.time.us_per_s;
 const loading_timeout = 60 * std.time.us_per_s;
 const held_input_timeout = 250 * std.time.us_per_ms;
-const paused_roster_interval = std.time.us_per_s;
+/// How often the roster goes out while the host sends no views.
+const held_roster_interval = std.time.us_per_s;
 // pause_screen_multiplayer (0x0048E62D) shows a drop control past 100 game ticks of round-trip time.
 const slow_round_trip = 100 * std.time.ms_per_s / game.main.ticks_per_second;
 const packets_per_tick = 4;
@@ -136,7 +137,9 @@ roster_dirty: bool = false,
 held_since: ?i64 = null,
 paused: bool = false,
 paused_view_pending: bool = false,
-next_paused_roster: i64 = 0,
+next_held_roster: i64 = 0,
+/// Whether the flight waits at its first step for every pilot to load it (`flightLoading`).
+loading: bool = false,
 projectile_pages: [ProjectilePage.pages]bool = @splat(false),
 /// The mission's objects as each client holds them, made with the first mission's view.
 mirror: ?*wire.mirror.Sender = null,
@@ -630,6 +633,7 @@ pub fn returnToArenaLobby(host: *Host) !void {
     host.arena_floor = host.tick;
     host.launch_wait.reset();
     host.paused = false;
+    host.loading = false;
     host.paused_view_pending = false;
     host.projectile_pages = @splat(false);
     host.clearFlightControls();
@@ -858,6 +862,7 @@ fn receive(host: *Host, slot: u8, peer: *Peer, message: wire.Message, time: i64)
                 .flight_ready => |floor| if (host.start == .launched and floor == host.arena_floor) {
                     peer.loading_until = 0;
                     peer.expires = time + timeout;
+                    if (host.loading) host.roster_dirty = true;
                 },
                 .ready_to_start => |ready| host.markLobbyReady(slot, peer, ready),
                 .jump_out_req => |request| if (host.acceptsFlight()) host.arena.crewJump(slot, host.tick, request),
@@ -1041,6 +1046,37 @@ test "a late step's press flies once, with the newest command and trigger" {
     try std.testing.expectEqual(flight_input.Step{ .full = true }, timed.take(12).?.step);
 }
 
+/// Whether the flight still waits at its first step for a pilot who is loading it. The original
+/// starts a network game once every pilot has loaded it: `WinMain` (`0x004A8B10`) waits for
+/// `net_all_ready` (`0x004B66D0`) after `mission_start`. A pilot who takes longer than
+/// `loading_timeout` no longer holds the others.
+fn flightLoading(host: *Host, time: i64) bool {
+    if (!host.loading) return false;
+    for (host.peers) |entry| {
+        const peer = entry orelse continue;
+        if (peer.state == .playing and time < peer.loading_until) return true;
+    }
+    host.loading = false;
+    host.roster_dirty = true;
+    return false;
+}
+
+test flightLoading {
+    var host: Host = .{ .io = std.testing.io, .arena = undefined, .start = .launched, .arena_floor = 42, .loading = true };
+    for (host.peers[0..2], 1..) |*entry, conn| entry.* = .{ .conn = @intCast(conn), .state = .playing, .expires = timeout, .loading_until = loading_timeout };
+    try std.testing.expect(!host.acceptsFlight());
+    try std.testing.expect(try host.receive(0, &host.peers[0].?, .{ .flight_ready = 42 }, 1));
+    try std.testing.expect(host.flightLoading(1));
+    try std.testing.expect(try host.receive(1, &host.peers[1].?, .{ .flight_ready = 42 }, 2));
+    try std.testing.expect(!host.flightLoading(2));
+    try std.testing.expect(host.acceptsFlight());
+    // Past the time a pilot has to load, the others fly.
+    host.loading = true;
+    host.peers[1].?.loading_until = loading_timeout;
+    try std.testing.expect(host.flightLoading(3));
+    try std.testing.expect(!host.flightLoading(loading_timeout));
+}
+
 fn acknowledgeMovie(host: *Host, slot: u8, tick: u32) void {
     if (slot >= wire.cooperative_slots or tick != host.tick) return;
     if (host.campaign_movie) |*movie| movie.waiting.unset(slot);
@@ -1118,6 +1154,7 @@ fn publishRoster(host: *Host) !void {
     var roster: wire.Roster = .{
         .paused = host.paused,
         .briefing = host.campaign_briefing,
+        .loading = host.loading,
         .dedicated = !host.lan_only,
         .limit = host.player_limit,
         .arena_floor = host.arena_floor,
@@ -1132,6 +1169,7 @@ fn publishRoster(host: *Host) !void {
         const pilot = participant orelse continue;
         if (peer.state != .playing) continue;
         listed.* = .{ .generation = pilot.participant.generation, .name = peer.call_sign orelse .{}, .team = pilot.team };
+        if (peer.loading_until == 0) roster.loaded.set(slot);
         // A player host's own pilot in slot zero is always ready. On a dedicated host, slot zero
         // is a guest like the others.
         if (roster.mission != null and !roster.briefing and ((slot == 0 and host.lan_only) or peer.lobby_ready)) roster.ready.set(slot);
@@ -1167,7 +1205,7 @@ test sendsFlightView {
 }
 
 fn acceptsFlight(host: *const Host) bool {
-    return host.start != .lobby and !host.paused and !host.campaign_briefing and host.debrief == null and
+    return host.start != .lobby and !host.paused and !host.loading and !host.campaign_briefing and host.debrief == null and
         host.campaign_movie == null and host.campaign_start == null;
 }
 
@@ -1767,9 +1805,9 @@ pub fn pump(host: *Host) !Pumped {
         try host.broadcast(try host.arena.snapshot(host.tick), .paused);
         host.paused_view_pending = false;
     }
-    if (host.paused and time >= host.next_paused_roster) {
+    if ((host.paused or host.loading) and time >= host.next_held_roster) {
         host.roster_dirty = true;
-        host.next_paused_roster = time + paused_roster_interval;
+        host.next_held_roster = time + held_roster_interval;
     }
     try host.publishRoster();
     if (host.debrief != null and host.playingCount() == 0) return .finished;
@@ -1782,6 +1820,10 @@ pub fn pump(host: *Host) !Pumped {
         host.campaign_movie = null;
     }
     if (host.paused) return .running;
+    if (host.flightLoading(time)) {
+        try host.sendMirrorPages();
+        return .running;
+    }
     if (host.campaign_briefing) {
         if (host.start == .automatic and host.playingCount() == 0) {
             host.campaign_briefing = false;
@@ -1841,6 +1883,13 @@ pub fn pump(host: *Host) !Pumped {
     if (starting_round) if (host.roundStats()) |rounds| {
         rounds.started += 1;
     };
+    // The clients load the flight from its first view, so the host flies one step, and then waits
+    // for them. The roster goes ahead of that view.
+    if (starting_round and host.start == .launched) {
+        host.loading = true;
+        host.roster_dirty = true;
+        try host.publishRoster();
+    }
     host.applyControls(time);
     host.tick += 1;
     const step_started = if (host.metrics != null) host.now() else 0;
@@ -1889,6 +1938,9 @@ pub fn pump(host: *Host) !Pumped {
         host.arena.campaign.?.display.fosters_last_stand = false;
         try host.broadcast(view, .paused);
         host.beginMovie(time);
+    } else if (host.loading and delivery == .flight) {
+        // The clients load the flight from this view, so it must arrive.
+        try host.broadcast(view, .paused);
     } else if (delivery != .flight or sendsFlightView(host.tick)) try host.broadcast(view, delivery);
     if (delivery == .flight) {
         for (host.arena.music.take()) |cue| host.sendPlaying(.{ .mission_music = cue }, null);
@@ -1900,7 +1952,7 @@ pub fn pump(host: *Host) !Pumped {
         try host.broadcastCommands();
         // A client shows the scenery, the ordnance and the scene as of its last view, so these
         // go out with the views.
-        if (sendsFlightView(host.tick)) {
+        if (host.loading or sendsFlightView(host.tick)) {
             try host.broadcastScenery();
             if (view.hasOrdnance()) try host.broadcastProjectiles();
             if (view.mission != null) {
@@ -1984,6 +2036,13 @@ fn sendMirror(host: *Host) !void {
     };
     for (host.arena.takeMoments()) |*moment| sender.note(&moment.body, host.tick, moment.due);
     sender.take(all, &host.arena.mission.tables, host.tick, host.arena.mission.clock.mission_ticks);
+    try host.sendMirrorPages();
+}
+
+/// Sends each pilot what they don't hold yet of the objects as the host last took them.
+fn sendMirrorPages(host: *Host) !void {
+    const sender = host.mirror orelse return;
+    const all = host.arena.mission.objects;
     var buffer: [wire.capacity]u8 = undefined;
     var bytes: [wire.mirror.capacity]u8 = undefined;
     for (host.peers, 0..) |entry, slot| {

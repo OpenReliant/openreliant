@@ -509,8 +509,8 @@ fn take(client: *Client, message: wire.Message, now: i64) !Event {
             const returned = roster.lobby != null and roster.arena_floor > client.roster.arena_floor;
             if (returned) client.clearFlightView();
             client.roster = roster;
-            // A paused session sends roster heartbeats while simulation snapshots are stopped.
-            if (roster.paused or returned) client.deadline = now + timeout;
+            // A session that is paused or loading sends its roster while it sends no views.
+            if (roster.paused or roster.loading or returned) client.deadline = now + timeout;
             if (returned) return .arena_returned;
             if (client.latest == null and !client.second_part and (roster.lobby != null or roster.mission != null)) return .lobby;
             return .idle;
