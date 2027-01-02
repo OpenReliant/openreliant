@@ -1803,7 +1803,7 @@ pub const Message = union(enum(u8)) {
                 if (view.limit < 2 or view.limit > limit) return error.InvalidRoster;
                 const ready = try r.takeByte();
                 if (ready >= @as(u16, 1) << @as(u4, @intCast(@min(view.limit, cooperative_slots))) or
-                    (ready != 0 and (view.mission == null or view.briefing))) return error.InvalidRoster;
+                    (ready != 0 and view.mission == null)) return error.InvalidRoster;
                 view.ready.mask = @intCast(ready);
                 view.arena_floor = try r.takeInt(u32, .little);
                 const flags: RosterFlags = @bitCast(try r.takeByte());
@@ -2045,6 +2045,9 @@ test "co-op lobby readiness round-trips and requires a present seat" {
     message.roster.ready.set(2);
     const decoded = (try Message.decode(try message.encode(&buffer))).roster;
     try std.testing.expect(decoded.ready.isSet(2));
+    // While a briefing runs, the marks are of the pilots who are done with it.
+    message.roster.briefing = true;
+    try std.testing.expectEqual(message.roster, (try Message.decode(try message.encode(&buffer))).roster);
     message.roster.ready.set(1);
     try std.testing.expectError(error.InvalidRoster, Message.decode(try message.encode(&buffer)));
     const click: Message = .{ .ready_to_start = true };

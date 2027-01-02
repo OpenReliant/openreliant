@@ -99,6 +99,8 @@ chat_hover: ?canvas_module.Arrow = null,
 local_slot: usize,
 dedicated: bool = false,
 ready: Crew.Pilots = .empty,
+/// Whether the crew is in the briefing, when `ready` holds the pilots who are done with it.
+briefing: bool = false,
 scenario: scenarios.Scenario = .asteroid_field,
 mission: ?u16 = null,
 loaded_campaign: bool = false,
@@ -428,7 +430,7 @@ fn controlAt(lobby: *const Lobby, at: [2]i32) ?Control {
     if (quit_button.box.holds(at)) return .quit;
     if (coop_start.box.holds(at)) {
         if (lobby.role == .host and lobby.role.host.can_launch) return .launch;
-        if (coop and lobby.role == .guest and lobby.local_slot < Crew.size) return .ready;
+        if (coop and lobby.role == .guest and lobby.local_slot < Crew.size and !lobby.briefing) return .ready;
     }
     if (coop and lobby.role == .host and coop_remove.box.holds(at) and lobby.selectedPilot() != null) return .remove;
     if (coop and lobby.role == .host) {
@@ -528,10 +530,9 @@ fn drawSetup(lobby: *const Lobby, surface: ui.draw.Surface, source: ui.text.Sour
     try skin.button(setup_done).paint(surface, source.words(select_mode), true, lobby.setup_hover == .done);
 }
 
-/// Whether a pilot is ready. A player host's own pilot in slot zero always is. On a dedicated
-/// host, slot zero is a guest who clicks Ready like the others.
+/// Whether the host has a pilot as ready.
 fn isReady(lobby: Lobby, slot: usize) bool {
-    return (slot == 0 and !lobby.dedicated) or (slot < Crew.size and lobby.ready.isSet(slot));
+    return slot < Crew.size and lobby.ready.isSet(slot);
 }
 
 fn playerWindow(lobby: Lobby) canvas_module.Scrolled(usize) {
@@ -720,7 +721,7 @@ fn drawCoop(lobby: *const Lobby, surface: ui.draw.Surface, source: ui.text.Sourc
     var number: [16]u8 = undefined;
     try coop_mission.draw(surface, source, std.fmt.bufPrint(&number, "{d}", .{lobby.mission.?}) catch unreachable, false);
     const lit = lobby.hover == .launch or lobby.hover == .ready;
-    try coop_start.draw(surface, lit, !host or lobby.role.host.can_launch);
+    try coop_start.draw(surface, lit, if (host) lobby.role.host.can_launch else !lobby.briefing);
     if (host) {
         try coop_difficulty.draw(surface, source, source.words(difficultyName(lobby.difficulty)), lobby.hover == .difficulty);
         try coop_new.draw(surface, !lobby.loaded_campaign or lobby.hover == .new_campaign, true);
@@ -942,15 +943,17 @@ test "each click requests readiness once even while the mouse is held" {
     try std.testing.expect(!Connection.testing.click(&screen, at, &keys, &typed, window).?.lobby_ready);
 }
 
-test "a guest in slot zero of a dedicated host starts out not ready" {
+test "the host says who is ready" {
     var lobby: Lobby = .{ .role = .guest, .roster = &.{}, .local_slot = 0, .mission = 1, .dedicated = true };
     var keys: input.Keyboard = .{};
     var typed: Typed = .{};
     const click: canvas_module.Pointer = .{ .at = coop_start.box.middle(), .down = true };
     try std.testing.expect(lobby.frame(click, &keys, &typed, canvas_module.size).?.ready);
-    // A player host's own pilot is always ready.
-    lobby.dedicated = false;
-    try std.testing.expect(lobby.isReady(0));
+    lobby.ready.set(0);
+    try std.testing.expect(!lobby.frame(click, &keys, &typed, canvas_module.size).?.ready);
+    // Nobody takes back that they are done with the briefing.
+    lobby.briefing = true;
+    try std.testing.expectEqual(null, lobby.controlAt(coop_start.box.middle()));
 }
 
 test "co-op help follows the guest's readiness and clears behind a modal" {

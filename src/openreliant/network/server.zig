@@ -901,6 +901,7 @@ fn receive(host: *Host, slot: u8, peer: *Peer, message: wire.Message, time: i64)
                 .briefed => |briefed| if (host.campaign_briefing and !peer.briefed) {
                     host.arena.pilots[slot].?.briefed = briefed;
                     peer.briefed = true;
+                    host.roster_dirty = true;
                 },
                 .call_sign => |name| {
                     // A callsign is a display name. It never identifies or controls a pilot.
@@ -1178,6 +1179,23 @@ pub fn playingCount(host: *const Host) usize {
     return count;
 }
 
+/// Whether the co-op lobby shows a pilot ready. While a briefing runs, that is each pilot who is
+/// done with it. Before it, a pilot who clicked Ready, and `own`, the host's own pilot, always.
+fn showsReady(peer: Peer, own: bool, briefing: bool) bool {
+    return if (briefing) peer.briefed else own or peer.lobby_ready;
+}
+
+test showsReady {
+    var peer: Peer = .{ .conn = 1, .state = .playing, .expires = timeout };
+    try std.testing.expect(showsReady(peer, true, false));
+    try std.testing.expect(!showsReady(peer, false, false));
+    peer.lobby_ready = true;
+    try std.testing.expect(showsReady(peer, false, false));
+    try std.testing.expect(!showsReady(peer, true, true));
+    peer.briefed = true;
+    try std.testing.expect(showsReady(peer, false, true));
+}
+
 fn publishRoster(host: *Host) !void {
     if (!host.roster_dirty or (host.lan_only and host.start == .lobby and !host.localInLobby())) return;
     host.roster_dirty = false;
@@ -1200,9 +1218,7 @@ fn publishRoster(host: *Host) !void {
         if (peer.state != .playing) continue;
         listed.* = .{ .generation = pilot.participant.generation, .name = peer.call_sign orelse .{}, .team = pilot.team };
         if (peer.loading_until == 0) roster.loaded.set(slot);
-        // A player host's own pilot in slot zero is always ready. On a dedicated host, slot zero
-        // is a guest like the others.
-        if (roster.mission != null and !roster.briefing and ((slot == 0 and host.lan_only) or peer.lobby_ready)) roster.ready.set(slot);
+        if (roster.mission != null and showsReady(peer, slot == 0 and host.lan_only, roster.briefing)) roster.ready.set(slot);
     }
     var buffer: [wire.capacity]u8 = undefined;
     const bytes = try (wire.Message{ .roster = roster }).encode(&buffer);

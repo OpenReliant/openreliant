@@ -721,6 +721,9 @@ that pilot is then removed, and at the debrief counts as ready, and a lead who i
 has the choice made after as long again. OpenReliant's: the original's session screens have the
 host at them, who can drop a pilot.
 
+A pilot who is done with the briefing waits in the lobby, which shows READY beside each pilot who
+is done (`Host.showsReady`).
+
 ## The player's rules for every pilot
 
 The original checks `player_index`, the pilot at its own machine, where a rule concerns the
