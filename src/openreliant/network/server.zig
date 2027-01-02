@@ -366,10 +366,26 @@ fn slotFor(host: *const Host, conn: net.Connection) ?u8 {
     return null;
 }
 
-/// Whether the host takes new pilots: not once the session is ending, nor in a co-op campaign
-/// after its lobby.
-fn acceptsJoins(host: *const Host) bool {
-    return host.final_tick == null and host.arena.campaign == null and !host.campaign_briefing;
+/// Why the host takes no new pilot now, or null when it takes one: the session is ending, a co-op
+/// campaign has left its lobby, or every slot is taken. `local` is the host's own pilot.
+fn refusal(host: *const Host, local: bool) ?net.Reason {
+    if (host.final_tick != null) return .none;
+    if (host.campaign_briefing or host.arena.campaign != null) return .under_way;
+    return if (host.freeSlot(local) == null) .full else null;
+}
+
+test refusal {
+    const arena = try std.testing.allocator.create(Arena);
+    defer std.testing.allocator.destroy(arena);
+    arena.campaign = null;
+    var host: Host = .{ .io = std.testing.io, .arena = arena, .player_limit = 2 };
+    try std.testing.expectEqual(null, host.refusal(false));
+    for (host.peers[0..2], 1..) |*entry, conn| entry.* = .{ .conn = @intCast(conn), .expires = timeout };
+    try std.testing.expectEqual(.full, host.refusal(false));
+    host.campaign_briefing = true;
+    try std.testing.expectEqual(.under_way, host.refusal(false));
+    host.final_tick = 1;
+    try std.testing.expectEqual(.none, host.refusal(false));
 }
 
 /// Lists the game in the local network's searches, under `name`, for the game listening on
@@ -401,7 +417,7 @@ fn answerDiscovery(host: *Host) void {
 fn discoveryGame(host: *const Host) ?lan.Game {
     const signer = host.signer orelse return null;
     const players = host.playingCount();
-    if (!host.acceptsJoins() or players >= host.player_limit) return null;
+    if (host.refusal(false) != null or players >= host.player_limit) return null;
     const cooperative = host.campaign_start != null or (host.start == .lobby and host.start.lobby.mission != null);
     const scenario = if (host.start == .lobby) host.start.lobby.scenario else host.arena.mode.scenario();
     const mode = if (cooperative)
@@ -651,7 +667,8 @@ pub fn status(host: *Host, conn: net.Connection, event: net.Status, name: ?[]con
     switch (event) {
         .incoming => {
             if (slot != null or waiting != null) return;
-            if (host.acceptsJoins() and host.acceptsRemote(conn) and host.freeSlot(false) != null) accept: {
+            const refused = if (host.acceptsRemote(conn)) host.refusal(false) else .none;
+            if (refused == null) accept: {
                 var address: [16]u8 = undefined;
                 if (!net.session_peer_ip(conn, &address)) break :accept;
                 const entry = for (&host.pending) |*entry| {
@@ -665,6 +682,8 @@ pub fn status(host: *Host, conn: net.Connection, event: net.Status, name: ?[]con
                 }
             }
             host.joinOutcome(.rejected);
+            net.session_close(conn, refused orelse .none);
+            return;
         },
         .authenticated => if (waiting) |index| {
             const peer = &host.pending[index].?;
@@ -759,35 +778,38 @@ fn chatCallSign(host: *const Host, claimed: wire.CallSign) wire.CallSign {
     return name;
 }
 
-/// A message from a connection not yet admitted: the connection keeps waiting, is closed, or
-/// has become a pilot.
-fn admit(host: *Host, index: usize, message: wire.Message, time: i64) !enum { waiting, refused, under_way, full, admitted } {
+/// Where a pilot's joining stands after a message: it goes on, the pilot has a slot, or the host
+/// turns them away.
+const Joining = union(enum) { waiting, admitted, refused: net.Reason };
+
+/// Takes a message from a connection not yet admitted.
+fn admit(host: *Host, index: usize, message: wire.Message, time: i64) !Joining {
     const peer = &host.pending[index].?;
-    if (message == .leave or host.final_tick != null) return .refused;
+    if (message == .leave or host.final_tick != null) return .{ .refused = .none };
     switch (peer.state) {
         .joining => {
-            if (message != .req_game_index) return .refused;
+            if (message != .req_game_index) return .{ .refused = .none };
             if (!message.req_game_index.compatible()) {
                 try host.channel().send(peer.conn, .{ .wrong_protocol = .local });
                 peer.state = .closing;
                 peer.expires = time + timeout;
                 return .waiting;
             }
-            if (!host.acceptsSession(message.req_game_index.session)) return .refused;
+            if (!host.acceptsSession(message.req_game_index.session)) return .{ .refused = .none };
             peer.state = .choosing;
             return .waiting;
         },
         .choosing => {
-            if (message != .send_player_ship) return .refused;
-            if (host.campaign_briefing or host.arena.campaign != null) return .under_way;
-            const slot = host.freeSlot(peer.local) orelse return .full;
+            if (message != .send_player_ship) return .{ .refused = .none };
+            if (host.refusal(peer.local)) |reason| return .{ .refused = reason };
+            const slot = host.freeSlot(peer.local).?;
             // Whatever keeps this pilot's ship from being made, it is this pilot who is refused.
             const admitted = host.arena.join(slot, message.send_player_ship) catch |err| {
                 switch (err) {
                     error.NoFreeSpawn, error.JoinFailed, error.BindFailed => {},
                     else => log.warn("could not make a ship for a joining pilot: {t}", .{err}),
                 }
-                return .refused;
+                return .{ .refused = .none };
             };
             host.peers[slot] = peer.*;
             host.pending[index] = null;
@@ -798,14 +820,15 @@ fn admit(host: *Host, index: usize, message: wire.Message, time: i64) !enum { wa
             };
             return .admitted;
         },
-        .connecting, .closing, .playing => return .refused,
+        .connecting, .closing, .playing => return .{ .refused = .none },
     }
 }
 
 test "a pilot who comes during a co-op mission is told so" {
     var host: Host = .{ .io = std.testing.io, .arena = undefined, .campaign_briefing = true };
     host.pending[0] = .{ .conn = 1, .expires = timeout, .state = .choosing };
-    try std.testing.expectEqual(.under_way, try host.admit(0, .{ .send_player_ship = .predator }, 0));
+    const outcome = try host.admit(0, .{ .send_player_ship = .predator }, 0);
+    try std.testing.expectEqual(.under_way, outcome.refused);
 }
 
 /// Tells a pilot just admitted to `slot` what they need to start.
@@ -1098,12 +1121,10 @@ fn servicePending(host: *Host, index: usize, time: i64) void {
     for (0..packets_per_tick) |_| {
         const received = host.channel().receive(peer.conn, &buf) catch return host.dropPending(index, .rejected, .none);
         const message = received orelse return;
-        const outcome = host.admit(index, message, time) catch .refused;
+        const outcome = host.admit(index, message, time) catch Joining{ .refused = .none };
         switch (outcome) {
             .waiting => if (peer.state == .closing) return,
-            .refused => return host.dropPending(index, if (message == .leave) .normal else .rejected, .none),
-            .under_way => return host.dropPending(index, .rejected, .under_way),
-            .full => return host.dropPending(index, .rejected, .full),
+            .refused => |reason| return host.dropPending(index, if (message == .leave) .normal else .rejected, reason),
             // The pilot's later messages are read from their slot.
             .admitted => return,
         }
