@@ -745,7 +745,7 @@ pub const Driver = struct {
             .about_shapes = .read(gpa, driver.resources, in_game_options.about_shapes_name),
         };
         defer menu.close(gpa);
-        var press: engine.input.FreshPress = .{ .held = false };
+        var press: engine.input.FreshPress = .ready;
         while (true) {
             if (!try driver.pump(.other)) return null;
             var pointer = driver.pointer;

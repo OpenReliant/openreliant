@@ -151,9 +151,8 @@ pub const GameModes = struct {
     list: ui.list.Held = skin.list(0, mod_manager.shown_rows, 0),
     /// The item under the pointer, lit while its button is up.
     lit: ?Item = null,
-    /// Whether the press that chose an item is still down, which chooses nothing more until it
-    /// comes up.
-    held: bool = false,
+    /// The pointer's button, whose press chooses one item, or scrolls the list while it is held.
+    press: input.FreshPress = .ready,
 
     /// Opens the screen, the first mode chosen.
     pub fn enter(screen: *GameModes, context: Context) void {
@@ -168,7 +167,7 @@ pub const GameModes = struct {
     pub fn frame(screen: *GameModes, context: Context) ?Leave {
         if (context.keyboard.pressed(input.scan.escape, .none, true)) return .main_menu;
         var pointer = context.pointer;
-        if (pointer.down and screen.held) pointer.down = false else screen.held = false;
+        pointer.down = screen.press.pressed(pointer.down);
         screen.lit = null;
         const layout: Layout = .forWindow(context.window);
         layout.fit(&screen.list);
@@ -178,16 +177,13 @@ pub const GameModes = struct {
             screen.lit = under;
             return null;
         }
-        screen.held = true;
+        if (under != .scroll) screen.press.take();
         switch (under) {
             .button => |button| switch (button) {
                 .play => if (screen.chosen) |row| return .{ .play = row },
                 .leave => return .main_menu,
             },
-            .scroll => |way| {
-                screen.list.scrollHeld(way, context.ticks);
-                screen.held = false;
-            },
+            .scroll => |way| screen.list.scrollHeld(way, context.ticks),
             .choose => |row| screen.chosen = row,
         }
         return null;

@@ -197,7 +197,7 @@ pub const Audio = struct {
 
     /// Whether a press that began on the page is still down: on an item, or holding a knob.
     pub fn holdsPress(tab: *const Audio) bool {
-        return tab.shown.held or tab.shown.dragged != null;
+        return tab.shown.press.held or tab.shown.dragged != null;
     }
 
     /// RESET DEFAULTS (`0x0042DC43` on): the volumes at their defaults, written at once, and

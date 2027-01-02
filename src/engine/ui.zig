@@ -15,6 +15,7 @@
 //! - [`ui/draw.zig`](ui/draw.zig): the surface a game gives the widgets to draw on.
 //! - [`ui/skin.zig`](ui/skin.zig): the shapes and sizes a game's widgets are drawn with.
 //! - [`ui/widgets.zig`](ui/widgets.zig): a row's label and control, and a list's arrows.
+//! - [`ui/press.zig`](ui/press.zig): when a button's press counts.
 //! - [`ui/list.zig`](ui/list.zig): a list that shows some of its rows and scrolls.
 //! - [`ui/sheet.zig`](ui/sheet.zig): a screen's fixed items as data: where the pointer finds each,
 //!   its shape and its label.
@@ -34,6 +35,7 @@ pub const text = @import("ui/text.zig");
 pub const draw = @import("ui/draw.zig");
 pub const skin = @import("ui/skin.zig");
 pub const widgets = @import("ui/widgets.zig");
+pub const press = @import("ui/press.zig");
 pub const list = @import("ui/list.zig");
 pub const sheet = @import("ui/sheet.zig");
 pub const page_screen = @import("ui/page_screen.zig");

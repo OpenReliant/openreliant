@@ -559,9 +559,8 @@ pub const ModManager = struct {
     list: ui.list.Held = skin.list(0, shown_rows, 0),
     /// The item under the pointer, lit while its button is up.
     lit: ?Item = null,
-    /// Whether the press that chose an item is still down, which chooses nothing more until it
-    /// comes up.
-    held: bool = false,
+    /// The pointer's button, whose press chooses one item, or scrolls the list while it is held.
+    press: input.FreshPress = .ready,
     /// Whether the chosen mod's scripts offer a page of options, which OPTIONS opens; kept up to date
     /// as each pass begins.
     has_options: bool = false,
@@ -715,7 +714,7 @@ pub const ModManager = struct {
     fn pass(screen: *ModManager, context: Context) Allocator.Error!?Leave {
         if (context.keyboard.pressed(input.scan.escape, .none, true)) return .{ .end = .back };
         var pointer = context.pointer;
-        if (pointer.down and screen.held) pointer.down = false else screen.held = false;
+        pointer.down = screen.press.pressed(pointer.down);
         screen.lit = null;
         const layout: Layout = .forWindow(context.window);
         layout.fit(&screen.list);
@@ -728,7 +727,7 @@ pub const ModManager = struct {
             screen.lit = under;
             return null;
         }
-        screen.held = true;
+        if (under != .scroll) screen.press.take();
         switch (under) {
             .button => |button| switch (button) {
                 .ok => return .{ .end = .back },
@@ -739,10 +738,7 @@ pub const ModManager = struct {
             .options => if (screen.optionsOf(context.source)) |mod| return .{ .options = mod },
             .catalogue => return .{ .catalogue = screen.chosenQualifier() },
             .move => |way| try screen.move(way, context),
-            .scroll => |way| {
-                screen.list.scrollHeld(way, context.ticks);
-                screen.held = false;
-            },
+            .scroll => |way| screen.list.scrollHeld(way, context.ticks),
             .check => |row| try screen.toggle(row, context),
             .choose => |row| screen.chosen = row,
         }

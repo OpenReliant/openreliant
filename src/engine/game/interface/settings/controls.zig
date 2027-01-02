@@ -401,8 +401,8 @@ pub const Controls = struct {
     /// The list: the 80 rows of `controls_list`, 12 shown from the first (`0x00520234`) at full
     /// size.
     list: ui.list.Held = skin.list(controls.list.len, rows, 0),
-    /// Whether the press that chose a row is still down.
-    held: bool = false,
+    /// The pointer's button, whose press chooses one row, or scrolls the list while it is held.
+    press: input.FreshPress = .ready,
     /// The row waiting for a key or a button (`0x0051D528`).
     waiting: ?Waiting = null,
     /// Whether a binding has changed since the screen opened or its changes were cancelled, which
@@ -497,7 +497,7 @@ pub const Controls = struct {
 
     /// Whether a press that began on the tab is still down.
     pub fn holdsPress(tab: *const Controls) bool {
-        return tab.shown.held or tab.held;
+        return tab.shown.press.held or tab.press.held;
     }
 
     /// A pass of the tab (`0x0042BBAD` on, `0x0042BFB8`), with `down` whether the pointer's press
@@ -516,17 +516,16 @@ pub const Controls = struct {
         _ = tab.shown.pass(.{ .pointer = context.pointer.at, .down = down, .ticks = context.ticks, .typed = .none }, kept.store(), placing(context.text), &.{});
         try kept.flush(context.settings_file);
         tab.arrow = null;
-        var pressed = down;
-        if (pressed and tab.held) pressed = false else tab.held = false;
+        const pressed = tab.press.pressed(down);
         if (placed.list.itemAt(tab.list.rows.end() - tab.list.rows.first, placed.solved.point(context.pointer.at))) |item| switch (item) {
             .arrow => |arrow| if (pressed) tab.list.scrollHeld(arrow, context.ticks) else {
                 tab.arrow = arrow;
             },
             .row => |row| if (pressed) {
-                tab.held = true;
+                tab.press.take();
                 tab.begin(row, devices);
             },
-        } else if (pressed and !tab.shown.held) tab.endWait(devices);
+        } else if (pressed and !tab.shown.press.held) tab.endWait(devices);
         tab.wait(context);
     }
 

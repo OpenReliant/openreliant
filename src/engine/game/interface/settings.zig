@@ -491,9 +491,8 @@ pub const Settings = struct {
     lit_mod: ?u8 = null,
     /// The button under the pointer, lit (`0x0051DB44`).
     lit: ?Button = null,
-    /// Whether the press that chose an item is still down, which chooses nothing more until it
-    /// comes up (`0x0042BB37`).
-    held: bool = false,
+    /// The pointer's button, whose press chooses one item (`0x0042BB37`).
+    press: input.FreshPress = .ready,
     /// Escape's question, while it is up.
     question: ?dialog.Confirm = null,
     /// The window's size at the last pass, which the video's page is drawn for.
@@ -556,11 +555,11 @@ pub const Settings = struct {
             return try screen.leave(.back, context);
         }
         var pointer = context.pointer;
-        if (pointer.down and screen.held) pointer.down = false else screen.held = false;
+        pointer.down = screen.press.pressed(pointer.down);
         screen.lit = null;
         screen.lit_tab = null;
         screen.lit_mod = null;
-        const page_holds: ?bool = if (screen.mod_tab != null) screen.mod_page.held or screen.mod_page.dragged != null else switch (screen.tab) {
+        const page_holds: ?bool = if (screen.mod_tab != null) screen.mod_page.press.held or screen.mod_page.dragged != null else switch (screen.tab) {
             .audio => screen.audio.holdsPress(),
             .controls => screen.controls.holdsPress(),
             .video => screen.video.holdsPress(),
@@ -584,7 +583,7 @@ pub const Settings = struct {
                 .button => |button| screen.lit = button,
             }
         } else {
-            screen.held = true;
+            screen.press.take();
             switch (under) {
                 .tab => |tab| if (tab != screen.tab or screen.mod_tab != null) {
                     bindings.endWait(devices);
