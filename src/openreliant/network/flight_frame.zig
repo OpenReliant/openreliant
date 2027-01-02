@@ -1184,6 +1184,7 @@ pub fn present(frame: *FlightFrame, snapshot: *const wire.Snapshot, admission: w
         // The clock starts at the host's, so the snapshots and the host's shots share its ticks.
         clock.start(@as(u64, @intCast(@max(now, 0))) / tick_us);
         clock.mission_ticks = snapshot.clock;
+        clock.play = .fromTicks(@intCast(@max(snapshot.clock, 0)));
         clock.frameReset();
         frame.skew_us = 0;
         frame.owed_us = 0;
@@ -2550,6 +2551,30 @@ test "a ship the host holds still isn't flown on ahead of the host" {
     try frame.present(&snapshot, admission, local, no_models, now);
     try std.testing.expect(!remote.object.flags.jumping);
     try std.testing.expect(length(remote.object.root.next_position.vector() - held) > 100);
+}
+
+test "the time played is the host's, after a late join and after a stall" {
+    const gpa = std.testing.allocator;
+    var random: engine.random.Random = .{};
+    const local = try game.create.Objects.create(gpa, &random);
+    defer local.destroy();
+    const tables = game.create.testing.tables();
+    const frame = try create(gpa, local, &tables);
+    defer frame.destroy();
+    const no_models = game.create.testing.no_models;
+    const admission: wire.Admission = .{ .slot = 0, .generation = 1 };
+    const second = game.main.PlayTime.ticks_per_display_second;
+    var snapshot: wire.Snapshot = .{ .tick = 1, .clock = 65 * second, .ships = @splat(null) };
+    snapshot.ships[0] = .{ .generation = 1, .position = @splat(0) };
+    try frame.present(&snapshot, admission, local, no_models, 0);
+    const clock = &frame.drawn.clock;
+    try std.testing.expectEqual(game.main.PlayTime{ .minutes = 1, .seconds = 5 }, clock.play);
+
+    snapshot.tick += 1;
+    snapshot.clock = 130 * second;
+    for (1..3) |shown| try frame.present(&snapshot, admission, local, no_models, @intCast(shown * tick_us));
+    try std.testing.expectEqual(2, clock.play.minutes);
+    try std.testing.expectEqual(10, clock.play.seconds);
 }
 
 test "a pilot out of the game watches the others in turn" {

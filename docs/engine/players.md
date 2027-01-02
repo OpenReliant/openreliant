@@ -217,6 +217,10 @@ difference fades over a tenth of a second, so a ship never jumps, however far ah
 runs. Only a difference beyond the ship's flight over that lead and three steps more, such as a
 ship back at a spawn point, moves the drawn ship at once.
 
+A client whose clock is more than half a second from the host's, as it joins or after a stall,
+starts its clock again at the host's. The time played on the cockpit's clock goes by the host's
+clock too, so every pilot reads the same time.
+
 A ship that a jump or a camera shot holds still (`jumping`) keeps its velocity, so the view carries
 that flag too, and a client leaves the ship where the host has it until the host lets it go.
 
