@@ -234,6 +234,12 @@ The front end, the Reliant's rooms and the pause menu draw the game's own pointe
 
 The window is drawn into at the display's own density. With vsync, the default, the display paces the frames: each waits for the display the window is on, at its refresh rate. Without it, frames are held to that display's refresh rate, or to `--fps`. `--fps` holds them to its rate with vsync too. The game's clock ticks 100 times a second, so past 100 frames a second some frames show the same moment of the game. Objects move on every fourth tick ([Game loop](../engine/loop.md)).
 
+**Improvement:** the main loop waits for the display before it reads the controls
+(`gpu.Gpu.waitForDisplay`), and then reads them, runs the pass and draws the frame. The wait takes
+the window's texture that the frame goes to. Waiting with a finished frame instead would show what
+the controls said before the wait. This needs no switch: it changes no rule and no picture, only how
+soon the screen answers.
+
 SDL's GPU interface runs on Metal on macOS and on Vulkan on Linux and Windows: the game's shader comes as SPIR-V and in Metal's language, not as DXIL for Direct3D 12.
 
 ## macOS
