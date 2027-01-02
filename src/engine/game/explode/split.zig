@@ -78,14 +78,46 @@ pub const Splits = struct {
 
     /// `explosions_update`'s pass over them, once a frame: each split's frame function
     /// (`split_update`, `ulysses_split_update`).
+    ///
+    /// **Fix:** the game goes on with the split of a ship that has left the mission, and ends it
+    /// on whatever is in the ship's slot by then. OpenReliant lets it go.
     pub fn frame(splits: *Splits, world: gameobj.World) void {
+        const all = world.objects;
         for (&splits.slots) |*slot| {
             const under_way = &(slot.* orelse continue);
             const over = switch (under_way.*) {
-                inline else => |*split| split.update(world),
+                inline else => |*split| over: {
+                    if (split.other) |other| if (!other.valid(all)) {
+                        split.other = null;
+                    };
+                    const index = split.ship.resolve(all) orelse {
+                        if (split.other) |other| unclip(world, other.slot, null);
+                        break :over true;
+                    };
+                    if (world.presentation_only and all.slots[index].object.ends.split_ended) {
+                        showEnd(split, world);
+                        break :over true;
+                    }
+                    break :over split.update(world);
+                },
             };
             if (over) splits.free(slot);
         }
+    }
+
+    /// Shows the end of `split` on a pilot's machine, where the host's word that it ended comes
+    /// before its time is up here. The ship and its other half keep how they move and stand, which
+    /// the host has already set.
+    fn showEnd(split: anytype, world: gameobj.World) void {
+        const all = world.objects;
+        const ship = &all.slots[split.ship.slot];
+        const half: ?*create.Slot = if (split.other) |other| &all.slots[other.slot] else null;
+        const ship_kept = .{ ship.object, ship.drawn };
+        const half_kept = if (half) |slot| slot.object else null;
+        ship.object.ends.split_ended = false;
+        split.end(world);
+        ship.object, ship.drawn = ship_kept;
+        if (half) |slot| slot.object = half_kept.?;
     }
 
     /// Stands drawing's portals for each split's two (`xtrabits.Portals.stand`), placed and facing
@@ -112,7 +144,7 @@ pub const Splits = struct {
         for (splits.slots) |slot| {
             const under_way = slot orelse continue;
             switch (under_way) {
-                inline else => |split| if (split.object == index) return true,
+                inline else => |split| if (split.ship.slot == index) return true,
             }
         }
         return false;
@@ -152,7 +184,7 @@ pub const UnderWay = union(enum) {
 /// A capital ship's split (`split_create`, 0x44 bytes).
 pub const Split = struct {
     /// The ship splitting (`+0x00`), and the tick the split began on (`+0x04`).
-    object: u16,
+    ship: gameobj.ObjectRef,
     started: i32,
     /// Where the ship's root stood as it split (`+0x10`), which a sweep holds it at, shaking.
     at: Vector,
@@ -160,8 +192,8 @@ pub const Split = struct {
     /// of the cut, the second the wreck, keeping what lies behind it.
     portals: [2]srapiext.Portal,
     sequence: *const sequences.Record,
-    /// The other half's slot (`+0x2C`), where it has one.
-    other: ?u16 = null,
+    /// The other half (`+0x2C`), where it has one.
+    other: ?gameobj.ObjectRef = null,
     /// How far a sweep has stepped through the points (`+0x30`).
     step: usize = 0,
     /// The last intact part of the hull hanging from the ship's root (`+0x34`), and the part of
@@ -189,9 +221,18 @@ pub const Split = struct {
         };
     }
 
+    /// The split's end, by its kind.
+    fn end(split: *Split, world: gameobj.World) void {
+        switch (split.sequence.mode) {
+            .sweep => split.sweepEnd(world),
+            .bursts => split.burstsEnd(world),
+            _ => {},
+        }
+    }
+
     /// The ship's root as it is drawn.
     fn rootPlace(split: *const Split, world: gameobj.World) math.Place {
-        return world.objects.slots[split.object].drawn;
+        return world.objects.slots[split.ship.slot].drawn;
     }
 
     /// Point `n` of the split's, in the world, as the ship's root is drawn.
@@ -210,12 +251,12 @@ pub const Split = struct {
     /// sends it off at the end, in the other half's place (`+0x2C` is 0).
     fn sweep(split: *Split, world: gameobj.World) bool {
         const all = world.objects;
-        const slot = &all.slots[split.object];
+        const slot = &all.slots[split.ship.slot];
         const sequence = split.sequence;
         const random = world.random;
         const elapsed = world.clock.frame_start - split.started;
         const count = split.points.len;
-        if (split.other) |other| all.slots[other].object.flags.disabled = false;
+        if (split.other) |other| all.slots[other.slot].object.flags.disabled = false;
         split.cutting = false;
         if (elapsed < sequence.duration and split.step < count) {
             const reached = split.worldPoint(world, split.step -| 1);
@@ -233,8 +274,8 @@ pub const Split = struct {
             if (random.oneIn(big_burst_odds)) split.bigBurst(world);
             split.stepBurst(world);
         }
-        if (elapsed <= sequence.duration or slot.object.ends.split_ended) return false;
-        split.sweepEnd(world);
+        if (elapsed <= sequence.duration) return false;
+        split.end(world);
         return true;
     }
 
@@ -249,7 +290,7 @@ pub const Split = struct {
         const at = split.worldPoint(world, split.step);
         explode.fireballAt(world, at, .{ .size = (random.fraction() * step_fireball_range + step_fireball_least) * sequence.fireball, .light = true });
         const root = split.rootPlace(world);
-        const object = &world.objects.slots[split.object].object;
+        const object = &world.objects.slots[split.ship.slot].object;
         const direction = if (random.oneIn(2)) math.normalize(at - root.position) else -math.forward(object.root.orientation);
         if (object.type.base() == .latov) {
             if (sequence.bits > 0 and std.mem.findScalar(usize, &latov_flash_steps, split.step) != null) flash(world);
@@ -278,7 +319,7 @@ pub const Split = struct {
         const count = split.points.len;
         const n = (@as(isize, @intCast(count)) - @as(isize, @intCast(split.step)) - 2);
         const at = split.worldPoint(world, @intCast(@divTrunc(n, 2) + @as(isize, @intCast(split.step))));
-        const object = &world.objects.slots[split.object].object;
+        const object = &world.objects.slots[split.ship.slot].object;
         const size = if (sequence.big_fireball > 0) sequence.big_fireball else object.radius * big_share;
         explode.fireballAt(world, at, .{ .size = size * big_fireball_share, .light = true });
         const stray = math.fromAngles(random.centred() * big_stray, random.centred() * big_stray, random.centred() * big_stray);
@@ -321,11 +362,12 @@ pub const Split = struct {
     /// go off at its hull's `fireballs` points.
     fn sweepEnd(split: *Split, world: gameobj.World) void {
         const all = world.objects;
-        const slot = &all.slots[split.object];
+        const slot = &all.slots[split.ship.slot];
         const object = &slot.object;
-        object.ends.split_ended = true;
         split.release(world);
-        if (split.other) |other| otherHalfEnd(&all.slots[other].object, object.root.orientation);
+        if (object.ends.split_ended) return;
+        object.ends.split_ended = true;
+        if (split.other) |other| otherHalfEnd(&all.slots[other.slot].object, object.root.orientation);
         if (slot.model) |*model| {
             for (model.parts, 0..) |*part, index| {
                 if (index == split.wreck) continue;
@@ -344,15 +386,15 @@ pub const Split = struct {
             .latov => {},
             else => object.rotation = math.fromAngleVector(tumble),
         }
-        flashNear(world, split.object);
+        flashNear(world, split.ship.slot);
         split.ending(world);
     }
 
     /// What every split's end does last: the ship's explosion heard from it, the ship recentred on
     /// what is left of it, and fireballs at its hull part's `fireballs` points (`endFireballs`).
     fn ending(split: *Split, world: gameobj.World) void {
-        const slot = &world.objects.slots[split.object];
-        sound3d.playIn(world, null, null, split.object, .capexp, 1, .player_fx);
+        const slot = &world.objects.slots[split.ship.slot];
+        sound3d.playIn(world, null, null, split.ship.slot, .capexp, 1, .player_fx);
         gameobj.recentreObject(slot);
         const model = if (slot.model) |*live| live else return;
         const hull = split.hull orelse return;
@@ -370,7 +412,7 @@ pub const Split = struct {
     /// Lets the portals go, and with them what they cut (`unclip`).
     fn release(split: *Split, world: gameobj.World) void {
         split.cutting = false;
-        unclip(world, split.object, split.other);
+        unclip(world, split.ship.slot, split.other);
     }
 
     /// A bursts split's frame: a Stalag flashes the view one frame in `stalag_flash_odds`; after
@@ -379,7 +421,7 @@ pub const Split = struct {
     /// Latov or a Stalag; once the time is up, the end (`burstsEnd`).
     fn burstFrame(split: *Split, world: gameobj.World) bool {
         const all = world.objects;
-        const object = &all.slots[split.object].object;
+        const object = &all.slots[split.ship.slot].object;
         const elapsed = world.clock.frame_start - split.started;
         const random = world.random;
         if (object.type.base() == .stalag and random.oneIn(stalag_flash_odds)) flash(world);
@@ -391,7 +433,7 @@ pub const Split = struct {
             }
         }
         if (elapsed < split.sequence.duration) return false;
-        split.burstsEnd(world);
+        split.end(world);
         return true;
     }
 
@@ -446,12 +488,12 @@ pub const Split = struct {
     /// Stalag, which flashes the view, and whose other half stops too.
     fn burstsEnd(split: *Split, world: gameobj.World) void {
         const all = world.objects;
-        const slot = &all.slots[split.object];
+        const slot = &all.slots[split.ship.slot];
         const object = &slot.object;
         const random = world.random;
         const sequence = split.sequence;
-        flashNear(world, split.object);
-        sound3d.playIn(world, null, null, split.object, .capexp, 1, .player_fx);
+        flashNear(world, split.ship.slot);
+        sound3d.playIn(world, null, null, split.ship.slot, .capexp, 1, .player_fx);
         for (0..split.points.len) |n| {
             const at = split.worldPoint(world, n);
             const late: i32 = random.below(end_late);
@@ -461,11 +503,11 @@ pub const Split = struct {
                 explode.throwBit(world, at + random.fractionVector(@splat(burst_scatter)), direction, .{ .size = sequence.bit_size, .speed = sequence.bit_size * end_share, .bodies = sequence.bodies });
             }
         }
+        split.release(world);
         if (object.ends.split_ended) return;
         object.ends.split_ended = true;
-        split.release(world);
         if (split.other) |other| {
-            const half = &all.slots[other].object;
+            const half = &all.slots[other.slot].object;
             half.rotation = math.product(half.rotation, math.fromAngleVector(other_tumble));
             half.velocity = .of(half.velocity.vector() + math.transform(object.root.orientation, other_drift));
             half.flags.disabled = false;
@@ -494,7 +536,7 @@ pub const Split = struct {
         split.ending(world);
         if (object.type.base() == .latov or object.type.base() == .stalag) flash(world);
         if (split.other) |other| {
-            const half = &all.slots[other].object;
+            const half = &all.slots[other.slot].object;
             switch (object.type.base()) {
                 .latov => half.velocity = .of(math.transform(object.root.orientation, latov_drift)),
                 .stalag => {
@@ -546,10 +588,10 @@ pub fn holdShaking(world: gameobj.World, slot: *create.Slot, at: Vector, by: f32
 
 /// Lets a split's portals go: nothing of the ship in slot `index`, or of its other half, is cut
 /// any more (`node_tree_unclip` on both).
-pub fn unclip(world: gameobj.World, index: u16, other: ?u16) void {
+pub fn unclip(world: gameobj.World, index: u16, other: ?gameobj.ObjectRef) void {
     const all = world.objects;
     if (all.slots[index].model) |*model| xtrabits.clipTree(model, null);
-    if (other) |half| if (all.slots[half].model) |*model| xtrabits.clipTree(model, null);
+    if (other) |half| if (all.slots[half.slot].model) |*model| xtrabits.clipTree(model, null);
 }
 
 /// Sets off the fireballs of a split's end at the `fireballs` points of `ref`, a part of `ship`:
@@ -639,7 +681,7 @@ pub fn start(world: gameobj.World, index: u16) void {
     if (object.type.base() == .boridin_breakaway) extras.putOut(world, index);
     const points = cutPoints(explosions.splits.gpa, model, object.type.base() != .latov) catch return;
     const split = &explosions.splits.add(world, .{ .capital = .{
-        .object = index,
+        .ship = .of(all, index),
         .started = world.clock.frame_start,
         .at = object.position(),
         .portals = .{ .{}, .{} },
@@ -744,7 +786,7 @@ fn stopTracks(model: *objects.Model) void {
 /// (`makePiece`); it turns as the ship turns, but still, unpowered and disabled; its first part
 /// shows, cut by `portal`. A wreck burns as it is made (`create.wreckMade`). Null where it can't
 /// be made.
-fn otherHalf(world: gameobj.World, index: u16, half_type: gameobj.Type, portal: *const srapiext.Portal) ?u16 {
+fn otherHalf(world: gameobj.World, index: u16, half_type: gameobj.Type, portal: *const srapiext.Portal) ?gameobj.ObjectRef {
     const all = world.objects;
     const made = makePiece(world, index, half_type) orelse return null;
     create.wreckMade(world, made);
@@ -770,7 +812,7 @@ fn otherHalf(world: gameobj.World, index: u16, half_type: gameobj.Type, portal: 
         shown.object.portal = portal;
         shown.object.flags.portal_clipped = true;
     };
-    return made;
+    return .of(all, made);
 }
 
 test "a capital ship sweeps apart" {
@@ -805,7 +847,7 @@ test "a capital ship sweeps apart" {
     const split = &splits.slots[0].?.capital;
     try std.testing.expectEqual(-100, split.points[0][2]);
     try std.testing.expectEqual(100, split.points[2][2]);
-    const half = &mission.objects.slots[split.other.?];
+    const half = &mission.objects.slots[split.other.?.slot];
     try std.testing.expect(half.object.flags.disabled and half.object.flags.exploding);
     try std.testing.expect(half.model.?.parts[0].object.portal == &split.portals[1]);
     const hull = &mission.objects.slots[ship].model.?.parts[0];
@@ -896,31 +938,104 @@ test "a split goes on alike where nothing is drawn" {
 /// The game's numbers, by their fingerprint, and where the other half went, once a Badanov's sweep
 /// has run its course, `drawn` or not.
 fn testingSweep(drawn: bool) !struct { u64, ?u16, Vector } {
-    const gpa = std.testing.allocator;
-    const shp = @import("../../../formats/shp.zig");
-    var stage: explode.testing.Stage = undefined;
-    try stage.initShowing(if (drawn) explode.testing.images() else null);
-    defer stage.deinit();
-    var fixture: create.testing.Model = undefined;
-    try fixture.init(gpa);
-    defer fixture.deinit(gpa);
-    fixture.data[0].part.class = .hull;
-    var cut = [_]shp.Point{ testingPoint(-100), testingPoint(0), testingPoint(100) };
-    var lists = [_]shp.PointList{.{ .kind = .cut, .points = &cut }};
-    fixture.data[0].point_lists = &lists;
-    const mission = &stage.mission;
-    _ = try mission.add(.of(.kamov), @splat(0));
-    const ship = try mission.addWith(fixture.types(), .of(.badanov), .{ 0, 0, 5000 });
+    var sweep: TestSweep = undefined;
+    try sweep.init(drawn);
+    defer sweep.deinit();
+    const mission = &sweep.stage.mission;
     var effects: @import("../../random.zig").Random = .init(7);
-    var world = stage.world();
-    world.spawn = mission.spawn(fixture.types());
+    var world = sweep.world();
     if (drawn) world.effects_random = &effects;
-    const splits = &stage.explosions.splits;
-    start(world, ship);
+    const splits = &sweep.stage.explosions.splits;
+    start(world, sweep.ship);
     const other = splits.slots[0].?.capital.other;
     while (splits.slots[0] != null) : (mission.clock.frame_start += 25) splits.frame(world);
-    const velocity: Vector = if (other) |half| mission.objects.slots[half].object.velocity.vector() else @splat(0);
-    return .{ mission.random.fingerprint(), other, velocity };
+    const velocity: Vector = if (other) |half| mission.objects.slots[half.slot].object.velocity.vector() else @splat(0);
+    return .{ mission.random.fingerprint(), if (other) |half| half.slot else null, velocity };
+}
+
+/// A mission with a Badanov of one hull part, which a sweep splits.
+const TestSweep = struct {
+    stage: explode.testing.Stage,
+    fixture: create.testing.Model,
+    cut: [3]shp.Point,
+    lists: [1]shp.PointList,
+    ship: u16,
+
+    const shp = @import("../../../formats/shp.zig");
+
+    fn init(sweep: *TestSweep, drawn: bool) !void {
+        const gpa = std.testing.allocator;
+        try sweep.stage.initShowing(if (drawn) explode.testing.images() else null);
+        errdefer sweep.stage.deinit();
+        try sweep.fixture.init(gpa);
+        errdefer sweep.fixture.deinit(gpa);
+        sweep.fixture.data[0].part.class = .hull;
+        sweep.cut = .{ testingPoint(-100), testingPoint(0), testingPoint(100) };
+        sweep.lists = .{.{ .kind = .cut, .points = &sweep.cut }};
+        sweep.fixture.data[0].point_lists = &sweep.lists;
+        _ = try sweep.stage.mission.add(.of(.kamov), @splat(0));
+        sweep.ship = try sweep.stage.mission.addWith(sweep.fixture.types(), .of(.badanov), .{ 0, 0, 5000 });
+    }
+
+    fn deinit(sweep: *TestSweep) void {
+        sweep.fixture.deinit(std.testing.allocator);
+        sweep.stage.deinit();
+    }
+
+    fn world(sweep: *TestSweep) gameobj.World {
+        var made = sweep.stage.world();
+        made.spawn = sweep.stage.mission.spawn(sweep.fixture.types());
+        return made;
+    }
+};
+
+test "a pilot's machine shows a split's end as the host's word of it arrives" {
+    var sweep: TestSweep = undefined;
+    try sweep.init(true);
+    defer sweep.deinit();
+    var world = sweep.world();
+    const splits = &sweep.stage.explosions.splits;
+    const all = world.objects;
+    start(world, sweep.ship);
+    const half = &all.slots[splits.slots[0].?.capital.other.?.slot].object;
+    world.presentation_only = true;
+    splits.frame(world);
+
+    // The host's split has ended, and its ship and the other half move as the host says.
+    const ship = &all.slots[sweep.ship];
+    ship.object.ends.split_ended = true;
+    ship.object.velocity = .{ .x = 1, .y = 2, .z = 3 };
+    half.velocity = .{ .x = 4, .y = 5, .z = 6 };
+    const place = ship.object.root.next_position;
+    splits.frame(world);
+    try std.testing.expectEqual(null, splits.slots[0]);
+    const hull = &ship.model.?.parts[0];
+    try std.testing.expect(hull.hidden and hull.object.portal == null);
+    try std.testing.expect(ship.object.ends.split_ended);
+    try std.testing.expectEqual(Vector{ 1, 2, 3 }, ship.object.velocity.vector());
+    try std.testing.expectEqual(Vector{ 4, 5, 6 }, half.velocity.vector());
+    try std.testing.expectEqual(place, ship.object.root.next_position);
+}
+
+test "a split goes with its ship" {
+    var sweep: TestSweep = undefined;
+    try sweep.init(true);
+    defer sweep.deinit();
+    const world = sweep.world();
+    const splits = &sweep.stage.explosions.splits;
+    const all = world.objects;
+    start(world, sweep.ship);
+    splits.frame(world);
+    const half = &all.slots[splits.slots[0].?.capital.other.?.slot];
+    half.object.velocity = .{ .x = 4, .y = 5, .z = 6 };
+
+    create.resetSlot(.of(world), sweep.ship);
+    sweep.stage.mission.clock.frame_start = 5000;
+    splits.frame(world);
+    try std.testing.expectEqual(null, splits.slots[0]);
+    try std.testing.expectEqual(Vector{ 4, 5, 6 }, half.object.velocity.vector());
+    try std.testing.expect(half.model.?.parts[0].object.portal == null);
+    try std.testing.expect(!all.slots[sweep.ship].object.flags.exploding);
 }
 
 fn testingPoint(z: f32) @import("../../../formats/shp.zig").Point {
@@ -945,11 +1060,11 @@ test Splits {
     defer mission.deinit();
     var splits: Splits = .init(std.testing.allocator);
     defer splits.deinit();
-    for (&splits.slots, 0..) |*slot, n| slot.* = .{ .capital = .{ .object = @intCast(n), .started = 0, .at = @splat(0), .portals = .{ .{}, .{} }, .sequence = find(.of(.badanov)).?, .points = try std.testing.allocator.alloc(Vector, 1) } };
+    for (&splits.slots, 0..) |*slot, n| slot.* = .{ .capital = .{ .ship = .{ .slot = @intCast(n), .reuse = 0 }, .started = 0, .at = @splat(0), .portals = .{ .{}, .{} }, .sequence = find(.of(.badanov)).?, .points = try std.testing.allocator.alloc(Vector, 1) } };
     try std.testing.expect(splits.splitting(3));
     try std.testing.expect(!splits.splitting(Splits.max));
     // All taken, a new split takes the first slot, and the one there is let go.
-    const added = splits.add(mission.world(), .{ .ulysses = .{ .object = Splits.max, .started = 0, .at = @splat(0), .portals = .{ .{}, .{} } } });
+    const added = splits.add(mission.world(), .{ .ulysses = .{ .ship = .{ .slot = Splits.max, .reuse = 0 }, .started = 0, .at = @splat(0), .portals = .{ .{}, .{} } } });
     try std.testing.expect(added == &splits.slots[0].?);
     try std.testing.expect(splits.splitting(Splits.max) and !splits.splitting(0));
 }
