@@ -670,7 +670,7 @@ pub const Video = struct {
 
     /// Whether a press that began on the page is still down: on an item, or holding a knob.
     pub fn holdsPress(tab: *const Video) bool {
-        return tab.shown.held or tab.shown.dragged != null;
+        return tab.shown.press.held or tab.shown.dragged != null;
     }
 
     /// RESET DEFAULTS (`0x0042EEAA`): the view from the cockpit, the transitions on, and the

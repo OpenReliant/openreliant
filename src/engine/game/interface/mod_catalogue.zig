@@ -280,9 +280,7 @@ pub const ModCatalogue = struct {
     list: ui.list.Held = skin.list(0, shown_rows, 0),
     /// The item under the pointer, highlighted while the button is up.
     lit: ?Item = null,
-    /// Whether the button press that selected an item is still held. Nothing else is selected until
-    /// it is released.
-    held: bool = false,
+    press: input.FreshPress = .ready,
     /// The download of the mod being installed, and the mod's index in the catalogue. The
     /// catalogue can't be reloaded while it runs, so the index stays valid.
     install: catalogue.Install = .{},
@@ -312,7 +310,7 @@ pub const ModCatalogue = struct {
         const source = context.source;
         screen.running = source.version;
         screen.lit = null;
-        screen.held = false;
+        screen.press = .ready;
         screen.installed_any = false;
         screen.makeRows();
         screen.list = skin.list(screen.row_count, Layout.forWindow(context.window).shown_rows, context.ticks);
@@ -598,7 +596,7 @@ pub const ModCatalogue = struct {
         screen.takeThumbnail(context.source);
         if (context.keyboard.pressed(input.scan.escape, .none, true)) return .{ .mods = .{ .installed = screen.installed_any } };
         var pointer = context.pointer;
-        if (pointer.down and screen.held) pointer.down = false else screen.held = false;
+        pointer.down = screen.press.pressed(pointer.down);
         screen.lit = null;
         const layout: Layout = .forWindow(context.window);
         layout.fit(&screen.list);
@@ -608,7 +606,7 @@ pub const ModCatalogue = struct {
             screen.lit = under;
             return null;
         }
-        screen.held = true;
+        if (under != .scroll) screen.press.take();
         switch (under) {
             .button => |button| switch (button) {
                 .ok => return .{ .mods = .{ .installed = screen.installed_any } },
@@ -616,10 +614,7 @@ pub const ModCatalogue = struct {
                 .install => screen.pressInstall(context),
                 .reload => screen.reload(context),
             },
-            .scroll => |way| {
-                screen.list.scrollHeld(way, context.ticks);
-                screen.held = false;
-            },
+            .scroll => |way| screen.list.scrollHeld(way, context.ticks),
             .choose => |index| screen.chosen = index,
             .fold => |group| screen.fold(group),
         }

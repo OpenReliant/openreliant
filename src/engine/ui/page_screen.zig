@@ -23,6 +23,7 @@ const Row = page_module.Row;
 const Value = page_module.Value;
 const Store = page_module.Store;
 const Step = page_module.Step;
+const FreshPress = @import("press.zig").FreshPress;
 const Skin = @import("skin.zig").Skin;
 const text = @import("text.zig");
 const Ref = text.Ref;
@@ -267,8 +268,7 @@ pub const PageScreen = struct {
     list: List = .of(0, 1, 0, 0),
     /// The item under the pointer, lit while its button is up.
     lit: ?Item = null,
-    /// Whether the press that chose an item is still down.
-    held: bool = false,
+    press: FreshPress = .ready,
     /// The slider's row whose knob the pointer holds, while its button is down.
     dragged: ?u8 = null,
     /// The text's row being typed, its line as the typing began, which Escape puts back, and its
@@ -423,8 +423,7 @@ pub const PageScreen = struct {
             }
             screen.dragged = null;
         }
-        var down = input.down;
-        if (down and screen.held) down = false else screen.held = false;
+        const down = screen.press.pressed(input.down);
         screen.lit = null;
         screen.list.scrollBy(input.wheel, input.scroll, input.ticks);
         if (screen.list.rows.first != arranged.list.rows.first) arranged = screen.arrange(placing);
@@ -433,13 +432,10 @@ pub const PageScreen = struct {
             screen.lit = under;
             return null;
         }
-        screen.held = true;
+        if (under != .scroll) screen.press.take();
         switch (under) {
             .extra => |at| return .{ .extra = at },
-            .scroll => |way| {
-                screen.list.scrollHeld(way, input.ticks);
-                screen.held = false;
-            },
+            .scroll => |way| screen.list.scrollHeld(way, input.ticks),
             .check => |row| screen.change(row, screen.page.rows[row].stepped(screen.values[row], .on), store),
             .step => |stepped| screen.step(stepped, store),
             .slide => |row| {
@@ -496,9 +492,7 @@ pub const PageScreen = struct {
             }
         }
         // The press that started the typing doesn't end it.
-        if (!input.down) {
-            screen.held = false;
-        } else if (!screen.held) {
+        if (screen.press.pressed(input.down)) {
             screen.endTyping(row, store);
             return false;
         }

@@ -315,9 +315,8 @@ pub const SavedGames = struct {
     under: ?Under = null,
     arrow: ?Arrow = null,
     ok_under: bool = false,
-    /// Whether the pointer's button, down, has been seen, so that a press acts once; and the
-    /// pointer as the last pass left it, which OK goes by (`0x00431BFC`).
-    held: bool = false,
+    press: input.FreshPress = .ready,
+    /// The pointer as the last pass left it, which OK goes by (`0x00431BFC`).
     last: Pointer = .{},
     /// NEW SAVE GAME, once pressed on this visit.
     new_save: ?NewSave = null,
@@ -432,20 +431,14 @@ pub const SavedGames = struct {
             }
         }
 
-        var down = pointer.down;
-        if (!pointer.down) {
-            screen.held = false;
-        } else if (screen.held) {
-            down = false;
-        } else screen.held = true;
+        const down = screen.press.pressed(pointer.down);
         screen.last = .{ .at = pointer.at, .down = down };
 
         screen.arrow = arrows.itemAt(.full, pointer.at);
-        if (screen.arrow) |arrow| if (down) {
-            screen.held = false;
+        if (down) {
             // `saved_games_scroll_down` (`0x00431580`) and `saved_games_scroll_up` (`0x004315A0`).
-            screen.scrolled.scroll(arrow);
-        };
+            if (screen.arrow) |arrow| screen.scrolled.scroll(arrow) else screen.press.take();
+        }
         screen.under = if (rowUnder(pointer.at)) |row|
             .{ .row = @intCast(row) }
         else if (buttons(screen.mode).itemAt(screen.shownButtons(), pointer.at)) |pointed|

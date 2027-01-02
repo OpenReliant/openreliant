@@ -290,9 +290,8 @@ pub const CdPlayer = struct {
     /// The pointer as the pass read it, and what lies under it.
     pointer: canvas_module.Pointer = .{},
     under: ?Hotspot = null,
-    /// Whether the left button was down on the last pass (`0x0051DB40`), so that a press counts
-    /// on the pass it goes down.
-    held: bool = false,
+    /// `0x0051DB40`.
+    press: input.FreshPress = .ready,
     /// Set by LEAVE CD PLAYER, which closes it on the next pass (`0x0043864B`).
     leaving: bool = false,
     /// The piece chosen, by its place among the pages' pieces (`0x0051D9D0`, its row); null for
@@ -365,8 +364,7 @@ pub const CdPlayer = struct {
         player.pointer = in.pointer;
         if (in.keyboard.pressed(input.scan.escape, .none, true) or player.leaving) return false;
         player.under = player.hotspotOn(in.pointer.at);
-        const pressed = in.pointer.down and !player.held;
-        player.held = in.pointer.down;
+        const pressed = player.press.began(in.pointer.down);
         if (pressed and player.under != null) player.playPress();
         if (player.under) |under| switch (under) {
             .button => |button| switch (button) {
