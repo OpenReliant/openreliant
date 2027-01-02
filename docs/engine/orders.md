@@ -178,7 +178,8 @@ and once each simulation step.
 In co-op, a client runs no orders: the host runs them and sends the objects
 ([Players](players.md#a-pilots-steps-on-the-wire)). The orders that show something are split into
 what they decide and what they show, and a client runs only the showing part, when the host's
-moment reaches it, by the same code (`game.moments.show`). These are:
+moment reaches it, by the same code (`game.moments.show`). Pieces are thrown off at random, so those
+the client shows keep the course the host sent. These orders are:
 
 - Explode, for a ship, a capital ship's part, an asteroid and a limpet car: the blast, the smoke
   trail of a spin-out and the end's blast and debris (`aiexplode.started`, `aiexplode.frameShown`,
