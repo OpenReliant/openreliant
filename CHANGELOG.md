@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.1.0-rc.10](https://github.com/OpenReliant/openreliant/compare/v1.1.0-rc.9...v1.1.0-rc.10) (2027-01-02)
+
+
+### Fixes
+
+* co-op missions start, and every pilot sees the same mission ([#1753](https://github.com/OpenReliant/openreliant/issues/1753)) ([5a39390](https://github.com/OpenReliant/openreliant/commit/5a39390bccb93a37532276a89764a2f871626973))
+
+
+### Performance
+
+* wait for the display before reading the controls ([#1750](https://github.com/OpenReliant/openreliant/issues/1750)) ([13dc273](https://github.com/OpenReliant/openreliant/commit/13dc273467e237a9a734b1e8f8e7662101c4108a))
+
 ## [1.1.0-rc.9](https://github.com/OpenReliant/openreliant/compare/v1.1.0-rc.8...v1.1.0-rc.9) (2026-12-06)
 
 
