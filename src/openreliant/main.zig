@@ -1147,6 +1147,7 @@ fn run(io: Io, gpa: Allocator, arena: Allocator, options: Options, game_path: []
         .pickup_rings = &pickup_rings,
     };
     while (true) {
+        gpu.waitForDisplay();
         // From here until drawing begins, the main thread holds the game's records and the game
         // frames wait. They run on afterwards only if this pass lets them (`GameThread.free`). What
         // the game let go of while the last drawn frame could still read it goes now, and so do the

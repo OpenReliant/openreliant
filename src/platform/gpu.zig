@@ -587,6 +587,10 @@ pub const Gpu = struct {
     handle: *c.SDL_GPUDevice,
     window: *c.SDL_Window,
     capture_only: bool,
+    /// The frame that waits to be drawn (`open`).
+    opened: ?Opened = null,
+    /// Whether the window still has to take the vsync of the settings (`updateVsync`).
+    vsync_changed: bool = false,
     settings: Settings,
     samples: c.SDL_GPUSampleCount,
     /// Lights in linear light, into a frame of floats (`Settings.linear_light`).
@@ -1077,8 +1081,14 @@ pub const Gpu = struct {
     fn setVsync(gpu: *Gpu, vsync: bool) void {
         if (gpu.settings.vsync == vsync) return;
         gpu.settings.vsync = vsync;
-        if (gpu.capture_only) return;
-        if (!c.SDL_SetGPUSwapchainParameters(gpu.handle, gpu.window, Output.sdlComposition(gpu.output.composition), presentMode(gpu.handle, gpu.window, vsync)))
+        gpu.vsync_changed = true;
+    }
+
+    /// Gives the window the vsync of the settings (`setVsync`).
+    fn updateVsync(gpu: *Gpu) void {
+        if (!gpu.vsync_changed) return;
+        gpu.vsync_changed = false;
+        if (!c.SDL_SetGPUSwapchainParameters(gpu.handle, gpu.window, Output.sdlComposition(gpu.output.composition), presentMode(gpu.handle, gpu.window, gpu.settings.vsync)))
             log.warn("vsync is left as it was: {s}", .{c.SDL_GetError()});
     }
 
@@ -1213,6 +1223,11 @@ pub const Gpu = struct {
     }
 
     pub fn deinit(gpu: *Gpu) void {
+        // SDL wants a frame sent once it holds the window's texture.
+        if (gpu.opened) |opened| {
+            opened.clear();
+            _ = c.SDL_SubmitGPUCommandBuffer(opened.commands);
+        }
         _ = c.SDL_WaitForGPUIdle(gpu.handle);
         gpu.releasePipelines();
         gpu.pipelines.deinit(gpu.gpa);
@@ -1714,6 +1729,50 @@ pub const Gpu = struct {
         gpu.submit() catch |err| log.err("the frame is not shown: {s}", .{@errorName(err)});
     }
 
+    /// The next frame's command buffer, with the window's texture it goes to: null while the window
+    /// has none, as when it is minimised, and in a capture run.
+    const Opened = struct {
+        commands: *c.SDL_GPUCommandBuffer,
+        texture: Error!?*c.SDL_GPUTexture = null,
+        width: u32 = 0,
+        height: u32 = 0,
+
+        /// Clears the window's texture, if there is one, where there is no frame to show.
+        fn clear(opened: Opened) void {
+            const texture = opened.texture catch return orelse return;
+            clearTexture(opened.commands, texture);
+        }
+    };
+
+    /// Waits until the display can take another frame, which with vsync is what paces the frames.
+    ///
+    /// **Improvement:** the main loop waits here before it reads the controls, so a frame shows
+    /// what they say as late as possible. The frame it then draws goes to the texture this took.
+    pub fn waitForDisplay(gpu: *Gpu) void {
+        if (gpu.failed) return;
+        _ = gpu.open() catch |err| log.err("the next frame has no command buffer: {t}", .{err});
+    }
+
+    /// Opens the next frame, unless it is open. The window's vsync and colours change only here,
+    /// while no texture of the window is taken.
+    fn open(gpu: *Gpu) Error!Opened {
+        if (gpu.opened) |opened| return opened;
+        if (!gpu.capture_only) {
+            gpu.updateOutput();
+            gpu.updateVsync();
+        }
+        var opened: Opened = .{ .commands = c.SDL_AcquireGPUCommandBuffer(gpu.handle) orelse return fail("SDL_AcquireGPUCommandBuffer") };
+        if (!gpu.capture_only) {
+            var texture: ?*c.SDL_GPUTexture = null;
+            opened.texture = if (c.SDL_WaitAndAcquireGPUSwapchainTexture(opened.commands, gpu.window, &texture, &opened.width, &opened.height))
+                texture
+            else
+                fail("SDL_WaitAndAcquireGPUSwapchainTexture");
+        }
+        gpu.opened = opened;
+        return opened;
+    }
+
     /// Draws the recorded frame and shows it: the new textures and the frame's vertices go up, the
     /// runs are drawn in order, and the frame goes to the window (`render`).
     ///
@@ -1724,16 +1783,16 @@ pub const Gpu = struct {
     /// they wait for the next frame.
     fn submit(gpu: *Gpu) Error!void {
         if (gpu.failed) return;
-        gpu.updateOutput();
+        const opened = try gpu.open();
         const size = gpu.frameSize();
         try gpu.ensureTargets(size);
         const targets = gpu.targets.?;
         // Many large textures go up in parts first, so that the frame's own upload is small.
         gpu.uploadInParts() catch |err| log.warn("the textures that wait go up with the frame: {t}", .{err});
-        const commands = c.SDL_AcquireGPUCommandBuffer(gpu.handle) orelse return fail("SDL_AcquireGPUCommandBuffer");
         gpu.sending = 0;
-        const rendered = gpu.render(commands, size, targets);
-        if (!c.SDL_SubmitGPUCommandBuffer(commands)) return fail("SDL_SubmitGPUCommandBuffer");
+        const rendered = gpu.render(opened, size, targets);
+        gpu.opened = null;
+        if (!c.SDL_SubmitGPUCommandBuffer(opened.commands)) return fail("SDL_SubmitGPUCommandBuffer");
         gpu.sent();
         return rendered;
     }
@@ -1775,25 +1834,18 @@ pub const Gpu = struct {
         }
     }
 
-    /// Records the frame into `commands`. Capture runs finish the frame in a texture. Interactive
-    /// runs acquire a swapchain texture and present the finished frame to it, or clear it if
-    /// presentation fails.
-    fn render(gpu: *Gpu, commands: *c.SDL_GPUCommandBuffer, size: [2]u32, targets: Targets) Error!void {
+    /// Records the frame. Capture runs finish the frame in a texture. Interactive runs present the
+    /// finished frame to the window's texture, or clear that if presentation fails.
+    fn render(gpu: *Gpu, opened: Opened, size: [2]u32, targets: Targets) Error!void {
+        const commands = opened.commands;
+        errdefer opened.clear();
         try gpu.encode(commands, size, targets);
         if (gpu.capture_only) {
             _ = try gpu.finishFrame(commands, targets);
             return;
         }
-        // The swapchain's texture, once the display has one free: with vsync, what paces the frames.
-        var swapchain: ?*c.SDL_GPUTexture = null;
-        var width: u32 = 0;
-        var height: u32 = 0;
-        if (!c.SDL_WaitAndAcquireGPUSwapchainTexture(commands, gpu.window, &swapchain, &width, &height)) return fail("SDL_WaitAndAcquireGPUSwapchainTexture");
-        const texture = swapchain orelse return;
-        gpu.present(commands, targets, texture, width, height) catch |err| {
-            clearTexture(commands, texture);
-            return err;
-        };
+        const texture = try opened.texture orelse return;
+        try gpu.present(commands, targets, texture, opened.width, opened.height);
     }
 
     /// As the frame has gone to the GPU: the uploads it copied up are done, and their images are
