@@ -383,6 +383,7 @@ The camera's view: which it is, switching it, and registering views of the mod's
 | Name | Type | What it is |
 |---|---|---|
 | `view` | string \| number, or nil | The view the camera shows: one of the game's (`View`), or a mod's by its qualified name; nil while no mission is shown. |
+| `cockpit_mode` | [CockpitMode](#cockpitmode), or nil | What the cockpit view shows: `cockpit` with the cockpit's model, `open` from the eye without it, or `chase` the chase view. The cockpit key cycles it while the cockpit view is up, and the options set it as a mission starts and as a launch ends. It keeps its value in the other views. Nil while no mission is shown. |
 | `register_view(name: string, definition: {frame: (object: Object, seconds: number) -> {position: vector, orientation: Orientation}, letterbox: boolean?})` | string | Registers a camera view, which `name` qualified with the mod's name names. `frame` gives the camera's position and orientation each frame; its axes must be unit length, at right angles and right-handed. A failed `frame` goes back to the cockpit view. Returns the qualified name. |
 | `set_view(view: string \| number, object: Object?)` | boolean | Switches to `view`, looking at `object`, or at the player's ship where it's nil. The view is one of the game's (`View`), the calling mod's by its own name, or any mod's by the qualified one. Returns whether it switched: a mission that holds the camera, or shows a cutaway, keeps it, and no more than 16 switches go through in one frame. |
 
@@ -657,6 +658,7 @@ turret, and a turret's own scripts on their turret.
 | Member | Type or returns | Description |
 |---|---|---|
 | `view` | string \| number, or nil | The view the camera shows: one of the game's (`View`), or a mod's by its qualified name; nil while no mission is shown. |
+| `cockpit_mode` | [CockpitMode](#cockpitmode), or nil | What the cockpit view shows: `cockpit` with the cockpit's model, `open` from the eye without it, or `chase` the chase view. The cockpit key cycles it while the cockpit view is up, and the options set it as a mission starts and as a launch ends. It keeps its value in the other views. Nil while no mission is shown. |
 | `register_view(name: string, definition: {frame: (object: Object, seconds: number) -> {position: vector, orientation: Orientation}, letterbox: boolean?})` | string | Registers a camera view, which `name` qualified with the mod's name names. `frame` gives the camera's position and orientation each frame; its axes must be unit length, at right angles and right-handed. A failed `frame` goes back to the cockpit view. Returns the qualified name. |
 | `set_view(view: string \| number, object: Object?)` | boolean | Switches to `view`, looking at `object`, or at the player's ship where it's nil. The view is one of the game's (`View`), the calling mod's by its own name, or any mod's by the qualified one. Returns whether it switched: a mission that holds the camera, or shows a cutaway, keeps it, and no more than 16 switches go through in one frame. |
 
@@ -2244,6 +2246,10 @@ number. A script can set a field to either.
 ### GamepadButton
 
 `south`, `east`, `west`, `north`, `back`, `guide`, `start`, `left_stick`, `right_stick`, `left_shoulder`, `right_shoulder`, `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`, `misc1`, `right_paddle1`, `left_paddle1`, `right_paddle2`, `left_paddle2`, `touchpad`, `misc2`, `misc3`, `misc4`, `misc5`, `misc6`, `left_trigger`, `right_trigger`, `right_stick_up`, `right_stick_down`, `right_stick_left`, `right_stick_right`.
+
+### CockpitMode
+
+`open`, `cockpit`, `chase`.
 
 ### BettyLine
 

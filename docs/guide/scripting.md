@@ -2187,6 +2187,10 @@ camera.set_view("cockpit")      -- back to the cockpit
   game's views by name, such as `"cockpit"`, `"chase"` or `"target"` ([View](reference.md#view)),
   and the mods' by their qualified names, or within the mod by its own names
   ([Qualified names](#qualified-names)). `camera.view` is the view that shows.
+- `camera.cockpit_mode` is what the cockpit view shows: `"cockpit"` with the cockpit's model,
+  `"open"` from the eye without it, or `"chase"`. A display that stands in for instruments drawn
+  in the cockpit's model can follow it rather than guess it from the cockpit key, which doesn't
+  always cycle it.
 - A mod's view is an outside view: it draws no cockpit, and `letterbox` adds bars above and below.
 - The game's camera keys and a mission's cutaways override a script's view, and a script can't
   change the view while the mission holds the camera. `set_view` switches at most 16 times in one
